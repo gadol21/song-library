@@ -3,7 +3,40 @@
 //!   SingAlongStudio            desktop app (window), data under %APPDATA%\Sing-Along Studio
 //!   SingAlongStudio --server   web server only, like run.bat / run.sh (--host 0.0.0.0 --port 8000)
 
+// The desktop app is a window, not a console program; --server re-attaches to the terminal that started it
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use singalong::{config, server};
+
+/// A windowed exe starts with no console: attach to the parent terminal and point stdout/stderr at it
+/// (unless they were redirected), so --server prints where run.bat or a shell expects it.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::fs::OpenOptions;
+    use std::os::windows::io::AsRawHandle;
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(std_handle: u32) -> isize;
+        fn SetStdHandle(std_handle: u32, handle: isize) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        for std_handle in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let current = GetStdHandle(std_handle);
+            if current == 0 || current == -1 {
+                if let Ok(console) = OpenOptions::new().write(true).open("CONOUT$") {
+                    SetStdHandle(std_handle, console.as_raw_handle() as isize);
+                    std::mem::forget(console);
+                }
+            }
+        }
+    }
+}
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
@@ -31,6 +64,8 @@ fn run_server(host: String, port: u16) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--server") {
+        #[cfg(windows)]
+        attach_parent_console();
         config::init(config::default_home(false));
         let host = arg_value(&args, "--host").unwrap_or_else(|| "0.0.0.0".into());
         let port = arg_value(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(8000);
