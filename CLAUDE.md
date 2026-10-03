@@ -73,7 +73,7 @@ The backend was ported from FastAPI/Python to Rust to get a single small portabl
 
 **Setlist tab autosaves** (`schedulePerformanceSave` / `flushPerformanceSave` / `persistPerformance`, no save button): every change (songs added/removed/moved/cleared/ordered by BPM, title, date) saves 600 ms later; saves are chained so a new performance gets one id; a new performance with no songs is not stored; switching, deleting, exporting and hiding the page flush first. Saved performances are picked from a searchable list (`perf-search`, `renderPerformanceList`: title or date, newest event first), not a dropdown. `storage::save_performance` gives a performance saved without an id a free id (`title`, `title-2`...) so a new one never overwrites an older one with the same title.
 
-`/` serves `index.html` with `?v=<mtime>` added to the script/style URLs and static files send `Cache-Control: no-cache`, so updates show without a hard refresh.
+`/` serves `index.html` with `?v=<mtime>` added to the script/style URLs and static files send `Cache-Control: no-cache`, so updates show without a hard refresh. Styling is a light design system in `style.css`: grey/white tokens on `:root` (`--gray-*`, `--surface`, `--border`, `--primary` near-black), colour only for state. Icons are an SVG sprite at the top of `index.html` (`<svg class="icon"><use href="#i-name"/></svg>`; `icon(name)` / `setIcon(svg, name)` in `app.js`), not emoji. The stage preview and live stage stay dark because they show the output.
 
 ## Gotchas
 

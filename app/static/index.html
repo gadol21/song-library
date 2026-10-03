@@ -4,35 +4,86 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sing-Along Studio | אולפן שירה בציבור וקריוקי</title>
-  <link rel="stylesheet" href="/static/css/style.css">
-  <!-- Google Fonts for Hebrew and Clean Presentation -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&family=Heebo:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
 
+  <!-- Icon sprite (Lucide-style line icons). Use: <svg class="icon"><use href="#i-name"/></svg> -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+    <defs>
+      <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+      <symbol id="i-library" viewBox="0 0 24 24"><path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/></symbol>
+      <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5Z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
+      <symbol id="i-restart" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+      <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 20 8 12l10-8v16Z"/><path d="M5 19V5"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="m6 4 10 8-10 8V4Z"/><path d="M19 5v14"/></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+      <symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+      <symbol id="i-slides" viewBox="0 0 24 24"><path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+      <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+      <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24"><path d="M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6a1.4 1.4 0 0 1-1 .4H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></symbol>
+      <symbol id="i-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+      <symbol id="i-sync" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></symbol>
+      <symbol id="i-youtube" viewBox="0 0 24 24"><path d="M2.5 17a24.1 24.1 0 0 1 0-10 2 2 0 0 1 1.4-1.4 49.6 49.6 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24.1 24.1 0 0 1 0 10 2 2 0 0 1-1.4 1.4 49.6 49.6 0 0 1-16.2 0A2 2 0 0 1 2.5 17"/><path d="m10 15 5-3-5-3z"/></symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+      <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/></symbol>
+      <symbol id="i-film" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/></symbol>
+      <symbol id="i-table" viewBox="0 0 24 24"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+      <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
+    </defs>
+  </svg>
+
   <!-- Navigation Header -->
-  <header>
+  <header class="app-header">
     <div class="header-container">
       <a href="#" class="logo">
-        <span>🎤</span>
-        <span>Sing-Along Studio</span>
-        <span class="logo-badge">שירה בציבור</span>
+        <span class="logo-mark"><svg class="icon"><use href="#i-mic"/></svg></span>
+        <span class="logo-text">
+          <span class="logo-name">Sing-Along Studio</span>
+          <span class="logo-sub">שירה בציבור וקריוקי</span>
+        </span>
       </a>
 
-      <nav>
+      <nav class="nav-tabs" aria-label="ניווט ראשי">
         <button class="nav-btn active" data-tab="library">
-          <span>📚</span>
-          <span>ספריית שירים</span>
+          <svg class="icon"><use href="#i-library"/></svg>
+          <span>ספרייה</span>
         </button>
         <button class="nav-btn" data-tab="studio">
-          <span>🎙️</span>
+          <svg class="icon"><use href="#i-wave"/></svg>
           <span>אולפן תזמון</span>
         </button>
         <button class="nav-btn" data-tab="setlist">
-          <span>📋</span>
-          <span>בניית הופעה</span>
+          <svg class="icon"><use href="#i-list"/></svg>
+          <span>הופעה</span>
         </button>
       </nav>
     </div>
@@ -43,33 +94,34 @@
 
     <!-- TAB 1: SONG LIBRARY -->
     <section id="tab-library" class="tab-pane active">
-      <div class="section-header">
+      <div class="page-header">
         <div>
-          <h1 class="section-title"><span>📚</span> ספריית השירים שלי</h1>
-          <p class="section-subtitle">מאגר השירים המתוזמנים שלך. כל שיר נשמר עם קובץ שמע, מילים ותזמונים מדויקים.</p>
+          <h1 class="page-title">ספריית השירים</h1>
+          <p class="page-subtitle">כל שיר נשמר עם קובץ שמע, מילים ותזמון לכל בית.</p>
         </div>
-        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <div class="page-actions">
           <button class="btn btn-secondary" id="btn-import-video" title="הוסף סרטון קריוקי מוכן כמו שהוא, בלי מילים ותזמון">
-            <span>🎞️</span>
+            <svg class="icon"><use href="#i-film"/></svg>
             <span>ייבוא סרטון קריוקי</span>
           </button>
           <button class="btn btn-secondary" id="btn-import-csv" title="ייבא רשימת שירים מקובץ CSV: לכל שיר נמצא ונשמר סרטון קריוקי מיוטיוב">
-            <span>📄</span>
+            <svg class="icon"><use href="#i-table"/></svg>
             <span>ייבוא רשימה מ-CSV</span>
           </button>
-          <button class="btn btn-gold" id="btn-add-new-song">
-            <span>➕</span>
-            <span>הוסף שיר חדש</span>
+          <button class="btn btn-primary" id="btn-add-new-song">
+            <svg class="icon"><use href="#i-plus"/></svg>
+            <span>שיר חדש</span>
           </button>
         </div>
       </div>
 
-      <!-- Filters -->
-      <div class="filter-bar">
-        <input type="text" id="library-search" class="search-input" placeholder="🔍 חיפוש לפי שם שיר או אמן...">
+      <div class="toolbar">
+        <label class="search-field">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <input type="search" id="library-search" class="search-input" placeholder="חיפוש לפי שם שיר או אמן">
+        </label>
       </div>
 
-      <!-- Songs Grid -->
       <div id="songs-container" class="cards-grid">
         <!-- Rendered dynamically -->
       </div>
@@ -77,19 +129,22 @@
 
     <!-- TAB 2: TAP-TO-SYNC STUDIO -->
     <section id="tab-studio" class="tab-pane">
-      <div class="section-header">
+      <div class="page-header">
         <div>
-          <h1 class="section-title"><span>🎙️</span> אולפן תזמון בתים (Tap-to-Sync)</h1>
-          <p class="section-subtitle">הוסף קובץ MP3 והדבק מילים. נגן את השיר והקש [רווח] כדי לתזמן כל בית בקלות!</p>
+          <h1 class="page-title">אולפן תזמון</h1>
+          <p class="page-subtitle">טען שמע, הדבק מילים, נגן את השיר והקש <kbd>רווח</kbd> בתחילת כל בית.</p>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn btn-secondary" id="btn-studio-reset">איפוס טופס</button>
-          <button class="btn btn-gold" id="btn-studio-export-video" title="שמור וייצא כסרטון וידאו MP4">
-            <span>🎬</span>
-            <span>ייצוא סרטון וידאו (MP4)</span>
+        <div class="page-actions">
+          <button class="btn btn-ghost" id="btn-studio-reset">
+            <svg class="icon"><use href="#i-restart"/></svg>
+            <span>איפוס</span>
+          </button>
+          <button class="btn btn-secondary" id="btn-studio-export-video" title="שמור וייצא כסרטון וידאו MP4">
+            <svg class="icon"><use href="#i-video"/></svg>
+            <span>ייצוא וידאו</span>
           </button>
           <button class="btn btn-primary" id="btn-save-song">
-            <span>💾</span>
+            <svg class="icon"><use href="#i-save"/></svg>
             <span>שמור בספרייה</span>
           </button>
         </div>
@@ -97,41 +152,55 @@
 
       <!-- An imported karaoke video being turned into a song of this app -->
       <div class="convert-banner" id="convert-banner" hidden>
+        <svg class="icon"><use href="#i-sync"/></svg>
         <div>
-          <strong>🔄 ממירים סרטון קריוקי לגרסה של האפליקציה</strong>
+          <strong>ממירים סרטון קריוקי לגרסה של האפליקציה</strong>
           <small>השמע של הסרטון הוא גרסת הקריוקי. הוסף גרסה עם זמר ומילים, תזמן ושמור: אחרי השמירה הסרטון המקורי נמחק ובמקומו תהיה הגרסה שלנו. עד אז הסרטון נשאר בספרייה כמו שהוא.</small>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-convert">ביטול ההמרה</button>
       </div>
 
       <div class="studio-layout">
-        <!-- Left Panel: Song Info & Lyrics Input -->
+        <!-- Song details & lyrics -->
         <div class="panel">
-          <h2 style="font-size: 1.15rem; margin-bottom: 1rem; color: var(--accent-cyan);">1. פרטי השיר והמילים</h2>
-          
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">1</span>
+              <h2 class="panel-title">פרטי השיר</h2>
+            </div>
+          </div>
+
+          <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">שם השיר (Title)</label>
+              <label class="form-label" for="song-title">שם השיר</label>
               <input type="text" id="song-title" class="form-input" placeholder="למשל: עוד לא תמו כל פלאייך">
             </div>
             <div class="form-group">
-              <label class="form-label">שם האמן / מבצע (Artist)</label>
+              <label class="form-label" for="song-artist">אמן / מבצע</label>
               <input type="text" id="song-artist" class="form-input" placeholder="למשל: רמי קלינשטיין">
             </div>
           </div>
 
+          <div class="divider"></div>
+
           <!-- The song's audio: a karaoke version and a version with the singer, or the singer version alone -->
-          <div class="form-group" id="audio-section">
-            <label class="form-label">שמע לשיר</label>
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">2</span>
+              <h2 class="panel-title">שמע</h2>
+            </div>
+          </div>
+
+          <div id="audio-section">
             <div class="mode-options" id="audio-mode-options" role="radiogroup" aria-label="סוג השמע">
               <label class="mode-card">
                 <input type="radio" name="audio-mode" value="singer_only" checked>
-                <span class="mode-name">🎤 גרסת זמר בלבד</span>
+                <span class="mode-name"><svg class="icon"><use href="#i-mic"/></svg><span>גרסת זמר בלבד</span></span>
                 <small>האפליקציה מסירה את השירה ויוצרת בעצמה את גרסת הקריוקי.</small>
               </label>
               <label class="mode-card">
                 <input type="radio" name="audio-mode" value="two_versions">
-                <span class="mode-name">🎹 + 🎤 שתי גרסאות</span>
+                <span class="mode-name"><svg class="icon"><use href="#i-music"/></svg><span>שתי גרסאות</span></span>
                 <small>גרסת קריוקי (בלי שירה) וגרסה עם הזמר. תזמון המילים נעשה לפי גרסת הזמר.</small>
               </label>
             </div>
@@ -139,28 +208,38 @@
             <!-- Karaoke version (two-versions mode) -->
             <div class="source-box" id="source-karaoke">
               <div class="source-head">
-                <span class="source-title">🎹 גרסת קריוקי <small>(בלי שירה)</small></span>
+                <span class="source-title"><svg class="icon"><use href="#i-music"/></svg><span>גרסת קריוקי</span> <small>(בלי שירה)</small></span>
                 <span class="source-status" id="karaoke-status"></span>
               </div>
               <div class="source-tabs" role="tablist">
-                <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
-                <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
-                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש</button>
+                <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
               </div>
               <div class="source-pane" data-pane="file">
-                <input type="file" id="karaoke-file" class="form-input" accept="audio/*">
+                <label class="file-picker">
+                  <input type="file" id="karaoke-file" accept="audio/*">
+                  <svg class="icon"><use href="#i-upload"/></svg>
+                  <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                </label>
               </div>
               <div class="source-pane" data-pane="link" hidden>
-                <div class="audio-url-row">
-                  <input type="url" id="karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-                  <button type="button" class="btn btn-secondary" id="btn-karaoke-url">⬇️ הורד והמר ל-MP3</button>
+                <div class="input-group">
+                  <div class="input-with-icon">
+                    <svg class="icon"><use href="#i-link"/></svg>
+                    <input type="url" id="karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  </div>
+                  <button type="button" class="btn btn-secondary" id="btn-karaoke-url">
+                    <svg class="icon"><use href="#i-download"/></svg>
+                    <span>הורד והמר ל-MP3</span>
+                  </button>
                 </div>
               </div>
               <div class="source-pane" data-pane="search" hidden>
-                <div class="audio-url-row">
+                <div class="input-group">
                   <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
-                    <span>🎤</span>
+                  <button type="button" class="btn btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
+                    <svg class="icon"><use href="#i-search"/></svg>
                     <span>מצא גרסת קריוקי</span>
                   </button>
                 </div>
@@ -172,28 +251,38 @@
             <!-- Version with the singer -->
             <div class="source-box" id="source-singer">
               <div class="source-head">
-                <span class="source-title">🎤 גרסה עם זמר <small id="singer-subtitle">(משמשת לתזמון המילים)</small></span>
+                <span class="source-title"><svg class="icon"><use href="#i-mic"/></svg><span>גרסה עם זמר</span> <small id="singer-subtitle">(משמשת לתזמון המילים)</small></span>
                 <span class="source-status" id="singer-status"></span>
               </div>
               <div class="source-tabs" role="tablist">
-                <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
-                <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
-                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש</button>
+                <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
               </div>
               <div class="source-pane" data-pane="file">
-                <input type="file" id="singer-file" class="form-input" accept="audio/*">
+                <label class="file-picker">
+                  <input type="file" id="singer-file" accept="audio/*">
+                  <svg class="icon"><use href="#i-upload"/></svg>
+                  <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                </label>
               </div>
               <div class="source-pane" data-pane="link" hidden>
-                <div class="audio-url-row">
-                  <input type="url" id="singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-                  <button type="button" class="btn btn-secondary" id="btn-singer-url">⬇️ הורד והמר ל-MP3</button>
+                <div class="input-group">
+                  <div class="input-with-icon">
+                    <svg class="icon"><use href="#i-link"/></svg>
+                    <input type="url" id="singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  </div>
+                  <button type="button" class="btn btn-secondary" id="btn-singer-url">
+                    <svg class="icon"><use href="#i-download"/></svg>
+                    <span>הורד והמר ל-MP3</span>
+                  </button>
                 </div>
               </div>
               <div class="source-pane" data-pane="search" hidden>
-                <div class="audio-url-row">
+                <div class="input-group">
                   <input type="text" id="singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
-                    <span>🎤</span>
+                  <button type="button" class="btn btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
+                    <svg class="icon"><use href="#i-search"/></svg>
                     <span>מצא את הקליפ המקורי</span>
                   </button>
                 </div>
@@ -205,10 +294,13 @@
               <div class="derive-box" id="derive-box" hidden>
                 <div class="derive-row">
                   <div class="derive-text">
-                    <strong>✂️ גרסת הקריוקי</strong>
+                    <strong><svg class="icon"><use href="#i-scissors"/></svg><span>גרסת הקריוקי</span></strong>
                     <small id="derive-hint">האפליקציה מסירה את השירה מההקלטה ושומרת את מה שנשאר. זה לוקח כדקה-שתיים (בפעם הראשונה גם הורדה חד-פעמית של כ-330MB).</small>
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-derive-karaoke">✂️ הסר שירה</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-derive-karaoke">
+                    <svg class="icon"><use href="#i-scissors"/></svg>
+                    <span>הסר שירה</span>
+                  </button>
                 </div>
                 <div class="progress" id="derive-progress" hidden><div class="progress-bar" id="derive-progress-bar"></div></div>
                 <small class="derive-status" id="derive-status"></small>
@@ -216,157 +308,171 @@
             </div>
           </div>
 
-          <div class="form-group">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-              <label class="form-label" style="margin-bottom: 0;">מילות השיר (הדבק כאן)</label>
-              <!-- AI lyrics search (needs both title and artist) -->
-              <div class="ai-lyrics-wrap">
-                <small id="ai-lyrics-hint">יש למלא שם שיר ושם אמן</small>
-                <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
-                  <span>🪄</span>
-                  <span>מצא מילים</span>
-                  <span class="ai-badge">AI</span>
-                </button>
-              </div>
+          <div class="divider"></div>
+
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">3</span>
+              <h2 class="panel-title">מילים</h2>
             </div>
-            <textarea id="song-raw-lyrics" class="form-textarea" placeholder="הדבק כאן את מילות השיר...
-לדוגמה:
+            <!-- AI lyrics search (needs both title and artist) -->
+            <div class="ai-lyrics-wrap">
+              <small id="ai-lyrics-hint">יש למלא שם שיר ואמן</small>
+              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span>מצא מילים</span>
+                <span class="ai-badge">AI</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="form-group form-group-last">
+            <textarea id="song-raw-lyrics" class="form-textarea" dir="auto" aria-label="מילות השיר" placeholder="הדבק כאן את מילות השיר. שורה ריקה מפרידה בין בתים.
 
 ארצנו הקטנטונת, ארצנו היפה
 מולדת בלי כותונת, מולדת יחפה
 
 קבליני אל שירייך, כלה יפהפיה
 פתחי לי שערייך, אבוא בם אודה יה"></textarea>
-            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.3rem;">
-              <span id="verse-count-badge">זוהו 0 בתים</span>
-              <span>שורה ריקה = בית חדש. עריכה לא מוחקת תזמונים של בתים שלא השתנו</span>
+            <div class="field-footer">
+              <span class="chip" id="verse-count-badge">זוהו 0 בתים</span>
+              <span>שורה ריקה = בית חדש. עריכה שומרת את התזמון של בתים שלא השתנו.</span>
             </div>
           </div>
 
+          <div class="divider"></div>
+
           <!-- The song's look: background of its slides and video -->
-          <div class="form-group">
-            <label class="form-label">עיצוב השיר (מצגת וסרטון)</label>
-            <div class="theme-options" id="theme-options" role="radiogroup">
-              <label class="theme-card">
-                <input type="radio" name="song-theme" value="blank" checked>
-                <span class="theme-swatch theme-blank"></span>
-                <span class="theme-name">חלק</span>
-                <small>צבע הרקע של ההופעה</small>
-              </label>
-              <label class="theme-card">
-                <input type="radio" name="song-theme" value="aurora">
-                <span class="theme-swatch theme-aurora"></span>
-                <span class="theme-name">Aurora Glow</span>
-                <small>זוהר צבעוני בפינות</small>
-              </label>
-              <label class="theme-card">
-                <input type="radio" name="song-theme" value="spotlight">
-                <span class="theme-swatch theme-spotlight"></span>
-                <span class="theme-name">Spotlight Stage</span>
-                <small>זרקור על במה חשוכה</small>
-              </label>
-              <label class="theme-card">
-                <input type="radio" name="song-theme" value="ai">
-                <span class="theme-swatch theme-ai"></span>
-                <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
-                <small>תמונה שנוצרת לפי השיר</small>
-              </label>
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">4</span>
+              <h2 class="panel-title">עיצוב השיר</h2>
+              <span class="form-hint">מצגת וסרטון</span>
             </div>
-            <!-- Colors: which ones matter depends on the chosen theme -->
-            <div class="color-settings" id="color-settings">
-              <label class="color-field" data-themes="blank aurora spotlight">
-                <input type="color" id="song-bg-color" value="#0b1120">
-                <span id="song-bg-color-label">צבע רקע</span>
-              </label>
-              <label class="color-field" data-themes="spotlight">
-                <span>בהירות הבמה</span>
-                <input type="range" id="song-stage-brightness" min="0" max="200" step="5" value="45">
-                <output id="song-stage-brightness-value">45%</output>
-              </label>
-              <label class="color-field" data-themes="spotlight">
-                <input type="color" id="song-light-color" value="#38bdf8">
-                <span>צבע האור</span>
-              </label>
-              <label class="color-field" data-themes="blank aurora spotlight ai">
-                <input type="color" id="song-text-color" value="#ffffff">
-                <span>צבע מילים</span>
-              </label>
-              <label class="color-field" data-themes="aurora">
-                <input type="color" id="song-glow-color" value="#38bdf8">
-                <span>צבע הזוהר</span>
-              </label>
-              <label class="color-field" data-themes="blank aurora spotlight ai">
-                <input type="color" id="song-title-color" value="#38bdf8">
-                <span>צבע כותרת</span>
-              </label>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-colors" hidden>↺ ברירת מחדל</button>
-              <small id="color-settings-hint"></small>
+          </div>
+
+          <div class="theme-options" id="theme-options" role="radiogroup" aria-label="עיצוב השיר">
+            <label class="theme-card">
+              <input type="radio" name="song-theme" value="blank" checked>
+              <span class="theme-swatch theme-blank"></span>
+              <span class="theme-name">חלק</span>
+              <small>צבע רקע אחיד</small>
+            </label>
+            <label class="theme-card">
+              <input type="radio" name="song-theme" value="aurora">
+              <span class="theme-swatch theme-aurora"></span>
+              <span class="theme-name">Aurora Glow</span>
+              <small>זוהר צבעוני בפינות</small>
+            </label>
+            <label class="theme-card">
+              <input type="radio" name="song-theme" value="spotlight">
+              <span class="theme-swatch theme-spotlight"></span>
+              <span class="theme-name">Spotlight Stage</span>
+              <small>זרקור על במה חשוכה</small>
+            </label>
+            <label class="theme-card">
+              <input type="radio" name="song-theme" value="ai">
+              <span class="theme-swatch theme-ai"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
+              <small>תמונה שנוצרת לפי השיר</small>
+            </label>
+          </div>
+
+          <!-- Colors: which ones matter depends on the chosen theme -->
+          <div class="color-settings" id="color-settings">
+            <label class="color-field" data-themes="blank aurora spotlight">
+              <input type="color" id="song-bg-color" value="#0b1120">
+              <span id="song-bg-color-label">צבע רקע</span>
+            </label>
+            <label class="color-field color-field-range" data-themes="spotlight">
+              <span>בהירות הבמה</span>
+              <input type="range" id="song-stage-brightness" class="range" min="0" max="200" step="5" value="45">
+              <output id="song-stage-brightness-value">45%</output>
+            </label>
+            <label class="color-field" data-themes="spotlight">
+              <input type="color" id="song-light-color" value="#38bdf8">
+              <span>צבע האור</span>
+            </label>
+            <label class="color-field" data-themes="blank aurora spotlight ai">
+              <input type="color" id="song-text-color" value="#ffffff">
+              <span>צבע מילים</span>
+            </label>
+            <label class="color-field" data-themes="aurora">
+              <input type="color" id="song-glow-color" value="#38bdf8">
+              <span>צבע הזוהר</span>
+            </label>
+            <label class="color-field" data-themes="blank aurora spotlight ai">
+              <input type="color" id="song-title-color" value="#38bdf8">
+              <span>צבע כותרת</span>
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-colors" hidden>
+              <svg class="icon"><use href="#i-restart"/></svg>
+              <span>ברירת מחדל</span>
+            </button>
+            <small id="color-settings-hint"></small>
+          </div>
+
+          <div class="ai-background-box" id="ai-background-box" hidden>
+            <div class="input-group">
+              <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
+              <button type="button" class="btn btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span id="btn-ai-background-text">צור רקע</span>
+                <span class="ai-badge">AI</span>
+              </button>
             </div>
-            <div class="ai-background-box" id="ai-background-box" hidden>
-              <div class="audio-url-row">
-                <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
-                <button type="button" class="btn btn-sm btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
-                  <span>🎨</span>
-                  <span id="btn-ai-background-text">צור רקע</span>
-                  <span class="ai-badge">AI</span>
-                </button>
-              </div>
-              <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
-              <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע וניגודי לטקסט הלבן. הרקע נשמר עם השיר רק אחרי "שמור בספרייה".</small>
-              <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
-              <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
-            </div>
+            <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
+            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר עם השיר רק אחרי "שמור בספרייה".</small>
+            <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
+            <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
           </div>
 
           <!-- Hidden audio element for timing -->
           <audio id="studio-audio" preload="auto"></audio>
         </div>
 
-        <!-- Right Panel: Tap-to-Sync & Real-time Live Preview -->
+        <!-- Timing & live preview -->
         <div class="panel studio-right">
-          <div class="panel-header-row">
-            <h2 style="font-size: 1.15rem; margin-bottom: 0; color: var(--accent-gold);">2. תזמון בלייב ותצוגה מקדימה</h2>
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">5</span>
+              <h2 class="panel-title">תזמון ותצוגה מקדימה</h2>
+            </div>
 
             <!-- Automatic timing of the words, from the version with the singer -->
             <div class="ai-timing-wrap">
               <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
-                <span>🪄</span>
+                <svg class="icon"><use href="#i-sparkles"/></svg>
                 <span>תזמון מילים אוטומטי</span>
               </button>
               <small class="ai-timing-hint" id="ai-timing-hint"></small>
             </div>
           </div>
 
-          <!-- Controller -->
-          <div class="sync-controller">
-            <div class="time-display" id="audio-time-display">00:00.0 / 00:00.0</div>
-            <input type="range" id="audio-scrubber" class="audio-scrubber" min="0" max="100" value="0" step="0.1">
-
-            <div style="display: flex; gap: 0.75rem; justify-content: center; margin-bottom: 1rem;">
-              <button class="btn btn-secondary" id="btn-play-pause">
-                <span id="play-icon">▶️</span>
-                <span id="play-text">נגן מוזיקה</span>
+          <!-- Transport -->
+          <div class="transport">
+            <div class="transport-row">
+              <button class="icon-btn icon-btn-lg icon-btn-dark" id="btn-play-pause" title="נגן / השהה">
+                <svg class="icon" id="play-icon"><use href="#i-play"/></svg>
+                <span class="sr-only" id="play-text">נגן</span>
               </button>
-              <button class="btn btn-secondary" id="btn-stop">
-                <span>⏹️</span>
-                <span>התחל מהתחלה</span>
+              <button class="icon-btn" id="btn-stop" title="חזרה להתחלה">
+                <svg class="icon"><use href="#i-restart"/></svg>
               </button>
-              <button class="btn btn-secondary" id="btn-toggle-preview">
-                <span>👁️</span>
-                <span id="preview-mode-text">מצב תצוגה מקדימה</span>
-              </button>
+              <input type="range" id="audio-scrubber" class="range" min="0" max="100" value="0" step="0.1" aria-label="מיקום בשיר">
+              <div class="time-display" id="audio-time-display">00:00.0 / 00:00.0</div>
             </div>
 
-            <!-- Big Spacebar Tap Button -->
             <button class="tap-button" id="btn-tap-sync">
-              <span>⚡</span>
-              <span>הקש [רווח] - סמן תחילת בית!</span>
+              <svg class="icon"><use href="#i-zap"/></svg>
+              <span>סמן תחילת בית</span>
+              <kbd>רווח</kbd>
             </button>
           </div>
 
           <!-- Live Stage Mini-Preview -->
           <div class="studio-preview-wrap">
-            <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.4rem;">תצוגה מקדימה חיה (כך זה ייראה על המסך בהופעה):</div>
+            <div class="section-label">תצוגה מקדימה</div>
             <div class="stage-preview" id="stage-preview-box">
               <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
               <div class="stage-preview-lyrics" id="stage-preview-text">המילים יופיעו כאן בזמן אמת...</div>
@@ -374,20 +480,19 @@
             </div>
           </div>
 
-          <!-- Interactive Verses Timing Table -->
+          <!-- Verses & timings -->
           <div class="studio-verses-wrap">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-              <span style="font-size: 0.9rem; font-weight: 600;">רשימת הבתים והתזמונים:</span>
-              <button class="btn btn-secondary btn-sm" id="btn-clear-timings">נקה תזמונים</button>
+            <div class="list-header">
+              <span class="section-label">בתים ותזמונים</span>
+              <button class="btn btn-ghost btn-sm" id="btn-clear-timings">
+                <svg class="icon"><use href="#i-eraser"/></svg>
+                <span>נקה תזמונים</span>
+              </button>
             </div>
-            <div id="verses-list" class="verses-list">
+            <div id="verses-list" class="list">
               <!-- Dynamically populated -->
-              <div style="color: var(--text-muted); text-align: center; padding: 2rem;">
-                הדבק מילים משמאל ולחץ "פצל לפי בתים" כדי להתחיל בתזמון.
-              </div>
             </div>
           </div>
-
         </div>
       </div>
     </section>
@@ -396,18 +501,25 @@
     <section id="tab-setlist" class="tab-pane">
       <!-- Step 1: pick a saved performance or start a new one -->
       <div id="perf-list-view" class="perf-view">
-        <div class="section-header">
+        <div class="page-header">
           <div>
-            <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
-            <p class="section-subtitle">בחר הופעה קיימת או צור הופעה חדשה. אחר כך תבחר שירים מהספרייה, תסדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת תיצור מצגת או סרטון קריוקי.</p>
+            <h1 class="page-title">הופעות</h1>
+            <p class="page-subtitle">בחר הופעה קיימת או צור הופעה חדשה. אחר כך תבחר שירים מהספרייה, תסדר אותם, ותיצור מצגת או סרטון קריוקי.</p>
+          </div>
+          <div class="page-actions">
+            <button class="btn btn-primary" id="btn-new-performance">
+              <svg class="icon"><use href="#i-plus"/></svg>
+              <span>הופעה חדשה</span>
+            </button>
           </div>
         </div>
 
-        <div class="perf-picker perf-picker-full">
+        <div class="perf-picker">
           <div class="perf-picker-bar">
-            <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
-            <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
-            <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
+            <label class="search-field">
+              <svg class="icon"><use href="#i-search"/></svg>
+              <input type="search" id="perf-search" class="search-input" placeholder="חיפוש הופעה לפי שם או תאריך" autocomplete="off">
+            </label>
           </div>
           <div id="perf-list" class="perf-list"></div>
         </div>
@@ -415,85 +527,95 @@
 
       <!-- Step 2: the chosen performance's details and songs -->
       <div id="perf-editor-view" class="perf-view" hidden>
-        <div class="section-header">
+        <div class="page-header">
           <div class="perf-editor-head">
-            <button class="btn btn-secondary" id="btn-back-performances" title="חזרה לרשימת ההופעות">→ חזרה להופעות</button>
-            <h1 class="section-title"><span>📋</span> עריכת הופעה</h1>
+            <button class="btn btn-secondary" id="btn-back-performances" title="חזרה לרשימת ההופעות">
+              <svg class="icon"><use href="#i-arrow-right"/></svg>
+              <span>חזרה להופעות</span>
+            </button>
+            <h1 class="page-title">עריכת הופעה</h1>
           </div>
-          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק הופעה</button>
-        </div>
-
-      <div class="studio-layout">
-        <!-- Setlist Configuration & Order -->
-        <div class="panel panel-fill">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <h2 style="font-size: 1.15rem; color: var(--accent-gold); margin-bottom: 0;">רשימת השירים להופעה <span id="perf-save-status" class="perf-save-status"></span></h2>
-            <div style="display: flex; gap: 0.35rem;">
-              <button class="btn btn-secondary btn-sm" id="btn-order-by-bpm" title="סדר את השירים לפי קצב (BPM), מהאיטי למהיר">
-                <span>🥁 סדר לפי BPM</span>
-              </button>
-              <button class="btn btn-secondary btn-sm" id="btn-clear-setlist-queue" title="נקה את כל השירים מהרשימה">
-                <span>🧹 נקה רשימה</span>
-              </button>
-            </div>
-          </div>
-          
-          <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; margin-bottom: 1rem;">
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label">שם ההופעה / אירוע</label>
-              <input type="text" id="perf-title" class="form-input" placeholder="למשל: ערב שירי ארץ ישראל - יום העצמאות">
-            </div>
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label">תאריך</label>
-              <input type="date" id="perf-date" class="form-input">
-            </div>
-          </div>
-
-          <!-- Stats Bar -->
-          <div class="stats-bar">
-            <div>סה"כ שירים: <strong id="perf-count" style="color: var(--accent-cyan);">0</strong></div>
-            <div>זמן משוער: <strong id="perf-duration" style="color: var(--accent-gold);">0 דק'</strong></div>
-          </div>
-
-          <!-- Performance Songs Queue -->
-          <div id="perf-songs-list" class="verses-list fill-list">
-            <!-- Populated dynamically -->
-            <div style="text-align: center; color: var(--text-muted); padding: 2rem;">
-              לא נבחרו שירים עדיין. הוסף שירים מהמאגר בצד שמאל ⬅️
-            </div>
-          </div>
-
-          <!-- Export Actions -->
-          <div class="export-actions">
-            <h3 style="font-size: 1rem; margin-bottom: 0.25rem;">ייצוא והפעלה:</h3>
-            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-              <button class="btn btn-gold" id="btn-export-perf-pptx" style="flex: 1;">
-                <span>📊</span>
-                <span>הורד מצגת PowerPoint (.pptx)</span>
-              </button>
-              <button class="btn btn-primary" id="btn-export-perf-video" style="flex: 1; background: linear-gradient(135deg, #0284c7, #6366f1); color: white;">
-                <span>🎬</span>
-                <span>ייצוא סרטון וידאו של ההופעה (.mp4)</span>
-              </button>
-              <button class="btn btn-secondary" id="btn-launch-fullscreen" style="flex: 1; border: 1px solid var(--accent-cyan); color: var(--accent-cyan);">
-                <span>🎤</span>
-                <span>הפעל מצב במה חי (מסך מלא + מוזיקה)</span>
-              </button>
-            </div>
+          <div class="page-actions">
+            <button class="btn btn-danger" id="btn-delete-performance" title="מחק הופעה זו">
+              <svg class="icon"><use href="#i-trash"/></svg>
+              <span>מחק הופעה</span>
+            </button>
           </div>
         </div>
 
-        <!-- Available Songs from Library -->
-        <div class="panel panel-fill">
-          <h2 style="font-size: 1.15rem; margin-bottom: 1rem; color: var(--accent-cyan);">בחר שירים מהספרייה</h2>
-          <div class="form-group">
-            <input type="text" id="setlist-search" class="search-input" placeholder="🔍 סנן שירים להוספה...">
+        <div class="setlist-layout">
+          <!-- Setlist configuration & order -->
+          <div class="panel panel-fill">
+            <div class="form-grid form-grid-wide">
+              <div class="form-group">
+                <label class="form-label" for="perf-title">שם ההופעה / האירוע</label>
+                <input type="text" id="perf-title" class="form-input" placeholder="למשל: ערב שירי ארץ ישראל">
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="perf-date">תאריך</label>
+                <input type="date" id="perf-date" class="form-input">
+              </div>
+            </div>
+
+            <div class="list-header">
+              <div class="stats">
+                <span class="stat"><strong id="perf-count">0</strong> שירים</span>
+                <span class="stat-sep"></span>
+                <span class="stat"><svg class="icon"><use href="#i-clock"/></svg> <strong id="perf-duration">0 דק'</strong></span>
+                <span id="perf-save-status" class="perf-save-status"></span>
+              </div>
+              <div class="list-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-order-by-bpm" title="סדר את השירים לפי קצב (BPM), מהאיטי למהיר">
+                  <svg class="icon"><use href="#i-activity"/></svg>
+                  <span>סדר לפי BPM</span>
+                </button>
+                <button class="btn btn-ghost btn-sm" id="btn-clear-setlist-queue" title="נקה את כל השירים מהרשימה">
+                  <svg class="icon"><use href="#i-eraser"/></svg>
+                  <span>נקה רשימה</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="perf-songs-list" class="list list-queue fill-list">
+              <!-- Populated dynamically -->
+            </div>
+
+            <div class="export-actions">
+              <div class="section-label">ייצוא והפעלה</div>
+              <div class="export-grid">
+                <button class="export-tile" id="btn-export-perf-pptx">
+                  <span class="export-tile-icon"><svg class="icon"><use href="#i-slides"/></svg></span>
+                  <span class="export-tile-title">מצגת PowerPoint</span>
+                  <span class="export-tile-desc">קובץ ‎.pptx עם שמע</span>
+                </button>
+                <button class="export-tile" id="btn-export-perf-video">
+                  <span class="export-tile-icon"><svg class="icon"><use href="#i-video"/></svg></span>
+                  <span class="export-tile-title">סרטון קריוקי</span>
+                  <span class="export-tile-desc">קובץ ‎.mp4 של כל ההופעה</span>
+                </button>
+                <button class="export-tile export-tile-primary" id="btn-launch-fullscreen">
+                  <span class="export-tile-icon"><svg class="icon"><use href="#i-screen"/></svg></span>
+                  <span class="export-tile-title">מצב במה חי</span>
+                  <span class="export-tile-desc">מסך מלא עם מוזיקה</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <div id="setlist-available-songs" class="verses-list fill-list">
-            <!-- Rendered dynamically -->
+
+          <!-- Available songs from the library -->
+          <div class="panel panel-fill">
+            <div class="panel-header">
+              <h2 class="panel-title">הוספה מהספרייה</h2>
+            </div>
+            <label class="search-field search-field-block">
+              <svg class="icon"><use href="#i-search"/></svg>
+              <input type="search" id="setlist-search" class="search-input" placeholder="סינון שירים">
+            </label>
+            <div id="setlist-available-songs" class="list list-scroll fill-list">
+              <!-- Rendered dynamically -->
+            </div>
           </div>
         </div>
-      </div>
       </div>
     </section>
 
@@ -501,45 +623,49 @@
 
   <!-- Fullscreen Live Stage Presentation & Music Player -->
   <div id="fullscreen-stage">
-    <button class="fs-close-btn" id="fs-close-btn">יציאה (ESC) ✕</button>
+    <button class="fs-close-btn" id="fs-close-btn">
+      <svg class="icon"><use href="#i-x"/></svg>
+      <span>יציאה</span>
+      <kbd>Esc</kbd>
+    </button>
     <div class="fs-header">
       <span id="fs-song-title">שם השיר</span>
-      <span id="fs-verse-index" style="opacity: 0.75;">(1/3)</span>
+      <span id="fs-verse-index" class="fs-verse-index">(1/3)</span>
     </div>
     <div class="fs-lyrics" id="fs-lyrics-text">
       מילות השיר יופיעו כאן בגופן ענק וברור
     </div>
     <div class="fs-footer">
-      <span>הקש [רווח] כדי לנגן/להשהות | [חצים] למעבר שיר/בית</span>
-      <span id="fs-next-preview" style="color: var(--text-muted); font-size: 0.95rem;"></span>
+      <span><kbd>רווח</kbd> נגן / השהה · <kbd>→</kbd> <kbd>←</kbd> בית · <kbd>↑</kbd> <kbd>↓</kbd> שיר</span>
+      <span id="fs-next-preview" class="fs-next"></span>
     </div>
 
     <!-- The element driving the live stage show: sound only for our songs (hidden), the picture too for an imported karaoke video -->
     <video id="fs-audio" preload="auto" playsinline></video>
 
-    <!-- Floating Live Stage Control Dock -->
+    <!-- Floating live stage control dock -->
     <div class="fs-player-dock" id="fs-player-dock">
       <div class="fs-track-info">
-        <div id="fs-dock-title" style="font-weight: 700; color: #fff;"></div>
-        <div id="fs-dock-artist" style="font-size: 0.85rem; color: var(--accent-gold);"></div>
+        <div id="fs-dock-title" class="fs-dock-title"></div>
+        <div id="fs-dock-artist" class="fs-dock-artist"></div>
       </div>
-      
+
       <div class="fs-player-controls">
-        <button class="fs-icon-btn" id="fs-prev-song" title="שיר קודם">⏮️</button>
-        <button class="fs-icon-btn fs-play-main" id="fs-play-btn" title="נגן / השהה מוזיקה">▶️</button>
-        <button class="fs-icon-btn" id="fs-next-song" title="שיר הבא">⏭️</button>
-        <button class="fs-icon-btn" id="fs-restart-song" title="התחל שיר מחדש">🔄</button>
+        <button class="fs-icon-btn" id="fs-prev-song" title="שיר קודם"><svg class="icon"><use href="#i-prev"/></svg></button>
+        <button class="fs-icon-btn fs-play-main" id="fs-play-btn" title="נגן / השהה מוזיקה"><svg class="icon"><use href="#i-play"/></svg></button>
+        <button class="fs-icon-btn" id="fs-next-song" title="שיר הבא"><svg class="icon"><use href="#i-next"/></svg></button>
+        <button class="fs-icon-btn" id="fs-restart-song" title="התחל שיר מחדש"><svg class="icon"><use href="#i-restart"/></svg></button>
       </div>
 
       <div class="fs-timeline-container">
-        <span id="fs-cur-time" style="font-family: monospace; font-size: 0.9rem; color: var(--accent-cyan);">00:00</span>
-        <input type="range" id="fs-timeline-scrubber" min="0" max="100" value="0" step="0.1">
-        <span id="fs-dur-time" style="font-family: monospace; font-size: 0.9rem; color: var(--text-secondary);">00:00</span>
+        <span id="fs-cur-time" class="fs-time">00:00</span>
+        <input type="range" id="fs-timeline-scrubber" class="range range-dark" min="0" max="100" value="0" step="0.1" aria-label="מיקום בשיר">
+        <span id="fs-dur-time" class="fs-time">00:00</span>
       </div>
 
       <div class="fs-toggles">
-        <button class="btn btn-sm btn-secondary" id="fs-toggle-autosync" title="סנכרון שקופיות אוטומטי לפי המוזיקה">
-          <span id="fs-autosync-dot">🟢</span>
+        <button class="fs-pill-btn" id="fs-toggle-autosync" title="סנכרון שקופיות אוטומטי לפי המוזיקה">
+          <span id="fs-autosync-dot" class="status-dot on"></span>
           <span id="fs-autosync-label">סנכרון מוזיקה: פועל</span>
         </button>
       </div>
@@ -549,27 +675,38 @@
   <!-- Quick Play & Lyric Preview Modal -->
   <div class="modal-overlay" id="preview-modal">
     <div class="modal-content">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
+      <div class="modal-header">
         <div>
-          <h3 id="modal-song-title" style="font-size: 1.3rem; font-weight: 700;"></h3>
-          <div id="modal-song-artist" style="color: var(--accent-gold); font-size: 0.95rem;"></div>
+          <h3 class="modal-title" id="modal-song-title"></h3>
+          <div class="modal-subtitle" id="modal-song-artist"></div>
         </div>
         <div class="modal-header-actions">
-          <button class="btn btn-secondary btn-sm" id="modal-fullscreen-btn">⛶ מסך מלא</button>
-          <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕ סגור</button>
+          <button class="btn btn-secondary btn-sm" id="modal-fullscreen-btn">
+            <svg class="icon"><use href="#i-screen"/></svg>
+            <span>מסך מלא</span>
+          </button>
+          <button class="icon-btn icon-btn-ghost" id="modal-close-btn" title="סגור">
+            <svg class="icon"><use href="#i-x"/></svg>
+          </button>
         </div>
       </div>
 
-      <div class="stage-preview" style="height: 200px; margin-bottom: 1rem;">
+      <div class="stage-preview stage-preview-sm">
         <div class="stage-preview-lyrics" id="modal-preview-lyrics"></div>
       </div>
 
-      <audio id="modal-audio" controls style="width: 100%; margin-bottom: 1rem;"></audio>
+      <audio id="modal-audio" controls class="modal-audio"></audio>
       <video id="modal-video" class="modal-video" controls playsinline hidden></video>
 
-      <div class="modal-export-row" style="display: flex; gap: 0.5rem; justify-content: flex-end;">
-        <button class="btn btn-secondary btn-sm" id="modal-export-pptx">📊 הורד PowerPoint</button>
-        <button class="btn btn-primary btn-sm" id="modal-export-video">🎬 צור וידאו MP4</button>
+      <div class="modal-footer modal-export-row">
+        <button class="btn btn-secondary" id="modal-export-pptx">
+          <svg class="icon"><use href="#i-slides"/></svg>
+          <span>מצגת PowerPoint</span>
+        </button>
+        <button class="btn btn-primary" id="modal-export-video">
+          <svg class="icon"><use href="#i-video"/></svg>
+          <span>סרטון MP4</span>
+        </button>
       </div>
     </div>
   </div>
@@ -577,9 +714,14 @@
   <!-- Video export options: asked before every video export -->
   <div class="modal-overlay" id="video-options-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem;">🎬 אפשרויות ייצוא סרטון</h3>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">ייצוא סרטון</h3>
+          <div class="modal-subtitle">בחר את קצב הפריימים של קובץ הווידאו</div>
+        </div>
+      </div>
 
-      <div class="video-option" style="cursor: default;">
+      <div class="option-card option-card-static">
         <div>
           <strong>קצב פריימים</strong>
           <div class="video-fps-row">
@@ -592,9 +734,12 @@
         </div>
       </div>
 
-      <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem;">
-        <button type="button" class="btn btn-secondary btn-sm" id="video-options-cancel">ביטול</button>
-        <button type="button" class="btn btn-primary btn-sm" id="video-options-confirm">🎬 ייצא סרטון</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="video-options-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="video-options-confirm">
+          <svg class="icon"><use href="#i-video"/></svg>
+          <span>ייצא סרטון</span>
+        </button>
       </div>
     </div>
   </div>
@@ -602,9 +747,14 @@
   <!-- PowerPoint export options -->
   <div class="modal-overlay" id="pptx-options-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem;">📊 אפשרויות ייצוא PowerPoint</h3>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">ייצוא מצגת PowerPoint</h3>
+          <div class="modal-subtitle">בחר איך השירים יתחילו במצגת</div>
+        </div>
+      </div>
 
-      <label class="video-option">
+      <label class="option-card">
         <input type="checkbox" id="pptx-wait-click" checked>
         <div>
           <strong>המתן ללחיצה לפני כל שיר</strong>
@@ -612,7 +762,7 @@
         </div>
       </label>
 
-      <label class="video-option">
+      <label class="option-card">
         <input type="checkbox" id="pptx-word-anim" checked>
         <div>
           <strong>צביעת מילים בזמן השירה</strong>
@@ -620,9 +770,12 @@
         </div>
       </label>
 
-      <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem;">
-        <button type="button" class="btn btn-secondary btn-sm" id="pptx-options-cancel">ביטול</button>
-        <button type="button" class="btn btn-primary btn-sm" id="pptx-options-confirm">📊 ייצא מצגת</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="pptx-options-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="pptx-options-confirm">
+          <svg class="icon"><use href="#i-slides"/></svg>
+          <span>ייצא מצגת</span>
+        </button>
       </div>
     </div>
   </div>
@@ -630,16 +783,23 @@
   <!-- A newer version of the desktop app is published (desktop app only; see setupUpdateCheck) -->
   <div class="modal-overlay" id="update-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.4rem;">⬆️ יש גרסה חדשה</h3>
-      <p id="update-text" style="color: var(--text-secondary); margin-bottom: 1rem;">פורסמה גרסה חדשה של האפליקציה. להוריד ולהתקין אותה עכשיו? האפליקציה תיסגר ותיפתח מחדש.</p>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">יש גרסה חדשה</h3>
+        </div>
+      </div>
+      <p id="update-text" class="modal-text">פורסמה גרסה חדשה של האפליקציה. להוריד ולהתקין אותה עכשיו? האפליקציה תיסגר ותיפתח מחדש.</p>
       <div id="update-progress" class="import-progress" hidden>
         <div class="ai-spinner"></div>
-        <p id="update-progress-text" style="text-align: center; margin-top: 0.75rem;"></p>
+        <p id="update-progress-text" class="ai-progress-text"></p>
       </div>
       <p id="update-error" class="import-error" hidden></p>
-      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem;">
-        <button type="button" class="btn btn-secondary btn-sm" id="update-dismiss">לא עכשיו</button>
-        <button type="button" class="btn btn-primary btn-sm" id="update-install">הורד והתקן</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="update-dismiss">לא עכשיו</button>
+        <button type="button" class="btn btn-primary" id="update-install">
+          <svg class="icon"><use href="#i-download"/></svg>
+          <span>הורד והתקן</span>
+        </button>
       </div>
     </div>
   </div>
@@ -647,46 +807,63 @@
   <!-- Import a karaoke video as it is: from a file, a YouTube link, or a search -->
   <div class="modal-overlay" id="video-import-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.4rem;">🎞️ ייבוא סרטון קריוקי</h3>
-      <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">הסרטון נשמר כמו שהוא ומוצג כמו שהוא בהופעה, במצגת ובסרטון המיוצא: בלי מילים, תזמון ורקע משלנו. אפשר להמיר אותו אחר כך לגרסה של האפליקציה.</p>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">ייבוא סרטון קריוקי</h3>
+          <div class="modal-subtitle">הסרטון נשמר כמו שהוא ומוצג כמו שהוא בהופעה, במצגת ובסרטון המיוצא: בלי מילים, תזמון ורקע משלנו. אפשר להמיר אותו אחר כך לגרסה של האפליקציה.</div>
+        </div>
+      </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+      <div class="form-grid">
         <div class="form-group">
-          <label class="form-label">שם השיר</label>
+          <label class="form-label" for="import-title">שם השיר</label>
           <input type="text" id="import-title" class="form-input" placeholder="למשל: עוד לא תמו כל פלאייך">
         </div>
         <div class="form-group">
-          <label class="form-label">שם האמן / מבצע</label>
+          <label class="form-label" for="import-artist">שם האמן / מבצע</label>
           <input type="text" id="import-artist" class="form-input" placeholder="למשל: רמי קלינשטיין">
         </div>
       </div>
       <small class="audio-option-help" id="import-details-hint">אפשר להשאיר ריק: השם יילקח מהקישור או משם הקובץ. לחיפוש צריך את שני השדות.</small>
 
-      <div class="source-box" id="source-import" style="margin-top: 0.75rem;">
+      <div class="source-box source-box-spaced" id="source-import">
         <div class="source-tabs" role="tablist">
-          <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ MP4</button>
-          <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
-          <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש</button>
+          <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ MP4</span></button>
+          <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+          <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
         </div>
         <div class="source-pane" data-pane="file">
-          <div class="audio-url-row">
-            <input type="file" id="import-file" class="form-input" accept="video/mp4,.mp4,.m4v,.mov">
-            <button type="button" class="btn btn-secondary" id="btn-import-file">⬆️ ייבא</button>
+          <div class="input-group">
+            <label class="file-picker file-picker-grow">
+              <input type="file" id="import-file" accept="video/mp4,.mp4,.m4v,.mov">
+              <svg class="icon"><use href="#i-upload"/></svg>
+              <span class="file-picker-name" data-placeholder="בחר קובץ MP4…">בחר קובץ MP4…</span>
+            </label>
+            <button type="button" class="btn btn-secondary" id="btn-import-file">
+              <svg class="icon"><use href="#i-upload"/></svg>
+              <span>ייבא</span>
+            </button>
           </div>
           <small class="audio-option-help">קובץ MP4 עם וידאו H.264 ושמע AAC (כמעט כל סרטוני הקריוקי).</small>
         </div>
         <div class="source-pane" data-pane="link" hidden>
-          <div class="audio-url-row">
-            <input type="url" id="import-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-            <button type="button" class="btn btn-secondary" id="btn-import-url">⬇️ הורד וייבא</button>
+          <div class="input-group">
+            <div class="input-with-icon">
+              <svg class="icon"><use href="#i-link"/></svg>
+              <input type="url" id="import-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+            </div>
+            <button type="button" class="btn btn-secondary" id="btn-import-url">
+              <svg class="icon"><use href="#i-download"/></svg>
+              <span>הורד וייבא</span>
+            </button>
           </div>
           <small class="audio-option-help">הסרטון יורד באיכות עד 1080p. זה יכול לקחת כמה דקות.</small>
         </div>
         <div class="source-pane" data-pane="search" hidden>
-          <div class="audio-url-row">
+          <div class="input-group">
             <input type="text" id="import-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-            <button type="button" class="btn btn-sm btn-ai" id="btn-import-search" disabled title="חיפוש סרטון קריוקי ביוטיוב">
-              <span>🎤</span>
+            <button type="button" class="btn btn-ai" id="btn-import-search" disabled title="חיפוש סרטון קריוקי ביוטיוב">
+              <svg class="icon"><use href="#i-search"/></svg>
               <span>מצא סרטון קריוקי</span>
             </button>
           </div>
@@ -696,13 +873,13 @@
 
       <div id="import-progress" class="import-progress" hidden>
         <div class="ai-spinner"></div>
-        <p id="import-progress-text" style="text-align: center; margin-top: 0.75rem;"></p>
-        <p style="text-align: center; color: var(--text-secondary); font-size: 0.85rem;">עברו <span id="import-elapsed">0</span> שניות.</p>
+        <p id="import-progress-text" class="ai-progress-text"></p>
+        <p class="ai-progress-sub">עברו <span id="import-elapsed">0</span> שניות.</p>
       </div>
       <p id="import-error" class="import-error" hidden></p>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
-        <button type="button" class="btn btn-secondary btn-sm" id="import-close">סגור</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="import-close">סגור</button>
       </div>
     </div>
   </div>
@@ -710,17 +887,28 @@
   <!-- Import a list of songs from a CSV file: each one's karaoke video is found (or taken from the file) and imported -->
   <div class="modal-overlay" id="csv-import-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.4rem;">📄 ייבוא רשימת שירים מ-CSV</h3>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">ייבוא רשימת שירים מ-CSV</h3>
+        </div>
+      </div>
 
       <div id="csv-start">
-        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 0.75rem;">לכל שורה בקובץ נמצא סרטון קריוקי ביוטיוב, הוא יורד ונשמר בספרייה כמו בייבוא סרטון רגיל. הכול קורה בלי שאלות: אם אין קישור בשורה, נבחרת התוצאה הטובה ביותר בחיפוש. שירים שכבר בספרייה מדולגים.</p>
+        <p class="modal-text">לכל שורה בקובץ נמצא סרטון קריוקי ביוטיוב, הוא יורד ונשמר בספרייה כמו בייבוא סרטון רגיל. הכול קורה בלי שאלות: אם אין קישור בשורה, נבחרת התוצאה הטובה ביותר בחיפוש. שירים שכבר בספרייה מדולגים.</p>
         <ul class="csv-help">
           <li>שורה ראשונה עם שמות העמודות: <b dir="auto">שיר</b> ו<b dir="auto">אמן</b> (או <span dir="ltr">song</span> / <span dir="ltr">artist</span>). הסדר לא משנה.</li>
           <li>עמודה אופציונלית עם קישור ליוטיוב (<b dir="auto">קישור</b> / <span dir="ltr">youtube</span>). שורה בלי קישור תחופש.</li>
         </ul>
-        <div class="audio-url-row">
-          <input type="file" id="csv-file" class="form-input" accept=".csv,text/csv,text/plain">
-          <button type="button" class="btn btn-secondary" id="btn-csv-start">▶️ התחל ייבוא</button>
+        <div class="input-group">
+          <label class="file-picker file-picker-grow">
+            <input type="file" id="csv-file" accept=".csv,text/csv,text/plain">
+            <svg class="icon"><use href="#i-table"/></svg>
+            <span class="file-picker-name" data-placeholder="בחר קובץ CSV…">בחר קובץ CSV…</span>
+          </label>
+          <button type="button" class="btn btn-primary" id="btn-csv-start">
+            <svg class="icon"><use href="#i-play"/></svg>
+            <span>התחל ייבוא</span>
+          </button>
         </div>
         <small class="audio-option-help">חיפוש ב-YouTube Data API עולה 100 מתוך 10,000 יחידות המכסה היומית החינמית (כ-99 חיפושים ביום). כשהמכסה נגמרת, החיפוש ממשיך אוטומטית דרך yt-dlp (בלי מכסה), ואפשר להשאיר את הייבוא רץ. שורות עם קישור בקובץ לא דורשות חיפוש.</small>
       </div>
@@ -731,43 +919,52 @@
         <p class="csv-current" id="csv-current" dir="auto"></p>
         <p class="csv-step" id="csv-step"></p>
         <div class="csv-counts">
-          <span class="csv-count ok">✅ יובאו: <b id="csv-imported">0</b></span>
-          <span class="csv-count">⏭️ דולגו: <b id="csv-skipped">0</b></span>
-          <span class="csv-count bad">❌ נכשלו: <b id="csv-failed">0</b></span>
+          <span class="csv-count ok"><svg class="icon"><use href="#i-check-circle"/></svg> יובאו: <b id="csv-imported">0</b></span>
+          <span class="csv-count"><svg class="icon"><use href="#i-next"/></svg> דולגו: <b id="csv-skipped">0</b></span>
+          <span class="csv-count bad"><svg class="icon"><use href="#i-x-circle"/></svg> נכשלו: <b id="csv-failed">0</b></span>
         </div>
         <ul class="csv-recent" id="csv-recent"></ul>
         <p class="csv-step">עברו <span id="csv-elapsed">0:00</span>. אפשר לסגור את החלון: הייבוא ממשיך ברקע, ופתיחה מחדש של החלון תראה איפה הוא עומד.</p>
-        <div style="display: flex; justify-content: flex-end; margin-top: 0.75rem;">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-csv-cancel">⏹️ עצור אחרי השיר הנוכחי</button>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-csv-cancel">
+            <svg class="icon"><use href="#i-square"/></svg>
+            <span>עצור אחרי השיר הנוכחי</span>
+          </button>
         </div>
       </div>
 
       <div id="csv-result" hidden></div>
       <p id="csv-error" class="import-error" hidden></p>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
-        <button type="button" class="btn btn-secondary btn-sm" id="csv-close">סגור</button>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="csv-close">סגור</button>
       </div>
     </div>
   </div>
 
-  <!-- AI Timing: progress & result -->
+  <!-- AI dialog: progress & result -->
   <div class="modal-overlay" id="ai-timing-modal">
     <div class="modal-content">
-      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 1rem;">🪄 <span id="ai-modal-title">תזמון אוטומטי</span> <span class="ai-badge">AI</span></h3>
+      <div class="modal-header">
+        <h3 class="modal-title modal-title-ai">
+          <svg class="icon"><use href="#i-sparkles"/></svg>
+          <span id="ai-modal-title">תזמון אוטומטי</span>
+          <span class="ai-badge">AI</span>
+        </h3>
+      </div>
 
       <div id="ai-modal-progress" hidden>
         <div class="ai-spinner"></div>
-        <p id="ai-modal-progress-text" style="text-align: center; margin-top: 1rem;">מוריד את הסרטון, מעלה אותו ל-Google ומבקש מ-Gemini לתזמן את הבתים...</p>
-        <p style="text-align: center; color: var(--text-secondary); font-size: 0.9rem; margin-top: 0.4rem;">
+        <p id="ai-modal-progress-text" class="ai-progress-text">מוריד את הסרטון, מעלה אותו ל-Google ומבקש מ-Gemini לתזמן את הבתים...</p>
+        <p class="ai-progress-sub">
           <span id="ai-modal-usual">זה לוקח בדרך כלל חצי דקה עד שתיים.</span> עברו <span id="ai-modal-elapsed">0</span> שניות.
         </p>
       </div>
 
       <div id="ai-modal-result" hidden></div>
 
-      <div style="display: flex; justify-content: flex-end; margin-top: 1.25rem;">
-        <button class="btn btn-secondary btn-sm" id="ai-modal-close" hidden>סגור</button>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="ai-modal-close" hidden>סגור</button>
       </div>
     </div>
   </div>

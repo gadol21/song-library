@@ -36,7 +36,6 @@ let currentPerformance = {
 // Studio State
 let studioVerses = [];
 let nextUntimedVerseIndex = 0;
-let isPreviewMode = false;
 let selectedAudioFile = null;     // the karaoke version (or the one made from the singer version)
 let selectedSingerFile = null;    // the version with the singer
 let audioMode = "singer_only";   // "singer_only" (karaoke made from the singer version, the default) or "two_versions" (karaoke + singer)
@@ -56,6 +55,16 @@ let convertingVideoSong = false;  // the studio is turning an imported karaoke v
 // Fullscreen Stage State
 let stageSlides = [];
 let currentStageSlideIndex = 0;
+
+// Helper: an icon from the SVG sprite in index.html
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
+// Point an existing sprite icon (<svg><use></svg>) at another symbol
+function setIcon(svg, name) {
+  svg.querySelector("use").setAttribute("href", `#i-${name}`);
+}
 
 // Helper: Toast Notifications
 function showToast(message, type = "info") {
@@ -268,7 +277,7 @@ function bpmBadgeHtml(song) {
   const known = typeof song.bpm === "number";
   const pending = songBpmPending(song);
   const text = known ? `${formatBpm(song.bpm)} BPM` : pending ? "מחשב…" : "BPM —";
-  return `<button type="button" class="bpm-badge${pending ? " pending" : ""}" title="קצב השיר (BPM). לחץ כדי לתקן">🥁 ${text}</button>`;
+  return `<button type="button" class="bpm-badge${pending ? " pending" : ""}" title="קצב השיר (BPM). לחץ כדי לתקן">${icon("activity")}<span dir="auto">${text}</span></button>`;
 }
 
 function setupBpmBadge(root, song) {
@@ -358,9 +367,10 @@ function renderSongCards(songs) {
 
   if (songs.length === 0) {
     container.innerHTML = `
-      <div style="grid-column: 1 / -1; text-align: center; padding: 3rem; color: var(--text-secondary);">
+      <div class="empty-state">
+        <div class="empty-icon">${icon("music")}</div>
         <h3>לא נמצאו שירים</h3>
-        <p style="margin-top: 0.5rem;">לחץ על <strong>"הוסף שיר חדש"</strong> כדי להתחיל להזין שירים למאגר.</p>
+        <p>לחץ על <strong>שיר חדש</strong> כדי להוסיף שיר לספרייה.</p>
       </div>
     `;
     return;
@@ -375,42 +385,44 @@ function renderSongCards(songs) {
 
     card.innerHTML = `
       <div class="card-header">
-        <div>
-          <div class="card-title">${escapeHtml(song.title)}</div>
+        <button class="card-cover btn-preview" title="נגן ותצוגה מקדימה">
+          <span class="icon-rest">${icon(videoSong ? "video" : "music")}</span>
+          <span class="icon-hover">${icon("play")}</span>
+        </button>
+        <div class="card-heading">
+          <div class="card-title" title="${escapeHtml(song.title)}">${escapeHtml(song.title)}</div>
           <div class="card-artist">${escapeHtml(song.artist || "אמן לא צוין")}</div>
         </div>
-        ${videoSong ? '<span class="card-badge" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון קריוקי</span>' : ""}
+        ${videoSong ? `<span class="card-badge" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון קריוקי</span>` : ""}
       </div>
 
       <div class="card-meta">
         ${videoSong
-          ? `<span>🎞️ מוצג כמו שהוא</span><span>⏱️ ${durationStr}</span>`
-          : `<span>📖 ${verseCount} בתים</span><span>⏱️ ${durationStr}</span><span>${song.has_audio ? '🎵 שמע קיים' : '🔇 ללא שמע'}</span>`}
+          ? `<span class="chip">${icon("video")} מוצג כמו שהוא</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>`
+          : `<span class="chip">${icon("text")} ${verseCount} בתים</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>${song.has_audio ? "" : `<span class="chip chip-muted">${icon("mute")} ללא שמע</span>`}`}
         ${bpmBadgeHtml(song)}
       </div>
 
       <div class="card-actions">
-        <button class="btn btn-secondary btn-sm btn-preview" title="נגן ותצוגה מקדימה">
-          <span>▶️</span> נגן
-        </button>
-        <button class="btn btn-gold btn-sm btn-pptx" title="הורד מצגת PowerPoint">
-          <span>📊</span> מצגת
-        </button>
-        <button class="btn btn-primary btn-sm btn-video" title="צור סרטון קריוקי MP4">
-          <span>🎬</span> וידאו
-        </button>
         ${videoSong
           ? `<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
-              <span>🔄</span> המר
+              ${icon("sync")} המר
             </button>
-            <button class="btn btn-secondary btn-sm btn-rename" title="ערוך שם שיר ואמן">
-              <span>✏️</span>
+            <button class="icon-btn icon-btn-sm btn-rename" title="ערוך שם שיר ואמן">
+              ${icon("edit")}
             </button>`
           : `<button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
-              <span>✏️</span> ערוך
+              ${icon("edit")} ערוך
             </button>`}
-        <button class="btn btn-danger btn-sm btn-delete" title="מחק מהמאגר">
-          <span>🗑️</span>
+        <button class="btn btn-ghost btn-sm btn-pptx" title="הורד מצגת PowerPoint">
+          ${icon("slides")} מצגת
+        </button>
+        <button class="btn btn-ghost btn-sm btn-video" title="צור סרטון קריוקי MP4">
+          ${icon("video")} וידאו
+        </button>
+        <span class="spacer"></span>
+        <button class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-delete" title="מחק מהספרייה">
+          ${icon("trash")}
         </button>
       </div>
     `;
@@ -623,7 +635,7 @@ function openPreviewModal(song) {
   lyricsBox.innerText = song.verses && song.verses.length > 0 ? song.verses[0].text : "(אין מילים שמורות)";
   lyricsBox._previewText = null;
   lyricsBox.setAttribute("dir", song.verses && song.verses.length > 0 && isHebrew(song.verses[0].text) ? "rtl" : "ltr");
-  document.getElementById("modal-fullscreen-btn").innerText = "⛶ מסך מלא";
+  setModalFullscreenLabel(false);
 
   // An imported karaoke video is played as the video it is; our songs show their lyrics with the audio
   const videoSong = isVideoSong(song);
@@ -736,12 +748,16 @@ function isModalFullscreen() {
   return document.querySelector("#preview-modal .modal-content").classList.contains("pm-full");
 }
 
+function setModalFullscreenLabel(on) {
+  document.getElementById("modal-fullscreen-btn").innerHTML = `${icon("screen")}<span>${on ? "יציאה ממסך מלא" : "מסך מלא"}</span>`;
+}
+
 // The player fills the screen: the browser's real fullscreen where allowed, plus a full-window layout that works anyway
 function setModalFullscreen(on) {
   const content = document.querySelector("#preview-modal .modal-content");
   if (on === isModalFullscreen()) return;
   content.classList.toggle("pm-full", on);
-  document.getElementById("modal-fullscreen-btn").innerText = on ? "⛶ יציאה ממסך מלא" : "⛶ מסך מלא";
+  setModalFullscreenLabel(on);
   if (on) {
     if (content.requestFullscreen) content.requestFullscreen().catch(() => {});
   } else if (document.fullscreenElement) {
@@ -791,6 +807,9 @@ function setupStudio() {
   });
 
   setupAudioSources();
+  document.querySelectorAll(".file-picker input[type=file]").forEach(input => {
+    input.addEventListener("change", () => syncFilePicker(input));
+  });
 
   // Play/Pause
   playBtn.addEventListener("click", () => {
@@ -827,14 +846,14 @@ function setupStudio() {
   // Audio Events
   audio.addEventListener("play", () => {
     startPreviewLoop();
-    document.getElementById("play-icon").innerText = "⏸️";
+    setIcon(document.getElementById("play-icon"), "pause");
     document.getElementById("play-text").innerText = "השהה";
     tapBtn.classList.add("pulsing");
   });
 
   audio.addEventListener("pause", () => {
-    document.getElementById("play-icon").innerText = "▶️";
-    document.getElementById("play-text").innerText = "נגן מוזיקה";
+    setIcon(document.getElementById("play-icon"), "play");
+    document.getElementById("play-text").innerText = "נגן";
     tapBtn.classList.remove("pulsing");
   });
 
@@ -883,6 +902,16 @@ function setupStudio() {
       }
     });
   }
+}
+
+// The custom file pickers show the chosen file's name (or their prompt when there is none)
+function syncFilePicker(input) {
+  const picker = input.closest(".file-picker");
+  if (!picker) return;
+  const label = picker.querySelector(".file-picker-name");
+  const file = input.files && input.files[0];
+  label.innerText = file ? file.name : label.dataset.placeholder;
+  picker.classList.toggle("has-file", !!file);
 }
 
 // ---------- Automatic verse splitting ----------
@@ -1102,20 +1131,20 @@ function renderAiCost(cost) {
   const search = cost.search_query_count === undefined ? "" : `
       <tr>
         <td>חיפושי Google: ${cost.search_query_count}<br>
-            <small style="color: var(--text-muted);">$${cost.search_price_per_1000} לאלף חיפושים. ${cost.search_free_per_month.toLocaleString("en-US")} הראשונים בכל חודש חינם, ולכן לא נכלל בסכום</small></td>
-        <td><s style="color: var(--text-muted);">${formatUsd(cost.search_cost_usd)}</s></td>
+            <small>$${cost.search_price_per_1000} לאלף חיפושים. ${cost.search_free_per_month.toLocaleString("en-US")} הראשונים בכל חודש חינם, ולכן לא נכלל בסכום</small></td>
+        <td><s class="cost-struck">${formatUsd(cost.search_cost_usd)}</s></td>
       </tr>`;
   return `
     <div class="ai-result-cost">${formatUsd(cost.total_cost_usd)}</div>
     <table class="ai-cost-table">
       <tr>
         <td>קלט: ${cost.input_tokens.toLocaleString("en-US")} טוקנים${modalities ? ` (${modalities})` : ""}<br>
-            <small style="color: var(--text-muted);">$${cost.input_price_per_million} למיליון טוקנים</small></td>
+            <small>$${cost.input_price_per_million} למיליון טוקנים</small></td>
         <td>${formatUsd(cost.input_cost_usd)}</td>
       </tr>
       <tr>
         <td>פלט: ${cost.output_tokens.toLocaleString("en-US")} טוקנים${thinking}<br>
-            <small style="color: var(--text-muted);">$${cost.output_price_per_million} למיליון טוקנים</small></td>
+            <small>$${cost.output_price_per_million} למיליון טוקנים</small></td>
         <td>${formatUsd(cost.output_cost_usd)}</td>
       </tr>${search}
     </table>
@@ -1176,13 +1205,13 @@ async function runAiTiming(progressMessage, sendRequest) {
     const added = verseTexts.length - sentTexts.length;
 
     showAiResult(`
-      <p style="font-weight: 700;">✅ תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
-      ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
-      <p class="ai-note" style="margin-top: 0.4rem;">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
+      ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>${icon("alert")}<span>${escapeHtml(n)}</span></div>`).join("")}</div>` : ""}
+      <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+    showAiResult(`<p class="result-status error">${icon("x-circle")} ${escapeHtml(err.message)}</p>`);
   }
 }
 
@@ -1223,10 +1252,10 @@ function updateAudioUi() {
   const saved = currentEditingSong || {};
   const convertedBefore = savedKaraokeFromSinger();
   setSourceStatus(document.getElementById("karaoke-status"),
-    selectedAudioFile ? (karaokeDerived ? "✔ נוצר מגרסת הזמר" : `✔ ${selectedAudioFile.name}`) : convertedBefore ? "✔ נוצר מגרסת הזמר ונשמר בספרייה" : saved.has_audio ? "✔ שמור בספרייה" : "טרם נבחרה",
+    selectedAudioFile ? (karaokeDerived ? "נוצר מגרסת הזמר" : selectedAudioFile.name) : convertedBefore ? "נוצר מגרסת הזמר ונשמר בספרייה" : saved.has_audio ? "שמור בספרייה" : "טרם נבחרה",
     studioHasKaraoke() ? "ok" : "missing");
   setSourceStatus(document.getElementById("singer-status"),
-    selectedSingerFile ? `✔ ${selectedSingerFile.name}` : saved.has_singer ? "✔ שמור בספרייה" : convertedBefore ? "לא נשמרה (שיר ישן), הקריוקי כבר נוצר ממנה" : "טרם נבחרה",
+    selectedSingerFile ? selectedSingerFile.name : saved.has_singer ? "שמור בספרייה" : convertedBefore ? "לא נשמרה (שיר ישן), הקריוקי כבר נוצר ממנה" : "טרם נבחרה",
     studioHasSinger() || convertedBefore ? "ok" : "missing");
 
   // Singer-only: the button that makes the karaoke version, and what it says about the current one
@@ -1234,12 +1263,12 @@ function updateAudioUi() {
   const status = document.getElementById("derive-status");
   if (!deriveBusy) {
     button.disabled = !studioHasSinger();
-    button.innerText = studioHasKaraoke() ? "✂️ הסר שירה מחדש" : "✂️ הסר שירה";
+    button.innerHTML = `${icon("scissors")}<span>${studioHasKaraoke() ? "הסר שירה מחדש" : "הסר שירה"}</span>`;
     status.className = "derive-status";
-    if (karaokeStale) status.textContent = "⚠️ גרסת הקריוקי נוצרה מהקלטה קודמת. הסר שירה מחדש כדי שתתאים להקלטה החדשה.";
-    else if (!studioHasSinger() && convertedBefore) status.textContent = "✔ גרסת הקריוקי כבר נוצרה מגרסת הזמר ושמורה בספרייה (גרסת הזמר עצמה לא נשמרה, כי השיר נשמר בגרסה ישנה). כדי לתזמן את המילים מחדש או ליצור קריוקי חדש, בחר שוב את גרסת הזמר.";
+    if (karaokeStale) { status.textContent = "גרסת הקריוקי נוצרה מהקלטה קודמת. הסר שירה מחדש כדי שתתאים להקלטה החדשה."; status.className = "derive-status warn"; }
+    else if (!studioHasSinger() && convertedBefore) status.textContent = "גרסת הקריוקי כבר נוצרה מגרסת הזמר ושמורה בספרייה (גרסת הזמר עצמה לא נשמרה, כי השיר נשמר בגרסה ישנה). כדי לתזמן את המילים מחדש או ליצור קריוקי חדש, בחר שוב את גרסת הזמר.";
     else if (!studioHasSinger()) status.textContent = "בחר קודם גרסה עם זמר.";
-    else if (studioHasKaraoke() && karaokeDerived) status.textContent = "✔ גרסת הקריוקי מוכנה. אפשר להשמיע אותה בנגן שבצד.";
+    else if (studioHasKaraoke() && karaokeDerived) { status.textContent = "גרסת הקריוקי מוכנה. אפשר להשמיע אותה בנגן שבצד."; status.className = "derive-status ok"; }
     else if (studioHasKaraoke()) status.textContent = "יש כבר גרסת קריוקי שנבחרה בנפרד. יצירה מחדש תחליף אותה.";
     else status.textContent = "";
   }
@@ -1284,9 +1313,9 @@ function setSinger(file, url) {
 
 // Downloads the audio of a YouTube (or other video) link as MP3: { file, title, artist }
 async function downloadAudioFromUrl(url, button) {
-  const label = button.innerText;
+  const label = button.innerHTML;
   button.disabled = true;
-  button.innerText = "⏳ מוריד ומשנה לפורמט MP3...";
+  button.innerHTML = `<span class="ai-spinner-inline"></span><span>מוריד…</span>`;
   try {
     const res = await fetch("/api/audio/from-url", {
       method: "POST",
@@ -1303,7 +1332,7 @@ async function downloadAudioFromUrl(url, button) {
     return { file: new File([blob], `${title || "audio"}.mp3`, { type: "audio/mpeg" }), title, artist };
   } finally {
     button.disabled = false;
-    button.innerText = label;
+    button.innerHTML = label;
   }
 }
 
@@ -1438,7 +1467,7 @@ async function deriveKaraoke() {
     setKaraoke(new File([await result.blob()], `${title || "karaoke"}.mp3`, { type: "audio/mpeg" }), null, true);
     showToast("גרסת הקריוקי נוצרה. אפשר להשמיע אותה בנגן", "success");
   } catch (err) {
-    status.textContent = `❌ ${err.message}`;
+    status.textContent = err.message;
     status.className = "derive-status error";
     showToast(err.message, "error");
   } finally {
@@ -1463,7 +1492,7 @@ function renderTranscriptionUsage(usage) {
     <table class="ai-cost-table">
       <tr>
         <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
-            <small style="color: var(--text-muted);">$${usage.price_per_hour} לשעת שמע</small></td>
+            <small>$${usage.price_per_hour} לשעת שמע</small></td>
         <td>${formatUsd(usage.cost_usd)}</td>
       </tr>
     </table>
@@ -1599,11 +1628,11 @@ async function retimeVerseWithAi(verse) {
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
     showAiResult(`
-      ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
+      ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>${icon("alert")}<span>${escapeHtml(n)}</span></div>`).join("")}</div>` : ""}
       ${renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+    showAiResult(`<p class="result-status error">${icon("x-circle")} ${escapeHtml(err.message)}</p>`);
   } finally {
     retimeBusy = false;
   }
@@ -1698,7 +1727,7 @@ function updateSongThemeUi() {
   const warning = document.getElementById("ai-background-warning");
   const stale = !!(studioBackground && studioBackground.textColor && studioBackground.textColor.toLowerCase() !== effectiveTextColor().toLowerCase());
   warning.hidden = !stale;
-  if (stale) warning.innerHTML = `⚠️ הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${escapeHtml(studioBackground.textColor)}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.`;
+  if (stale) warning.innerHTML = `${icon("alert")}<span>הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${escapeHtml(studioBackground.textColor)}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.</span>`;
   for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
     radio.checked = radio.value === studioTheme;
   }
@@ -1791,13 +1820,13 @@ async function generateBackgroundWithAi() {
     studioBackground = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
     updateSongThemeUi();
     showAiResult(`
-      <p style="font-weight: 700;">✅ הרקע נוצר</p>
-      <img src="${studioBackground.url}" alt="" style="width: 100%; border-radius: 8px; margin-top: 0.5rem;">
-      <p class="ai-note" style="margin-top: 0.6rem;">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
+      <p class="result-status success">${icon("check-circle")} הרקע נוצר</p>
+      <img src="${studioBackground.url}" alt="" class="ai-result-image">
+      <p class="ai-note">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+    showAiResult(`<p class="result-status error">${icon("x-circle")} ${escapeHtml(err.message)}</p>`);
   }
 }
 
@@ -1807,7 +1836,7 @@ function formatVideoLength(seconds) {
 
 // `target` is what the download button feeds: the audio box "karaoke" or "singer", or "import" (a whole video, in the import dialog)
 function renderKaraokeChoice(video, primary, target) {
-  const label = target === "import" ? "⬇️ ייבא" : "⬇️ הורד";
+  const label = target === "import" ? "ייבא" : "הורד";
   const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
     .filter(Boolean).map(escapeHtml).join(" · ");
   return `
@@ -1816,7 +1845,7 @@ function renderKaraokeChoice(video, primary, target) {
         <a href="${escapeHtml(video.url)}" target="_blank" rel="noopener" dir="auto">${escapeHtml(video.title)}</a>
         <small dir="auto">${details}</small>
       </div>
-      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-source-url="${escapeHtml(video.url)}" data-source-target="${target}">${label}</button>
+      <button type="button" class="btn btn-sm ${primary ? "btn-primary" : "btn-secondary"}" data-source-url="${escapeHtml(video.url)}" data-source-target="${target}">${icon("download")}<span>${label}</span></button>
     </div>`;
 }
 
@@ -1841,17 +1870,17 @@ async function findVersion(target) {
     if (!res.ok) throw new Error(data.detail || "החיפוש נכשל");
 
     const others = data.alternatives.length
-      ? `<p class="ai-note" style="margin-top: 0.9rem;">גרסאות נוספות שמתאימות:</p>${data.alternatives.map(v => renderKaraokeChoice(v, false, target)).join("")}`
+      ? `<p class="ai-note">גרסאות נוספות שמתאימות:</p>${data.alternatives.map(v => renderKaraokeChoice(v, false, target)).join("")}`
       : "";
     showAiResult(`
-      <p style="font-weight: 700;">✅ ${singer ? "נמצא הקליפ של הזמר המקורי" : "נמצאה גרסת קריוקי"}</p>
+      <p class="result-status success">${icon("check-circle")} ${singer ? "נמצא הקליפ של הזמר המקורי" : "נמצאה גרסת קריוקי"}</p>
       ${renderKaraokeChoice(data.video, true, target)}
-      ${data.reason ? `<p class="ai-note" style="margin-top: 0.5rem;">${escapeHtml(data.reason)}</p>` : ""}
+      ${data.reason ? `<p class="ai-note">${escapeHtml(data.reason)}</p>` : ""}
       ${others}
-      <p class="ai-note" style="margin-top: 0.9rem;">נבדקו ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש חינם.</p>
+      <p class="ai-note">נבדקו ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש חינם.</p>
     `);
   } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+    showAiResult(`<p class="result-status error">${icon("x-circle")} ${escapeHtml(err.message)}</p>`);
   }
 }
 
@@ -1877,13 +1906,13 @@ async function findLyricsWithAi() {
     syncVersesFromLyrics();
     updateSongThemeUi();
     showAiResult(`
-      <p style="font-weight: 700;">✅ נמצאו מילים (${studioVerses.length} בתים)</p>
-      ${data.source_url ? `<p class="ai-note" style="margin-top: 0.4rem;">מקור: <span dir="ltr">${escapeHtml(new URL(data.source_url).hostname.replace(/^www\./, ""))}</span></p>` : ""}
-      <p class="ai-note" style="margin-top: 0.4rem;">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
+      <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studioVerses.length} בתים)</p>
+      ${data.source_url ? `<p class="ai-note">מקור: <span dir="ltr">${escapeHtml(new URL(data.source_url).hostname.replace(/^www\./, ""))}</span></p>` : ""}
+      <p class="ai-note">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+    showAiResult(`<p class="result-status error">${icon("x-circle")} ${escapeHtml(err.message)}</p>`);
   }
 }
 
@@ -2109,12 +2138,12 @@ function wordEditorHtml(verse) {
     <div class="word-toolbar">
       <strong dir="auto">${escapeHtml(sel.ref.word.text)}</strong>
       <span class="verse-time-badge">${sel.ref.word.start_time.toFixed(2)}</span>
-      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${-WORD_STEP}">-0.05</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${WORD_STEP}">+0.05</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">⏱️ כעת</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-word-act="play" title="נגן מהמילה הזו">▶️ מכאן</button>
+      <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${-WORD_STEP}" title="הקדם ב-0.05 שניות">−0.05</button>
+      <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${WORD_STEP}" title="אחר ב-0.05 שניות">+0.05</button>
+      <button type="button" class="mini-btn" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">${icon("timer")}<span>כעת</span></button>
+      <button type="button" class="mini-btn" data-word-act="play" title="נגן מהמילה הזו">${icon("play")}<span>מכאן</span></button>
     </div>
-    <small class="word-hint">מקשים: חצים בוחרים מילה · , ו-. מזיזים ב-0.05 שנ' · Enter קובע לזמן הנוכחי · רווח מנגן ועוצר</small>`
+    <small class="word-hint">מקשים: <kbd>→</kbd> <kbd>←</kbd> בוחרים מילה · <kbd>,</kbd> <kbd>.</kbd> מזיזים ב-0.05 שנ' · <kbd>Enter</kbd> קובע לזמן הנוכחי · <kbd>רווח</kbd> מנגן ועוצר</small>`
     : `<small class="word-hint">בחר מילה כדי לכוון את התזמון שלה. כל מילה נצבעת כשהיא מתחילה להישמע.</small>`;
   return `<div class="word-editor">${lines}${toolbar}</div>`;
 }
@@ -2126,8 +2155,8 @@ function renderVersesList() {
 
   if (studioVerses.length === 0) {
     container.innerHTML = `
-      <div style="color: var(--text-muted); text-align: center; padding: 2rem;">
-        הדבק מילים משמאל והן יתפצלו לבתים אוטומטית (שורה ריקה מפרידה בין בתים), ואז התחל בתזמון.
+      <div class="list-empty">
+        הדבק מילים בתיבת המילים והן יתפצלו לבתים אוטומטית (שורה ריקה מפרידה בין בתים), ואז התחל בתזמון.
       </div>
     `;
     return;
@@ -2146,21 +2175,23 @@ function renderVersesList() {
     const open = hasWords && expandedVerseId === verse.id;
 
     row.innerHTML = `
-      <div class="verse-meta">
-        <span style="font-weight: 700;">בית ${idx + 1} מתוך ${studioVerses.length}</span>
-        <div style="display: flex; gap: 0.4rem; align-items: center;">
-          <span class="verse-time-badge">${timeStr}</span>
-          <button class="btn btn-secondary btn-sm btn-nudge-minus" title="הקדש 0.5 שנ'">-0.5s</button>
-          <button class="btn btn-secondary btn-sm btn-nudge-plus" title="אחר 0.5 שנ'">+0.5s</button>
-          <button class="btn btn-secondary btn-sm btn-set-now" title="קבע לזמן הנוכחי">⏱️ כעת</button>
-          <button class="btn btn-secondary btn-sm btn-seek" title="קפוץ לבית זה">▶️</button>
-          <button class="btn btn-secondary btn-sm btn-retime" title="תמלל ותזמן מחדש את המילים של בית זה עם AI">🤖 תזמן מילים</button>
-          ${hasWords ? `<button class="btn btn-secondary btn-sm btn-words" title="כוון את התזמון של כל מילה">${open ? "⏶" : "⏷"} מילים</button>` : ""}
+      <span class="verse-index">${idx + 1}</span>
+      <div class="verse-body">
+        <div class="verse-meta">
+          <span class="verse-time-badge ${isTimed ? "" : "untimed"}">${timeStr}</span>
+          <div class="verse-controls">
+            <button class="mini-btn btn-nudge-minus" title="הקדם ב-0.5 שניות">−0.5</button>
+            <button class="mini-btn btn-nudge-plus" title="אחר ב-0.5 שניות">+0.5</button>
+            <button class="icon-btn icon-btn-sm btn-set-now" title="קבע לזמן הנוכחי">${icon("timer")}</button>
+            <button class="icon-btn icon-btn-sm btn-seek" title="נגן מבית זה" ${isTimed ? "" : "disabled"}>${icon("play")}</button>
+            <button class="mini-btn btn-retime" title="תמלל ותזמן מחדש את המילים של בית זה עם AI">${icon("sparkles")}<span>תזמן מילים</span></button>
+            ${hasWords ? `<button class="mini-btn btn-words" title="כוון את התזמון של כל מילה" aria-expanded="${open}">${icon(open ? "up" : "down")}<span>מילים</span></button>` : ""}
+          </div>
         </div>
+        ${open
+          ? wordEditorHtml(verse)
+          : `<div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${escapeHtml(verse.text)}</div>`}
       </div>
-      ${open
-        ? wordEditorHtml(verse)
-        : `<div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${verse.text}</div>`}
     `;
 
     // Nudge and Time Set Handlers (a verse with word timing moves with all its words)
@@ -2377,7 +2408,7 @@ function updateLivePreview(curTime) {
       setPreviewText(previewNext, "סוף השיר");
     }
   } else {
-    setPreviewText(previewLyrics, "סוף השיר 🎵");
+    setPreviewText(previewLyrics, "סוף השיר");
     setPreviewText(previewNext, "");
   }
 }
@@ -2505,6 +2536,7 @@ function loadSongIntoStudio(song) {
 
   studioVerses = JSON.parse(JSON.stringify(song.verses || []));
   nextUntimedVerseIndex = studioVerses.length;
+  document.getElementById("verse-count-badge").innerText = `זוהו ${studioVerses.length} בתים`;
   renderVersesList();
 
   const audio = document.getElementById("studio-audio");
@@ -2535,6 +2567,7 @@ function resetStudio() {
   updateAiLyricsButton();
   document.getElementById("song-raw-lyrics").value = "";
   for (const id of ["karaoke-file", "singer-file", "karaoke-url", "singer-url", "karaoke-request", "singer-request"]) document.getElementById(id).value = "";
+  document.querySelectorAll(".file-picker input[type=file]").forEach(syncFilePicker);
   showSourceTab("source-karaoke", "file");
   showSourceTab("source-singer", "file");
   studioTheme = "blank";
@@ -2756,7 +2789,7 @@ function renderCsvStatus(status) {
   // An estimate once a few songs are done (skipped ones are quick, so it is rough)
   document.getElementById("csv-eta").textContent = done >= 3 ? `נשארו בערך ${formatClock((elapsed / done) * (total - done))}` : "";
   document.getElementById("csv-recent").innerHTML = (d.recent_failures || [])
-    .map(f => `<li dir="auto"><b>❌</b> ${escapeHtml(f.title)}${f.artist ? ` – ${escapeHtml(f.artist)}` : ""}: ${escapeHtml(f.reason)}</li>`).join("");
+    .map(f => `<li dir="auto"><b>${icon("x-circle")}</b> ${escapeHtml(f.title)}${f.artist ? ` – ${escapeHtml(f.artist)}` : ""}: ${escapeHtml(f.reason)}</li>`).join("");
   document.getElementById("btn-csv-cancel").disabled = !!status.cancelling;
   // The library fills up as songs arrive
   if ((d.imported || 0) !== csvLastImported) {
@@ -2771,7 +2804,7 @@ function renderCsvResult(r) {
       <summary>${title} (${items.length})</summary>
       <ul>${items.map(i => `<li dir="auto">${escapeHtml(i.title)}${i.artist ? ` – ${escapeHtml(i.artist)}` : ""}${i.reason ? ` <span>(שורה ${i.line}: ${escapeHtml(i.reason)})</span>` : ""}</li>`).join("")}</ul>
     </details>` : "";
-  const headline = r.cancelled ? "⏹️ הייבוא נעצר" : r.stopped ? "⚠️ הייבוא נעצר באמצע" : "✅ הייבוא הסתיים";
+  const headline = r.cancelled ? `${icon("square")} הייבוא נעצר` : r.stopped ? `${icon("alert")} הייבוא נעצר באמצע` : `${icon("check-circle")} הייבוא הסתיים`;
   document.getElementById("csv-result").innerHTML = `
     <p class="csv-summary">${headline}</p>
     <p>${r.imported.length} שירים יובאו, ${r.skipped.length} דולגו (כבר בספרייה), ${r.failed.length} נכשלו${r.not_processed ? `, ${r.not_processed} לא נבדקו` : ""}.</p>
@@ -2780,7 +2813,7 @@ function renderCsvResult(r) {
     ${list("נכשלו", r.failed)}
     ${list("דולגו", r.skipped)}
     ${list("יובאו", r.imported)}
-    <div style="display: flex; justify-content: flex-end; margin-top: 0.75rem;"><button type="button" class="btn btn-secondary btn-sm" id="csv-again">ייבוא קובץ נוסף</button></div>`;
+    <div class="modal-footer"><button type="button" class="btn btn-secondary btn-sm" id="csv-again">ייבוא קובץ נוסף</button></div>`;
   document.getElementById("csv-again").addEventListener("click", () => showCsvPane("start"));
   showCsvPane("result");
 }
@@ -3133,25 +3166,18 @@ function renderSetlistAvailableSongs() {
     const addedCount = currentPerformance.song_ids ? currentPerformance.song_ids.filter(id => id === song.id).length : 0;
 
     const item = document.createElement("div");
-    item.className = "verse-item";
-    item.style.flexDirection = "row";
-    item.style.justifyContent = "space-between";
-    item.style.alignItems = "center";
-    if (isAdded) {
-      item.style.borderColor = "var(--accent-cyan)";
-      item.style.backgroundColor = "rgba(56, 189, 248, 0.05)";
-    }
+    item.className = `row-item ${isAdded ? "is-added" : ""}`;
 
     item.innerHTML = `
-      <div>
-        <strong style="color: var(--text-primary);">${escapeHtml(song.title)}</strong>${isVideoSong(song) ? '<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון</span>' : ""}
-        <div style="font-size: 0.85rem; color: var(--accent-gold);">${escapeHtml(song.artist || "")}</div>
+      <div class="row-main">
+        <div class="row-title">${escapeHtml(song.title)}${isVideoSong(song) ? `<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון</span>` : ""}</div>
+        <div class="row-sub">${escapeHtml(song.artist || "")}</div>
       </div>
-      <div style="display: flex; gap: 0.5rem; align-items: center;">
+      <div class="row-actions">
         ${bpmBadgeHtml(song)}
-        ${isAdded ? `<span style="font-size: 0.8rem; color: var(--accent-cyan); font-weight: 700;">✓ ברשימה (${addedCount})</span>` : ''}
-        <button class="btn btn-secondary btn-sm btn-add-to-set">
-          <span>${isAdded ? '➕ הוסף שוב' : '➕ הוסף'}</span>
+        ${isAdded ? `<span class="row-status">${icon("check")} ${addedCount > 1 ? `${addedCount} פעמים` : "ברשימה"}</span>` : ""}
+        <button class="btn btn-secondary btn-sm btn-add-to-set" title="${isAdded ? "הוסף שוב להופעה" : "הוסף להופעה"}">
+          ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
         </button>
       </div>
     `;
@@ -3185,8 +3211,8 @@ function renderSetlistQueue() {
 
   if (selectedSongs.length === 0) {
     container.innerHTML = `
-      <div style="text-align: center; color: var(--text-muted); padding: 2rem;">
-        הרשימה ריקה. בחר שירים מהמאגר בצד שמאל והוסף אותם להופעה ⬅️
+      <div class="list-empty">
+        הרשימה ריקה. הוסף שירים מהספרייה.
       </div>
     `;
     return;
@@ -3194,25 +3220,20 @@ function renderSetlistQueue() {
 
   selectedSongs.forEach((song, idx) => {
     const row = document.createElement("div");
-    row.className = "verse-item";
-    row.style.flexDirection = "row";
-    row.style.justifyContent = "space-between";
-    row.style.alignItems = "center";
+    row.className = "row-item";
 
     row.innerHTML = `
-      <div style="display: flex; gap: 0.75rem; align-items: center;">
-        <span style="font-size: 1.1rem; font-weight: 800; color: var(--accent-cyan); width: 24px;">${idx + 1}.</span>
-        <div>
-          <strong style="font-size: 1.05rem;">${escapeHtml(song.title)}</strong>${isVideoSong(song) ? '<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון</span>' : ""}
-          <div style="font-size: 0.85rem; color: var(--accent-gold);">${escapeHtml(song.artist || "")}</div>
-        </div>
+      <span class="row-num">${idx + 1}</span>
+      <div class="row-main">
+        <div class="row-title">${escapeHtml(song.title)}${isVideoSong(song) ? `<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון</span>` : ""}</div>
+        <div class="row-sub">${escapeHtml(song.artist || "")}</div>
       </div>
-
-      <div style="display: flex; gap: 0.35rem; align-items: center;">
+      <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
+      <div class="row-actions">
         ${bpmBadgeHtml(song)}
-        <button class="btn btn-secondary btn-sm btn-up" ${idx === 0 ? 'disabled' : ''} title="העבר למעלה">↑</button>
-        <button class="btn btn-secondary btn-sm btn-down" ${idx === selectedSongs.length - 1 ? 'disabled' : ''} title="העבר למטה">↓</button>
-        <button class="btn btn-danger btn-sm btn-remove" title="הסר מההופעה">✕</button>
+        <button class="icon-btn icon-btn-sm btn-up" ${idx === 0 ? 'disabled' : ''} title="העבר למעלה">${icon("up")}</button>
+        <button class="icon-btn icon-btn-sm btn-down" ${idx === selectedSongs.length - 1 ? 'disabled' : ''} title="העבר למטה">${icon("down")}</button>
+        <button class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
       </div>
     `;
 
@@ -3262,8 +3283,8 @@ function setPerformanceSaveStatus(state) {
   const texts = {
     new: "הופעה חדשה · תישמר אוטומטית",
     pending: "שומר...",
-    saved: "✓ נשמר אוטומטית",
-    error: "⚠ השמירה נכשלה, ננסה שוב בשינוי הבא"
+    saved: "נשמר אוטומטית",
+    error: "השמירה נכשלה, ננסה שוב בשינוי הבא"
   };
   el.textContent = texts[state] || "";
   el.classList.toggle("error", state === "error");
@@ -3466,11 +3487,11 @@ function setupFullscreenStage() {
   });
 
   audio.addEventListener("play", () => {
-    playBtn.innerText = "⏸️";
+    setIcon(playBtn, "pause");
   });
 
   audio.addEventListener("pause", () => {
-    playBtn.innerText = "▶️";
+    setIcon(playBtn, "play");
   });
 
   prevBtn.addEventListener("click", () => {
@@ -3492,7 +3513,7 @@ function setupFullscreenStage() {
 
   autoSyncBtn.addEventListener("click", () => {
     fsAutoSync = !fsAutoSync;
-    document.getElementById("fs-autosync-dot").innerText = fsAutoSync ? "🟢" : "⚪";
+    document.getElementById("fs-autosync-dot").classList.toggle("on", fsAutoSync);
     document.getElementById("fs-autosync-label").innerText = fsAutoSync ? "סנכרון מוזיקה: פועל" : "סנכרון מוזיקה: כבוי";
     showToast(fsAutoSync ? "סנכרון שקופיות אוטומטי הופעל" : "סנכרון מוזיקה כבוי (מעבר ידני)", "info");
   });
@@ -3525,7 +3546,7 @@ function setupFullscreenStage() {
       }, 1000);
     } else {
       stage.classList.remove("fs-video");
-      document.getElementById("fs-lyrics-text").innerText = "סיום ההופעה! 🎵\nתודה רבה לכולם!";
+      document.getElementById("fs-lyrics-text").innerText = "סיום ההופעה!\nתודה רבה לכולם!";
       document.getElementById("fs-lyrics-text").style.color = "var(--stage-title-color)";
       document.getElementById("fs-next-preview").innerText = "";
     }
