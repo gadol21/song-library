@@ -30,7 +30,6 @@ let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
-let languageChosenByUser = false;  // the language was picked by hand (or saved with the song): don't auto-detect it
 
 // Fullscreen Stage State
 let stageSlides = [];
@@ -123,8 +122,7 @@ function switchTab(tabId) {
 async function loadSongs() {
   try {
     const search = document.getElementById("library-search").value;
-    const lang = document.getElementById("library-lang-filter").value;
-    const res = await fetch(`/api/songs?search=${encodeURIComponent(search)}&language=${lang}`);
+    const res = await fetch(`/api/songs?search=${encodeURIComponent(search)}`);
     allSongs = await res.json();
     renderSongCards(allSongs);
     renderSetlistAvailableSongs();
@@ -136,7 +134,6 @@ async function loadSongs() {
 
 function setupLibrary() {
   document.getElementById("library-search").addEventListener("input", () => loadSongs());
-  document.getElementById("library-lang-filter").addEventListener("change", () => loadSongs());
 
   // Modal Close
   document.getElementById("modal-close-btn").addEventListener("click", () => {
@@ -165,7 +162,6 @@ function renderSongCards(songs) {
   songs.forEach(song => {
     const card = document.createElement("div");
     card.className = "card";
-    const isHe = song.language === "he";
     const verseCount = song.verses ? song.verses.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
 
@@ -175,9 +171,6 @@ function renderSongCards(songs) {
           <div class="card-title">${song.title}</div>
           <div class="card-artist">${song.artist || "אמן לא צוין"}</div>
         </div>
-        <span class="badge ${isHe ? 'badge-he' : 'badge-en'}">
-          ${isHe ? '🇮🇱 עברית' : '🇬🇧 English'}
-        </span>
       </div>
 
       <div class="card-meta">
@@ -401,11 +394,7 @@ function setupStudio() {
 
   // Verses are split automatically from the lyrics box as it is edited
   rawLyrics.addEventListener("input", () => {
-    autoDetectLanguageAndCount();
     scheduleVerseSync();
-  });
-  document.getElementById("song-language").addEventListener("change", () => {
-    languageChosenByUser = true;
   });
 
   // Audio file input
@@ -558,18 +547,6 @@ function setupStudio() {
         exportSongVideo(saved.id, options);
       }
     });
-  }
-}
-
-function autoDetectLanguageAndCount() {
-  const text = document.getElementById("song-raw-lyrics").value;
-  const langSelect = document.getElementById("song-language");
-  if (languageChosenByUser) return;
-  // Hebrew letters -> Hebrew; other letters only -> English; no letters yet -> leave it
-  if (isHebrew(text)) {
-    langSelect.value = "he";
-  } else if (/\p{L}/u.test(text)) {
-    langSelect.value = "en";
   }
 }
 
@@ -1065,7 +1042,6 @@ async function findLyricsWithAi() {
     if (!res.ok) throw new Error(data.detail || "חיפוש המילים נכשל");
 
     box.value = data.lyrics;
-    autoDetectLanguageAndCount();
     syncVersesFromLyrics();
     showAiResult(`
       <p style="font-weight: 700;">✅ נמצאו מילים (${studioVerses.length} בתים)</p>
@@ -1263,7 +1239,6 @@ async function saveCurrentSong(redirect = true) {
   syncVersesFromLyrics();  // apply any edit still waiting for the delay
   const title = document.getElementById("song-title").value.trim();
   const artist = document.getElementById("song-artist").value.trim();
-  const language = document.getElementById("song-language").value;
   const audio = document.getElementById("studio-audio");
 
   if (!title) {
@@ -1279,7 +1254,6 @@ async function saveCurrentSong(redirect = true) {
     id: currentEditingSong ? currentEditingSong.id : undefined,
     title,
     artist,
-    language,
     youtube_url: studioYoutubeUrl || undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
@@ -1318,8 +1292,6 @@ function loadSongIntoStudio(song) {
   studioYoutubeUrl = song.youtube_url || null;
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
-  document.getElementById("song-language").value = song.language || "he";
-  languageChosenByUser = true;
   updateAiLyricsButton();
 
   // Join verses into raw text
@@ -1349,8 +1321,6 @@ function resetStudio() {
   document.getElementById("song-artist").value = "";
   updateAiLyricsButton();
   document.getElementById("song-raw-lyrics").value = "";
-  document.getElementById("song-language").value = "he";
-  languageChosenByUser = false;
   document.getElementById("song-audio-file").value = "";
   document.getElementById("song-audio-url").value = "";
   document.getElementById("karaoke-request").value = "";

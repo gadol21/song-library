@@ -21,7 +21,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Real-time stage preview lets you verify the visual flow before saving.
 
 3. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
-   - Automatic language & RTL detection.
+   - Automatic text direction: every verse, slide and video line is laid out right-to-left if it has Hebrew, otherwise left-to-right (no language setting).
    - Full bidirectional text support for PowerPoint and Video subtitles (proper placement of punctuation and parentheses).
 
 4. **📊 1-Click PowerPoint (.pptx) Generator**:

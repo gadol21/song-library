@@ -105,11 +105,10 @@ fn suffix(name: &str) -> String {
 #[derive(Deserialize)]
 struct ListQuery {
     search: Option<String>,
-    language: Option<String>,
 }
 
 async fn list_songs(Query(q): Query<ListQuery>) -> Json<Value> {
-    let songs = storage::list_songs(q.search.as_deref(), q.language.as_deref());
+    let songs = storage::list_songs(q.search.as_deref());
     Json(Value::Array(songs.into_iter().map(Value::Object).collect()))
 }
 
