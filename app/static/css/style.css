@@ -374,13 +374,13 @@ main {
   white-space: nowrap;
 }
 
-.youtube-source {
+.audio-source {
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
   padding: 0.75rem;
 }
 
-.youtube-option-title {
+.audio-option-title {
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -390,14 +390,14 @@ main {
   color: var(--text-secondary);
 }
 
-.youtube-option-title small,
-.youtube-option-help {
+.audio-option-title small,
+.audio-option-help {
   color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 400;
 }
 
-.youtube-option-help {
+.audio-option-help {
   display: block;
   margin-top: 0.3rem;
 }
