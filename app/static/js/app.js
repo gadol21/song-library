@@ -30,6 +30,7 @@ let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
+let languageChosenByUser = false;  // the language was picked by hand (or saved with the song): don't auto-detect it
 
 // Fullscreen Stage State
 let stageSlides = [];
@@ -403,6 +404,9 @@ function setupStudio() {
     autoDetectLanguageAndCount();
     scheduleVerseSync();
   });
+  document.getElementById("song-language").addEventListener("change", () => {
+    languageChosenByUser = true;
+  });
 
   // Audio file input
   document.getElementById("song-audio-file").addEventListener("change", (e) => {
@@ -560,8 +564,12 @@ function setupStudio() {
 function autoDetectLanguageAndCount() {
   const text = document.getElementById("song-raw-lyrics").value;
   const langSelect = document.getElementById("song-language");
+  if (languageChosenByUser) return;
+  // Hebrew letters -> Hebrew; other letters only -> English; no letters yet -> leave it
   if (isHebrew(text)) {
     langSelect.value = "he";
+  } else if (/\p{L}/u.test(text)) {
+    langSelect.value = "en";
   }
 }
 
@@ -1311,6 +1319,7 @@ function loadSongIntoStudio(song) {
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
   document.getElementById("song-language").value = song.language || "he";
+  languageChosenByUser = true;
   updateAiLyricsButton();
 
   // Join verses into raw text
@@ -1340,6 +1349,8 @@ function resetStudio() {
   document.getElementById("song-artist").value = "";
   updateAiLyricsButton();
   document.getElementById("song-raw-lyrics").value = "";
+  document.getElementById("song-language").value = "he";
+  languageChosenByUser = false;
   document.getElementById("song-audio-file").value = "";
   document.getElementById("song-audio-url").value = "";
   document.getElementById("karaoke-request").value = "";
