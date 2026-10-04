@@ -129,7 +129,7 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub fn list_songs(search: Option<&str>, language: Option<&str>) -> Vec<Dict> {
+pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
     ensure_dirs();
     let mut songs = Vec::new();
     let Ok(entries) = std::fs::read_dir(&paths().songs) else { return songs };
@@ -150,11 +150,6 @@ pub fn list_songs(search: Option<&str>, language: Option<&str>) -> Vec<Dict> {
         data.insert("has_audio".into(), json!(!audio.is_empty()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
-        }
-        if let Some(lang) = language.filter(|l| !l.is_empty() && *l != "all") {
-            if data.get("language").and_then(Value::as_str) != Some(lang) {
-                continue;
-            }
         }
         if let Some(s) = search.filter(|s| !s.is_empty()) {
             let s = py::lower(s);
@@ -207,13 +202,6 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>) -> std::io::Resul
     song.insert("id".into(), json!(song_id));
 
     let verses = verses_of(&song);
-    // Auto detect language if not explicitly provided
-    if !py::truthy(song.get("language")) {
-        let texts: Vec<&str> = verses.iter().map(|v| v.get("text").and_then(Value::as_str).unwrap_or("")).collect();
-        let all_text = format!("{} {}", py::get_str(&song, "title", ""), texts.join(" "));
-        song.insert("language".into(), json!(detect_language(&all_text)));
-    }
-
     // Duration covers the verses (3 s after the last one ends)
     if !verses.is_empty() {
         let max_end = verses.iter().map(verse_end).fold(f64::NEG_INFINITY, f64::max);
