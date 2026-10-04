@@ -130,14 +130,9 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
 // ---------------------------------------------------------------- errors
 
 pub fn api_key() -> Result<String, GeminiError> {
-    for name in API_KEY_VARS {
-        let value = std::env::var(name).unwrap_or_default();
-        let value = value.trim();
-        if !value.is_empty() {
-            return Ok(value.to_string());
-        }
-    }
-    Err(GeminiError(format!("לא נמצא מפתח API של Gemini. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0])))
+    crate::config::api_key(&API_KEY_VARS).ok_or_else(|| {
+        GeminiError(format!("לא נמצא מפתח API של Gemini. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0]))
+    })
 }
 
 /// "Please retry in 12h7m28.7s" from Google's quota error, as Hebrew text ("12 שעות ו-7 דקות"); "" if absent.

@@ -8,6 +8,7 @@ pub mod gemini;
 pub mod gemini_lyrics;
 pub mod gemini_timing;
 pub mod html_text;
+pub mod karaoke_search;
 pub mod log;
 pub mod mp4;
 pub mod notes;

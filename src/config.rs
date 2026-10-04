@@ -145,6 +145,24 @@ pub fn init(home: PathBuf) -> &'static Paths {
     PATHS.get_or_init(|| paths)
 }
 
+/// Placeholder sent instead of an API key when API_KEYS_FROM_PROXY is on: an HTTPS proxy in front of the app (e.g. a
+/// Claude Code cloud session's egress proxy) replaces the `x-goog-api-key` header with the real key.
+pub const PROXY_KEY_PLACEHOLDER: &str = "injected-by-proxy";
+
+/// The first non-empty of these environment variables; with none set, the placeholder when API_KEYS_FROM_PROXY
+/// is on (1/true/yes), else None.
+pub fn api_key(vars: &[&str]) -> Option<String> {
+    for name in vars {
+        let value = std::env::var(name).unwrap_or_default();
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_string());
+        }
+    }
+    let from_proxy = std::env::var("API_KEYS_FROM_PROXY").unwrap_or_default().trim().to_lowercase();
+    matches!(from_proxy.as_str(), "1" | "true" | "yes").then(|| PROXY_KEY_PLACEHOLDER.to_string())
+}
+
 /// Make sure the data and export folders exist (Python: init_db).
 pub fn ensure_dirs() {
     let p = paths();
