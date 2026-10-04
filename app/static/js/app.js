@@ -962,6 +962,7 @@ function updateAiLyricsButton() {
   document.getElementById("btn-ai-lyrics").disabled = !ready;
   document.getElementById("ai-lyrics-hint").hidden = ready;
   document.getElementById("btn-ai-karaoke").disabled = !ready;
+  document.getElementById("ai-karaoke-hint").hidden = ready;
 }
 
 function setupAiLyrics() {
