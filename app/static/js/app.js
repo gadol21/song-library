@@ -791,6 +791,7 @@ function setupAiTiming() {
 // The shared AI dialog's heading and the "usually takes" line, which differ per operation
 const AI_DIALOG_TIMING = { title: "תזמון אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." };
 const AI_DIALOG_LYRICS = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
+const AI_DIALOG_KARAOKE = { title: "חיפוש גרסת קריוקי", usual: "זה לוקח בדרך כלל כמה שניות." };
 
 function setAiDialogText({ title, usual }) {
   document.getElementById("ai-modal-title").innerText = title;
@@ -960,6 +961,8 @@ function updateAiLyricsButton() {
   const ready = !!(document.getElementById("song-title").value.trim() && document.getElementById("song-artist").value.trim());
   document.getElementById("btn-ai-lyrics").disabled = !ready;
   document.getElementById("ai-lyrics-hint").hidden = ready;
+  document.getElementById("btn-ai-karaoke").disabled = !ready;
+  document.getElementById("ai-karaoke-hint").hidden = ready;
 }
 
 function setupAiLyrics() {
@@ -967,7 +970,72 @@ function setupAiLyrics() {
     document.getElementById(id).addEventListener("input", updateAiLyricsButton);
   }
   document.getElementById("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
+  document.getElementById("btn-ai-karaoke").addEventListener("click", findKaraokeWithAi);
+  document.getElementById("karaoke-request").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!document.getElementById("btn-ai-karaoke").disabled) findKaraokeWithAi();
+    }
+  });
+  // Choosing a found video puts its link in the link box and downloads it
+  document.getElementById("ai-modal-result").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-karaoke-url]");
+    if (!btn) return;
+    document.getElementById("song-audio-url").value = btn.dataset.karaokeUrl;
+    document.getElementById("ai-timing-modal").classList.remove("active");
+    document.getElementById("btn-download-audio-url").click();
+  });
   updateAiLyricsButton();
+}
+
+function formatVideoLength(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function renderKaraokeChoice(video, primary) {
+  const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
+    .filter(Boolean).map(escapeHtml).join(" · ");
+  return `
+    <div class="karaoke-choice">
+      <div>
+        <a href="${escapeHtml(video.url)}" target="_blank" rel="noopener" dir="auto">${escapeHtml(video.title)}</a>
+        <small dir="auto">${details}</small>
+      </div>
+      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-karaoke-url="${escapeHtml(video.url)}">⬇️ הורד</button>
+    </div>`;
+}
+
+async function findKaraokeWithAi() {
+  const title = document.getElementById("song-title").value.trim();
+  const artist = document.getElementById("song-artist").value.trim();
+  if (!title || !artist) return;
+  const request = document.getElementById("karaoke-request").value.trim();
+
+  setAiDialogText(AI_DIALOG_KARAOKE);
+  showAiProgress(`מחפש ביוטיוב גרסת קריוקי של "${title}" של ${artist}...`);
+  try {
+    const res = await fetch("/api/ai/find-karaoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, artist, request })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "החיפוש נכשל");
+
+    const others = data.alternatives.length
+      ? `<p class="ai-note" style="margin-top: 0.9rem;">גרסאות נוספות שמתאימות:</p>${data.alternatives.map(v => renderKaraokeChoice(v, false)).join("")}`
+      : "";
+    showAiResult(`
+      <p style="font-weight: 700;">✅ נמצאה גרסת קריוקי</p>
+      ${renderKaraokeChoice(data.video, true)}
+      ${data.reason ? `<p class="ai-note" style="margin-top: 0.5rem;">${escapeHtml(data.reason)}</p>` : ""}
+      ${others}
+      <p class="ai-note" style="margin-top: 0.9rem;">Gemini בחר מתוך ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש ביוטיוב עצמו לא עולה כסף.</p>
+      ${renderAiCost(data.cost)}
+    `);
+  } catch (err) {
+    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+  }
 }
 
 async function findLyricsWithAi() {
@@ -1274,6 +1342,7 @@ function resetStudio() {
   document.getElementById("song-raw-lyrics").value = "";
   document.getElementById("song-audio-file").value = "";
   document.getElementById("song-audio-url").value = "";
+  document.getElementById("karaoke-request").value = "";
   document.getElementById("verse-count-badge").innerText = "זוהו 0 בתים";
   const audio = document.getElementById("studio-audio");
   audio.pause();

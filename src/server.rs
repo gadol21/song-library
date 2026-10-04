@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::config::paths;
 use crate::py::{self, Dict};
-use crate::{gemini_lyrics, gemini_timing, pptx, sample, storage, video, youtube};
+use crate::{gemini_lyrics, gemini_timing, karaoke_search, pptx, sample, storage, video, youtube};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -233,6 +233,12 @@ async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
     gemini_lyrics::find_lyrics(&title, &artist).await.map(dict_response).map_err(|e| bad_request(e.0))
+}
+
+async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
+    karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 async fn ai_time_verses_singer(multipart: Multipart) -> ApiResult<Json<Value>> {
@@ -490,6 +496,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/ai/time-verses", post(ai_time_verses))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
+        .route("/api/ai/find-karaoke", post(ai_find_karaoke))
         .route("/api/ai/time-verses-singer", post(ai_time_verses_singer))
         .route("/api/performances", get(list_performances).post(save_performance))
         .route("/api/performances/{id}", get(get_performance).delete(delete_performance))

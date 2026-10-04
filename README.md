@@ -16,6 +16,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Paste lyrics and split into verses/stanzas with one click.
    - Hit Play and simply press the **Spacebar** whenever the next verse begins.
    - **🪄 Find lyrics (AI)**: with a title and artist filled in, Gemini searches Google and fills the lyrics box (the price of each request is shown). Needs a Gemini key in `.env`.
+   - **🎤 Find a karaoke version (AI)**: with a title and artist filled in, the app searches YouTube (YouTube Data API) and Gemini picks the result that is a karaoke version of that song (not a cover, live or instrumental rendition, unless you ask for one in the optional request box). One click downloads it as the song's audio. Needs `YOUTUBE_API_KEY` and a Gemini key in `.env`.
    - Micro-adjust timings anytime with `[-0.5s]` and `[+0.5s]` buttons.
    - Real-time stage preview lets you verify the visual flow before saving.
 

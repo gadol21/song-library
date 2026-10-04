@@ -114,17 +114,40 @@
                 <option value="en">🇬🇧 English (Left-to-Right)</option>
               </select>
             </div>
-            <div class="form-group">
-              <label class="form-label">קובץ שמע (MP3 / Audio)</label>
-              <input type="file" id="song-audio-file" class="form-input" accept="audio/*">
-            </div>
           </div>
 
+          <!-- The song's audio: an AI karaoke search on YouTube, a YouTube link, or a file -->
           <div class="form-group">
-            <label class="form-label">או קישור ליוטיוב (יורד וממיר ל-MP3 אוטומטית)</label>
-            <div class="audio-url-row">
-              <input type="url" id="song-audio-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-              <button type="button" class="btn btn-secondary" id="btn-download-audio-url">⬇️ הורד והמר ל-MP3</button>
+            <label class="form-label">שמע לשיר</label>
+            <div class="audio-source">
+              <div class="audio-option">
+                <div class="audio-option-title">
+                  <span>🎤 חיפוש גרסת קריוקי ביוטיוב</span>
+                  <small id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
+                </div>
+                <div class="audio-url-row">
+                  <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב באמצעות בינה מלאכותית">
+                    <span>🎤</span>
+                    <span>מצא גרסת קריוקי</span>
+                    <span class="ai-badge">AI</span>
+                  </button>
+                </div>
+                <small class="audio-option-help">למשל: גרסה אקוסטית, סולם נמוך. בלי בקשה נחפשת גרסת קריוקי של הביצוע המקורי.</small>
+              </div>
+              <div class="or-divider"><span>או</span></div>
+              <div class="audio-option">
+                <div class="audio-option-title"><span>🔗 קישור ליוטיוב</span><small>יורד וממיר ל-MP3 אוטומטית</small></div>
+                <div class="audio-url-row">
+                  <input type="url" id="song-audio-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  <button type="button" class="btn btn-secondary" id="btn-download-audio-url">⬇️ הורד והמר ל-MP3</button>
+                </div>
+              </div>
+              <div class="or-divider"><span>או</span></div>
+              <div class="audio-option">
+                <div class="audio-option-title"><span>📁 קובץ שמע מהמחשב</span><small>MP3 / Audio</small></div>
+                <input type="file" id="song-audio-file" class="form-input" accept="audio/*">
+              </div>
             </div>
           </div>
 
