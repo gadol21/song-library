@@ -1045,7 +1045,7 @@ main {
 .theme-blank { background: #0b1120; border: 1px solid #1e293b; }
 .theme-aurora, .stage-preview.theme-aurora {
   background:
-    radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--prev-title, #38bdf8) 75%, transparent), transparent 55%),
+    radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--prev-glow, #38bdf8) 75%, transparent), transparent 55%),
     radial-gradient(circle at 100% 40%, rgba(139, 92, 246, 0.7), transparent 55%),
     radial-gradient(circle at 40% 115%, rgba(236, 72, 153, 0.55), transparent 50%),
     var(--prev-bg, #0b1120);
@@ -1110,9 +1110,9 @@ main {
 @supports (color: hsl(from red h s l)) {
   .stage-preview.theme-aurora {
     background:
-      radial-gradient(circle at 10% -7%, hsl(from var(--prev-title, #38bdf8) h clamp(65, s, 95) 52 / 0.65), transparent 55%),
-      radial-gradient(circle at 97% 60%, hsl(from var(--prev-title, #38bdf8) calc(h + 70) clamp(65, s, 95) 52 / 0.6), transparent 55%),
-      radial-gradient(circle at 40% 117%, hsl(from var(--prev-title, #38bdf8) calc(h + 150) clamp(65, s, 95) 52 / 0.5), transparent 50%),
+      radial-gradient(circle at 10% -7%, hsl(from var(--prev-glow, #38bdf8) h clamp(65, s, 95) 52 / 0.65), transparent 55%),
+      radial-gradient(circle at 97% 60%, hsl(from var(--prev-glow, #38bdf8) calc(h + 70) clamp(65, s, 95) 52 / 0.6), transparent 55%),
+      radial-gradient(circle at 40% 117%, hsl(from var(--prev-glow, #38bdf8) calc(h + 150) clamp(65, s, 95) 52 / 0.5), transparent 50%),
       var(--prev-bg, #0b1120);
   }
 }

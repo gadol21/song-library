@@ -31,6 +31,14 @@ pub fn kind_of(song: &Dict) -> Kind {
     }
 }
 
+/// The color Aurora Glow's clouds are made from: the song's own `glow_color`, else its title color.
+fn glow_color(song: &Dict, theme: &Theme) -> String {
+    match song.get("glow_color").and_then(|v| v.as_str()) {
+        Some(c) if crate::theme::is_hex_color(c) => c.to_uppercase(),
+        _ => theme.title_color.clone(),
+    }
+}
+
 /// Where a song's AI background is stored.
 pub fn ai_file(song_id: &str) -> PathBuf {
     crate::storage::background_path(song_id)
@@ -44,7 +52,7 @@ pub struct Image {
 pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
     match kind_of(song) {
         Kind::Blank => None,
-        Kind::Aurora => Some(format!("aurora {} {} {}", theme.bg_color, theme.title_color, theme.text_color)),
+        Kind::Aurora => Some(format!("aurora {} {} {}", theme.bg_color, glow_color(song, theme), theme.text_color)),
         Kind::Spotlight => Some(format!("spotlight {} {} {}", theme.bg_color, theme.title_color, theme.text_color)),
         Kind::Ai => {
             let id = py::get_str(song, "id", "");
@@ -59,7 +67,7 @@ pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
 pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
     match kind_of(song) {
         Kind::Blank => None,
-        Kind::Aurora => Some(aurora(theme)),
+        Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
         Kind::Spotlight => Some(spotlight(theme)),
         Kind::Ai => {
             let bytes = std::fs::read(ai_file(py::get_str(song, "id", ""))).ok()?;
@@ -153,9 +161,9 @@ fn paint(f: impl Fn(f32, f32) -> Rgb) -> Image {
 // ---------------------------------------------------------------- Aurora Glow
 
 /// Soft colored clouds drifting in from the corners over the background color. The middle stays calm for the text.
-fn aurora(theme: &Theme) -> Image {
+fn aurora(theme: &Theme, glow: &str) -> Image {
     let base = to_f(hex_to_rgb(&theme.bg_color));
-    let title = to_f(hex_to_rgb(&theme.title_color));
+    let title = to_f(hex_to_rgb(glow));
     // (center x, center y, radius, strength, color), in units of the slide's width
     let blobs = [
         (0.10f32, -0.04f32, 0.46f32, 0.62f32, vivid(title, 0.0)),
@@ -312,13 +320,23 @@ mod tests {
 
     #[test]
     fn procedural_backgrounds_keep_the_middle_calm_and_dark() {
-        for img in [aurora(&theme()), spotlight(&theme())] {
+        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme())] {
             assert_eq!(img.rgb.len(), WIDTH * HEIGHT * 3);
             // Light text must stay readable: the middle of the slide is dark
             let mid = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 3;
             let lum: u32 = img.rgb[mid..mid + 3].iter().map(|&v| v as u32).sum::<u32>() / 3;
             assert!(lum < 110, "middle too bright: {}", lum);
         }
+    }
+
+    #[test]
+    fn aurora_glow_follows_its_own_color_else_the_title() {
+        let mut song = Dict::new();
+        assert_eq!(glow_color(&song, &theme()), theme().title_color);
+        song.insert("glow_color".into(), "#ff00aa".into());
+        assert_eq!(glow_color(&song, &theme()), "#FF00AA");
+        song.insert("glow_color".into(), "nope".into());
+        assert_eq!(glow_color(&song, &theme()), theme().title_color);
     }
 
     #[test]
