@@ -1,7 +1,24 @@
-/* Sing-Along Studio: a light, neutral design system.
-   White surfaces on a grey canvas, near-black for primary actions, colour only for state. */
+/* Sing-Along Studio design system.
+   Three themes share one layout and differ only in their tokens (plus a few accents for "original"):
+   dark (default), light, and original (the app's first look: navy with cyan and gold).
+   The theme is the data-theme attribute on <html>, set before the page renders (see index.html).
+   Components use the role tokens below, never raw colours. */
 
 :root {
+  /* Shape and type, shared by every theme */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --font-family: "Heebo", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* Kept for the live stage, whose colours come from the performance */
+  --stage-default-title: #38bdf8;
+}
+
+/* ---------- Dark (default) ---------- */
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
 
   /* Surfaces, darkest to lightest */
@@ -10,8 +27,12 @@
   --surface: #131315;
   --surface-raised: #19191c;
   --surface-hover: #1f1f23;
+  --field: #0e0e10;
   --fill: #1f1f23;
   --fill-strong: #2a2a2f;
+  --header-bg: rgba(9, 9, 11, 0.8);
+  --nav-active: #2a2a2f;
+  --overlay: rgba(0, 0, 0, 0.6);
 
   /* Lines */
   --border: #232327;
@@ -42,21 +63,109 @@
   --warning-soft: rgba(251, 191, 36, 0.08);
   --warning-border: rgba(251, 191, 36, 0.3);
 
-  /* Shape */
-  --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.03);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
   --shadow-md: 0 8px 20px -4px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 24px 56px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
 
-  --font-family: "Heebo", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+/* ---------- Light: white surfaces on grey, near-black primary ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
 
-  /* Kept for the live stage, whose colours come from the performance */
-  --stage-default-title: #38bdf8;
+  --bg: #f7f7f8;
+  --surface-muted: #f7f7f8;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #f0f0f2;
+  --field: #ffffff;
+  --fill: #f0f0f2;
+  --fill-strong: #e2e2e6;
+  --header-bg: rgba(255, 255, 255, 0.85);
+  --nav-active: #ffffff;
+  --overlay: rgba(15, 15, 17, 0.4);
+
+  --border: #e2e2e6;
+  --border-strong: #d0d0d6;
+  --border-hover: #a1a1aa;
+
+  --text: #18181b;
+  --text-soft: #3f3f46;
+  --text-secondary: #71717a;
+  --text-muted: #a1a1aa;
+
+  --primary: #18181b;
+  --primary-hover: #3f3f46;
+  --on-primary: #ffffff;
+  --focus: #2563eb;
+  --focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.18);
+  --ai: #7c3aed;
+
+  --success: #16a34a;
+  --success-soft: #f0fdf4;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --warning-border: #fde68a;
+
+  --highlight: 0 0 #0000;
+  --shadow-xs: 0 1px 2px rgba(16, 16, 20, 0.05);
+  --shadow-sm: 0 1px 2px rgba(16, 16, 20, 0.04), 0 1px 3px rgba(16, 16, 20, 0.06);
+  --shadow-md: 0 4px 12px -2px rgba(16, 16, 20, 0.08), 0 2px 4px -2px rgba(16, 16, 20, 0.05);
+  --shadow-lg: 0 24px 48px -12px rgba(16, 16, 20, 0.22);
+}
+
+/* ---------- Original: the first look of the app (navy, cyan, gold); accents at the end of this file ---------- */
+:root[data-theme="original"] {
+  color-scheme: dark;
+
+  --bg: #0b0f19;
+  --surface-muted: #0b0f19;
+  --surface: #111827;
+  --surface-raised: #1f2937;
+  --surface-hover: #374151;
+  --field: #0b0f19;
+  --fill: #1f2937;
+  --fill-strong: #374151;
+  --header-bg: #111827;
+  --nav-active: #38bdf8;
+  --overlay: rgba(0, 0, 0, 0.8);
+
+  --border: #374151;
+  --border-strong: #374151;
+  --border-hover: #4b5563;
+
+  --text: #f9fafb;
+  --text-soft: #e5e7eb;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+
+  --primary: #38bdf8;
+  --primary-hover: #0ea5e9;
+  --on-primary: #0b0f19;
+  --focus: #38bdf8;
+  --focus-ring: 0 0 0 3px rgba(56, 189, 248, 0.25);
+  --ai: #a78bfa;
+  --gold: #f59e0b;
+  --gold-hover: #d97706;
+
+  --success: #10b981;
+  --success-soft: rgba(16, 185, 129, 0.12);
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --danger-border: rgba(239, 68, 68, 0.3);
+  --warning: #f59e0b;
+  --warning-soft: rgba(245, 158, 11, 0.1);
+  --warning-border: #f59e0b;
+
+  --highlight: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 25px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 40px rgba(0, 0, 0, 0.5);
 }
 
 *,
@@ -145,7 +254,7 @@ kbd {
 
 /* ==================== HEADER ==================== */
 .app-header {
-  background: rgba(9, 9, 11, 0.8);
+  background: var(--header-bg);
   backdrop-filter: saturate(180%) blur(12px);
   -webkit-backdrop-filter: saturate(180%) blur(12px);
   border-bottom: 1px solid var(--border);
@@ -237,10 +346,62 @@ kbd {
 }
 
 .nav-btn.active {
-  background: var(--fill-strong);
+  background: var(--nav-active);
   color: var(--text);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
+}
+
+/* Theme selector (header) */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.theme-menu-wrap {
+  position: relative;
+}
+
+.theme-menu-wrap .icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
+.theme-menu {
+  min-width: 200px;
+}
+
+.menu-label {
+  padding: 0.45rem 0.7rem 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.menu-item .ui-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  margin-top: 0.1rem;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+}
+
+.ui-swatch-dark { background: radial-gradient(circle at 68% 68%, #fafafa 0 26%, #09090b 29%); }
+.ui-swatch-light { background: radial-gradient(circle at 68% 68%, #18181b 0 26%, #f7f7f8 29%); }
+.ui-swatch-original { background: radial-gradient(circle at 70% 70%, #f59e0b 0 22%, transparent 25%), radial-gradient(circle at 32% 34%, #38bdf8 0 22%, #0b0f19 25%); }
+
+.menu-item .menu-check {
+  margin-inline-start: auto;
+  margin-top: 0.15rem;
+  visibility: hidden;
+  color: var(--text);
+}
+
+.menu-item[aria-checked="true"] .menu-check {
+  visibility: visible;
 }
 
 /* ==================== LAYOUT ==================== */
@@ -654,7 +815,7 @@ main {
 .search-input {
   width: 100%;
   height: 38px;
-  background: var(--surface-muted);
+  background: var(--field);
   border: 1px solid var(--border-strong);
   padding: 0 0.8rem;
   border-radius: var(--radius-sm);
@@ -769,7 +930,7 @@ main {
 }
 
 .toolbar .search-input:focus {
-  background: var(--surface-muted);
+  background: var(--field);
   border-color: var(--focus);
 }
 
@@ -852,7 +1013,7 @@ main {
   gap: 0.55rem;
   height: 38px;
   padding: 0 0.8rem;
-  background: var(--surface-muted);
+  background: var(--field);
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
@@ -1212,12 +1373,12 @@ main {
 }
 
 .color-field input[type="color"]::-webkit-color-swatch {
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   border-radius: 5px;
 }
 
 .color-field input[type="color"]::-moz-color-swatch {
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
   border-radius: 5px;
 }
 
@@ -1700,9 +1861,9 @@ main {
 }
 
 .tap-button kbd {
-  background: rgba(9, 9, 11, 0.06);
+  background: color-mix(in srgb, var(--on-primary) 8%, transparent);
   color: var(--on-primary);
-  border-color: rgba(9, 9, 11, 0.2);
+  border-color: color-mix(in srgb, var(--on-primary) 25%, transparent);
 }
 
 .tap-button.pulsing {
@@ -1710,8 +1871,8 @@ main {
 }
 
 @keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(250, 250, 250, 0.3); }
-  50% { box-shadow: 0 0 0 6px rgba(250, 250, 250, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 30%, transparent); }
+  50% { box-shadow: 0 0 0 6px transparent; }
 }
 
 /* Automatic timing: one button and a line saying what it still needs */
@@ -2176,12 +2337,12 @@ main {
 }
 
 .export-tile-primary .export-tile-icon {
-  background: rgba(9, 9, 11, 0.08);
+  background: color-mix(in srgb, var(--on-primary) 10%, transparent);
   color: var(--on-primary);
 }
 
 .export-tile-primary .export-tile-desc {
-  color: rgba(9, 9, 11, 0.6);
+  color: color-mix(in srgb, var(--on-primary) 65%, transparent);
 }
 
 /* ==================== MENUS ==================== */
@@ -2458,7 +2619,7 @@ main {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--overlay);
   backdrop-filter: blur(3px);
   display: none;
   align-items: center;
@@ -3461,6 +3622,210 @@ main {
   display: none;
 }
 
+/* ==================== ORIGINAL THEME ACCENTS ====================
+   The first version of the app was colourful: cyan for navigation and headings, gold for artists
+   and the main exports, an orange gradient tap button and a purple-blue AI gradient. */
+[data-theme="original"] .logo-mark {
+  background: linear-gradient(135deg, var(--gold), #ec4899);
+  color: #fff;
+}
+
+[data-theme="original"] .nav-btn.active {
+  color: var(--on-primary);
+  font-weight: 700;
+  box-shadow: 0 0 15px rgba(56, 189, 248, 0.3);
+}
+
+[data-theme="original"] .page-header {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-theme="original"] .panel-title {
+  color: var(--primary);
+}
+
+[data-theme="original"] .step {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--on-primary);
+}
+
+[data-theme="original"] .card:hover {
+  border-color: var(--border-hover);
+  transform: translateY(-2px);
+}
+
+[data-theme="original"] .card-artist,
+[data-theme="original"] .row-sub,
+[data-theme="original"] #modal-song-artist,
+[data-theme="original"] .fs-dock-artist {
+  color: var(--gold);
+}
+
+[data-theme="original"] #btn-add-new-song,
+[data-theme="original"] #btn-studio-export-video,
+[data-theme="original"] #btn-export-perf-pptx {
+  background: var(--gold);
+  border-color: var(--gold);
+  color: var(--on-primary);
+}
+
+[data-theme="original"] #btn-add-new-song:hover,
+[data-theme="original"] #btn-studio-export-video:hover,
+[data-theme="original"] #btn-export-perf-pptx:hover {
+  background: var(--gold-hover);
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.3);
+}
+
+[data-theme="original"] #btn-export-perf-video {
+  background: linear-gradient(135deg, #0284c7, #6366f1);
+  border-color: transparent;
+  color: #fff;
+}
+
+[data-theme="original"] #btn-export-perf-pptx .export-tile-icon,
+[data-theme="original"] #btn-export-perf-video .export-tile-icon {
+  background: rgba(255, 255, 255, 0.18);
+  color: inherit;
+}
+
+[data-theme="original"] #btn-export-perf-pptx .export-tile-desc {
+  color: rgba(11, 15, 25, 0.7);
+}
+
+[data-theme="original"] #btn-export-perf-video .export-tile-desc {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+[data-theme="original"] #btn-launch-fullscreen {
+  background: transparent;
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+[data-theme="original"] #btn-launch-fullscreen .export-tile-icon {
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--primary);
+}
+
+[data-theme="original"] #btn-launch-fullscreen .export-tile-desc {
+  color: var(--text-secondary);
+}
+
+[data-theme="original"] .btn-danger,
+[data-theme="original"] .icon-btn-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+[data-theme="original"] .transport {
+  background: linear-gradient(180deg, #1e293b, #0f172a);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+[data-theme="original"] .time-display,
+[data-theme="original"] .verse-time-badge {
+  color: var(--primary);
+}
+
+[data-theme="original"] .tap-button {
+  background: linear-gradient(135deg, var(--gold), #ea580c);
+  color: #fff;
+  border-radius: 50px;
+  font-weight: 800;
+  box-shadow: 0 0 25px rgba(245, 158, 11, 0.4);
+}
+
+[data-theme="original"] .tap-button:hover {
+  transform: scale(1.02);
+  box-shadow: 0 0 35px rgba(245, 158, 11, 0.6);
+}
+
+[data-theme="original"] .tap-button kbd {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="original"] .tap-button.pulsing {
+  animation-name: pulse-gold;
+}
+
+@keyframes pulse-gold {
+  0%, 100% { box-shadow: 0 0 15px rgba(245, 158, 11, 0.4); }
+  50% { box-shadow: 0 0 30px rgba(245, 158, 11, 0.8); }
+}
+
+[data-theme="original"] .verse-item.active {
+  border-color: var(--gold);
+  background: rgba(245, 158, 11, 0.08);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.2);
+}
+
+[data-theme="original"] .verse-item.passed {
+  border-color: var(--success);
+}
+
+[data-theme="original"] .verse-item.passed .verse-index {
+  background: var(--success);
+  color: var(--on-primary);
+}
+
+[data-theme="original"] .verse-item.active .verse-index {
+  background: var(--gold);
+  color: var(--on-primary);
+  box-shadow: none;
+}
+
+[data-theme="original"] .btn-ai {
+  background: linear-gradient(135deg, #7c3aed, #2563eb);
+  border-color: transparent;
+  color: #fff;
+}
+
+[data-theme="original"] .btn-ai .icon {
+  color: #fff;
+}
+
+[data-theme="original"] .btn-ai .ai-badge {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: transparent;
+  color: #fff;
+}
+
+[data-theme="original"] .btn-ai:hover:not(:disabled) {
+  background: linear-gradient(135deg, #7c3aed, #2563eb);
+  filter: brightness(1.15);
+}
+
+[data-theme="original"] .btn-ai:disabled {
+  background: #3a3f4b;
+  color: var(--text-muted);
+}
+
+[data-theme="original"] .btn-ai:disabled .icon {
+  color: inherit;
+}
+
+[data-theme="original"] .toast {
+  border-inline-start: 4px solid var(--primary);
+}
+
+[data-theme="original"] .toast.toast-success { border-inline-start-color: var(--success); }
+[data-theme="original"] .toast.toast-error { border-inline-start-color: var(--danger); }
+
+[data-theme="original"] .fs-icon-btn.fs-play-main {
+  background: var(--gold);
+  color: #000;
+}
+
+[data-theme="original"] .fs-icon-btn.fs-play-main:hover {
+  background: var(--gold-hover);
+}
+
 /* ==================== RESPONSIVE ==================== */
 /* Short windows: less chrome */
 @media (max-height: 820px) {
@@ -3487,8 +3852,12 @@ main {
     flex-wrap: wrap;
   }
 
-  .nav-tabs {
+  .header-actions {
     width: 100%;
+  }
+
+  .nav-tabs {
+    flex: 1;
   }
 
   .nav-btn {

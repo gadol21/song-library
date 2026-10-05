@@ -106,6 +106,7 @@ function setupSingleAudioPlayback() {
 // ==================== INITIALIZATION ====================
 document.addEventListener("DOMContentLoaded", () => {
   setupSingleAudioPlayback();
+  setupThemeSelector();
   setupNavigation();
   setupLibrary();
   setupModalFullscreen();
@@ -213,6 +214,54 @@ function setupUpdateCheck() {
       await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   })();
+}
+
+// ==================== THEME ====================
+// The theme is the data-theme attribute on <html> (dark when absent). index.html applies the saved
+// choice before the page renders; this keeps the menu in sync and saves new choices.
+const THEME_KEY = "uiTheme";
+const THEMES = ["dark", "light", "original"];
+
+function currentTheme() {
+  return document.documentElement.dataset.theme || "dark";
+}
+
+function applyTheme(theme) {
+  if (!THEMES.includes(theme)) theme = "dark";
+  if (theme === "dark") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  document.querySelectorAll("[data-theme-option]").forEach(item => {
+    item.setAttribute("aria-checked", String(item.dataset.themeOption === theme));
+  });
+  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable: the choice lasts this visit */ }
+}
+
+function setupThemeSelector() {
+  const btn = document.getElementById("btn-theme");
+  const menu = document.getElementById("theme-menu");
+  const closeMenu = () => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+  };
+
+  document.querySelectorAll("[data-theme-option]").forEach(item => {
+    item.setAttribute("aria-checked", String(item.dataset.themeOption === currentTheme()));
+    item.addEventListener("click", () => {
+      applyTheme(item.dataset.themeOption);
+      closeMenu();
+    });
+  });
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    btn.setAttribute("aria-expanded", String(!menu.hidden));
+  });
+  document.addEventListener("click", (e) => {
+    if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenu();
+  });
 }
 
 // ==================== NAVIGATION ====================
