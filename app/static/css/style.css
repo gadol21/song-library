@@ -1052,8 +1052,8 @@ main {
 }
 .theme-spotlight, .stage-preview.theme-spotlight {
   background:
-    radial-gradient(ellipse at 50% 108%, rgba(255, 228, 160, 0.45), transparent 45%),
-    conic-gradient(from 160deg at 50% -4%, transparent 0deg, rgba(255, 236, 190, 0.28) 22deg, rgba(255, 236, 190, 0.28) 38deg, transparent 58deg),
+    radial-gradient(ellipse at 50% 108%, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 45%, transparent), transparent 45%),
+    conic-gradient(from 160deg at 50% -4%, transparent 0deg, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 28%, transparent) 22deg, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 28%, transparent) 38deg, transparent 58deg),
     radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--prev-stage, #05080f) 70%, #5b6b8b) 0%, var(--prev-stage, #05080f) 55%, color-mix(in srgb, var(--prev-stage, #05080f) 60%, black) 100%);
 }
 .theme-swatch.theme-ai {

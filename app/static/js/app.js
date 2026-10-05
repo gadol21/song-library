@@ -11,13 +11,14 @@ const SONG_COLOR_INPUTS = {
   bg_color: "song-bg-color",
   text_color: "song-text-color",
   title_color: "song-title-color",
-  glow_color: "song-glow-color"   // Aurora Glow only; follows the title color until set
+  glow_color: "song-glow-color",   // Aurora Glow only; follows the title color until set
+  light_color: "song-light-color"  // Spotlight Stage only; follows the title color until set
 };
 const THEME_COLOR_HINTS = {
   blank: "צבעי הרקע, המילים והכותרת של השקופיות והסרטון.",
   aurora: "צבע הרקע הוא בסיס הזוהר, וצבע הזוהר קובע את גווניו. צבע הכותרת הוא צבע הטקסט של הכותרת בלבד.",
-  spotlight: "צבע הרקע הוא הבמה, ובהירות הבמה מכהה או מבהירה אותו. צבע הכותרת קובע את גוון האור. על במה בהירה מאוד מומלץ צבע מילים כהה.",
-  ai: "הרקע הוא התמונה עצמה. צבע המילים נשלח לבינה המלאכותית כדי שהתמונה תנוגד לו, ולכן בחר אותו לפני יצירת הרקע."
+  spotlight: "צבע הרקע הוא הבמה, ובהירות הבמה מכהה או מבהירה אותו. צבע האור קובע את גוון הזרקור. על במה בהירה מאוד מומלץ צבע מילים כהה.",
+  ai: "הרקע הוא התמונה עצמה. צבע המילים נשלח לבינה המלאכותית כדי שהתמונה תנוגד לו, ולכן בחר אותו לפני יצירת הרקע. צבע הכותרת משפיע על כותרת השיר בלבד."
 };
 
 // State
@@ -38,7 +39,7 @@ let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
 let studioTheme = "blank";     // the song's background: blank, aurora, spotlight or ai
-const noColors = () => ({ bg_color: null, text_color: null, title_color: null, glow_color: null });
+const noColors = () => ({ bg_color: null, text_color: null, title_color: null, glow_color: null, light_color: null });
 let studioBrightness = null;   // Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default
 let studioColors = noColors();  // the song's own colors (#rrggbb); null = the default
 let studioBackground = null;   // the AI picture: { url, base64, textColor }; base64 is set only for a picture not yet saved
@@ -991,7 +992,7 @@ function setupAiLyrics() {
 // ---------- Song theme: the background of the song's slides and video ----------
 // A color of the song as it will be exported (the default shows while the song has none of its own)
 function effectiveColor(key) {
-  if (key === "glow_color") return studioColors.glow_color || effectiveColor("title_color");
+  if (key === "glow_color" || key === "light_color") return studioColors[key] || effectiveColor("title_color");
   return studioColors[key] || DEFAULT_PERF_COLORS[key];
 }
 function colorLuminance(hex) {
@@ -1028,7 +1029,6 @@ function updateSongThemeUi() {
   document.getElementById("btn-reset-colors").hidden = !(Object.values(studioColors).some(Boolean) || studioBrightness !== null);
   document.getElementById("color-settings-hint").innerText = THEME_COLOR_HINTS[studioTheme];
   document.getElementById("song-bg-color-label").innerText = studioTheme === "spotlight" ? "צבע הבמה" : "צבע רקע";
-  document.getElementById("song-title-color-label").innerText = studioTheme === "spotlight" ? "צבע כותרת ואור" : "צבע כותרת";
   const warning = document.getElementById("ai-background-warning");
   const stale = !!(studioBackground && studioBackground.textColor && studioBackground.textColor.toLowerCase() !== effectiveTextColor().toLowerCase());
   warning.hidden = !stale;
@@ -1054,6 +1054,7 @@ function updateSongThemeUi() {
   box.style.background = studioTheme === "blank" ? effectiveColor("bg_color") : "";
   box.style.setProperty("--prev-bg", effectiveColor("bg_color"));
   box.style.setProperty("--prev-glow", effectiveColor("glow_color"));
+  box.style.setProperty("--prev-light", effectiveColor("light_color"));
   box.style.setProperty("--prev-stage", stageColor());
   document.getElementById("stage-preview-title").style.color = effectiveColor("title_color");
   document.getElementById("stage-preview-text").style.color = effectiveColor("text_color");
@@ -1426,6 +1427,7 @@ async function saveCurrentSong(redirect = true) {
     text_color: studioColors.text_color || undefined,
     title_color: studioColors.title_color || undefined,
     glow_color: studioTheme === "aurora" ? studioColors.glow_color || undefined : undefined,
+    light_color: studioTheme === "spotlight" ? studioColors.light_color || undefined : undefined,
     stage_brightness: studioTheme === "spotlight" && studioBrightness !== null ? studioBrightness : undefined,
     background_text_color: studioTheme === "ai" && studioBackground && studioBackground.textColor ? studioBackground.textColor : undefined,
     theme_prompt: document.getElementById("theme-prompt").value.trim() || undefined,

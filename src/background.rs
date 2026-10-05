@@ -52,6 +52,14 @@ fn stage_brightness(song: &Dict, theme: &Theme) -> f32 {
     }
 }
 
+/// The color Spotlight Stage's light is made from: the song's own `light_color`, else its title color.
+fn light_color(song: &Dict, theme: &Theme) -> String {
+    match song.get("light_color").and_then(|v| v.as_str()) {
+        Some(c) if crate::theme::is_hex_color(c) => c.to_uppercase(),
+        _ => theme.title_color.clone(),
+    }
+}
+
 /// Where a song's AI background is stored.
 pub fn ai_file(song_id: &str) -> PathBuf {
     crate::storage::background_path(song_id)
@@ -66,7 +74,7 @@ pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(format!("aurora {} {} {}", theme.bg_color, glow_color(song, theme), theme.text_color)),
-        Kind::Spotlight => Some(format!("spotlight {} {} {} {}", theme.bg_color, theme.title_color, theme.text_color, stage_brightness(song, theme))),
+        Kind::Spotlight => Some(format!("spotlight {} {} {} {}", theme.bg_color, light_color(song, theme), theme.text_color, stage_brightness(song, theme))),
         Kind::Ai => {
             let id = py::get_str(song, "id", "");
             let file = ai_file(id);
@@ -81,7 +89,7 @@ pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
-        Kind::Spotlight => Some(spotlight(theme, stage_brightness(song, theme))),
+        Kind::Spotlight => Some(spotlight(theme, &light_color(song, theme), stage_brightness(song, theme))),
         Kind::Ai => {
             let bytes = std::fs::read(ai_file(py::get_str(song, "id", ""))).ok()?;
             match decode(&bytes).map(|(w, h, rgb)| fit_to_slide(w, h, &rgb)) {
@@ -197,9 +205,9 @@ fn aurora(theme: &Theme, glow: &str) -> Image {
 // ---------------------------------------------------------------- Spotlight Stage
 
 /// A dark stage lit by a cone of warm light from above, with a pool of light on the floor and a vignette.
-fn spotlight(theme: &Theme, brightness: f32) -> Image {
+fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
     let bg = to_f(hex_to_rgb(&theme.bg_color));
-    let title = to_f(hex_to_rgb(&theme.title_color));
+    let title = to_f(hex_to_rgb(light));
     let light_text = light_text(theme);
     // The stage is the background color made darker or lighter by the brightness setting
     let base = if brightness <= 100.0 { mix(bg, [0.0; 3], 1.0 - brightness / 100.0) } else { mix(bg, [1.0; 3], (brightness - 100.0) / 100.0) };
@@ -333,7 +341,7 @@ mod tests {
 
     #[test]
     fn procedural_backgrounds_keep_the_middle_calm_and_dark() {
-        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme(), 45.0)] {
+        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme(), &theme().title_color, 45.0)] {
             assert_eq!(img.rgb.len(), WIDTH * HEIGHT * 3);
             // Light text must stay readable: the middle of the slide is dark
             let mid = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 3;
@@ -345,7 +353,8 @@ mod tests {
     #[test]
     fn a_brighter_stage_is_brighter() {
         let mean = |img: Image| img.rgb.iter().map(|&v| v as u64).sum::<u64>() / img.rgb.len() as u64;
-        let (dim, normal, bright) = (mean(spotlight(&theme(), 20.0)), mean(spotlight(&theme(), 45.0)), mean(spotlight(&theme(), 160.0)));
+        let t = theme();
+        let (dim, normal, bright) = (mean(spotlight(&t, &t.title_color, 20.0)), mean(spotlight(&t, &t.title_color, 45.0)), mean(spotlight(&t, &t.title_color, 160.0)));
         assert!(dim < normal && normal < bright, "{} {} {}", dim, normal, bright);
         let mut song = Dict::new();
         assert_eq!(stage_brightness(&song, &theme()), 45.0);
@@ -353,6 +362,14 @@ mod tests {
         assert_eq!(stage_brightness(&song, &theme()), 120.0);
         song.insert("stage_brightness".into(), 900.into());
         assert_eq!(stage_brightness(&song, &theme()), 45.0);
+    }
+
+    #[test]
+    fn spotlight_light_follows_its_own_color_else_the_title() {
+        let mut song = Dict::new();
+        assert_eq!(light_color(&song, &theme()), theme().title_color);
+        song.insert("light_color".into(), "#ffcc00".into());
+        assert_eq!(light_color(&song, &theme()), "#FFCC00");
     }
 
     #[test]
