@@ -28,6 +28,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - 16:9 widescreen layout designed for stage projectors and venue TVs.
    - High-contrast stage theme (midnight slate background, crisp large text, golden accents).
    - Generates intro title slides and slide-per-verse with song progress indicators.
+   - **Background theme per song** (chosen in the studio, used by both the deck and the video): a plain background, *Aurora Glow* (soft colored glows in the corners), *Spotlight Stage* (a cone of light on a dark stage), or an *AI-generated picture* made by Gemini from the song's title, artist and lyrics (optionally with your own extra instructions). The glows follow the show's colors.
    - Embeds the song's audio and, for timed songs, advances the slides by themselves in sync with it (start the slide show and it plays).
 
 5. **🎬 1-Click Full Movie (.mp4) Generator**:
@@ -87,6 +88,7 @@ Nurit/
 │   ├── server.rs             # HTTP API and web UI (axum)
 │   ├── storage.rs            # Filesystem database & LRC generator
 │   ├── pptx.rs               # 16:9 PowerPoint generator (RTL Hebrew enabled)
+│   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
 │   ├── audio.rs              # Decoding, MP3/AAC encoding, durations
 │   ├── gemini*.rs            # Gemini REST client, AI timing, AI lyrics search

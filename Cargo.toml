@@ -32,6 +32,8 @@ ttf-parser = "0.25"
 rustybuzz = "0.20"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 png = "0.18"
+jpeg-decoder = { version = "0.3", default-features = false }
+base64 = "0.22"
 zip = { version = "8", default-features = false, features = ["deflate"] }
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "mp1", "mp2", "aac", "isomp4", "wav", "flac", "ogg", "vorbis", "pcm", "alac", "aiff", "caf"] }
 mp3lame-encoder = "0.2"

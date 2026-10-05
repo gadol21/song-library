@@ -1039,3 +1039,68 @@ main {
 .video-fps-row .form-input:disabled {
   opacity: 0.45;
 }
+
+
+/* Song theme picker (studio) */
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.6rem;
+}
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem;
+  background: var(--bg-primary);
+  border: 2px solid var(--border-color);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.theme-card:hover { border-color: var(--text-muted); }
+.theme-card:has(input:checked) { border-color: var(--accent-cyan); }
+.theme-card input { position: absolute; opacity: 0; pointer-events: none; }
+.theme-card .theme-name { font-weight: 700; font-size: 0.85rem; }
+.theme-card small { color: var(--text-muted); font-size: 0.72rem; line-height: 1.25; }
+.theme-swatch {
+  display: block;
+  height: 52px;
+  border-radius: 6px;
+}
+.theme-blank { background: #0b1120; border: 1px solid #1e293b; }
+.theme-aurora, .stage-preview.theme-aurora {
+  background:
+    radial-gradient(circle at 8% 0%, rgba(56, 189, 248, 0.75), transparent 55%),
+    radial-gradient(circle at 100% 40%, rgba(139, 92, 246, 0.7), transparent 55%),
+    radial-gradient(circle at 40% 115%, rgba(236, 72, 153, 0.55), transparent 50%),
+    #0b1120;
+}
+.theme-spotlight, .stage-preview.theme-spotlight {
+  background:
+    radial-gradient(ellipse at 50% 108%, rgba(255, 228, 160, 0.45), transparent 45%),
+    conic-gradient(from 160deg at 50% -4%, transparent 0deg, rgba(255, 236, 190, 0.28) 22deg, rgba(255, 236, 190, 0.28) 38deg, transparent 58deg),
+    radial-gradient(ellipse at 50% -10%, #3b4a6b 0%, #10151f 55%, #05070c 100%);
+}
+.theme-swatch.theme-ai {
+  background: linear-gradient(135deg, #0f766e, #4338ca 55%, #9d174d);
+  position: relative;
+}
+.theme-swatch.theme-ai::after { content: "🎨"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.5rem; }
+.stage-preview.theme-ai { background-size: cover; background-position: center; }
+.ai-background-box {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  background: var(--bg-primary);
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+}
+.ai-background-box small { display: block; margin-top: 0.4rem; }
+.ai-background-preview {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+}

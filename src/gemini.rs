@@ -280,7 +280,12 @@ impl Client {
 
     /// generate_content, retrying a few times when Google reports it is busy (HTTP 5xx).
     pub async fn generate_content(&self, body: &Value) -> Result<Value, GeminiError> {
-        let url = format!("{}/v1beta/models/{}:generateContent", self.base, GEMINI_MODEL);
+        self.generate_content_with(GEMINI_MODEL, body).await
+    }
+
+    /// The same for another model (the image model).
+    pub async fn generate_content_with(&self, model: &str, body: &Value) -> Result<Value, GeminiError> {
+        let url = format!("{}/v1beta/models/{}:generateContent", self.base, model);
         let mut attempt = 0;
         loop {
             match self.send_json(reqwest::Method::POST, &url, Some(body)).await {

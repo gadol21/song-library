@@ -29,6 +29,8 @@ let studioVerses = [];
 let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
+let studioTheme = "blank";     // the song's background: blank, aurora, spotlight or ai
+let studioBackground = null;   // the AI picture: { url, base64 }; base64 is set only for a picture not yet saved
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
 
 // Fullscreen Stage State
@@ -80,6 +82,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupStudio();
   setupAiTiming();
   setupAiLyrics();
+  setupSongTheme();
   setupSetlist();
   setupFullscreenStage();
   loadSongs();
@@ -776,6 +779,7 @@ function setupAiTiming() {
 // The shared AI dialog's heading and the "usually takes" line, which differ per operation
 const AI_DIALOG_TIMING = { title: "תזמון אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." };
 const AI_DIALOG_LYRICS = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
+const AI_DIALOG_BACKGROUND = { title: "יצירת רקע", usual: "זה לוקח בדרך כלל חצי דקה." };
 const AI_DIALOG_KARAOKE = { title: "חיפוש גרסת קריוקי", usual: "זה לוקח בדרך כלל כמה שניות." };
 
 function setAiDialogText({ title, usual }) {
@@ -973,6 +977,88 @@ function setupAiLyrics() {
   updateAiLyricsButton();
 }
 
+// ---------- Song theme: the background of the song's slides and video ----------
+function updateSongThemeUi() {
+  for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
+    radio.checked = radio.value === studioTheme;
+  }
+  document.getElementById("ai-background-box").hidden = studioTheme !== "ai";
+
+  const preview = document.getElementById("ai-background-preview");
+  preview.hidden = !studioBackground;
+  if (studioBackground) preview.src = studioBackground.url;
+  document.getElementById("btn-ai-background-text").innerText = studioBackground ? "צור רקע חדש" : "צור רקע";
+
+  const ready = !!(document.getElementById("song-title").value.trim() && document.getElementById("song-raw-lyrics").value.trim());
+  document.getElementById("btn-ai-background").disabled = !ready;
+  document.getElementById("ai-background-hint").hidden = ready;
+
+  // The live preview shows the chosen look
+  const box = document.getElementById("stage-preview-box");
+  box.classList.remove("theme-aurora", "theme-spotlight", "theme-ai");
+  box.style.backgroundImage = "";
+  if (studioTheme === "aurora" || studioTheme === "spotlight") {
+    box.classList.add(`theme-${studioTheme}`);
+  } else if (studioTheme === "ai" && studioBackground) {
+    box.classList.add("theme-ai");
+    box.style.backgroundImage = `url("${studioBackground.url}")`;
+  }
+}
+
+function setupSongTheme() {
+  for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
+    radio.addEventListener("change", () => {
+      studioTheme = radio.value;
+      updateSongThemeUi();
+    });
+  }
+  for (const id of ["song-title", "song-raw-lyrics"]) {
+    document.getElementById(id).addEventListener("input", updateSongThemeUi);
+  }
+  document.getElementById("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
+  document.getElementById("theme-prompt").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!document.getElementById("btn-ai-background").disabled) generateBackgroundWithAi();
+    }
+  });
+  updateSongThemeUi();
+}
+
+async function generateBackgroundWithAi() {
+  const title = document.getElementById("song-title").value.trim();
+  const artist = document.getElementById("song-artist").value.trim();
+  const lyrics = document.getElementById("song-raw-lyrics").value.trim();
+  if (!title || !lyrics) return;
+
+  setAiDialogText(AI_DIALOG_BACKGROUND);
+  showAiProgress(`יוצר רקע לשיר "${title}"...`);
+  try {
+    const res = await fetch("/api/ai/generate-background", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title, artist, lyrics,
+        prompt: document.getElementById("theme-prompt").value.trim(),
+        text_color: DEFAULT_PERF_COLORS.text_color
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "יצירת הרקע נכשלה");
+
+    studioBackground = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64 };
+    updateSongThemeUi();
+    showAiResult(`
+      <p style="font-weight: 700;">✅ הרקע נוצר</p>
+      <img src="${studioBackground.url}" alt="" style="width: 100%; border-radius: 8px; margin-top: 0.5rem;">
+      <p class="ai-note" style="margin-top: 0.6rem;">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
+      <p class="ai-note" style="margin-top: 0.4rem;">${escapeHtml(data.model)}: ${data.input_tokens.toLocaleString("en-US")} טוקנים בקלט, ${data.output_tokens.toLocaleString("en-US")} בפלט. המחיר לפי התעריף של Google לדגם התמונות. אם המפתח שלך בתוכנית החינמית, לא תחויב.</p>
+    `);
+  } catch (err) {
+    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+  }
+}
+
 function formatVideoLength(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
@@ -1043,6 +1129,7 @@ async function findLyricsWithAi() {
 
     box.value = data.lyrics;
     syncVersesFromLyrics();
+    updateSongThemeUi();
     showAiResult(`
       <p style="font-weight: 700;">✅ נמצאו מילים (${studioVerses.length} בתים)</p>
       ${data.source_url ? `<p class="ai-note" style="margin-top: 0.4rem;">מקור: <span dir="ltr">${escapeHtml(new URL(data.source_url).hostname.replace(/^www\./, ""))}</span></p>` : ""}
@@ -1250,10 +1337,17 @@ async function saveCurrentSong(redirect = true) {
     return null;
   }
 
+  if (studioTheme === "ai" && !studioBackground) {
+    showToast("בחרת רקע AI. צור רקע, או בחר עיצוב אחר.", "error");
+    return null;
+  }
+
   const songData = {
     id: currentEditingSong ? currentEditingSong.id : undefined,
     title,
     artist,
+    theme: studioTheme,
+    theme_prompt: document.getElementById("theme-prompt").value.trim() || undefined,
     youtube_url: studioYoutubeUrl || undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
@@ -1264,6 +1358,9 @@ async function saveCurrentSong(redirect = true) {
   if (selectedAudioFile) {
     formData.append("audio_file", selectedAudioFile);
   }
+  if (studioTheme === "ai" && studioBackground && studioBackground.base64) {
+    formData.append("background_png", studioBackground.base64);
+  }
 
   showToast("שומר שיר במאגר הקבצים...", "info");
   try {
@@ -1273,6 +1370,9 @@ async function saveCurrentSong(redirect = true) {
     });
     const saved = await res.json();
     currentEditingSong = saved;
+    // The picture is on the server now
+    studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}` } : null;
+    updateSongThemeUi();
     showToast(`השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
     if (redirect) {
       resetStudio();
@@ -1292,11 +1392,15 @@ function loadSongIntoStudio(song) {
   studioYoutubeUrl = song.youtube_url || null;
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
+  studioTheme = ["aurora", "spotlight", "ai"].includes(song.theme) ? song.theme : "blank";
+  studioBackground = song.has_background ? { url: `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}` } : null;
+  document.getElementById("theme-prompt").value = song.theme_prompt || "";
   updateAiLyricsButton();
 
   // Join verses into raw text
   const rawText = song.verses.map(v => v.text).join("\n\n");
   document.getElementById("song-raw-lyrics").value = rawText;
+  updateSongThemeUi();
 
   studioVerses = JSON.parse(JSON.stringify(song.verses || []));
   nextUntimedVerseIndex = studioVerses.length;
@@ -1324,6 +1428,10 @@ function resetStudio() {
   document.getElementById("song-audio-file").value = "";
   document.getElementById("song-audio-url").value = "";
   document.getElementById("karaoke-request").value = "";
+  studioTheme = "blank";
+  studioBackground = null;
+  document.getElementById("theme-prompt").value = "";
+  updateSongThemeUi();
   document.getElementById("verse-count-badge").innerText = "זוהו 0 בתים";
   const audio = document.getElementById("studio-audio");
   audio.pause();
