@@ -165,7 +165,13 @@
 
           <!-- The song's look: background of its slides and video -->
           <div class="form-group">
-            <label class="form-label">עיצוב הרקע של השיר (מצגת וסרטון)</label>
+            <label class="form-label">עיצוב השיר (מצגת וסרטון)</label>
+            <div class="text-color-row">
+              <label for="song-text-color">צבע הטקסט</label>
+              <input type="color" id="song-text-color" value="#ffffff">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-text-color" hidden>חזרה לצבע ההופעה</button>
+              <small>בלי בחירה, הצבע הוא צבע הטקסט של ההופעה (ברירת מחדל: לבן). רקע AI נוצר בהתאם לצבע שנבחר כאן, כדי שהטקסט ייראה היטב.</small>
+            </div>
             <div class="theme-options" id="theme-options" role="radiogroup">
               <label class="theme-card">
                 <input type="radio" name="song-theme" value="blank" checked>
@@ -203,6 +209,7 @@
               </div>
               <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
               <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע וניגודי לטקסט הלבן. הרקע נשמר עם השיר רק אחרי "שמור בספרייה".</small>
+              <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
               <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
             </div>
           </div>

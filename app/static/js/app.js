@@ -30,7 +30,8 @@ let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
 let studioTheme = "blank";     // the song's background: blank, aurora, spotlight or ai
-let studioBackground = null;   // the AI picture: { url, base64 }; base64 is set only for a picture not yet saved
+let studioTextColor = null;    // the song's own text color (#rrggbb), or null to use the performance's
+let studioBackground = null;   // the AI picture: { url, base64, textColor }; base64 is set only for a picture not yet saved
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
 
 // Fullscreen Stage State
@@ -978,7 +979,19 @@ function setupAiLyrics() {
 }
 
 // ---------- Song theme: the background of the song's slides and video ----------
+// The color the song's text will have (the show's default is shown while the song has none of its own)
+function effectiveTextColor() {
+  return studioTextColor || DEFAULT_PERF_COLORS.text_color;
+}
+
 function updateSongThemeUi() {
+  document.getElementById("song-text-color").value = effectiveTextColor();
+  document.getElementById("btn-reset-text-color").hidden = !studioTextColor;
+  document.getElementById("stage-preview-text").style.color = studioTextColor || "";
+  const warning = document.getElementById("ai-background-warning");
+  const stale = !!(studioBackground && studioBackground.textColor && studioBackground.textColor.toLowerCase() !== effectiveTextColor().toLowerCase());
+  warning.hidden = !stale;
+  if (stale) warning.innerHTML = `⚠️ הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${escapeHtml(studioBackground.textColor)}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.`;
   for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
     radio.checked = radio.value === studioTheme;
   }
@@ -1015,6 +1028,14 @@ function setupSongTheme() {
   for (const id of ["song-title", "song-raw-lyrics"]) {
     document.getElementById(id).addEventListener("input", updateSongThemeUi);
   }
+  document.getElementById("song-text-color").addEventListener("input", (e) => {
+    studioTextColor = e.target.value;
+    updateSongThemeUi();
+  });
+  document.getElementById("btn-reset-text-color").addEventListener("click", () => {
+    studioTextColor = null;
+    updateSongThemeUi();
+  });
   document.getElementById("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
   document.getElementById("theme-prompt").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -1040,13 +1061,13 @@ async function generateBackgroundWithAi() {
       body: JSON.stringify({
         title, artist, lyrics,
         prompt: document.getElementById("theme-prompt").value.trim(),
-        text_color: DEFAULT_PERF_COLORS.text_color
+        text_color: effectiveTextColor()
       })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "יצירת הרקע נכשלה");
 
-    studioBackground = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64 };
+    studioBackground = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
     updateSongThemeUi();
     showAiResult(`
       <p style="font-weight: 700;">✅ הרקע נוצר</p>
@@ -1347,6 +1368,8 @@ async function saveCurrentSong(redirect = true) {
     title,
     artist,
     theme: studioTheme,
+    text_color: studioTextColor || undefined,
+    background_text_color: studioTheme === "ai" && studioBackground && studioBackground.textColor ? studioBackground.textColor : undefined,
     theme_prompt: document.getElementById("theme-prompt").value.trim() || undefined,
     youtube_url: studioYoutubeUrl || undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
@@ -1371,7 +1394,7 @@ async function saveCurrentSong(redirect = true) {
     const saved = await res.json();
     currentEditingSong = saved;
     // The picture is on the server now
-    studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}` } : null;
+    studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null } : null;
     updateSongThemeUi();
     showToast(`השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
     if (redirect) {
@@ -1393,7 +1416,8 @@ function loadSongIntoStudio(song) {
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
   studioTheme = ["aurora", "spotlight", "ai"].includes(song.theme) ? song.theme : "blank";
-  studioBackground = song.has_background ? { url: `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}` } : null;
+  studioTextColor = /^#[0-9a-fA-F]{6}$/.test(song.text_color || "") ? song.text_color : null;
+  studioBackground = song.has_background ? { url: `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}`, textColor: song.background_text_color || null } : null;
   document.getElementById("theme-prompt").value = song.theme_prompt || "";
   updateAiLyricsButton();
 
@@ -1429,6 +1453,7 @@ function resetStudio() {
   document.getElementById("song-audio-url").value = "";
   document.getElementById("karaoke-request").value = "";
   studioTheme = "blank";
+  studioTextColor = null;
   studioBackground = null;
   document.getElementById("theme-prompt").value = "";
   updateSongThemeUi();
@@ -2002,6 +2027,8 @@ function loadLiveStageSong(index) {
   if (index < 0 || index >= fsSongs.length) return;
   fsCurrentSongIndex = index;
   const song = fsSongs[index];
+  // A song's own text color wins over the show's
+  document.getElementById("fullscreen-stage").style.setProperty("--stage-text-color", song.text_color || performanceColors(currentPerformance).text_color);
 
   const audio = document.getElementById("fs-audio");
   document.getElementById("fs-dock-title").innerText = `${index + 1}. ${song.title}`;

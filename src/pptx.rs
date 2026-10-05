@@ -541,7 +541,7 @@ fn song_background(song: &Dict, theme: &Theme, known: &mut Vec<(String, String)>
 /// With `wait_for_click`, each song with audio stays on its title slide until the presenter clicks; the audio and the
 /// timed slides then start from that click.
 pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str, theme: Option<&Dict>, wait_for_click: bool) -> Result<PathBuf, String> {
-    let theme = resolve_theme(theme);
+    let base_theme = resolve_theme(theme);
     let dir = &paths().presentations;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
 
@@ -551,6 +551,7 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
     let mut backgrounds: Vec<(String, String)> = Vec::new(); // (picture key, media part name), one entry per distinct picture
 
     for song in songs {
+        let theme = base_theme.for_song(song);
         let verses = verses_of(song);
         let sizes = song_font_sizes(song);
         let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;

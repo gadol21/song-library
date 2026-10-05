@@ -1006,6 +1006,7 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path
     };
     let mut movie = Movie::new(frame_rate, rate, channels)?;
     for (song, (pcm, duration)) in songs.iter().zip(&prepared) {
+        let theme = &theme.for_song(song);
         let backdrop = backdrop(theme, background::render(song, theme));
         let script = generate_ass_subtitles(song, *duration, theme);
         let plan = ScreenPlan::new(&script);

@@ -40,8 +40,39 @@ pub fn resolve_theme(source: Option<&Dict>) -> Theme {
     theme
 }
 
+impl Theme {
+    /// The show's colors with the song's own text color (the `text_color` field), if it has a valid one.
+    pub fn for_song(&self, song: &Dict) -> Theme {
+        let mut theme = self.clone();
+        if let Some(Value::String(c)) = song.get("text_color") {
+            if is_hex_color(c) {
+                theme.text_color = c.to_uppercase();
+            }
+        }
+        theme
+    }
+}
+
 /// #RRGGBB as (r, g, b).
 pub fn hex_to_rgb(color: &str) -> (u8, u8, u8) {
     let c = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0);
     (c(1), c(3), c(5))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_can_set_its_own_text_color() {
+        let show = Theme::default();
+        let mut song = Dict::new();
+        assert_eq!(show.for_song(&song), show);
+        song.insert("text_color".into(), "#112233".into());
+        let themed = show.for_song(&song);
+        assert_eq!(themed.text_color, "#112233");
+        assert_eq!((themed.bg_color.as_str(), themed.title_color.as_str()), (show.bg_color.as_str(), show.title_color.as_str()));
+        song.insert("text_color".into(), "red".into());
+        assert_eq!(show.for_song(&song), show);
+    }
 }

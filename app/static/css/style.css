@@ -1104,3 +1104,23 @@ main {
   border-radius: 8px;
   border: 1px solid var(--border-color);
 }
+
+.text-color-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+.text-color-row label { font-weight: 700; font-size: 0.9rem; }
+.text-color-row input[type="color"] {
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.text-color-row small { flex-basis: 100%; color: var(--text-muted); font-size: 0.78rem; }
+.ai-background-warning { color: var(--accent-gold, #f59e0b); font-weight: 600; }
