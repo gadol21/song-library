@@ -13,6 +13,11 @@ use crate::theme::hex_to_rgb;
 /// Gemini's image generation model ("Nano Banana")
 pub const IMAGE_MODEL: &str = "gemini-3.1-flash-image";
 
+/// Price of the image model in USD per 1M tokens: (input, output). Output is where the picture is billed.
+/// Given by the owner (October 2026); update here if Google changes it.
+const INPUT_PRICE_PER_MILLION: f64 = 0.5;
+const OUTPUT_PRICE_PER_MILLION: f64 = 60.0;
+
 /// Lyrics are cut to this many characters in the prompt (it only needs the mood and imagery)
 const MAX_LYRICS_CHARS: usize = 2500;
 
@@ -97,7 +102,23 @@ fn why_no_image(response: &Value) -> String {
     }
 }
 
-/// Generate a background. Returns {"png_base64", "model", "usage"}: the picture as a 1920x1080 PNG, and token counts.
+/// Cost of one request, with the same keys the other AI features report (so the page shows it the same way).
+pub fn compute_cost(input_tokens: i64, output_tokens: i64) -> Map<String, Value> {
+    let input_cost = input_tokens as f64 / 1_000_000.0 * INPUT_PRICE_PER_MILLION;
+    let output_cost = output_tokens as f64 / 1_000_000.0 * OUTPUT_PRICE_PER_MILLION;
+    let mut cost = Map::new();
+    cost.insert("model".into(), json!(IMAGE_MODEL));
+    cost.insert("input_tokens".into(), json!(input_tokens));
+    cost.insert("output_tokens".into(), json!(output_tokens));
+    cost.insert("input_price_per_million".into(), json!(INPUT_PRICE_PER_MILLION));
+    cost.insert("output_price_per_million".into(), json!(OUTPUT_PRICE_PER_MILLION));
+    cost.insert("input_cost_usd".into(), json!(input_cost));
+    cost.insert("output_cost_usd".into(), json!(output_cost));
+    cost.insert("total_cost_usd".into(), json!(input_cost + output_cost));
+    cost
+}
+
+/// Generate a background. Returns {"png_base64", "cost"}: the picture as a 1920x1080 PNG, and what the request cost.
 pub async fn generate_background(title: &str, artist: &str, lyrics: &str, extra: &str, text_color: &str) -> Result<Map<String, Value>, GeminiError> {
     let client = Client::new(gemini::api_key()?);
     let body = build_request(&build_prompt(title, artist, lyrics, extra, text_color));
@@ -111,9 +132,9 @@ pub async fn generate_background(title: &str, artist: &str, lyrics: &str, extra:
     let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
     let mut out = Map::new();
     out.insert("png_base64".into(), json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png)));
-    out.insert("model".into(), json!(IMAGE_MODEL));
-    out.insert("input_tokens".into(), json!(count("promptTokenCount")));
-    out.insert("output_tokens".into(), json!(count("candidatesTokenCount") + count("thoughtsTokenCount")));
+    // Thinking tokens, if the model used any, are billed as output
+    let output_tokens = count("candidatesTokenCount") + count("thoughtsTokenCount");
+    out.insert("cost".into(), Value::Object(compute_cost(count("promptTokenCount"), output_tokens)));
     Ok(out)
 }
 
@@ -134,6 +155,15 @@ mod tests {
         let p = build_prompt("Song", "", "la", "a beach at dusk", "#101010");
         assert!(p.contains("light and soft") && p.contains("a beach at dusk"));
         assert!(!p.contains(" by "));
+    }
+
+    #[test]
+    fn cost_matches_the_price_list() {
+        // The test call: 316 input and 1,461 output tokens
+        let c = compute_cost(316, 1461);
+        let total = c["total_cost_usd"].as_f64().unwrap();
+        assert!((total - 0.087_818).abs() < 1e-6, "{}", total);
+        assert_eq!(c["output_price_per_million"], json!(60.0));
     }
 
     #[test]

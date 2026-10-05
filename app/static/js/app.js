@@ -1052,7 +1052,7 @@ async function generateBackgroundWithAi() {
       <p style="font-weight: 700;">✅ הרקע נוצר</p>
       <img src="${studioBackground.url}" alt="" style="width: 100%; border-radius: 8px; margin-top: 0.5rem;">
       <p class="ai-note" style="margin-top: 0.6rem;">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
-      <p class="ai-note" style="margin-top: 0.4rem;">${escapeHtml(data.model)}: ${data.input_tokens.toLocaleString("en-US")} טוקנים בקלט, ${data.output_tokens.toLocaleString("en-US")} בפלט. המחיר לפי התעריף של Google לדגם התמונות. אם המפתח שלך בתוכנית החינמית, לא תחויב.</p>
+      ${renderAiCost(data.cost)}
     `);
   } catch (err) {
     showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
