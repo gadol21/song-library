@@ -1054,7 +1054,7 @@ main {
   background:
     radial-gradient(ellipse at 50% 108%, rgba(255, 228, 160, 0.45), transparent 45%),
     conic-gradient(from 160deg at 50% -4%, transparent 0deg, rgba(255, 236, 190, 0.28) 22deg, rgba(255, 236, 190, 0.28) 38deg, transparent 58deg),
-    radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--prev-bg, #0b1120) 60%, #5b6b8b) 0%, color-mix(in srgb, var(--prev-bg, #0b1120) 45%, black) 55%, color-mix(in srgb, var(--prev-bg, #0b1120) 20%, black) 100%);
+    radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--prev-stage, #05080f) 70%, #5b6b8b) 0%, var(--prev-stage, #05080f) 55%, color-mix(in srgb, var(--prev-stage, #05080f) 60%, black) 100%);
 }
 .theme-swatch.theme-ai {
   background: linear-gradient(135deg, #0f766e, #4338ca 55%, #9d174d);
@@ -1116,3 +1116,6 @@ main {
       var(--prev-bg, #0b1120);
   }
 }
+
+.color-field output { min-width: 3ch; color: var(--text-muted); font-size: 0.8rem; }
+.color-field input[type="range"] { width: 120px; accent-color: var(--accent-cyan); }

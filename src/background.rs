@@ -39,6 +39,19 @@ fn glow_color(song: &Dict, theme: &Theme) -> String {
     }
 }
 
+fn light_text(theme: &Theme) -> bool {
+    luminance(to_f(hex_to_rgb(&theme.text_color))) >= 0.5
+}
+
+/// How bright Spotlight Stage's stage is, in percent of the background color: 100 is the color itself, less is darker
+/// (toward black), more is lighter (toward white). Unset it is 45 for light text and 150 for dark text.
+fn stage_brightness(song: &Dict, theme: &Theme) -> f32 {
+    match song.get("stage_brightness").and_then(py::float) {
+        Some(v) if (0.0..=200.0).contains(&v) => v as f32,
+        _ => if light_text(theme) { 45.0 } else { 150.0 },
+    }
+}
+
 /// Where a song's AI background is stored.
 pub fn ai_file(song_id: &str) -> PathBuf {
     crate::storage::background_path(song_id)
@@ -53,7 +66,7 @@ pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(format!("aurora {} {} {}", theme.bg_color, glow_color(song, theme), theme.text_color)),
-        Kind::Spotlight => Some(format!("spotlight {} {} {}", theme.bg_color, theme.title_color, theme.text_color)),
+        Kind::Spotlight => Some(format!("spotlight {} {} {} {}", theme.bg_color, theme.title_color, theme.text_color, stage_brightness(song, theme))),
         Kind::Ai => {
             let id = py::get_str(song, "id", "");
             let file = ai_file(id);
@@ -68,7 +81,7 @@ pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
-        Kind::Spotlight => Some(spotlight(theme)),
+        Kind::Spotlight => Some(spotlight(theme, stage_brightness(song, theme))),
         Kind::Ai => {
             let bytes = std::fs::read(ai_file(py::get_str(song, "id", ""))).ok()?;
             match decode(&bytes).map(|(w, h, rgb)| fit_to_slide(w, h, &rgb)) {
@@ -184,12 +197,12 @@ fn aurora(theme: &Theme, glow: &str) -> Image {
 // ---------------------------------------------------------------- Spotlight Stage
 
 /// A dark stage lit by a cone of warm light from above, with a pool of light on the floor and a vignette.
-fn spotlight(theme: &Theme) -> Image {
+fn spotlight(theme: &Theme, brightness: f32) -> Image {
     let bg = to_f(hex_to_rgb(&theme.bg_color));
     let title = to_f(hex_to_rgb(&theme.title_color));
-    let light_text = luminance(to_f(hex_to_rgb(&theme.text_color))) >= 0.5;
-    // Dark text means a light show: a pale stage instead of a dark one
-    let base = if light_text { mix(bg, [0.0; 3], 0.55) } else { mix(bg, [1.0; 3], 0.5) };
+    let light_text = light_text(theme);
+    // The stage is the background color made darker or lighter by the brightness setting
+    let base = if brightness <= 100.0 { mix(bg, [0.0; 3], 1.0 - brightness / 100.0) } else { mix(bg, [1.0; 3], (brightness - 100.0) / 100.0) };
     let warm = mix(vivid(title, 0.0), [1.0, 0.93, 0.76], 0.7);
     let lit = if light_text { mix(base, vivid(title, 0.0), 0.28) } else { [1.0; 3] };
     let aspect = HEIGHT as f32 / WIDTH as f32;
@@ -320,13 +333,26 @@ mod tests {
 
     #[test]
     fn procedural_backgrounds_keep_the_middle_calm_and_dark() {
-        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme())] {
+        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme(), 45.0)] {
             assert_eq!(img.rgb.len(), WIDTH * HEIGHT * 3);
             // Light text must stay readable: the middle of the slide is dark
             let mid = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 3;
             let lum: u32 = img.rgb[mid..mid + 3].iter().map(|&v| v as u32).sum::<u32>() / 3;
             assert!(lum < 110, "middle too bright: {}", lum);
         }
+    }
+
+    #[test]
+    fn a_brighter_stage_is_brighter() {
+        let mean = |img: Image| img.rgb.iter().map(|&v| v as u64).sum::<u64>() / img.rgb.len() as u64;
+        let (dim, normal, bright) = (mean(spotlight(&theme(), 20.0)), mean(spotlight(&theme(), 45.0)), mean(spotlight(&theme(), 160.0)));
+        assert!(dim < normal && normal < bright, "{} {} {}", dim, normal, bright);
+        let mut song = Dict::new();
+        assert_eq!(stage_brightness(&song, &theme()), 45.0);
+        song.insert("stage_brightness".into(), 120.into());
+        assert_eq!(stage_brightness(&song, &theme()), 120.0);
+        song.insert("stage_brightness".into(), 900.into());
+        assert_eq!(stage_brightness(&song, &theme()), 45.0);
     }
 
     #[test]
