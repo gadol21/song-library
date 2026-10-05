@@ -103,6 +103,20 @@ pub fn generate_lrc(verses: &[Value], title: &str, artist: &str) -> String {
     lines.join("\n")
 }
 
+/// The song's AI-generated slide background (a 1920x1080 PNG), used when its theme is "ai".
+pub const BACKGROUND_FILE: &str = "background.png";
+
+/// Store a song's AI background (already a normalized PNG).
+pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
+    let folder = paths().songs.join(song_id);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join(BACKGROUND_FILE), png)
+}
+
+pub fn background_path(song_id: &str) -> PathBuf {
+    paths().songs.join(song_id).join(BACKGROUND_FILE)
+}
+
 /// The song folder's audio.* files, in directory order (the first one is the song's audio).
 fn audio_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
@@ -148,6 +162,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
         };
         let audio = audio_files(&folder);
         data.insert("has_audio".into(), json!(!audio.is_empty()));
+        data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
         }
@@ -176,6 +191,7 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
         Ok(mut data) => {
             let audio = audio_files(&folder);
             data.insert("has_audio".into(), json!(!audio.is_empty()));
+            data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
             if let Some(first) = audio.first() {
                 data.insert("audio_filename".into(), json!(file_name(first)));
                 data.insert("audio_path".into(), json!(first.to_string_lossy()));

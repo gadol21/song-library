@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::audio;
+use crate::background;
 use crate::notes::{self, Seg};
 use crate::config::paths;
 use crate::py::{self, Dict};
@@ -220,12 +221,19 @@ struct SlideXml {
     next_id: u32,
     transition: Option<String>,
     timing: Option<String>,
+    background: Option<String>, // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>, // (type, target); rId1 is the layout
 }
 
 impl SlideXml {
     fn new() -> SlideXml {
-        SlideXml { shapes: String::new(), next_id: 2, transition: None, timing: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
+        SlideXml { shapes: String::new(), next_id: 2, transition: None, timing: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
+    }
+
+    /// Fill the slide with a picture from /ppt/media (a real slide background, so it is not a shape to click on).
+    fn set_background(&mut self, media_name: &str) {
+        let rid = self.rel(RT_IMAGE, &format!("../media/{}", media_name));
+        self.background = Some(rid);
     }
 
     fn rect(&mut self, x: i64, y: i64, cx: i64, cy: i64, color: &str) {
@@ -300,9 +308,13 @@ impl SlideXml {
 
     fn xml(&self) -> String {
         format!(
-            r#"{decl}<p:sld {ns}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{tr}{tm}</p:sld>"#,
+            r#"{decl}<p:sld {ns}><p:cSld>{bg}<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{tr}{tm}</p:sld>"#,
             decl = XML_DECL,
             ns = NS,
+            bg = self.background.as_ref().map_or(String::new(), |rid| format!(
+                r#"<p:bg><p:bgPr><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="{}"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>"#,
+                rid
+            )),
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
             tm = self.timing.as_deref().unwrap_or("")
@@ -359,9 +371,12 @@ fn paragraph(p: &Para) -> Result<String, String> {
 }
 
 /// A stylish title slide introducing the song.
-fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str) -> Result<SlideXml, String> {
+fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str, bg: Option<&str>) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
-    s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+    match bg {
+        Some(name) => s.set_background(name),
+        None => s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color),
+    }
     s.music_notes(theme);
     s.rect(inches(1.5), inches(1.8), inches(10.333), inches(0.08), &theme.title_color);
     let mut paras = Vec::new();
@@ -378,9 +393,12 @@ fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str) -> R
 }
 
 /// A verse slide with the song header and progress indicator.
-fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &Theme, sizes: &Sizes) -> Result<SlideXml, String> {
+fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &Theme, sizes: &Sizes, bg: Option<&str>) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
-    s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+    match bg {
+        Some(name) => s.set_background(name),
+        None => s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color),
+    }
     s.music_notes(theme);
     let header = header_text(song, verse, index, total);
     let p = paragraph(&Para { text: &header, size_pt: sizes.header, bold: true, color: &theme.title_color, space_before_pt: None, line_spacing: None })?;
@@ -505,25 +523,43 @@ fn audio_duration(song: &Dict, audio_path: &Path) -> f64 {
     song.get("duration").and_then(py::float).filter(|d| *d != 0.0).unwrap_or(0.0)
 }
 
+/// The media part holding a song's background picture (added to the package the first time it is needed), or None for a
+/// song with a plain background.
+fn song_background(song: &Dict, theme: &Theme, known: &mut Vec<(String, String)>, media: &mut Vec<Media>) -> Result<Option<String>, String> {
+    let Some(key) = background::cache_key(song, theme) else { return Ok(None) };
+    if let Some((_, name)) = known.iter().find(|(k, _)| *k == key) {
+        return Ok(Some(name.clone()));
+    }
+    let Some(image) = background::render(song, theme) else { return Ok(None) };
+    let name = format!("background{}.png", known.len() + 1);
+    media.push(Media { name: name.clone(), content_type: Some("image/png"), data: background::to_png(&image.rgb)? });
+    known.push((key, name.clone()));
+    Ok(Some(name))
+}
+
 /// Generate a 16:9 widescreen deck for a setlist or song; returns its path.
 /// With `wait_for_click`, each song with audio stays on its title slide until the presenter clicks; the audio and the
 /// timed slides then start from that click.
 pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str, theme: Option<&Dict>, wait_for_click: bool) -> Result<PathBuf, String> {
-    let theme = resolve_theme(theme);
+    let base_theme = resolve_theme(theme);
     let dir = &paths().presentations;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
 
     let mut slides: Vec<SlideXml> = Vec::new();
     let mut media: Vec<Media> = Vec::new();
     let mut icon_used = false;
+    let mut backgrounds: Vec<(String, String)> = Vec::new(); // (picture key, media part name), one entry per distinct picture
 
     for song in songs {
+        let theme = base_theme.for_song(song);
         let verses = verses_of(song);
         let sizes = song_font_sizes(song);
+        let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;
+        let bg = bg.as_deref();
         let first = slides.len();
-        slides.push(title_slide(song, &theme, &sizes, title)?);
+        slides.push(title_slide(song, &theme, &sizes, title, bg)?);
         for (i, verse) in verses.iter().enumerate() {
-            slides.push(verse_slide(song, verse, i + 1, verses.len(), &theme, &sizes)?);
+            slides.push(verse_slide(song, verse, i + 1, verses.len(), &theme, &sizes, bg)?);
         }
         let mut count = slides.len() - first;
 
@@ -540,7 +576,7 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
             // The first title slide waits for a click; the audio starts on the slide after it
             if plan.as_ref().is_some_and(|p| p.audio_on_title) {
                 // An identical copy of the title carries the audio and the intro time, so nothing changes on screen
-                slides.insert(first + 1, title_slide(song, &theme, &sizes, title)?);
+                slides.insert(first + 1, title_slide(song, &theme, &sizes, title, bg)?);
                 count += 1;
                 if let Some(d) = durations.as_mut() {
                     d.insert(0, None);

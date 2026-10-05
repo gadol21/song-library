@@ -1,10 +1,12 @@
 //! Sing-Along Studio: song library, verse timing, PowerPoint decks and karaoke videos.
 
 pub mod audio;
+pub mod background;
 pub mod config;
 #[cfg(windows)]
 pub mod desktop;
 pub mod gemini;
+pub mod gemini_background;
 pub mod gemini_lyrics;
 pub mod gemini_timing;
 pub mod html_text;

@@ -6,10 +6,19 @@ const DEFAULT_PERF_COLORS = {
   text_color: "#ffffff",
   title_color: "#38bdf8"
 };
-const PERF_COLOR_INPUTS = {
-  bg_color: "perf-bg-color",
-  text_color: "perf-text-color",
-  title_color: "perf-title-color"
+// The color settings of a song (studio), with the input of each; which are shown depends on the theme
+const SONG_COLOR_INPUTS = {
+  bg_color: "song-bg-color",
+  text_color: "song-text-color",
+  title_color: "song-title-color",
+  glow_color: "song-glow-color",   // Aurora Glow only; follows the title color until set
+  light_color: "song-light-color"  // Spotlight Stage only; follows the title color until set
+};
+const THEME_COLOR_HINTS = {
+  blank: "צבעי הרקע, המילים והכותרת של השקופיות והסרטון.",
+  aurora: "צבע הרקע הוא בסיס הזוהר, וצבע הזוהר קובע את גווניו. צבע הכותרת הוא צבע הטקסט של הכותרת בלבד.",
+  spotlight: "צבע הרקע הוא הבמה, ובהירות הבמה מכהה או מבהירה אותו. צבע האור קובע את גוון הזרקור. על במה בהירה מאוד מומלץ צבע מילים כהה.",
+  ai: "הרקע הוא התמונה עצמה. צבע המילים נשלח לבינה המלאכותית כדי שהתמונה תנוגד לו, ולכן בחר אותו לפני יצירת הרקע. צבע הכותרת משפיע על כותרת השיר בלבד."
 };
 
 // State
@@ -29,6 +38,11 @@ let studioVerses = [];
 let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;
+let studioTheme = "blank";     // the song's background: blank, aurora, spotlight or ai
+const noColors = () => ({ bg_color: null, text_color: null, title_color: null, glow_color: null, light_color: null });
+let studioBrightness = null;   // Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default
+let studioColors = noColors();  // the song's own colors (#rrggbb); null = the default
+let studioBackground = null;   // the AI picture: { url, base64, textColor }; base64 is set only for a picture not yet saved
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
 
 // Fullscreen Stage State
@@ -80,6 +94,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupStudio();
   setupAiTiming();
   setupAiLyrics();
+  setupSongTheme();
   setupSetlist();
   setupFullscreenStage();
   loadSongs();
@@ -776,6 +791,7 @@ function setupAiTiming() {
 // The shared AI dialog's heading and the "usually takes" line, which differ per operation
 const AI_DIALOG_TIMING = { title: "תזמון אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." };
 const AI_DIALOG_LYRICS = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
+const AI_DIALOG_BACKGROUND = { title: "יצירת רקע", usual: "זה לוקח בדרך כלל חצי דקה." };
 const AI_DIALOG_KARAOKE = { title: "חיפוש גרסת קריוקי", usual: "זה לוקח בדרך כלל כמה שניות." };
 
 function setAiDialogText({ title, usual }) {
@@ -973,6 +989,152 @@ function setupAiLyrics() {
   updateAiLyricsButton();
 }
 
+// ---------- Song theme: the background of the song's slides and video ----------
+// A color of the song as it will be exported (the default shows while the song has none of its own)
+function effectiveColor(key) {
+  if (key === "glow_color" || key === "light_color") return studioColors[key] || effectiveColor("title_color");
+  return studioColors[key] || DEFAULT_PERF_COLORS[key];
+}
+function colorLuminance(hex) {
+  const c = (i) => parseInt(hex.slice(i, i + 2), 16) / 255;
+  return 0.2126 * c(1) + 0.7152 * c(3) + 0.0722 * c(5);
+}
+// Spotlight's stage: 45% for light text, 150% for dark text (as the exports do), unless the song says otherwise
+function effectiveBrightness() {
+  if (studioBrightness !== null) return studioBrightness;
+  return colorLuminance(effectiveColor("text_color")) >= 0.5 ? 45 : 150;
+}
+// The stage color the exports will draw: the background color toward black below 100%, toward white above
+function stageColor() {
+  const hex = effectiveColor("bg_color");
+  const b = effectiveBrightness();
+  const [target, t] = b <= 100 ? [0, 1 - b / 100] : [255, (b - 100) / 100];
+  const ch = (i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - t) + target * t);
+  return `rgb(${ch(1)}, ${ch(3)}, ${ch(5)})`;
+}
+function effectiveTextColor() {
+  return effectiveColor("text_color");
+}
+
+function updateSongThemeUi() {
+  for (const [key, inputId] of Object.entries(SONG_COLOR_INPUTS)) {
+    document.getElementById(inputId).value = effectiveColor(key);
+  }
+  // Only the colors that matter for the chosen theme are shown
+  for (const field of document.querySelectorAll("#color-settings .color-field")) {
+    field.hidden = !field.dataset.themes.split(" ").includes(studioTheme);
+  }
+  document.getElementById("song-stage-brightness").value = effectiveBrightness();
+  document.getElementById("song-stage-brightness-value").value = `${effectiveBrightness()}%`;
+  document.getElementById("btn-reset-colors").hidden = !(Object.values(studioColors).some(Boolean) || studioBrightness !== null);
+  document.getElementById("color-settings-hint").innerText = THEME_COLOR_HINTS[studioTheme];
+  document.getElementById("song-bg-color-label").innerText = studioTheme === "spotlight" ? "צבע הבמה" : "צבע רקע";
+  const warning = document.getElementById("ai-background-warning");
+  const stale = !!(studioBackground && studioBackground.textColor && studioBackground.textColor.toLowerCase() !== effectiveTextColor().toLowerCase());
+  warning.hidden = !stale;
+  if (stale) warning.innerHTML = `⚠️ הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${escapeHtml(studioBackground.textColor)}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.`;
+  for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
+    radio.checked = radio.value === studioTheme;
+  }
+  document.getElementById("ai-background-box").hidden = studioTheme !== "ai";
+
+  const preview = document.getElementById("ai-background-preview");
+  preview.hidden = !studioBackground;
+  if (studioBackground) preview.src = studioBackground.url;
+  document.getElementById("btn-ai-background-text").innerText = studioBackground ? "צור רקע חדש" : "צור רקע";
+
+  const ready = !!(document.getElementById("song-title").value.trim() && document.getElementById("song-raw-lyrics").value.trim());
+  document.getElementById("btn-ai-background").disabled = !ready;
+  document.getElementById("ai-background-hint").hidden = ready;
+
+  // The live preview shows the chosen look
+  const box = document.getElementById("stage-preview-box");
+  box.classList.remove("theme-aurora", "theme-spotlight", "theme-ai");
+  box.style.backgroundImage = "";
+  box.style.background = studioTheme === "blank" ? effectiveColor("bg_color") : "";
+  box.style.setProperty("--prev-bg", effectiveColor("bg_color"));
+  box.style.setProperty("--prev-glow", effectiveColor("glow_color"));
+  box.style.setProperty("--prev-light", effectiveColor("light_color"));
+  box.style.setProperty("--prev-stage", stageColor());
+  document.getElementById("stage-preview-title").style.color = effectiveColor("title_color");
+  document.getElementById("stage-preview-text").style.color = effectiveColor("text_color");
+  if (studioTheme === "aurora" || studioTheme === "spotlight") {
+    box.classList.add(`theme-${studioTheme}`);
+  } else if (studioTheme === "ai" && studioBackground) {
+    box.classList.add("theme-ai");
+    box.style.backgroundImage = `url("${studioBackground.url}")`;
+  }
+}
+
+function setupSongTheme() {
+  for (const radio of document.querySelectorAll('input[name="song-theme"]')) {
+    radio.addEventListener("change", () => {
+      studioTheme = radio.value;
+      updateSongThemeUi();
+    });
+  }
+  for (const id of ["song-title", "song-raw-lyrics"]) {
+    document.getElementById(id).addEventListener("input", updateSongThemeUi);
+  }
+  for (const [key, inputId] of Object.entries(SONG_COLOR_INPUTS)) {
+    document.getElementById(inputId).addEventListener("input", (e) => {
+      studioColors[key] = e.target.value;
+      updateSongThemeUi();
+    });
+  }
+  document.getElementById("song-stage-brightness").addEventListener("input", (e) => {
+    studioBrightness = Number(e.target.value);
+    updateSongThemeUi();
+  });
+  document.getElementById("btn-reset-colors").addEventListener("click", () => {
+    studioColors = noColors();
+    studioBrightness = null;
+    updateSongThemeUi();
+  });
+  document.getElementById("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
+  document.getElementById("theme-prompt").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!document.getElementById("btn-ai-background").disabled) generateBackgroundWithAi();
+    }
+  });
+  updateSongThemeUi();
+}
+
+async function generateBackgroundWithAi() {
+  const title = document.getElementById("song-title").value.trim();
+  const artist = document.getElementById("song-artist").value.trim();
+  const lyrics = document.getElementById("song-raw-lyrics").value.trim();
+  if (!title || !lyrics) return;
+
+  setAiDialogText(AI_DIALOG_BACKGROUND);
+  showAiProgress(`יוצר רקע לשיר "${title}"...`);
+  try {
+    const res = await fetch("/api/ai/generate-background", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title, artist, lyrics,
+        prompt: document.getElementById("theme-prompt").value.trim(),
+        text_color: effectiveTextColor()
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "יצירת הרקע נכשלה");
+
+    studioBackground = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
+    updateSongThemeUi();
+    showAiResult(`
+      <p style="font-weight: 700;">✅ הרקע נוצר</p>
+      <img src="${studioBackground.url}" alt="" style="width: 100%; border-radius: 8px; margin-top: 0.5rem;">
+      <p class="ai-note" style="margin-top: 0.6rem;">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
+      ${renderAiCost(data.cost)}
+    `);
+  } catch (err) {
+    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+  }
+}
+
 function formatVideoLength(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
@@ -1043,6 +1205,7 @@ async function findLyricsWithAi() {
 
     box.value = data.lyrics;
     syncVersesFromLyrics();
+    updateSongThemeUi();
     showAiResult(`
       <p style="font-weight: 700;">✅ נמצאו מילים (${studioVerses.length} בתים)</p>
       ${data.source_url ? `<p class="ai-note" style="margin-top: 0.4rem;">מקור: <span dir="ltr">${escapeHtml(new URL(data.source_url).hostname.replace(/^www\./, ""))}</span></p>` : ""}
@@ -1250,10 +1413,24 @@ async function saveCurrentSong(redirect = true) {
     return null;
   }
 
+  if (studioTheme === "ai" && !studioBackground) {
+    showToast("בחרת רקע AI. צור רקע, או בחר עיצוב אחר.", "error");
+    return null;
+  }
+
   const songData = {
     id: currentEditingSong ? currentEditingSong.id : undefined,
     title,
     artist,
+    theme: studioTheme,
+    bg_color: studioColors.bg_color || undefined,
+    text_color: studioColors.text_color || undefined,
+    title_color: studioColors.title_color || undefined,
+    glow_color: studioTheme === "aurora" ? studioColors.glow_color || undefined : undefined,
+    light_color: studioTheme === "spotlight" ? studioColors.light_color || undefined : undefined,
+    stage_brightness: studioTheme === "spotlight" && studioBrightness !== null ? studioBrightness : undefined,
+    background_text_color: studioTheme === "ai" && studioBackground && studioBackground.textColor ? studioBackground.textColor : undefined,
+    theme_prompt: document.getElementById("theme-prompt").value.trim() || undefined,
     youtube_url: studioYoutubeUrl || undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
@@ -1264,6 +1441,9 @@ async function saveCurrentSong(redirect = true) {
   if (selectedAudioFile) {
     formData.append("audio_file", selectedAudioFile);
   }
+  if (studioTheme === "ai" && studioBackground && studioBackground.base64) {
+    formData.append("background_png", studioBackground.base64);
+  }
 
   showToast("שומר שיר במאגר הקבצים...", "info");
   try {
@@ -1273,6 +1453,9 @@ async function saveCurrentSong(redirect = true) {
     });
     const saved = await res.json();
     currentEditingSong = saved;
+    // The picture is on the server now
+    studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null } : null;
+    updateSongThemeUi();
     showToast(`השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
     if (redirect) {
       resetStudio();
@@ -1292,11 +1475,19 @@ function loadSongIntoStudio(song) {
   studioYoutubeUrl = song.youtube_url || null;
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
+  studioTheme = ["aurora", "spotlight", "ai"].includes(song.theme) ? song.theme : "blank";
+  studioBrightness = Number.isFinite(song.stage_brightness) && song.stage_brightness >= 0 && song.stage_brightness <= 200 ? song.stage_brightness : null;
+  for (const key of Object.keys(studioColors)) {
+    studioColors[key] = /^#[0-9a-fA-F]{6}$/.test(song[key] || "") ? song[key] : null;
+  }
+  studioBackground = song.has_background ? { url: `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}`, textColor: song.background_text_color || null } : null;
+  document.getElementById("theme-prompt").value = song.theme_prompt || "";
   updateAiLyricsButton();
 
   // Join verses into raw text
   const rawText = song.verses.map(v => v.text).join("\n\n");
   document.getElementById("song-raw-lyrics").value = rawText;
+  updateSongThemeUi();
 
   studioVerses = JSON.parse(JSON.stringify(song.verses || []));
   nextUntimedVerseIndex = studioVerses.length;
@@ -1324,6 +1515,12 @@ function resetStudio() {
   document.getElementById("song-audio-file").value = "";
   document.getElementById("song-audio-url").value = "";
   document.getElementById("karaoke-request").value = "";
+  studioTheme = "blank";
+  studioColors = noColors();
+  studioBrightness = null;
+  studioBackground = null;
+  document.getElementById("theme-prompt").value = "";
+  updateSongThemeUi();
   document.getElementById("verse-count-badge").innerText = "זוהו 0 בתים";
   const audio = document.getElementById("studio-audio");
   audio.pause();
@@ -1378,16 +1575,6 @@ function setupSetlist() {
     });
   }
 
-  Object.entries(PERF_COLOR_INPUTS).forEach(([key, inputId]) => {
-    document.getElementById(inputId).addEventListener("input", (e) => {
-      currentPerformance[key] = e.target.value;
-    });
-  });
-  document.getElementById("btn-reset-perf-colors").addEventListener("click", () => {
-    Object.assign(currentPerformance, DEFAULT_PERF_COLORS);
-    renderPerformanceColors();
-  });
-
   document.getElementById("btn-export-perf-pptx").addEventListener("click", () => exportPerformancePptx());
   document.getElementById("btn-export-perf-video").addEventListener("click", () => exportPerformanceVideo());
   document.getElementById("btn-launch-fullscreen").addEventListener("click", () => launchFullscreenFromSetlist());
@@ -1439,12 +1626,6 @@ function performanceColors(perf) {
   return colors;
 }
 
-function renderPerformanceColors() {
-  Object.entries(PERF_COLOR_INPUTS).forEach(([key, inputId]) => {
-    document.getElementById(inputId).value = currentPerformance[key];
-  });
-}
-
 function loadPerformanceIntoState(perf) {
   currentPerformance = {
     id: perf.id,
@@ -1455,7 +1636,6 @@ function loadPerformanceIntoState(perf) {
   };
   document.getElementById("perf-title").value = currentPerformance.title;
   document.getElementById("perf-date").value = currentPerformance.date;
-  renderPerformanceColors();
   renderSetlistQueue();
   renderSetlistAvailableSongs();
 }
@@ -1470,7 +1650,6 @@ function resetPerformance() {
   };
   document.getElementById("perf-title").value = currentPerformance.title;
   document.getElementById("perf-date").value = currentPerformance.date;
-  renderPerformanceColors();
   renderSetlistQueue();
   renderSetlistAvailableSongs();
 }
@@ -1607,8 +1786,7 @@ async function savePerformance() {
     id: currentPerformance.id || undefined,
     title: title,
     date: date,
-    song_ids: currentPerformance.song_ids || [],
-    ...performanceColors(currentPerformance)
+    song_ids: currentPerformance.song_ids || []
   };
 
   try {
@@ -1732,12 +1910,14 @@ function computeStageSizes(song) {
   headerEl.style.fontSize = `${header}px`;
 }
 
-function applyStageColors() {
+// A song's colors on the live stage: its own, else the (older) performance's, else the defaults
+function applyStageColors(song) {
   const stage = document.getElementById("fullscreen-stage");
-  const colors = performanceColors(currentPerformance);
-  stage.style.background = colors.bg_color;
-  stage.style.setProperty("--stage-text-color", colors.text_color);
-  stage.style.setProperty("--stage-title-color", colors.title_color);
+  const fallback = performanceColors(currentPerformance);
+  const pick = (key) => (song && /^#[0-9a-f]{6}$/i.test(song[key] || "") ? song[key] : fallback[key]);
+  stage.style.background = pick("bg_color");
+  stage.style.setProperty("--stage-text-color", pick("text_color"));
+  stage.style.setProperty("--stage-title-color", pick("title_color"));
 }
 
 function setupFullscreenStage() {
@@ -1881,7 +2061,6 @@ function launchFullscreenFromSetlist() {
   }
 
   const stage = document.getElementById("fullscreen-stage");
-  applyStageColors();
   stage.classList.add("active");
   if (document.documentElement.requestFullscreen) {
     document.documentElement.requestFullscreen().catch(() => {});
@@ -1894,6 +2073,7 @@ function loadLiveStageSong(index) {
   if (index < 0 || index >= fsSongs.length) return;
   fsCurrentSongIndex = index;
   const song = fsSongs[index];
+  applyStageColors(song);
 
   const audio = document.getElementById("fs-audio");
   document.getElementById("fs-dock-title").innerText = `${index + 1}. ${song.title}`;

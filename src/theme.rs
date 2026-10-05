@@ -21,7 +21,7 @@ impl Default for Theme {
     }
 }
 
-fn is_hex_color(s: &str) -> bool {
+pub fn is_hex_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -40,8 +40,43 @@ pub fn resolve_theme(source: Option<&Dict>) -> Theme {
     theme
 }
 
+impl Theme {
+    /// The colors a song is shown in: its own `bg_color`, `text_color` and `title_color` where it has valid ones,
+    /// otherwise these (the show's, or the defaults).
+    pub fn for_song(&self, song: &Dict) -> Theme {
+        let mut theme = self.clone();
+        for (key, slot) in [("bg_color", &mut theme.bg_color), ("text_color", &mut theme.text_color), ("title_color", &mut theme.title_color)] {
+            if let Some(Value::String(c)) = song.get(key) {
+                if is_hex_color(c) {
+                    *slot = c.to_uppercase();
+                }
+            }
+        }
+        theme
+    }
+}
+
 /// #RRGGBB as (r, g, b).
 pub fn hex_to_rgb(color: &str) -> (u8, u8, u8) {
     let c = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0);
     (c(1), c(3), c(5))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_can_set_its_own_colors() {
+        let show = Theme::default();
+        let mut song = Dict::new();
+        assert_eq!(show.for_song(&song), show);
+        song.insert("text_color".into(), "#112233".into());
+        song.insert("bg_color".into(), "#abcdef".into());
+        let themed = show.for_song(&song);
+        assert_eq!((themed.text_color.as_str(), themed.bg_color.as_str()), ("#112233", "#ABCDEF"));
+        assert_eq!(themed.title_color, show.title_color);
+        song.insert("text_color".into(), "red".into());
+        assert_eq!(show.for_song(&song).text_color, show.text_color);
+    }
 }

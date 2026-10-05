@@ -424,33 +424,6 @@ main {
   color: var(--text-muted);
 }
 
-.color-picker-row {
-  display: flex;
-  gap: 1.25rem;
-  align-items: center;
-  flex-wrap: wrap;
-  margin: 1rem 0;
-}
-
-.color-picker {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.9rem;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.color-picker input[type="color"] {
-  width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: none;
-  cursor: pointer;
-}
-
 .form-input:focus, .form-textarea:focus {
   outline: none;
   border-color: var(--accent-cyan);
@@ -1039,3 +1012,110 @@ main {
 .video-fps-row .form-input:disabled {
   opacity: 0.45;
 }
+
+
+/* Song theme picker (studio) */
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.6rem;
+}
+.theme-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem;
+  background: var(--bg-primary);
+  border: 2px solid var(--border-color);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.theme-card:hover { border-color: var(--text-muted); }
+.theme-card:has(input:checked) { border-color: var(--accent-cyan); }
+.theme-card input { position: absolute; opacity: 0; pointer-events: none; }
+.theme-card .theme-name { font-weight: 700; font-size: 0.85rem; }
+.theme-card small { color: var(--text-muted); font-size: 0.72rem; line-height: 1.25; }
+.theme-swatch {
+  display: block;
+  height: 52px;
+  border-radius: 6px;
+}
+.theme-blank { background: #0b1120; border: 1px solid #1e293b; }
+.theme-aurora, .stage-preview.theme-aurora {
+  background:
+    radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--prev-glow, #38bdf8) 75%, transparent), transparent 55%),
+    radial-gradient(circle at 100% 40%, rgba(139, 92, 246, 0.7), transparent 55%),
+    radial-gradient(circle at 40% 115%, rgba(236, 72, 153, 0.55), transparent 50%),
+    var(--prev-bg, #0b1120);
+}
+.theme-spotlight, .stage-preview.theme-spotlight {
+  background:
+    radial-gradient(ellipse at 50% 108%, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 45%, transparent), transparent 45%),
+    conic-gradient(from 160deg at 50% -4%, transparent 0deg, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 28%, transparent) 22deg, color-mix(in srgb, color-mix(in srgb, var(--prev-light, #ffe4a0) 30%, #ffedc2) 28%, transparent) 38deg, transparent 58deg),
+    radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--prev-stage, #05080f) 70%, #5b6b8b) 0%, var(--prev-stage, #05080f) 55%, color-mix(in srgb, var(--prev-stage, #05080f) 60%, black) 100%);
+}
+.theme-swatch.theme-ai {
+  background: linear-gradient(135deg, #0f766e, #4338ca 55%, #9d174d);
+  position: relative;
+}
+.theme-swatch.theme-ai::after { content: "🎨"; position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.5rem; }
+.stage-preview.theme-ai { background-size: cover; background-position: center; }
+.ai-background-box {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  background: var(--bg-primary);
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+}
+.ai-background-box small { display: block; margin-top: 0.4rem; }
+.ai-background-preview {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+}
+
+.color-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin-top: 0.75rem;
+}
+.color-field {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.color-field[hidden] { display: none; }
+.color-field input[type="color"] {
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.color-settings small { flex-basis: 100%; color: var(--text-muted); font-size: 0.78rem; }
+.ai-background-warning { color: var(--accent-gold, #f59e0b); font-weight: 600; }
+
+/* The live preview's Aurora glows follow the title color like the exports do (hue turned 0, 70 and 150 degrees) */
+@supports (color: hsl(from red h s l)) {
+  .stage-preview.theme-aurora {
+    background:
+      radial-gradient(circle at 10% -7%, hsl(from var(--prev-glow, #38bdf8) h clamp(65, s, 95) 52 / 0.65), transparent 55%),
+      radial-gradient(circle at 97% 60%, hsl(from var(--prev-glow, #38bdf8) calc(h + 70) clamp(65, s, 95) 52 / 0.6), transparent 55%),
+      radial-gradient(circle at 40% 117%, hsl(from var(--prev-glow, #38bdf8) calc(h + 150) clamp(65, s, 95) 52 / 0.5), transparent 50%),
+      var(--prev-bg, #0b1120);
+  }
+}
+
+.color-field output { min-width: 3ch; color: var(--text-muted); font-size: 0.8rem; }
+.color-field input[type="range"] { width: 120px; accent-color: var(--accent-cyan); }

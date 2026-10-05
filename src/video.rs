@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::audio::{self, AacEncoder};
+use crate::background;
 use crate::config::paths;
 use crate::mp4::{self, OutSample, OutTrack};
 use crate::notes::{self, Seg};
@@ -619,9 +620,13 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
     Ok(())
 }
 
-/// The background every screen is drawn on: the background color with the music notes around the edge.
-pub fn backdrop(theme: &Theme) -> Frame {
-    let mut frame = Frame::new(hex_to_rgb(&theme.bg_color));
+/// The background every screen is drawn on: the background color (or the song's background picture) with the music
+/// notes around the edge.
+pub fn backdrop(theme: &Theme, picture: Option<background::Image>) -> Frame {
+    let mut frame = match picture {
+        Some(image) if image.rgb.len() == OUTPUT_W * OUTPUT_H * 3 => Frame { rgb: image.rgb },
+        _ => Frame::new(hex_to_rgb(&theme.bg_color)),
+    };
     let (r, g, b) = hex_to_rgb(&notes::note_color(theme));
     let scale = (OUTPUT_H as f64 / VIDEO_H) as f32;
     for note in notes::frame_notes() {
@@ -1000,8 +1005,9 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path
         None => (44_100, 2, 128_000),
     };
     let mut movie = Movie::new(frame_rate, rate, channels)?;
-    let backdrop = backdrop(theme);
     for (song, (pcm, duration)) in songs.iter().zip(&prepared) {
+        let theme = &theme.for_song(song);
+        let backdrop = backdrop(theme, background::render(song, theme));
         let script = generate_ass_subtitles(song, *duration, theme);
         let plan = ScreenPlan::new(&script);
         // In a performance each song's part runs a moment past its end in variable-frame-rate mode, as before
