@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="he" dir="rtl">
+<html lang="he" dir="rtl" data-theme="original">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,15 +8,6 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/style.css">
-  <script>
-    // Apply the saved theme (default: original) before the page renders, so it never flashes in another one
-    (function () {
-      var theme = null;
-      try { theme = localStorage.getItem("uiTheme"); } catch (e) { /* storage unavailable */ }
-      if (theme !== "dark" && theme !== "light") theme = "original";
-      document.documentElement.dataset.theme = theme;
-    })();
-  </script>
 </head>
 <body>
 

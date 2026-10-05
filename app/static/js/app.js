@@ -106,6 +106,7 @@ function setupSingleAudioPlayback() {
 // ==================== INITIALIZATION ====================
 document.addEventListener("DOMContentLoaded", () => {
   setupSingleAudioPlayback();
+  loadUiSettings();
   setupThemeSelector();
   setupNavigation();
   setupLibrary();
@@ -216,10 +217,48 @@ function setupUpdateCheck() {
   })();
 }
 
+// ==================== UI SETTINGS ====================
+// Preferences (theme, video export options) are saved by the server in a file in the settings folder,
+// not in localStorage: the desktop app gets a new port, and so a new empty localStorage, at every launch.
+let uiSettings = {};
+
+async function loadUiSettings() {
+  try {
+    const res = await fetch("/api/ui-settings");
+    if (res.ok) uiSettings = await res.json();
+  } catch (e) { /* the page works with defaults */ }
+  migrateLocalVideoOptions();
+}
+
+// Before the settings file, the video export choice lived in this browser's localStorage: move it over once
+function migrateLocalVideoOptions() {
+  const OLD_KEY = "videoExportOptions";
+  try {
+    const old = JSON.parse(localStorage.getItem(OLD_KEY) || "null");
+    localStorage.removeItem(OLD_KEY);
+    const valid = old && old.fps >= VIDEO_FPS_MIN && old.fps <= VIDEO_FPS_MAX;
+    if (valid && !uiSettings.video_export) saveUiSettings({ video_export: { fps: old.fps } });
+  } catch (e) { /* no localStorage or a corrupt value: nothing to move */ }
+}
+
+// Apply changes now and save them; a failed save keeps them for this visit and says so
+async function saveUiSettings(changes) {
+  uiSettings = { ...uiSettings, ...changes };
+  try {
+    const res = await fetch("/api/ui-settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(changes)
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  } catch (err) {
+    showToast("לא ניתן לשמור את ההגדרה: " + err.message, "error");
+  }
+}
+
 // ==================== THEME ====================
-// The theme is the data-theme attribute on <html>. index.html applies the saved choice (default:
-// original) before the page renders; this keeps the menu in sync and saves new choices.
-const THEME_KEY = "uiTheme";
+// The theme is the data-theme attribute on <html>. The server writes the saved theme (default: original)
+// into the page as it sends it, so the first paint is right; this keeps the menu in sync and saves choices.
 const THEMES = ["original", "dark", "light"];
 const DEFAULT_THEME = "original";
 
@@ -233,7 +272,7 @@ function applyTheme(theme) {
   document.querySelectorAll("[data-theme-option]").forEach(item => {
     item.setAttribute("aria-checked", String(item.dataset.themeOption === theme));
   });
-  try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* storage unavailable: the choice lasts this visit */ }
+  saveUiSettings({ theme });
 }
 
 function setupThemeSelector() {
@@ -556,7 +595,6 @@ async function exportSongPptx(songId) {
 }
 
 // ==================== VIDEO EXPORT OPTIONS ====================
-const VIDEO_OPTIONS_KEY = "videoExportOptions";
 const VIDEO_FPS_DEFAULT = 20, VIDEO_FPS_MIN = 1, VIDEO_FPS_MAX = 30;
 
 // Ask how the video should be built. Resolves to { frame_rate } (frames per second), or to null if the user
@@ -565,8 +603,7 @@ function askVideoOptions() {
   const modal = document.getElementById("video-options-modal");
   const fpsInput = document.getElementById("video-fps");
 
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(VIDEO_OPTIONS_KEY) || "{}"); } catch (e) { /* ignore a corrupt value */ }
+  const saved = uiSettings.video_export || {};
   fpsInput.value = saved.fps >= VIDEO_FPS_MIN && saved.fps <= VIDEO_FPS_MAX ? saved.fps : VIDEO_FPS_DEFAULT;
 
   return new Promise(resolve => {
@@ -583,7 +620,7 @@ function askVideoOptions() {
         fpsInput.focus();
         return;
       }
-      localStorage.setItem(VIDEO_OPTIONS_KEY, JSON.stringify({ fps }));
+      saveUiSettings({ video_export: { fps } });
       finish({ frame_rate: fps });
     };
     const onKey = (e) => {

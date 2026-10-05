@@ -30,6 +30,7 @@ pub mod sync;
 pub mod text_fit;
 pub mod theme;
 pub mod update;
+pub mod ui_settings;
 pub mod video;
 pub mod vocals;
 pub mod word_timing;
