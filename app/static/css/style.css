@@ -3810,6 +3810,16 @@ main {
   color: inherit;
 }
 
+[data-theme="original"] .theme-card {
+  background: var(--surface-muted);
+  border-width: 2px;
+}
+
+[data-theme="original"] .theme-card:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: none;
+}
+
 [data-theme="original"] .toast {
   border-inline-start: 4px solid var(--primary);
 }
