@@ -9,11 +9,12 @@
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/style.css">
   <script>
-    // Apply the saved theme before the page renders, so it never flashes in the default one
+    // Apply the saved theme (default: original) before the page renders, so it never flashes in another one
     (function () {
       var theme = null;
       try { theme = localStorage.getItem("uiTheme"); } catch (e) { /* storage unavailable */ }
-      if (theme === "light" || theme === "original") document.documentElement.dataset.theme = theme;
+      if (theme !== "dark" && theme !== "light") theme = "original";
+      document.documentElement.dataset.theme = theme;
     })();
   </script>
 </head>
@@ -103,6 +104,11 @@
           </button>
           <div class="menu theme-menu" id="theme-menu" role="menu" hidden>
             <div class="menu-label">ערכת נושא</div>
+            <button type="button" class="menu-item" role="menuitemradio" data-theme-option="original">
+              <span class="ui-swatch ui-swatch-original"></span>
+              <span class="menu-item-text">מקורי</span>
+              <svg class="icon menu-check"><use href="#i-check"/></svg>
+            </button>
             <button type="button" class="menu-item" role="menuitemradio" data-theme-option="dark">
               <span class="ui-swatch ui-swatch-dark"></span>
               <span class="menu-item-text">כהה</span>
@@ -111,11 +117,6 @@
             <button type="button" class="menu-item" role="menuitemradio" data-theme-option="light">
               <span class="ui-swatch ui-swatch-light"></span>
               <span class="menu-item-text">בהיר</span>
-              <svg class="icon menu-check"><use href="#i-check"/></svg>
-            </button>
-            <button type="button" class="menu-item" role="menuitemradio" data-theme-option="original">
-              <span class="ui-swatch ui-swatch-original"></span>
-              <span class="menu-item-text">מקורי</span>
               <svg class="icon menu-check"><use href="#i-check"/></svg>
             </button>
           </div>

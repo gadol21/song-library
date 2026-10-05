@@ -217,19 +217,19 @@ function setupUpdateCheck() {
 }
 
 // ==================== THEME ====================
-// The theme is the data-theme attribute on <html> (dark when absent). index.html applies the saved
-// choice before the page renders; this keeps the menu in sync and saves new choices.
+// The theme is the data-theme attribute on <html>. index.html applies the saved choice (default:
+// original) before the page renders; this keeps the menu in sync and saves new choices.
 const THEME_KEY = "uiTheme";
-const THEMES = ["dark", "light", "original"];
+const THEMES = ["original", "dark", "light"];
+const DEFAULT_THEME = "original";
 
 function currentTheme() {
-  return document.documentElement.dataset.theme || "dark";
+  return document.documentElement.dataset.theme || DEFAULT_THEME;
 }
 
 function applyTheme(theme) {
-  if (!THEMES.includes(theme)) theme = "dark";
-  if (theme === "dark") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = theme;
+  if (!THEMES.includes(theme)) theme = DEFAULT_THEME;
+  document.documentElement.dataset.theme = theme;
   document.querySelectorAll("[data-theme-option]").forEach(item => {
     item.setAttribute("aria-checked", String(item.dataset.themeOption === theme));
   });

@@ -1,6 +1,6 @@
 /* Sing-Along Studio design system.
    Three themes share one layout and differ only in their tokens (plus a few accents for "original"):
-   dark (default), light, and original (the app's first look: navy with cyan and gold).
+   original (default; the app's first look: navy with cyan and gold), dark, and light.
    The theme is the data-theme attribute on <html>, set before the page renders (see index.html).
    Components use the role tokens below, never raw colours. */
 
@@ -16,8 +16,7 @@
   --stage-default-title: #38bdf8;
 }
 
-/* ---------- Dark (default) ---------- */
-:root,
+/* ---------- Dark ---------- */
 :root[data-theme="dark"] {
   color-scheme: dark;
 
@@ -118,7 +117,8 @@
   --shadow-lg: 0 24px 48px -12px rgba(16, 16, 20, 0.22);
 }
 
-/* ---------- Original: the first look of the app (navy, cyan, gold); accents at the end of this file ---------- */
+/* ---------- Original (default): the first look of the app (navy, cyan, gold); accents at the end of this file ---------- */
+:root,
 :root[data-theme="original"] {
   color-scheme: dark;
 
