@@ -166,12 +166,6 @@
           <!-- The song's look: background of its slides and video -->
           <div class="form-group">
             <label class="form-label">עיצוב השיר (מצגת וסרטון)</label>
-            <div class="text-color-row">
-              <label for="song-text-color">צבע הטקסט</label>
-              <input type="color" id="song-text-color" value="#ffffff">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-text-color" hidden>חזרה לצבע ההופעה</button>
-              <small>בלי בחירה, הצבע הוא צבע הטקסט של ההופעה (ברירת מחדל: לבן). רקע AI נוצר בהתאם לצבע שנבחר כאן, כדי שהטקסט ייראה היטב.</small>
-            </div>
             <div class="theme-options" id="theme-options" role="radiogroup">
               <label class="theme-card">
                 <input type="radio" name="song-theme" value="blank" checked>
@@ -197,6 +191,23 @@
                 <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
                 <small>תמונה שנוצרת לפי השיר</small>
               </label>
+            </div>
+            <!-- Colors: which ones matter depends on the chosen theme -->
+            <div class="color-settings" id="color-settings">
+              <label class="color-field" data-themes="blank aurora spotlight">
+                <input type="color" id="song-bg-color" value="#0b1120">
+                <span id="song-bg-color-label">צבע רקע</span>
+              </label>
+              <label class="color-field" data-themes="blank aurora spotlight ai">
+                <input type="color" id="song-text-color" value="#ffffff">
+                <span>צבע מילים</span>
+              </label>
+              <label class="color-field" data-themes="blank aurora spotlight ai">
+                <input type="color" id="song-title-color" value="#38bdf8">
+                <span id="song-title-color-label">צבע כותרת</span>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-colors" hidden>↺ ברירת מחדל</button>
+              <small id="color-settings-hint"></small>
             </div>
             <div class="ai-background-box" id="ai-background-box" hidden>
               <div class="audio-url-row">
@@ -341,23 +352,6 @@
               <label class="form-label">תאריך</label>
               <input type="date" id="perf-date" class="form-input">
             </div>
-          </div>
-
-          <!-- Show Colors (used by the PowerPoint, the video and the live stage) -->
-          <div class="color-picker-row">
-            <label class="color-picker">
-              <input type="color" id="perf-bg-color" value="#0b1120">
-              <span>צבע רקע</span>
-            </label>
-            <label class="color-picker">
-              <input type="color" id="perf-text-color" value="#ffffff">
-              <span>צבע מילים</span>
-            </label>
-            <label class="color-picker">
-              <input type="color" id="perf-title-color" value="#38bdf8">
-              <span>צבע כותרת</span>
-            </label>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-perf-colors" title="החזר לצבעי ברירת המחדל">↺ ברירת מחדל</button>
           </div>
 
           <!-- Stats Bar -->
