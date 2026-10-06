@@ -40,7 +40,7 @@ fn dict(v: Value) -> crate::py::Dict {
 }
 
 pub fn seed_sample_data_if_empty() {
-    if !storage::list_songs(None, None).is_empty() {
+    if !storage::list_songs(None).is_empty() {
         return;
     }
     log::info("Seeding sample songs for Sing-Along Studio...");
@@ -51,7 +51,6 @@ pub fn seed_sample_data_if_empty() {
         "id": "od-lo-tamu",
         "title": "עוד לא תמו כל פלאייך",
         "artist": "רמי קלינשטיין / נעמי שמר",
-        "language": "he",
         "duration": 22.0,
         "tags": ["שירה בציבור", "ישראלי", "קלאסיקה"],
         "verses": [
@@ -68,7 +67,6 @@ pub fn seed_sample_data_if_empty() {
         "id": "stand-by-me",
         "title": "Stand By Me",
         "artist": "Ben E. King",
-        "language": "en",
         "duration": 20.0,
         "tags": ["Classics", "Sing-along", "Soul"],
         "verses": [

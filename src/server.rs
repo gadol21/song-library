@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::config::paths;
 use crate::py::{self, Dict};
-use crate::{gemini_lyrics, gemini_timing, pptx, sample, storage, video, youtube};
+use crate::{background, gemini_background, gemini_lyrics, gemini_timing, karaoke_search, pptx, sample, storage, video, youtube};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -105,11 +105,10 @@ fn suffix(name: &str) -> String {
 #[derive(Deserialize)]
 struct ListQuery {
     search: Option<String>,
-    language: Option<String>,
 }
 
 async fn list_songs(Query(q): Query<ListQuery>) -> Json<Value> {
-    let songs = storage::list_songs(q.search.as_deref(), q.language.as_deref());
+    let songs = storage::list_songs(q.search.as_deref());
     Json(Value::Array(songs.into_iter().map(Value::Object).collect()))
 }
 
@@ -127,14 +126,31 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         Ok(_) => return Err(internal("Internal Server Error")),
         Err(e) => return Err(bad_request(format!("Invalid JSON data: {}", e))),
     };
+    // A new AI background comes along as base64 PNG text (the song may not exist yet, so it is stored after saving)
+    let background_png = match form.fields.get("background_png").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        Some(b64) => {
+            let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes()).map_err(|_| bad_request("Invalid background picture"))?;
+            Some(background::normalize_to_png(&bytes).map_err(|e| bad_request(format!("Invalid background picture: {}", e)))?)
+        }
+        None => None,
+    };
     let audio = form.file.map(|(name, bytes)| {
         let ext = suffix(&name);
         (bytes, if ext.is_empty() { ".mp3".to_string() } else { ext })
     });
-    let saved = tokio::task::spawn_blocking(move || storage::save_song(data, audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str()))))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))?;
+    let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Dict> {
+        let mut saved = storage::save_song(data, audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())))?;
+        if let Some(png) = &background_png {
+            storage::save_background(py::get_str(&saved, "id", ""), png)?;
+        }
+        if storage::background_path(py::get_str(&saved, "id", "")).exists() {
+            saved.insert("has_background".into(), json!(true));
+        }
+        Ok(saved)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(|e| internal(e.to_string()))?;
     Ok(dict_response(saved))
 }
 
@@ -189,6 +205,14 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
     file_response(&path, "audio/mpeg", name.as_deref(), &headers).await
 }
 
+async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let path = storage::background_path(&id);
+    if !path.exists() {
+        return Err(not_found("Background not found"));
+    }
+    file_response(&path, "image/png", None, &headers).await
+}
+
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     let path = storage::lrc_path(&id);
     if !path.exists() {
@@ -233,6 +257,23 @@ async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
     gemini_lyrics::find_lyrics(&title, &artist).await.map(dict_response).map_err(|e| bad_request(e.0))
+}
+
+async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let title = required_str(&body, "title")?;
+    // The text's color on the slide: the show's default unless the page says otherwise
+    let text_color = Some(optional_str(&body, "text_color")).filter(|c| crate::theme::is_hex_color(c)).unwrap_or_else(|| crate::theme::Theme::default().text_color);
+    gemini_background::generate_background(&title, &optional_str(&body, "artist"), &optional_str(&body, "lyrics"), &optional_str(&body, "prompt"), &text_color)
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
+}
+
+async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
+    karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 async fn ai_time_verses_singer(multipart: Multipart) -> ApiResult<Json<Value>> {
@@ -487,9 +528,12 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
         .route("/api/songs/{id}/lrc", get(song_lrc))
+        .route("/api/songs/{id}/background", get(song_background))
+        .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/ai/time-verses", post(ai_time_verses))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
+        .route("/api/ai/find-karaoke", post(ai_find_karaoke))
         .route("/api/ai/time-verses-singer", post(ai_time_verses_singer))
         .route("/api/performances", get(list_performances).post(save_performance))
         .route("/api/performances/{id}", get(get_performance).delete(delete_performance))

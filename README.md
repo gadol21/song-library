@@ -16,17 +16,19 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Paste lyrics and split into verses/stanzas with one click.
    - Hit Play and simply press the **Spacebar** whenever the next verse begins.
    - **🪄 Find lyrics (AI)**: with a title and artist filled in, Gemini searches Google and fills the lyrics box (the price of each request is shown). Needs a Gemini key in `.env`.
+   - **🎤 Find a karaoke version (AI)**: with a title and artist filled in, the app searches YouTube (YouTube Data API) and Gemini picks the result that is a karaoke version of that song (not a cover, live or instrumental rendition, unless you ask for one in the optional request box). One click downloads it as the song's audio. Needs `YOUTUBE_API_KEY` and a Gemini key in `.env`.
    - Micro-adjust timings anytime with `[-0.5s]` and `[+0.5s]` buttons.
    - Real-time stage preview lets you verify the visual flow before saving.
 
 3. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
-   - Automatic language & RTL detection.
+   - Automatic text direction: every verse, slide and video line is laid out right-to-left if it has Hebrew, otherwise left-to-right (no language setting).
    - Full bidirectional text support for PowerPoint and Video subtitles (proper placement of punctuation and parentheses).
 
 4. **📊 1-Click PowerPoint (.pptx) Generator**:
    - 16:9 widescreen layout designed for stage projectors and venue TVs.
    - High-contrast stage theme (midnight slate background, crisp large text, golden accents).
    - Generates intro title slides and slide-per-verse with song progress indicators.
+   - **Background theme per song** (chosen in the studio, used by both the deck and the video): a plain background, *Aurora Glow* (soft colored glows in the corners), *Spotlight Stage* (a cone of light on a dark stage), or an *AI-generated picture* made by Gemini from the song's title, artist and lyrics (optionally with your own extra instructions). Each song also has its own background, text and title colors (set in the studio; the glows follow them, and an AI picture is generated for the chosen text color).
    - Embeds the song's audio and, for timed songs, advances the slides by themselves in sync with it (start the slide show and it plays).
 
 5. **🎬 1-Click Full Movie (.mp4) Generator**:
@@ -86,6 +88,7 @@ Nurit/
 │   ├── server.rs             # HTTP API and web UI (axum)
 │   ├── storage.rs            # Filesystem database & LRC generator
 │   ├── pptx.rs               # 16:9 PowerPoint generator (RTL Hebrew enabled)
+│   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
 │   ├── audio.rs              # Decoding, MP3/AAC encoding, durations
 │   ├── gemini*.rs            # Gemini REST client, AI timing, AI lyrics search

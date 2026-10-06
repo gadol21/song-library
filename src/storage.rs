@@ -103,6 +103,20 @@ pub fn generate_lrc(verses: &[Value], title: &str, artist: &str) -> String {
     lines.join("\n")
 }
 
+/// The song's AI-generated slide background (a 1920x1080 PNG), used when its theme is "ai".
+pub const BACKGROUND_FILE: &str = "background.png";
+
+/// Store a song's AI background (already a normalized PNG).
+pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
+    let folder = paths().songs.join(song_id);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join(BACKGROUND_FILE), png)
+}
+
+pub fn background_path(song_id: &str) -> PathBuf {
+    paths().songs.join(song_id).join(BACKGROUND_FILE)
+}
+
 /// The song folder's audio.* files, in directory order (the first one is the song's audio).
 fn audio_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
@@ -129,7 +143,7 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub fn list_songs(search: Option<&str>, language: Option<&str>) -> Vec<Dict> {
+pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
     ensure_dirs();
     let mut songs = Vec::new();
     let Ok(entries) = std::fs::read_dir(&paths().songs) else { return songs };
@@ -148,13 +162,9 @@ pub fn list_songs(search: Option<&str>, language: Option<&str>) -> Vec<Dict> {
         };
         let audio = audio_files(&folder);
         data.insert("has_audio".into(), json!(!audio.is_empty()));
+        data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
-        }
-        if let Some(lang) = language.filter(|l| !l.is_empty() && *l != "all") {
-            if data.get("language").and_then(Value::as_str) != Some(lang) {
-                continue;
-            }
         }
         if let Some(s) = search.filter(|s| !s.is_empty()) {
             let s = py::lower(s);
@@ -181,6 +191,7 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
         Ok(mut data) => {
             let audio = audio_files(&folder);
             data.insert("has_audio".into(), json!(!audio.is_empty()));
+            data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
             if let Some(first) = audio.first() {
                 data.insert("audio_filename".into(), json!(file_name(first)));
                 data.insert("audio_path".into(), json!(first.to_string_lossy()));
@@ -207,13 +218,6 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>) -> std::io::Resul
     song.insert("id".into(), json!(song_id));
 
     let verses = verses_of(&song);
-    // Auto detect language if not explicitly provided
-    if !py::truthy(song.get("language")) {
-        let texts: Vec<&str> = verses.iter().map(|v| v.get("text").and_then(Value::as_str).unwrap_or("")).collect();
-        let all_text = format!("{} {}", py::get_str(&song, "title", ""), texts.join(" "));
-        song.insert("language".into(), json!(detect_language(&all_text)));
-    }
-
     // Duration covers the verses (3 s after the last one ends)
     if !verses.is_empty() {
         let max_end = verses.iter().map(verse_end).fold(f64::NEG_INFINITY, f64::max);
