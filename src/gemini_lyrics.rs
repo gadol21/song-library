@@ -139,7 +139,7 @@ fn extract_schema() -> Value {
         "type": "object",
         "properties": {
             "page": {"type": "integer", "description": "Number of the page the lyrics were taken from, or 0 if no page has them"},
-            "lyrics": {"type": "string", "description": "The lyrics, or an empty string"},
+            "lyrics": {"type": "string", "description": "The lyrics, or an empty string. Lines of a verse are separated by a single newline, verses by one blank line (never a blank line between every line)"},
         },
         "required": ["page", "lyrics"],
     })
@@ -154,7 +154,15 @@ reliable lyrics of this song and copy its lyrics exactly as written there.
 The lyrics must contain no additional text:
 - no title, artist, credits, introduction, explanation or notes
 - no section labels such as [Chorus] or \"Verse 1\", and no chords
-- a single blank line between verses (stanzas); within a verse, one line per sung line
+
+Formatting: group the lyrics into verses (stanzas, choruses, bridges), each verse a block of \
+consecutive lines:
+- lines of the same verse follow each other directly, separated by a single newline only
+- verses are separated by exactly one blank line
+- do NOT put a blank line between every line: a verse usually has 2-8 lines, so the result should \
+have far fewer blank lines than lines. Even if a page shows every line as its own paragraph or \
+separated by blank lines, regroup the lines into verses by the song's structure (rhyme, meaning, \
+repeated choruses) and keep the wording unchanged
 
 If none of the pages has the lyrics of this song, answer with page 0 and empty lyrics.
 
