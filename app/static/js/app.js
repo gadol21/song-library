@@ -585,6 +585,7 @@ function setupStudio() {
     studioVerses.forEach(v => {
       v.start_time = null;
       v.end_time = null;
+      delete v.lines;
     });
     nextUntimedVerseIndex = 0;
     renderVersesList();
@@ -725,7 +726,7 @@ function syncVersesFromLyrics() {
 
   // A verse whose next verse changed no longer ends where it used to: let it end when the next starts
   verses.forEach((v, k) => {
-    if (oldNext.has(v) && oldNext.get(v) !== verses[k + 1]) v.end_time = null;
+    if (oldNext.has(v) && oldNext.get(v) !== verses[k + 1]) { v.end_time = null; delete v.lines; }
   });
 
   studioVerses = verses;
@@ -789,6 +790,7 @@ function setupAiTiming() {
   const menu = document.getElementById("ai-timing-menu");
   const youtubeOption = document.getElementById("ai-opt-youtube");
   const singerOption = document.getElementById("ai-opt-singer");
+  const linesOption = document.getElementById("ai-opt-lines");
   const singerUrlInput = document.getElementById("ai-singer-url");
   const modal = document.getElementById("ai-timing-modal");
 
@@ -807,6 +809,12 @@ function setupAiTiming() {
     document.getElementById("ai-opt-singer-hint").innerText = hasAudio
       ? "לשירים בלי סרטון קריוקי: צרף קישור לגרסה עם זמר"
       : "דורש קובץ שמע לשיר (גרסת הקריוקי)";
+    // Line and word timing needs the verses timed first, and the song's audio
+    const verseTimed = studioVerses.some(isVerseTimed);
+    linesOption.disabled = !(hasAudio && verseTimed);
+    document.getElementById("ai-opt-lines-hint").innerText = !hasAudio
+      ? "דורש קובץ שמע לשיר"
+      : verseTimed ? "מדגיש בווידאו כל מילה בזמן שרים אותה" : "תזמן את הבתים קודם";
     menu.hidden = false;
     btn.setAttribute("aria-expanded", "true");
   };
@@ -828,6 +836,10 @@ function setupAiTiming() {
   singerOption.addEventListener("click", () => {
     closeMenu();
     showAiSingerInput();
+  });
+  linesOption.addEventListener("click", () => {
+    closeMenu();
+    timeLinesAndWords();
   });
 
   const startSingerTiming = () => {
@@ -960,6 +972,7 @@ async function runAiTiming(progressMessage, sendRequest) {
       if (!verse || verse.text !== sentTexts[i]) return;
       verse.start_time = timing.start_time;
       verse.end_time = timing.end_time;
+      delete verse.lines;
       if (timing.start_time !== null) timed++;
     });
     if (studioVerses.length !== sentTexts.length || studioVerses.some((v, i) => v.text !== sentTexts[i])) {
@@ -1017,6 +1030,52 @@ function timeLyricsWithSingerVersion(singerUrl) {
     }
     return fetch("/api/ai/time-verses-singer", { method: "POST", body: form });
   });
+}
+
+// Option 3: with the verses timed, time every line and word (the video highlights each word as it is sung)
+const AI_PROGRESS_LINES = "שולח כל בית ל-Gemini ומתזמן את השורות והמילים...";
+
+async function timeLinesAndWords() {
+  syncVersesFromLyrics();
+  const sent = studioVerses.map(v => ({ text: v.text, start_time: v.start_time, end_time: v.end_time }));
+  if (!studioHasAudio() || !sent.some(v => isVerseTimed(v))) {
+    showToast("תזמון שורות ומילים דורש קובץ שמע ובתים מתוזמנים", "error");
+    return;
+  }
+  setAiDialogText({ title: "תזמון שורות ומילים", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." });
+  showAiProgress(AI_PROGRESS_LINES);
+  try {
+    const form = new FormData();
+    form.append("verses", JSON.stringify(sent));
+    form.append("title", document.getElementById("song-title").value.trim());
+    form.append("artist", document.getElementById("song-artist").value.trim());
+    if (selectedAudioFile) {
+      form.append("audio", selectedAudioFile, selectedAudioFile.name || "audio.mp3");
+    } else if (currentEditingSong && currentEditingSong.id) {
+      form.append("song_id", currentEditingSong.id);
+    }
+    const res = await fetch("/api/ai/time-lines", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "תזמון השורות נכשל");
+
+    // Apply to verses whose text and times are still what was sent
+    let done = 0;
+    data.lines.forEach((lines, i) => {
+      const verse = studioVerses[i];
+      if (!lines || !verse || verse.text !== sent[i].text || verse.start_time !== sent[i].start_time || verse.end_time !== sent[i].end_time) return;
+      verse.lines = lines;
+      done++;
+    });
+    renderVersesList();
+    showAiResult(`
+      <p style="font-weight: 700;">✅ תוזמנו שורות ומילים ב-${done} בתים</p>
+      ${data.warnings.length ? `<div class="ai-warnings">${data.warnings.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
+      <p class="ai-note" style="margin-top: 0.4rem;">התזמון נשמר עם השיר (לחץ "שמור"). שינוי בזמני הבית מוחק את תזמון השורות שלו.</p>
+      ${renderAiCost(data.cost)}
+    `);
+  } catch (err) {
+    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+  }
 }
 
 // ---------- AI lyrics search (Gemini + Google Search) ----------
@@ -1294,12 +1353,14 @@ function recordTapTimestamp() {
   const curTime = Number(audio.currentTime.toFixed(1));
   const verse = studioVerses[nextUntimedVerseIndex];
   verse.start_time = curTime;
+  delete verse.lines;
 
   // Set previous verse end time
   if (nextUntimedVerseIndex > 0) {
     const prev = studioVerses[nextUntimedVerseIndex - 1];
     if (!prev.end_time || prev.end_time < prev.start_time) {
       prev.end_time = Math.max(prev.start_time + 1.0, curTime - 0.2);
+      delete prev.lines;
     }
   }
 
@@ -1355,6 +1416,7 @@ function renderVersesList() {
     row.querySelector(".btn-nudge-minus").onclick = () => {
       if (verse.start_time !== null) {
         verse.start_time = Math.max(0, Number((verse.start_time - 0.5).toFixed(1)));
+        delete verse.lines;
         renderVersesList();
         updateLivePreview(audio.currentTime);
       }
@@ -1362,12 +1424,14 @@ function renderVersesList() {
     row.querySelector(".btn-nudge-plus").onclick = () => {
       if (verse.start_time !== null) {
         verse.start_time = Number((verse.start_time + 0.5).toFixed(1));
+        delete verse.lines;
         renderVersesList();
         updateLivePreview(audio.currentTime);
       }
     };
     row.querySelector(".btn-set-now").onclick = () => {
       verse.start_time = Number(audio.currentTime.toFixed(1));
+      delete verse.lines;
       renderVersesList();
       updateLivePreview(audio.currentTime);
     };

@@ -104,6 +104,38 @@ fn is_timed(v: &Value) -> bool {
     v.get("start_time").map_or(false, |t| py::float(t).is_some())
 }
 
+/// The karaoke steps of a verse that has timed lines (`lines`, as AI line timing stores them), as (time, letters sung from
+/// then on). A step per word where words are timed, else per line. None when the verse has no usable line timing: it must
+/// match the verse's current text line by line, so a verse whose text was edited afterwards is shown plainly.
+fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, usize)>> {
+    let timed = verse.get("lines")?.as_array()?;
+    let shown = verse_lines(verse);
+    if timed.len() != shown.len() || timed.is_empty() {
+        return None;
+    }
+    let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
+    let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
+    let mut steps: Vec<(f64, usize)> = Vec::new();
+    let mut total = 0;
+    for (line, text) in timed.iter().zip(&shown) {
+        if !same(line.get("text")?.as_str()?, text) {
+            return None;
+        }
+        let words = line.get("words").and_then(Value::as_array).filter(|w| !w.is_empty());
+        let words_match = words.is_some_and(|w| w.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" ").split_whitespace().eq(text.split_whitespace()));
+        if let (Some(words), true) = (words, words_match) {
+            for w in words {
+                total += letters(w.get("text")?.as_str()?);
+                steps.push((w.get("start_time").and_then(py::float)?, total));
+            }
+        } else {
+            total += letters(text);
+            steps.push((line.get("start_time").and_then(py::float)?, total));
+        }
+    }
+    steps.windows(2).all(|w| w[1].0 >= w[0].0).then_some(steps)
+}
+
 /// The Advanced SubStation Alpha script describing the whole song.
 pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -> String {
     let title = py::get_str(song, "title", "");
@@ -121,6 +153,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
     let verse_size = MIN_VERSE_SIZE.max(fit_ass_font_size(&blocks, VIDEO_W - 2.0 * VERSE_MARGIN_X as f64, VERSE_HEIGHT, MAX_VERSE_SIZE));
 
     let title_col = ass_color(&theme.title_color, 0);
+    let highlight_col = ass_color(&crate::theme::highlight_color(song, &theme.text_color), 0);
     let text_col = ass_color(&theme.text_color, 0);
     // Next-verse preview: text color, partly transparent so it reads as secondary
     let next_col = ass_color(&theme.text_color, 0x70);
@@ -147,7 +180,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         // Title at the top center
         format!("Style: Header,Arial,{},{},&H00000000,{},&H80000000,1,0,0,0,100,100,0,0,1,{},{},8,{},{},{},1", header_size, title_col, header_outline, header_border, header_shadow, HEADER_MARGIN_X, HEADER_MARGIN_X, HEADER_MARGIN_TOP),
         // Active verse: centered, as large as fits, with a dark outline
-        format!("Style: ActiveVerse,Arial,{},{},&H00000000,{},&HA0000000,1,0,0,0,100,100,0,0,1,{},{},5,{},{},0,1", verse_size, text_col, verse_outline, verse_border, verse_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X),
+        format!("Style: ActiveVerse,Arial,{},{},{},{},&HA0000000,1,0,0,0,100,100,0,0,1,{},{},5,{},{},0,1", verse_size, text_col, highlight_col, verse_outline, verse_border, verse_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X),
         // Next verse preview: bottom, smaller, faded text color
         format!("Style: NextVerse,Arial,{},{},&H00000000,{},&HA0000000,0,0,0,0,100,100,0,0,1,{},{},2,{},{},{},1", NEXT_FONT_SIZE, next_col, next_outline, next_border, next_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X, NEXT_MARGIN_BOTTOM),
         String::new(),
@@ -172,7 +205,24 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         };
         let formatted = verse_lines(v).join("\\N");
         let (start_s, end_s) = (format_ass_time(start), format_ass_time(end));
-        lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{}", start_s, end_s, formatted));
+        match karaoke_steps(v) {
+            // Karaoke: the verse is shown in steps, each adding the words sung so far to the highlighted part
+            Some(steps) => {
+                let mut at = start;
+                let mut sung = 0;
+                let pieces = steps.iter().map(|&(t, n)| (t.clamp(start, end), n)).chain(std::iter::once((end, usize::MAX)));
+                for (t, n) in pieces {
+                    if t > at + 0.005 {
+                        lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {}}}{}", format_ass_time(at), format_ass_time(t), sung, formatted));
+                        at = t;
+                    }
+                    if n != usize::MAX {
+                        sung = n;
+                    }
+                }
+            }
+            None => lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{}", start_s, end_s, formatted)),
+        }
         if idx + 1 < verses.len() {
             let next_lines = verse_lines(&verses[idx + 1]);
             let first_line = next_lines.first().cloned().unwrap_or_default();
@@ -201,6 +251,8 @@ struct Style {
     bold: bool,
     /// (r, g, b, ass alpha) for primary, outline and back (shadow) colors
     primary: (u8, u8, u8, u8),
+    /// Karaoke: the color of the part of the text that has been sung
+    secondary: (u8, u8, u8, u8),
     outline_color: (u8, u8, u8, u8),
     back: (u8, u8, u8, u8),
     outline: f64,
@@ -240,6 +292,7 @@ fn parse_script(script: &str) -> (Vec<Style>, Vec<Event>) {
                 size: num(2),
                 bold: f[7].trim() != "0",
                 primary: parse_color(f[3]),
+                secondary: parse_color(f[4]),
                 outline_color: parse_color(f[5]),
                 back: parse_color(f[6]),
                 outline: num(16),
@@ -367,6 +420,8 @@ struct Placed {
     x: f64,
     dx: f64,
     dy: f64,
+    /// Byte offset in the line's text of the character this glyph starts
+    cluster: usize,
 }
 
 struct ShapedLine {
@@ -389,7 +444,7 @@ fn shape_line(font: &Font, text: &str) -> ShapedLine {
     let kern_off = [rustybuzz::Feature::new(ttf_parser::Tag::from_bytes(b"kern"), 0, ..)];
     let out = rustybuzz::shape(&face, &kern_off, buffer);
     for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
-        glyphs.push(Placed { glyph: info.glyph_id as u16, x: pen, dx: pos.x_offset as f64, dy: pos.y_offset as f64 });
+        glyphs.push(Placed { glyph: info.glyph_id as u16, x: pen, dx: pos.x_offset as f64, dy: pos.y_offset as f64, cluster: info.cluster as usize });
         pen += pos.x_advance as f64;
     }
     ShapedLine { glyphs, width: pen }
@@ -546,6 +601,11 @@ fn coverage(path: &tiny_skia::Path, stroke_width: Option<f32>, w: usize, h: usiz
     mask.data().to_vec()
 }
 
+/// The `{\hl N}` override at the start of an event's text: how many letters (spaces not counted) are already sung.
+fn sung_letters(text: &str) -> usize {
+    text.strip_prefix("{\\hl").and_then(|rest| rest.split('}').next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
 /// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text.
 fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String> {
     let font = font(style.bold)?;
@@ -565,6 +625,9 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
         return Ok(());
     }
     let shaped: Vec<ShapedLine> = lines.iter().map(|l| shape_line(font, l)).collect();
+    // Karaoke: the first `sung` letters (not counting spaces) are drawn in the style's secondary color
+    let sung = sung_letters(text);
+    let mut sung_before_line = 0usize;
     let text_h = line_h * lines.len() as f64;
     let first_baseline = match (style.alignment.max(1) - 1) / 3 {
         // top (7, 8, 9)
@@ -578,7 +641,10 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
     // All glyph outlines of the event, positioned
     let face = ttf_parser::Face::parse(font.data, 0).map_err(|e| e.to_string())?;
     let mut pb = tiny_skia::PathBuilder::new();
+    let mut sung_pb = tiny_skia::PathBuilder::new();
     for (i, line) in shaped.iter().enumerate() {
+        let letters_before = sung_before_line;
+        sung_before_line += lines[i].chars().filter(|c| !c.is_whitespace()).count();
         let width_px = line.width * units_to_px;
         // Numpad alignment: 1,4,7 left; 2,5,8 center; 3,6,9 right
         let x0 = match (style.alignment.max(1) - 1) % 3 {
@@ -595,6 +661,18 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
                 scale: units_to_px as f32,
             };
             face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+            if sung > 0 {
+                let index = letters_before + lines[i].get(..g.cluster).map_or(0, |head| head.chars().filter(|c| !c.is_whitespace()).count());
+                if index < sung {
+                    let mut sink = PathSink {
+                        pb: &mut sung_pb,
+                        x: (x0 + (g.x + g.dx) * units_to_px) as f32,
+                        y: (baseline - g.dy * units_to_px) as f32,
+                        scale: units_to_px as f32,
+                    };
+                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                }
+            }
         }
     }
     let Some(path) = pb.finish() else { return Ok(()) };
@@ -637,6 +715,10 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
         frame.blend(&outline_mask, w, h, left, top, style.outline_color);
     }
     frame.blend(&glyph_mask, w, h, left, top, style.primary);
+    if let Some(sung_path) = sung_pb.finish() {
+        let sung_mask = coverage(&sung_path, None, w, h, dx, dy);
+        frame.blend(&sung_mask, w, h, left, top, style.secondary);
+    }
     Ok(())
 }
 
@@ -1153,6 +1235,25 @@ mod tests {
         assert_eq!(format_ass_time(22.0), "0:00:22.00");
         assert_eq!(format_ass_time(3725.999), "1:02:06.00");
         assert_eq!(parse_ass_time("0:01:13.40"), 73.4);
+    }
+
+    #[test]
+    fn karaoke_steps_follow_the_words_and_ignore_stale_lines() {
+        let verse = serde_json::json!({
+            "text": "Listen, baby\nNo way",
+            "start_time": 1.0, "end_time": 5.0,
+            "lines": [
+                {"text": "Listen, baby", "start_time": 1.0, "end_time": 2.0, "words": [
+                    {"text": "Listen,", "start_time": 1.0, "end_time": 1.5}, {"text": "baby", "start_time": 1.5, "end_time": 2.0}]},
+                {"text": "No way", "start_time": 3.0, "end_time": 4.0, "words": []}]
+        });
+        // Letters sung from each step on: "Listen," 7, "baby" 11, then the whole line "No way" (5 letters) from 3.0
+        assert_eq!(karaoke_steps(&verse), Some(vec![(1.0, 7), (1.5, 11), (3.0, 16)]));
+        let mut edited = verse.clone();
+        edited["text"] = serde_json::json!("Listen, baby\nNo way out");
+        assert_eq!(karaoke_steps(&edited), None);
+        assert_eq!(sung_letters("{\\hl 7}Listen, baby"), 7);
+        assert_eq!(sung_letters("Listen"), 0);
     }
 
     #[test]

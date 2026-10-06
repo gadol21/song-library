@@ -56,6 +56,19 @@ impl Theme {
     }
 }
 
+/// The karaoke highlight color: the song's `highlight_color` if it has a valid one, else gold for light text and crimson for
+/// dark text (the sung words must stand out from the unsung ones on either kind of background).
+pub fn highlight_color(song: &Dict, text_color: &str) -> String {
+    if let Some(Value::String(c)) = song.get("highlight_color") {
+        if is_hex_color(c) {
+            return c.to_uppercase();
+        }
+    }
+    let (r, g, b) = hex_to_rgb(text_color);
+    let light = 0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64 >= 128.0;
+    (if light { "#FFD84D" } else { "#D81B60" }).into()
+}
+
 /// #RRGGBB as (r, g, b).
 pub fn hex_to_rgb(color: &str) -> (u8, u8, u8) {
     let c = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0);

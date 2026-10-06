@@ -7,6 +7,7 @@ pub mod config;
 pub mod desktop;
 pub mod gemini;
 pub mod gemini_background;
+pub mod gemini_lines;
 pub mod gemini_lyrics;
 pub mod gemini_timing;
 pub mod html_text;
