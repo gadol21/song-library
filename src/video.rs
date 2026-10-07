@@ -767,12 +767,11 @@ impl VideoEncoder {
             .rate_control_mode(RateControlMode::Quality)
             .bitrate(BitRate::from_bps(8_000_000))
             .qp(QpRange::new(18, 26))
-            .usage_type(UsageType::ScreenContentRealTime)
+            .usage_type(UsageType::CameraVideoRealTime) // ScreenContentRealTime gave the same picture and size, 3x slower
             .intra_frame_period(IntraFramePeriod::from_num_frames(keyframe_interval))
             .scene_change_detect(true)
             .adaptive_quantization(false)
             .background_detection(false)
-            .num_threads(0)  // 0 = auto: use all cores
             .vui(VuiConfig::bt601());
         let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
         Ok(VideoEncoder { encoder, sps: Vec::new(), pps: Vec::new() })
@@ -816,6 +815,8 @@ pub type Progress = std::sync::Arc<std::sync::atomic::AtomicU32>;
 
 /// Share of the bar given to drawing and encoding the pictures; the rest is the audio encoding and writing the file.
 const PICTURE_SHARE: f64 = 0.9;
+/// Of that, the share for drawing the screens (the encoding of the pictures takes the rest)
+const DRAW_SHARE: f64 = 0.1;
 
 fn report(progress: &Option<Progress>, fraction: f64) {
     if let Some(p) = progress {
@@ -830,9 +831,10 @@ struct Movie {
     total_secs: f64,
     done_secs: f64,
     fps: Option<f64>,
-    video: VideoEncoder,
+    /// Frames to encode, each with its duration in the video timescale (encoded in finish, a group of pictures per thread)
+    frames: Vec<(std::sync::Arc<Vec<u8>>, u64)>,
+    keyframe_interval: usize,
     video_timescale: u32,
-    video_samples: Vec<OutSample>,
     /// Video time written so far, in the video timescale
     video_time: u64,
     pcm: Vec<f32>,
@@ -855,9 +857,9 @@ impl Movie {
             total_secs: total_secs.max(1e-9),
             done_secs: 0.0,
             fps,
-            video: VideoEncoder::new(keyint)?,
+            frames: Vec::new(),
+            keyframe_interval: keyint as usize,
             video_timescale: timescale,
-            video_samples: Vec::new(),
             video_time: 0,
             pcm: Vec::new(),
             audio_rate,
@@ -865,22 +867,64 @@ impl Movie {
         })
     }
 
-    fn push_frame(&mut self, yuv: &[u8], duration: u64) -> Result<(), String> {
-        if duration == 0 {
-            return Ok(());
+    fn push_frame(&mut self, yuv: &std::sync::Arc<Vec<u8>>, duration: u64) -> Result<(), String> {
+        if duration > 0 {
+            self.frames.push((yuv.clone(), duration));
+            self.video_time += duration;
         }
-        let (data, sync) = self.video.encode(yuv)?;
-        if data.is_empty() {
-            // A skipped frame: the previous picture just lasts longer
-            if let Some(last) = self.video_samples.last_mut() {
-                last.duration += duration as u32;
-                self.video_time += duration;
-                return Ok(());
-            }
-        }
-        self.video_samples.push(OutSample { data, duration: duration as u32, cts: 0, sync });
-        self.video_time += duration;
         Ok(())
+    }
+
+    /// Encode the collected frames. Every group of `keyframe_interval` frames starts with a keyframe and is
+    /// independent of the others, so the groups are encoded on all cores at once.
+    fn encode_video(&mut self) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+        let keyint = self.keyframe_interval.max(1);
+        let chunks: Vec<&[(std::sync::Arc<Vec<u8>>, u64)]> = self.frames.chunks(keyint).collect();
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(chunks.len()).max(1);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let chunks_done = std::sync::atomic::AtomicUsize::new(0);
+        type Done = (usize, Vec<OutSample>, Vec<u8>, Vec<u8>);
+        let results: Vec<Result<Vec<Done>, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| -> Result<Vec<Done>, String> {
+                        let mut done = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(chunk) = chunks.get(i) else { return Ok(done) };
+                            let mut encoder = VideoEncoder::new(keyint as u32)?;
+                            let mut samples: Vec<OutSample> = Vec::new();
+                            for (yuv, duration) in chunk.iter() {
+                                let (data, sync) = encoder.encode(yuv)?;
+                                match samples.last_mut() {
+                                    // A skipped frame: the previous picture just lasts longer
+                                    Some(last) if data.is_empty() => last.duration += *duration as u32,
+                                    _ => samples.push(OutSample { data, duration: *duration as u32, cts: 0, sync }),
+                                }
+                            }
+                            done.push((i, samples, encoder.sps, encoder.pps));
+                            let finished = chunks_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                            report(&self.progress, DRAW_SHARE + (PICTURE_SHARE - DRAW_SHARE) * finished as f64 / chunks.len() as f64);
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("video encoder thread failed".into()))).collect()
+        });
+        let mut all: Vec<Done> = Vec::new();
+        for r in results {
+            all.extend(r?);
+        }
+        all.sort_by_key(|d| d.0);
+        let (mut samples, mut sps, mut pps) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, s, a, b) in all {
+            if i == 0 {
+                sps = a;
+                pps = b;
+            }
+            samples.extend(s);
+        }
+        Ok((samples, sps, pps))
     }
 
     /// Add one song: its screens for `length` seconds and its audio (padded or cut to the same length).
@@ -892,16 +936,16 @@ impl Movie {
                 // Each change moves to the first frame at or after it, so every screen lasts whole frames
                 let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
                 let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
-                let mut current: Option<(usize, Vec<u8>)> = None;
+                let mut current: Option<(usize, std::sync::Arc<Vec<u8>>)> = None;
                 for n in 0..frames {
                     if n % 25 == 0 {
                         self.report_song(n as f64 / frames as f64, length);
                     }
-                    let screen =(0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
+                    let screen = (0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
                     let screen = if count == 0 { usize::MAX } else { screen };
                     if current.as_ref().map(|c| c.0) != Some(screen) {
                         let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop)? };
-                        current = Some((screen, to_yuv420(&frame)));
+                        current = Some((screen, std::sync::Arc::new(to_yuv420(&frame))));
                     }
                     self.push_frame(&current.as_ref().unwrap().1, 1000)?;
                 }
@@ -911,18 +955,18 @@ impl Movie {
                 // lands on the next 1/25 s tick, and the last screen is repeated for one more tick so its length is recorded.
                 let scale = self.video_timescale as f64;
                 let tick = |t: f64| ((py::round_to(t * 25.0, 6)).ceil() / 25.0 * scale).round() as u64;
-                let mut last_frame: Option<Vec<u8>> = None;
+                let mut last_frame: Option<std::sync::Arc<Vec<u8>>> = None;
                 for i in 0..count {
                     self.report_song(i as f64 / count as f64, length);
                     let (from, to) = (tick(plan.times[i]), tick(plan.times[i + 1]));
                     if to <= from {
                         continue;
                     }
-                    let yuv = to_yuv420(&plan.render(i, backdrop)?);
+                    let yuv = std::sync::Arc::new(to_yuv420(&plan.render(i, backdrop)?));
                     self.push_frame(&yuv, to - from)?;
                     last_frame = Some(yuv);
                 }
-                let yuv = last_frame.unwrap_or_else(|| to_yuv420(backdrop));
+                let yuv = last_frame.unwrap_or_else(|| std::sync::Arc::new(to_yuv420(backdrop)));
                 self.push_frame(&yuv, (self.video_timescale / 25) as u64)?;
             }
         }
@@ -942,10 +986,12 @@ impl Movie {
 
     /// Progress while a song is being drawn: `within` (0..1) of its `length` seconds is done.
     fn report_song(&self, within: f64, length: f64) {
-        report(&self.progress, (self.done_secs + within * length) / self.total_secs * PICTURE_SHARE);
+        report(&self.progress, (self.done_secs + within * length) / self.total_secs * DRAW_SHARE);
     }
 
-    fn finish(self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
+    fn finish(mut self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
+        report(&self.progress, DRAW_SHARE);
+        let (video_samples, sps, pps) = self.encode_video()?;
         report(&self.progress, PICTURE_SHARE);
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
         let frames = self.pcm.len() / self.audio_channels;
@@ -954,11 +1000,11 @@ impl Movie {
         let video = OutTrack {
             handler: *b"vide",
             timescale: self.video_timescale,
-            sample_entry: mp4::avc1_entry(OUTPUT_W as u16, OUTPUT_H as u16, &self.video.sps, &self.video.pps),
+            sample_entry: mp4::avc1_entry(OUTPUT_W as u16, OUTPUT_H as u16, &sps, &pps),
             width: OUTPUT_W as u32,
             height: OUTPUT_H as u32,
             edits: Vec::new(),
-            samples: self.video_samples,
+            samples: video_samples,
         };
         // The edit list skips the encoder's priming samples, so sound and picture start together
         let audio_ms = (frames as u64 * 1000 + self.audio_rate as u64 / 2) / self.audio_rate as u64;
