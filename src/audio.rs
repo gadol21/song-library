@@ -160,6 +160,63 @@ fn lame_bitrate(kbps: u32) -> mp3lame_encoder::Bitrate {
     }
 }
 
+/// Resample to `rate` Hz with a windowed-sinc filter (a precomputed table of 1024 fractional positions, 32 taps each side), keeping
+/// the channels. Clean enough for source separation; a plain linear interpolation would fold high frequencies back as noise.
+pub fn resample(pcm: &Pcm, rate: u32) -> Pcm {
+    if pcm.rate == rate || rate == 0 || pcm.samples.is_empty() {
+        return Pcm { rate: pcm.rate, channels: pcm.channels, samples: pcm.samples.clone() };
+    }
+    const PHASES: usize = 1024;
+    const HALF: usize = 32;
+    let ch = pcm.channels.max(1);
+    let frames_in = pcm.samples.len() / ch;
+    let ratio = rate as f64 / pcm.rate as f64;
+    // Cut off a little below the lower of the two Nyquist frequencies
+    let cutoff = ratio.min(1.0) * 0.96;
+    let window = |x: f64| -> f64 {
+        // Blackman-Harris over [-1, 1]
+        let t = std::f64::consts::PI * (x + 1.0);
+        0.35875 - 0.48829 * t.cos() + 0.14128 * (2.0 * t).cos() - 0.01168 * (3.0 * t).cos()
+    };
+    let reach = HALF as f64 / cutoff; // input samples each side
+    let taps = (2.0 * reach).ceil() as usize + 2;
+    let table: Vec<f32> = (0..PHASES)
+        .flat_map(|p| {
+            let frac = p as f64 / PHASES as f64;
+            (0..taps).map(move |k| {
+                // tap k sits at input offset (k - taps/2 + 1) from the floor position; distance from the exact position
+                let d = (k as i64 - (taps as i64 / 2 - 1)) as f64 - frac;
+                if d.abs() >= reach {
+                    return 0.0f32;
+                }
+                let x = std::f64::consts::PI * d * cutoff;
+                let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
+                (cutoff * sinc * window(d / reach)) as f32
+            })
+        })
+        .collect();
+    let frames_out = (frames_in as f64 * ratio).floor() as usize;
+    let mut samples = vec![0.0f32; frames_out * ch];
+    for n in 0..frames_out {
+        let pos = n as f64 / ratio;
+        let base = pos.floor();
+        let phase = (((pos - base) * PHASES as f64).round() as usize).min(PHASES - 1);
+        let start = base as i64 - (taps as i64 / 2 - 1);
+        let kernel = &table[phase * taps..(phase + 1) * taps];
+        for c in 0..ch {
+            let mut acc = 0.0f32;
+            for (k, w) in kernel.iter().enumerate() {
+                let i = start + k as i64;
+                if i >= 0 && (i as usize) < frames_in {
+                    acc += w * pcm.samples[i as usize * ch + c];
+                }
+            }
+            samples[n * ch + c] = acc;
+        }
+    }
+    Pcm { rate, channels: pcm.channels, samples }
+}
+
 /// Constant-bitrate MP3, with the LAME header (length, encoder delay and padding) like FFmpeg's libmp3lame wrote.
 pub fn encode_mp3(pcm: &Pcm, kbps: u32) -> Result<Vec<u8>, String> {
     use mp3lame_encoder::{Builder, FlushGap, InterleavedPcm, MonoPcm};
@@ -472,4 +529,26 @@ fn symphonia_duration(path: &Path) -> Option<f64> {
     let frames = track.num_frames?;
     let rate = track.codec_params.as_ref()?.audio()?.sample_rate?;
     Some(microseconds(frames as u128, rate as u128))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampling_keeps_a_tone_and_its_length() {
+        let tone = |rate: u32, hz: f32, seconds: f32| Pcm {
+            rate,
+            channels: 1,
+            samples: (0..(rate as f32 * seconds) as usize).map(|n| (2.0 * std::f32::consts::PI * hz * n as f32 / rate as f32).sin() * 0.5).collect(),
+        };
+        for (from, to) in [(48_000u32, 44_100u32), (22_050, 44_100), (44_100, 16_000)] {
+            let out = resample(&tone(from, 1000.0, 2.0), to);
+            assert_eq!(out.rate, to);
+            assert!((out.frames() as f32 / to as f32 - 2.0).abs() < 0.001);
+            let ideal = tone(to, 1000.0, 2.0);
+            let err = (4000..out.frames() - 4000).map(|i| (out.samples[i] - ideal.samples[i]).abs()).fold(0.0f32, f32::max);
+            assert!(err < 0.01, "{} -> {}: max error {}", from, to, err);
+        }
+    }
 }

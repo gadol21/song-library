@@ -1,0 +1,113 @@
+//! Long tasks (removing a singer's voice takes minutes, the first time it also downloads ~330 MB) run in the background
+//! while the page asks how far along they are.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+/// Finished jobs are kept this long for the page to fetch the result
+const KEEP: Duration = Duration::from_secs(2 * 60 * 60);
+
+enum State {
+    Running,
+    Done(Vec<u8>),
+    Failed(String),
+}
+
+struct Job {
+    state: State,
+    stage: String,
+    progress: Option<f64>,
+    started: Instant,
+}
+
+static JOBS: Mutex<Option<HashMap<String, Job>>> = Mutex::new(None);
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn with_jobs<R>(f: impl FnOnce(&mut HashMap<String, Job>) -> R) -> R {
+    let mut guard = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(HashMap::new))
+}
+
+/// Start a job; returns its id.
+pub fn create(stage: &str) -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let id = format!("{:x}{:x}", nanos, COUNTER.fetch_add(1, Ordering::Relaxed));
+    with_jobs(|jobs| {
+        jobs.retain(|_, j| j.started.elapsed() < KEEP);
+        jobs.insert(id.clone(), Job { state: State::Running, stage: stage.to_string(), progress: None, started: Instant::now() });
+    });
+    id
+}
+
+pub fn update(id: &str, stage: &str, progress: Option<f64>) {
+    with_jobs(|jobs| {
+        if let Some(job) = jobs.get_mut(id) {
+            job.stage = stage.to_string();
+            job.progress = progress;
+        }
+    });
+}
+
+pub fn finish(id: &str, result: Vec<u8>) {
+    with_jobs(|jobs| {
+        if let Some(job) = jobs.get_mut(id) {
+            job.state = State::Done(result);
+            job.progress = Some(1.0);
+        }
+    });
+}
+
+pub fn fail(id: &str, message: &str) {
+    with_jobs(|jobs| {
+        if let Some(job) = jobs.get_mut(id) {
+            job.state = State::Failed(message.to_string());
+        }
+    });
+}
+
+/// {state: running|done|failed, stage, progress (0-1 or null), elapsed_seconds, error}
+pub fn status(id: &str) -> Option<Value> {
+    with_jobs(|jobs| {
+        jobs.get(id).map(|job| {
+            let (state, error) = match &job.state {
+                State::Running => ("running", Value::Null),
+                State::Done(_) => ("done", Value::Null),
+                State::Failed(e) => ("failed", json!(e)),
+            };
+            json!({"state": state, "stage": job.stage, "progress": job.progress, "elapsed_seconds": job.started.elapsed().as_secs(), "error": error})
+        })
+    })
+}
+
+/// The finished job's result (it stays available until the job expires).
+pub fn result(id: &str) -> Option<Vec<u8>> {
+    with_jobs(|jobs| match jobs.get(id).map(|j| &j.state) {
+        Some(State::Done(bytes)) => Some(bytes.clone()),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_runs_and_finishes() {
+        let id = create("starting");
+        assert_eq!(status(&id).unwrap()["state"], "running");
+        update(&id, "working", Some(0.5));
+        assert_eq!(status(&id).unwrap()["progress"], 0.5);
+        assert!(result(&id).is_none());
+        finish(&id, vec![1, 2, 3]);
+        assert_eq!(status(&id).unwrap()["state"], "done");
+        assert_eq!(result(&id), Some(vec![1, 2, 3]));
+        let bad = create("x");
+        fail(&bad, "boom");
+        assert_eq!(status(&bad).unwrap()["error"], "boom");
+        assert!(status("nope").is_none());
+    }
+}

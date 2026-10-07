@@ -101,15 +101,43 @@
             </div>
           </div>
 
-          <!-- The song's audio: an AI karaoke search on YouTube, a YouTube link, or a file -->
-          <div class="form-group">
+          <!-- The song's audio: a karaoke version and a version with the singer, or the singer version alone -->
+          <div class="form-group" id="audio-section">
             <label class="form-label">שמע לשיר</label>
-            <div class="audio-source">
-              <div class="audio-option">
-                <div class="audio-option-title">
-                  <span>🎤 חיפוש גרסת קריוקי ביוטיוב</span>
-                  <small id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
+            <div class="mode-options" id="audio-mode-options" role="radiogroup" aria-label="סוג השמע">
+              <label class="mode-card">
+                <input type="radio" name="audio-mode" value="two_versions" checked>
+                <span class="mode-name">🎹 + 🎤 שתי גרסאות</span>
+                <small>גרסת קריוקי (בלי שירה) וגרסה עם הזמר. תזמון המילים נעשה לפי גרסת הזמר.</small>
+              </label>
+              <label class="mode-card">
+                <input type="radio" name="audio-mode" value="singer_only">
+                <span class="mode-name">🎤 גרסת זמר בלבד</span>
+                <small>האפליקציה מסירה את השירה ויוצרת בעצמה את גרסת הקריוקי.</small>
+              </label>
+            </div>
+
+            <!-- Karaoke version (two-versions mode) -->
+            <div class="source-box" id="source-karaoke">
+              <div class="source-head">
+                <span class="source-title">🎹 גרסת קריוקי <small>(בלי שירה)</small></span>
+                <span class="source-status" id="karaoke-status"></span>
+              </div>
+              <div class="source-tabs" role="tablist">
+                <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
+                <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
+                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש <span class="ai-badge">AI</span></button>
+              </div>
+              <div class="source-pane" data-pane="file">
+                <input type="file" id="karaoke-file" class="form-input" accept="audio/*">
+              </div>
+              <div class="source-pane" data-pane="link" hidden>
+                <div class="audio-url-row">
+                  <input type="url" id="karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  <button type="button" class="btn btn-secondary" id="btn-karaoke-url">⬇️ הורד והמר ל-MP3</button>
                 </div>
+              </div>
+              <div class="source-pane" data-pane="search" hidden>
                 <div class="audio-url-row">
                   <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
                   <button type="button" class="btn btn-sm btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב באמצעות בינה מלאכותית">
@@ -118,20 +146,55 @@
                     <span class="ai-badge">AI</span>
                   </button>
                 </div>
+                <small class="audio-option-help" id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
                 <small class="audio-option-help">למשל: גרסה אקוסטית, סולם נמוך. בלי בקשה נחפשת גרסת קריוקי של הביצוע המקורי.</small>
               </div>
-              <div class="or-divider"><span>או</span></div>
-              <div class="audio-option">
-                <div class="audio-option-title"><span>🔗 קישור ליוטיוב</span><small>יורד וממיר ל-MP3 אוטומטית</small></div>
+            </div>
+
+            <!-- Version with the singer -->
+            <div class="source-box" id="source-singer">
+              <div class="source-head">
+                <span class="source-title">🎤 גרסה עם זמר <small id="singer-subtitle">(משמשת לתזמון המילים)</small></span>
+                <span class="source-status" id="singer-status"></span>
+              </div>
+              <div class="source-tabs" role="tablist">
+                <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
+                <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
+                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש <span class="ai-badge">AI</span></button>
+              </div>
+              <div class="source-pane" data-pane="file">
+                <input type="file" id="singer-file" class="form-input" accept="audio/*">
+              </div>
+              <div class="source-pane" data-pane="link" hidden>
                 <div class="audio-url-row">
-                  <input type="url" id="song-audio-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-                  <button type="button" class="btn btn-secondary" id="btn-download-audio-url">⬇️ הורד והמר ל-MP3</button>
+                  <input type="url" id="singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  <button type="button" class="btn btn-secondary" id="btn-singer-url">⬇️ הורד והמר ל-MP3</button>
                 </div>
               </div>
-              <div class="or-divider"><span>או</span></div>
-              <div class="audio-option">
-                <div class="audio-option-title"><span>📁 קובץ שמע מהמחשב</span><small>MP3 / Audio</small></div>
-                <input type="file" id="song-audio-file" class="form-input" accept="audio/*">
+              <div class="source-pane" data-pane="search" hidden>
+                <div class="audio-url-row">
+                  <input type="text" id="singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב באמצעות בינה מלאכותית">
+                    <span>🎤</span>
+                    <span>מצא את הקליפ המקורי</span>
+                    <span class="ai-badge">AI</span>
+                  </button>
+                </div>
+                <small class="audio-option-help" id="ai-singer-hint">יש למלא שם שיר ושם אמן</small>
+                <small class="audio-option-help">נחפש את הקליפ של הזמר המקורי (לא קריוקי, לא קאבר ולא הופעה חיה). למשל בקשה: גרסה אקוסטית.</small>
+              </div>
+
+              <!-- Singer-only mode: the karaoke version is made from this recording -->
+              <div class="derive-box" id="derive-box" hidden>
+                <div class="derive-row">
+                  <div class="derive-text">
+                    <strong>✂️ גרסת הקריוקי</strong>
+                    <small id="derive-hint">האפליקציה מסירה את השירה מההקלטה ושומרת את מה שנשאר. זה לוקח כדקה-שתיים (בפעם הראשונה גם הורדה חד-פעמית של כ-330MB).</small>
+                  </div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-derive-karaoke">✂️ הסר שירה</button>
+                </div>
+                <div class="progress" id="derive-progress" hidden><div class="progress-bar" id="derive-progress-bar"></div></div>
+                <small class="derive-status" id="derive-status"></small>
               </div>
             </div>
           </div>
@@ -247,27 +310,13 @@
           <div class="panel-header-row">
             <h2 style="font-size: 1.15rem; margin-bottom: 0; color: var(--accent-gold);">2. תזמון בלייב ותצוגה מקדימה</h2>
 
-            <!-- AI automatic timing -->
-            <div class="ai-menu-wrap">
-              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" aria-haspopup="true" aria-expanded="false" title="תזמון אוטומטי באמצעות בינה מלאכותית">
+            <!-- Automatic timing of the words, from the version with the singer -->
+            <div class="ai-timing-wrap">
+              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
                 <span>🪄</span>
-                <span>תזמון אוטומטי</span>
-                <span class="ai-badge">AI</span>
+                <span>תזמון מילים אוטומטי</span>
               </button>
-              <div class="ai-menu" id="ai-timing-menu" role="menu" hidden>
-                <button type="button" class="ai-menu-item" id="ai-opt-youtube" role="menuitem">
-                  <span>▶️ תזמן לפי סרטון יוטיוב</span>
-                  <small id="ai-opt-youtube-hint"></small>
-                </button>
-                <button type="button" class="ai-menu-item" id="ai-opt-singer" role="menuitem">
-                  <span>🎤 תזמן לפי גרסה עם זמר</span>
-                  <small id="ai-opt-singer-hint"></small>
-                </button>
-                <button type="button" class="ai-menu-item" id="ai-opt-lines" role="menuitem">
-                  <span>🎼 תזמן שורות ומילים (קריוקי)</span>
-                  <small id="ai-opt-lines-hint"></small>
-                </button>
-              </div>
+              <small class="ai-timing-hint" id="ai-timing-hint"></small>
             </div>
           </div>
 
@@ -549,19 +598,6 @@
   <div class="modal-overlay" id="ai-timing-modal">
     <div class="modal-content">
       <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 1rem;">🪄 <span id="ai-modal-title">תזמון אוטומטי</span> <span class="ai-badge">AI</span></h3>
-
-      <!-- Singer-version option: ask for the link -->
-      <div id="ai-modal-input" hidden>
-        <p style="line-height: 1.6;">
-          קובץ השמע של השיר נחשב לגרסת <strong>הקריוקי</strong>. הדבק קישור ליוטיוב של גרסה <strong>עם זמר</strong>:
-          Gemini ישמע את שתי הגרסאות וישתמש בגרסת הזמר כדי לתזמן את הבתים בגרסת הקריוקי.
-        </p>
-        <input type="url" id="ai-singer-url" class="form-input" dir="ltr" style="margin-top: 0.75rem;" placeholder="https://www.youtube.com/watch?v=...">
-        <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem;">
-          <button type="button" class="btn btn-secondary btn-sm" id="ai-singer-cancel">ביטול</button>
-          <button type="button" class="btn btn-sm btn-ai" id="ai-singer-start"><span>🪄</span><span>התחל תזמון</span></button>
-        </div>
-      </div>
 
       <div id="ai-modal-progress" hidden>
         <div class="ai-spinner"></div>

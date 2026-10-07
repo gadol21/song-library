@@ -59,7 +59,7 @@ pub fn seed_sample_data_if_empty() {
             {"id": 3, "start_time": 15.0, "end_time": 21.5, "text": "עוד לא תמו כל פלאייך\nעוד נושק אותו הים\nעוד נמשך השיר עליך\nשיר יפה עד בלי סוף ועד עולם"},
         ],
     }));
-    let _ = storage::save_song(song1, Some((&synth_mp3(&hebrew, 22.0), ".mp3")));
+    let _ = storage::save_song(song1, Some((&synth_mp3(&hebrew, 22.0), ".mp3")), None);
 
     // Song 2: English classic
     let english = [[220.00, 261.63, 329.63], [174.61, 220.00, 261.63], [196.00, 246.94, 293.66], [261.63, 329.63, 392.00]];
@@ -75,7 +75,7 @@ pub fn seed_sample_data_if_empty() {
             {"id": 3, "start_time": 13.2, "end_time": 19.5, "text": "So darling, darling, stand by me\nOh, stand by me\nOh, stand, stand by me, stand by me"},
         ],
     }));
-    let _ = storage::save_song(song2, Some((&synth_mp3(&english, 20.0), ".mp3")));
+    let _ = storage::save_song(song2, Some((&synth_mp3(&english, 20.0), ".mp3")), None);
 
     let perf = dict(json!({
         "id": "opening-gala",

@@ -648,51 +648,6 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
     Ok(())
 }
 
-/// Copy a track's samples (and its sample description and edit list) for writing into another file.
-fn copy_track(path: &Path, movie: &Movie, track: &Track) -> Result<OutTrack, String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let mut samples = Vec::with_capacity(track.samples.len());
-    for s in &track.samples {
-        samples.push(OutSample { data: read_sample(&mut file, s).map_err(|e| e.to_string())?, duration: s.duration, cts: s.cts, sync: s.sync });
-    }
-    let edits = track
-        .edits
-        .iter()
-        .map(|(dur, media_time)| (if movie.timescale > 0 { rescale(*dur, movie.timescale, MOVIE_TIMESCALE) } else { *dur }, *media_time))
-        .collect();
-    Ok(OutTrack {
-        handler: track.handler,
-        timescale: track.timescale,
-        sample_entry: track.sample_entry.clone(),
-        width: track.width,
-        height: track.height,
-        edits,
-        samples,
-    })
-}
-
-/// Join separately downloaded streams (e.g. YouTube's video-only and audio-only files) into one MP4 without
-/// re-encoding: the first video track found and the first audio track found, like FFmpeg's `-c copy` merge.
-pub fn merge_streams(files: &[std::path::PathBuf], target: &Path) -> Result<(), String> {
-    let mut video: Option<OutTrack> = None;
-    let mut audio: Option<OutTrack> = None;
-    for path in files {
-        let movie = read_movie(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-        for track in &movie.tracks {
-            if track.is_video() && video.is_none() {
-                video = Some(copy_track(path, &movie, track)?);
-            } else if track.is_audio() && audio.is_none() {
-                audio = Some(copy_track(path, &movie, track)?);
-            }
-        }
-    }
-    let tracks: Vec<OutTrack> = video.into_iter().chain(audio).collect();
-    if tracks.is_empty() {
-        return Err("no video or audio tracks to join".into());
-    }
-    write_movie(target, &tracks)
-}
-
 // ---------------------------------------------------------------- sample entries for freshly encoded streams
 
 /// avc1 sample entry from the stream's SPS and PPS NAL units.

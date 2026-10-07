@@ -14,8 +14,9 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::config::paths;
+use crate::log;
 use crate::py::{self, Dict};
-use crate::{background, gemini, gemini_background, gemini_lines, gemini_lyrics, gemini_timing, karaoke_search, pptx, sample, storage, video, youtube};
+use crate::{audio, auto_timing, background, gemini_background, gemini_lyrics, jobs, karaoke_search, pptx, sample, storage, video, vocals, youtube};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -71,21 +72,35 @@ fn optional_str(body: &Dict, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// A text field of a multipart form, and the first file named `file_field`.
+/// The text fields of a multipart form, and the first file of each of the named file fields.
 struct Form {
     fields: Map<String, Value>,
-    file: Option<(String, Vec<u8>)>,
+    files: std::collections::HashMap<String, (String, Vec<u8>)>,
 }
 
-async fn read_form(mut multipart: Multipart, file_field: &str) -> ApiResult<Form> {
-    let mut form = Form { fields: Map::new(), file: None };
+impl Form {
+    fn text(&self, key: &str) -> String {
+        self.fields.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    }
+
+    /// A file field as (bytes, extension with the dot; ".mp3" when the name has none)
+    fn audio(&mut self, key: &str) -> Option<(Vec<u8>, String)> {
+        self.files.remove(key).map(|(name, bytes)| {
+            let ext = suffix(&name);
+            (bytes, if ext.is_empty() { ".mp3".to_string() } else { ext })
+        })
+    }
+}
+
+async fn read_form(mut multipart: Multipart, file_fields: &[&str]) -> ApiResult<Form> {
+    let mut form = Form { fields: Map::new(), files: std::collections::HashMap::new() };
     while let Some(field) = multipart.next_field().await.map_err(|e| bad_request(e.to_string()))? {
         let name = field.name().unwrap_or("").to_string();
-        if name == file_field {
+        if file_fields.contains(&name.as_str()) {
             let filename = field.file_name().unwrap_or("").to_string();
             let data = field.bytes().await.map_err(|e| bad_request(e.to_string()))?;
-            if !filename.is_empty() && form.file.is_none() {
-                form.file = Some((filename, data.to_vec()));
+            if !filename.is_empty() && !form.files.contains_key(&name) {
+                form.files.insert(name, (filename, data.to_vec()));
             }
         } else {
             let text = field.text().await.map_err(|e| bad_request(e.to_string()))?;
@@ -117,7 +132,7 @@ async fn get_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
 }
 
 async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
-    let form = read_form(multipart, "audio_file").await?;
+    let mut form = read_form(multipart, &["audio_file", "singer_file"]).await?;
     let Some(Value::String(song_json)) = form.fields.get("song_json") else {
         return Err(unprocessable("Field required: song_json"));
     };
@@ -134,12 +149,10 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         None => None,
     };
-    let audio = form.file.map(|(name, bytes)| {
-        let ext = suffix(&name);
-        (bytes, if ext.is_empty() { ".mp3".to_string() } else { ext })
-    });
+    let audio = form.audio("audio_file");
+    let singer = form.audio("singer_file");
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Dict> {
-        let mut saved = storage::save_song(data, audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())))?;
+        let mut saved = storage::save_song(data, audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())), singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())))?;
         if let Some(png) = &background_png {
             storage::save_background(py::get_str(&saved, "id", ""), png)?;
         }
@@ -193,8 +206,17 @@ async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, re
 }
 
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let song = storage::get_song(&id);
-    let Some(audio_path) = song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+    song_recording(&id, "audio_path", &headers).await
+}
+
+/// The saved recording with the singer's voice
+async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    song_recording(&id, "singer_path", &headers).await
+}
+
+async fn song_recording(id: &str, path_key: &str, headers: &HeaderMap) -> ApiResult<Response> {
+    let song = storage::get_song(id);
+    let Some(audio_path) = song.as_ref().and_then(|s| s.get(path_key)).and_then(Value::as_str).filter(|p| !p.is_empty()) else {
         return Err(not_found("Audio file not found"));
     };
     let path = PathBuf::from(audio_path);
@@ -202,7 +224,7 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
         return Err(not_found("Audio file missing on disk"));
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    file_response(&path, "audio/mpeg", name.as_deref(), &headers).await
+    file_response(&path, "audio/mpeg", name.as_deref(), headers).await
 }
 
 async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -243,16 +265,6 @@ fn string_list(v: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
-async fn ai_time_verses(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
-    let body = parse_body(&body)?;
-    let url = required_str(&body, "youtube_url")?;
-    let verses = string_list(body.get("verses")).ok_or_else(|| unprocessable("Input should be a valid list of strings: verses"))?;
-    let result = gemini_timing::time_verses_from_youtube(&url, &verses, &optional_str(&body, "title"), &optional_str(&body, "artist"))
-        .await
-        .map_err(|e| bad_request(e.0))?;
-    Ok(dict_response(result))
-}
-
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
@@ -270,95 +282,99 @@ async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value
         .map_err(|e| bad_request(e.0))
 }
 
+async fn ai_find_singer(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
+    karaoke_search::find_singer(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
+}
+
 async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
     karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
-async fn ai_time_verses_singer(multipart: Multipart) -> ApiResult<Json<Value>> {
-    let form = read_form(multipart, "karaoke_audio").await?;
-    let field = |k: &str| form.fields.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let singer_url = form.fields.get("singer_url").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: singer_url"))?.to_string();
-    let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
-    let verses = serde_json::from_str::<Value>(verses_raw).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+/// Start removing the voice from a recording (form file `audio`): a background job, see `job_status` / `job_result`.
+async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["audio"]).await?;
+    let (bytes, ext) = form.audio("audio").ok_or_else(|| unprocessable("Field required: audio"))?;
+    let work = tempfile::Builder::new().prefix("singalong-vocals-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let input = work.path().join(format!("input{}", ext));
+    std::fs::write(&input, bytes).map_err(|e| internal(e.to_string()))?;
 
-    let work = tempfile::tempdir().map_err(|e| internal(e.to_string()))?;
-    let karaoke_path = match &form.file {
-        Some((name, bytes)) => {
-            let ext = suffix(name);
-            let path = work.path().join(format!("karaoke{}", if ext.is_empty() { ".mp3" } else { &ext }));
-            std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
-            path
-        }
-        None => {
-            let song = form.fields.get("song_id").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(storage::get_song);
-            match song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
-                Some(p) => PathBuf::from(p),
-                None => return Err(bad_request("לשיר אין קובץ שמע. הוסף קובץ שמע או שמור את השיר קודם.")),
+    let id = jobs::create("מתחיל");
+    let job = id.clone();
+    tokio::spawn(async move {
+        let _work = work; // the recording is deleted when the job ends
+        match vocals_job(&job, input).await {
+            Ok(mp3) => jobs::finish(&job, mp3),
+            Err(e) => {
+                log::warn(&format!("removing vocals failed: {}", e));
+                jobs::fail(&job, &e)
             }
         }
-    };
-    gemini_timing::time_verses_from_singer_version(&singer_url, &karaoke_path, &verses, &field("title"), &field("artist"))
-        .await
-        .map(dict_response)
-        .map_err(|e| bad_request(e.0))
+    });
+    Ok(Json(json!({"job_id": id})))
 }
 
-/// Verse, line and word timing for a karaoke track, guided by a version of the song with the singer. Form fields:
-/// `verses` (JSON list of verse texts); the karaoke track as the file `karaoke_audio` or the saved song `song_id`; the
-/// singer version as `singer_url` (downloaded here) or the file `singer_audio`.
-async fn ai_time_lines(mut multipart: Multipart) -> ApiResult<Json<Value>> {
-    let mut fields: Map<String, Value> = Map::new();
-    let mut files: std::collections::HashMap<String, (String, Vec<u8>)> = std::collections::HashMap::new();
-    while let Some(field) = multipart.next_field().await.map_err(|e| bad_request(e.to_string()))? {
-        let name = field.name().unwrap_or("").to_string();
-        if name == "karaoke_audio" || name == "singer_audio" {
-            let filename = field.file_name().unwrap_or("").to_string();
-            let data = field.bytes().await.map_err(|e| bad_request(e.to_string()))?;
-            if !filename.is_empty() {
-                files.insert(name, (filename, data.to_vec()));
-            }
-        } else {
-            let text = field.text().await.map_err(|e| bad_request(e.to_string()))?;
-            fields.insert(name, Value::String(text));
-        }
-    }
-    let field = |k: &str| fields.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let verses = serde_json::from_str::<Value>(&field("verses")).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
-    gemini::api_key().map_err(|e| bad_request(e.0))?; // fail early, before downloading anything
+/// The steps of removing the voice from a recording, reporting to the job as it goes; returns the instrumental as MP3.
+async fn vocals_job(job: &str, input: PathBuf) -> Result<Vec<u8>, String> {
+    let report = |text: &str, progress: Option<f64>| jobs::update(job, text, progress);
+    report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
+    let ready = vocals::ensure_ready(&report).await?;
+    report("טוען את ההקלטה", None);
+    let recording = tokio::task::spawn_blocking(move || audio::decode(&input)).await.map_err(|e| e.to_string())?.map_err(|e| format!("לא ניתן לקרוא את ההקלטה: {}", e))?;
+    report("טוען את המודל (כחצי דקה)", None);
+    let id = job.to_string();
+    let instrumental = tokio::task::spawn_blocking(move || {
+        vocals::remove_vocals(&ready, &recording, &mut |done, total| {
+            jobs::update(&id, &format!("מסיר את השירה ({} מתוך {})", done, total), Some(done as f64 / total as f64))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    report("שומר את גרסת הקריוקי", None);
+    tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192)).await.map_err(|e| e.to_string())?
+}
 
-    let work = tempfile::Builder::new().prefix("singalong-ai-").tempdir().map_err(|e| internal(e.to_string()))?;
-    let save = |(name, bytes): &(String, Vec<u8>), stem: &str| -> ApiResult<PathBuf> {
-        let ext = suffix(name);
-        let path = work.path().join(format!("{}{}", stem, if ext.is_empty() { ".mp3" } else { &ext }));
-        std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
-        Ok(path)
-    };
-    let karaoke_path = match files.get("karaoke_audio") {
-        Some(f) => save(f, "karaoke")?,
-        None => {
-            let song = Some(field("song_id")).filter(|s| !s.is_empty()).and_then(|id| storage::get_song(&id));
-            match song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
-                Some(p) => PathBuf::from(p),
-                None => return Err(bad_request("לשיר אין קובץ שמע. הוסף קובץ שמע או שמור את השיר קודם.")),
+async fn job_status(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    jobs::status(&id).map(Json).ok_or_else(|| not_found("Job not found"))
+}
+
+async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
+    let bytes = jobs::result(&id).ok_or_else(|| not_found("Job not finished"))?;
+    Response::builder().header(header::CONTENT_TYPE, "audio/mpeg").body(Body::from(bytes)).map_err(|e| internal(e.to_string()))
+}
+
+/// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
+/// `singer_audio` or the saved song `song_id`; and, unless `karaoke_from_singer` is "1" (the karaoke audio was made from the
+/// singer recording), the karaoke version as the file `karaoke_audio` or the saved song `song_id`.
+async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
+    let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
+    let verses = serde_json::from_str::<Value>(verses_raw).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+    let from_singer = form.text("karaoke_from_singer") == "1";
+    let song = Some(form.text("song_id")).filter(|s| !s.is_empty()).and_then(|id| storage::get_song(&id));
+    let saved_path = |key: &str| song.as_ref().and_then(|s| s.get(key)).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
+
+    let work = tempfile::Builder::new().prefix("singalong-timing-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let mut upload = |key: &str, stem: &str| -> ApiResult<Option<PathBuf>> {
+        match form.audio(key) {
+            Some((bytes, ext)) => {
+                let path = work.path().join(format!("{}{}", stem, ext));
+                std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
+                Ok(Some(path))
             }
+            None => Ok(None),
         }
     };
-    let singer_path = match files.get("singer_audio") {
-        Some(f) => save(f, "singer")?,
-        None => {
-            let url = field("singer_url");
-            if url.is_empty() {
-                return Err(unprocessable("Field required: singer_url"));
-            }
-            let (mp3, _) = youtube::download_audio_mp3(&url).await.map_err(|e| bad_request(e.0))?;
-            let path = work.path().join("singer.mp3");
-            std::fs::write(&path, mp3).map_err(|e| internal(e.to_string()))?;
-            path
-        }
+    let singer = upload("singer_audio", "singer")?.or_else(|| saved_path("singer_path")).ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
+    let karaoke = if from_singer {
+        None
+    } else {
+        Some(upload("karaoke_audio", "karaoke")?.or_else(|| saved_path("audio_path")).ok_or_else(|| bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר."))?)
     };
-    gemini_lines::time_with_singer(&karaoke_path, &singer_path, &verses).await.map(dict_response).map_err(|e| bad_request(e.0))
+    auto_timing::time_song(&singer, karaoke.as_deref(), &verses).await.map(dict_response).map_err(bad_request)
 }
 
 // ---------------------------------------------------------------- performances
@@ -615,15 +631,18 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs", get(list_songs).post(save_song))
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
+        .route("/api/songs/{id}/singer", get(song_singer))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
-        .route("/api/ai/time-verses", post(ai_time_verses))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
         .route("/api/ai/find-karaoke", post(ai_find_karaoke))
-        .route("/api/ai/time-verses-singer", post(ai_time_verses_singer))
-        .route("/api/ai/time-lines", post(ai_time_lines))
+        .route("/api/ai/find-singer", post(ai_find_singer))
+        .route("/api/ai/time-words", post(ai_time_words))
+        .route("/api/audio/remove-vocals", post(remove_vocals_start))
+        .route("/api/jobs/{id}", get(job_status))
+        .route("/api/jobs/{id}/result", get(job_result))
         .route("/api/performances", get(list_performances).post(save_performance))
         .route("/api/performances/{id}", get(get_performance).delete(delete_performance))
         .route("/api/export/pptx", post(export_pptx))
