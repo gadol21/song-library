@@ -261,6 +261,14 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&
         }
         std::fs::write(folder.join(format!("singer{}", ext)), bytes)?;
     }
+    // `drop_singer` (sent by the studio when a new karaoke version was made from the singer version, which is not kept):
+    // a singer recording saved by an earlier version no longer belongs to the song's audio
+    let drop_singer = song.remove("drop_singer").is_some_and(|v| py::truthy(Some(&v)));
+    if drop_singer && singer.is_none() {
+        for old in singer_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
     song.insert("has_singer".into(), json!(!singer_files(&folder).is_empty()));
 
     song.insert("updated_at".into(), json!(py::time_now()));

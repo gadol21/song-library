@@ -850,6 +850,11 @@ function studioHasSinger() {
   return !!selectedSingerFile || !!(currentEditingSong && currentEditingSong.has_singer);
 }
 
+// A saved song whose karaoke audio was made from its singer version (the singer version itself is not kept)
+function savedKaraokeFromSinger() {
+  return !!(currentEditingSong && currentEditingSong.has_audio && currentEditingSong.karaoke_from_singer && !selectedAudioFile);
+}
+
 function setSourceStatus(el, text, kind) {
   el.textContent = text;
   el.className = `source-status ${kind || ""}`.trim();
@@ -866,12 +871,13 @@ function updateAudioUi() {
     : "(משמשת לתזמון המילים)";
 
   const saved = currentEditingSong || {};
+  const convertedBefore = savedKaraokeFromSinger();
   setSourceStatus(document.getElementById("karaoke-status"),
-    selectedAudioFile ? (karaokeDerived ? "✔ נוצר מגרסת הזמר" : `✔ ${selectedAudioFile.name}`) : saved.has_audio ? "✔ שמור בספרייה" : "טרם נבחרה",
+    selectedAudioFile ? (karaokeDerived ? "✔ נוצר מגרסת הזמר" : `✔ ${selectedAudioFile.name}`) : convertedBefore ? "✔ נוצר מגרסת הזמר ונשמר בספרייה" : saved.has_audio ? "✔ שמור בספרייה" : "טרם נבחרה",
     studioHasKaraoke() ? "ok" : "missing");
   setSourceStatus(document.getElementById("singer-status"),
-    selectedSingerFile ? `✔ ${selectedSingerFile.name}` : saved.has_singer ? "✔ שמור בספרייה" : "טרם נבחרה",
-    studioHasSinger() ? "ok" : "missing");
+    selectedSingerFile ? `✔ ${selectedSingerFile.name}` : saved.has_singer ? "✔ שמור בספרייה" : convertedBefore ? "לא נשמרה, הקריוקי כבר נוצר ממנה" : "טרם נבחרה",
+    studioHasSinger() || convertedBefore ? "ok" : "missing");
 
   // Singer-only: the button that makes the karaoke version, and what it says about the current one
   const button = document.getElementById("btn-derive-karaoke");
@@ -880,8 +886,9 @@ function updateAudioUi() {
     button.disabled = !studioHasSinger();
     button.innerText = studioHasKaraoke() ? "✂️ הסר שירה מחדש" : "✂️ הסר שירה";
     status.className = "derive-status";
-    if (!studioHasSinger()) status.textContent = "בחר קודם גרסה עם זמר.";
-    else if (karaokeStale) status.textContent = "⚠️ גרסת הקריוקי נוצרה מהקלטה קודמת. הסר שירה מחדש כדי שתתאים להקלטה החדשה.";
+    if (karaokeStale) status.textContent = "⚠️ גרסת הקריוקי נוצרה מהקלטה קודמת. הסר שירה מחדש כדי שתתאים להקלטה החדשה.";
+    else if (!studioHasSinger() && convertedBefore) status.textContent = "✔ גרסת הקריוקי כבר נוצרה מגרסת הזמר ושמורה בספרייה (גרסת הזמר עצמה לא נשמרת). כדי לתזמן את המילים מחדש או ליצור קריוקי חדש, בחר שוב את גרסת הזמר.";
+    else if (!studioHasSinger()) status.textContent = "בחר קודם גרסה עם זמר.";
     else if (studioHasKaraoke() && karaokeDerived) status.textContent = "✔ גרסת הקריוקי מוכנה. אפשר להשמיע אותה בנגן שבצד.";
     else if (studioHasKaraoke()) status.textContent = "יש כבר גרסת קריוקי שנבחרה בנפרד. יצירה מחדש תחליף אותה.";
     else status.textContent = "";
@@ -894,6 +901,7 @@ function updateTimingHint() {
   const hint = document.getElementById("ai-timing-hint");
   let text, kind;
   if (!document.getElementById("song-raw-lyrics").value.trim()) { text = "הוסף מילים כדי לתזמן"; kind = "missing"; }
+  else if (!studioHasSinger() && savedKaraokeFromSinger()) { text = "לתזמון בחר שוב את גרסת הזמר (היא לא נשמרת עם השיר)"; kind = "missing"; }
   else if (!studioHasSinger()) { text = "חסרה גרסה עם זמר"; kind = "missing"; }
   else if (audioMode === "two_versions" && !studioHasKaraoke()) { text = "חסרה גרסת קריוקי"; kind = "missing"; }
   else {
@@ -918,7 +926,9 @@ function setKaraoke(file, url, derived = false) {
 function setSinger(file, url) {
   selectedSingerFile = file;
   studioSingerUrl = url;
-  if (karaokeDerived) karaokeStale = true;  // the karaoke version was made from the recording this replaces
+  // A karaoke version made in this session came from the recording this replaces. One loaded from the library was made
+  // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
+  if (karaokeDerived && selectedAudioFile) karaokeStale = true;
   updateAudioUi();
 }
 
@@ -1928,6 +1938,7 @@ async function saveCurrentSong(redirect = true) {
     singer_youtube_url: studioSingerUrl || undefined,
     audio_mode: audioMode,
     karaoke_from_singer: karaokeDerived || undefined,
+    drop_singer: audioMode === "singer_only" && karaokeDerived && !!selectedAudioFile ? true : undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
   };
@@ -1937,7 +1948,8 @@ async function saveCurrentSong(redirect = true) {
   if (selectedAudioFile) {
     formData.append("audio_file", selectedAudioFile);
   }
-  if (selectedSingerFile) {
+  // With a karaoke version made from the singer version only the karaoke one is kept; with two separate versions both are
+  if (selectedSingerFile && audioMode !== "singer_only") {
     formData.append("singer_file", selectedSingerFile);
   }
   if (studioTheme === "ai" && studioBackground && studioBackground.base64) {
