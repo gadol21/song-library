@@ -545,27 +545,17 @@
     <div class="modal-content">
       <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.5rem;">🎬 אפשרויות ייצוא סרטון</h3>
 
-      <label class="video-option">
-        <input type="radio" name="video-frame-mode" value="variable">
+      <div class="video-option" style="cursor: default;">
         <div>
-          <strong>Variable Frame Rate (קצב פריימים משתנה)</strong>
-          <small>הכי מהיר ליצירה. מתנגן רק ב-VLC.</small>
-        </div>
-      </label>
-
-      <label class="video-option">
-        <input type="radio" name="video-frame-mode" value="constant" checked>
-        <div>
-          <strong>Constant Frame Rate (קצב פריימים קבוע)</strong>
-          <small>יצירת הסרטון איטית יותר. מתנגן בכל הנגנים.</small>
+          <strong>קצב פריימים</strong>
           <div class="video-fps-row">
-            <input type="number" id="video-fps" class="form-input" min="1" max="30" step="any" value="5" inputmode="decimal">
+            <input type="number" id="video-fps" class="form-input" min="1" max="30" step="any" value="20" inputmode="decimal">
             <span>פריימים לשנייה</span>
           </div>
-          <small>יותר פריימים לשנייה: החלפת בתים מדויקת יותר, אבל יצירה איטית יותר (מומלץ 5).</small>
+          <small>יותר פריימים לשנייה: החלפת בתים מדויקת יותר, אבל יצירה איטית יותר (מומלץ 20). הסרטון מתנגן בכל הנגנים.</small>
           <small>שירים עם תזמון מילים (הדגשת מילה אחר מילה) מיוצאים ב-25 פריימים לשנייה לפחות.</small>
         </div>
-      </label>
+      </div>
 
       <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem;">
         <button type="button" class="btn btn-secondary btn-sm" id="video-options-cancel">ביטול</button>

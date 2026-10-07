@@ -974,10 +974,6 @@ main {
   width: 5.5rem;
 }
 
-.video-fps-row .form-input:disabled {
-  opacity: 0.45;
-}
-
 
 /* Song theme picker (studio) */
 .theme-options {

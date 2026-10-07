@@ -506,11 +506,10 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     }
     let _guard = ProgressGuard(progress_id);
     let progress = Some(progress);
-    // A number = constant frame rate in frames per second. An explicit null = variable frame rate. Left out: the default.
+    // Frames per second; left out (or null, which older clients sent for a variable frame rate): the default.
     let requested = match body.get("frame_rate") {
-        None => Some(video::DEFAULT_FRAME_RATE),
-        Some(Value::Null) => None,
-        Some(v) => Some(py::float(v).ok_or_else(|| unprocessable("Input should be a valid number: frame_rate"))?),
+        None | Some(Value::Null) => video::DEFAULT_FRAME_RATE,
+        Some(v) => py::float(v).ok_or_else(|| unprocessable("Input should be a valid number: frame_rate"))?,
     };
     let frame_rate = video::check_frame_rate(requested).map_err(bad_request)?;
 

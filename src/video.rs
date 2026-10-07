@@ -4,9 +4,9 @@
 //! then draws it itself the way libass drew it (Arial via HarfBuzz-style shaping, left-to-right base direction,
 //! outline and shadow, scaled to 1920x1080), encodes H.264 with OpenH264 and AAC with FDK, and writes the MP4.
 //!
-//! The picture changes only when a subtitle appears or disappears, so each distinct screen is drawn once. A frame
-//! rate gives a constant-frame-rate video (plays everywhere); None gives one frame per screen, held exactly as long
-//! as it is shown (variable frame rate: fastest, but not every player handles it).
+//! The picture changes only when a subtitle appears or disappears, so each distinct screen is drawn once. The video
+//! has a constant frame rate (plays everywhere); a variable frame rate was dropped because most players run the held
+//! frames together.
 //!
 //! Every screen is drawn over the same backdrop: the background color with music notes in the side margins (`notes.rs`).
 
@@ -42,15 +42,15 @@ const MAX_VERSE_SIZE: f64 = 160.0;
 const MIN_VERSE_SIZE: i64 = 24;
 pub const MIN_FRAME_RATE: f64 = 1.0;
 pub const MAX_FRAME_RATE: f64 = 30.0;
-/// Used when nothing is specified: a constant rate plays in every player
-pub const DEFAULT_FRAME_RATE: f64 = 5.0;
+/// Used when nothing is specified
+pub const DEFAULT_FRAME_RATE: f64 = 20.0;
 
-/// None means a variable frame rate; otherwise a constant rate in frames per second within the allowed range.
-pub fn check_frame_rate(frame_rate: Option<f64>) -> Result<Option<f64>, String> {
-    match frame_rate {
-        None => Ok(None),
-        Some(rate) if (MIN_FRAME_RATE..=MAX_FRAME_RATE).contains(&rate) => Ok(Some(rate)),
-        Some(_) => Err(format!("קצב הפריימים חייב להיות בין {} ל-{} פריימים לשנייה", MIN_FRAME_RATE as i64, MAX_FRAME_RATE as i64)),
+/// A constant rate in frames per second within the allowed range.
+pub fn check_frame_rate(frame_rate: f64) -> Result<f64, String> {
+    if (MIN_FRAME_RATE..=MAX_FRAME_RATE).contains(&frame_rate) {
+        Ok(frame_rate)
+    } else {
+        Err(format!("קצב הפריימים חייב להיות בין {} ל-{} פריימים לשנייה", MIN_FRAME_RATE as i64, MAX_FRAME_RATE as i64))
     }
 }
 
@@ -912,7 +912,7 @@ struct Movie {
     /// Seconds of all songs together, and of the songs finished so far (for the progress)
     total_secs: f64,
     done_secs: f64,
-    fps: Option<f64>,
+    fps: f64,
     /// Frames to encode, each with its duration in the video timescale (encoded in finish, a group of pictures per thread)
     frames: Vec<(std::sync::Arc<Vec<u8>>, u64)>,
     keyframe_interval: usize,
@@ -924,23 +924,17 @@ struct Movie {
     audio_channels: usize,
 }
 
-const VFR_TIMESCALE: u32 = 90_000;
-
 impl Movie {
-    fn new(fps: Option<f64>, audio_rate: u32, audio_channels: usize, progress: Option<Progress>, total_secs: f64) -> Result<Movie, String> {
-        let (keyint, timescale) = match fps {
-            // x264's default keyframe interval; one tick per thousandth of a frame keeps every frame the same length
-            Some(f) => (250, (f * 1000.0).round() as u32),
-            // -g 30: a keyframe at least every 30 screens, so seeking in a player stays quick
-            None => (30, VFR_TIMESCALE),
-        };
+    fn new(fps: f64, audio_rate: u32, audio_channels: usize, progress: Option<Progress>, total_secs: f64) -> Result<Movie, String> {
+        // x264's default keyframe interval; one tick per thousandth of a frame keeps every frame the same length
+        let timescale = (fps * 1000.0).round() as u32;
         Ok(Movie {
             progress,
             total_secs: total_secs.max(1e-9),
             done_secs: 0.0,
             fps,
             frames: Vec::new(),
-            keyframe_interval: keyint as usize,
+            keyframe_interval: 250,
             video_timescale: timescale,
             video_time: 0,
             pcm: Vec::new(),
@@ -1013,44 +1007,22 @@ impl Movie {
     fn add_song(&mut self, plan: &ScreenPlan, backdrop: &Frame, length: f64, pcm: Option<&audio::Pcm>) -> Result<(), String> {
         let count = plan.count();
         let segment_start = self.video_time;
-        match self.fps {
-            Some(fps) => {
-                // Each change moves to the first frame at or after it, so every screen lasts whole frames
-                let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
-                let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
-                let mut current: Option<(usize, std::sync::Arc<Vec<u8>>)> = None;
-                for n in 0..frames {
-                    if n % 25 == 0 {
-                        self.report_song(n as f64 / frames as f64, length);
-                    }
-                    let screen = (0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
-                    let screen = if count == 0 { usize::MAX } else { screen };
-                    if current.as_ref().map(|c| c.0) != Some(screen) {
-                        let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop)? };
-                        current = Some((screen, std::sync::Arc::new(to_yuv420(&frame))));
-                    }
-                    self.push_frame(&current.as_ref().unwrap().1, 1000)?;
-                }
+        let fps = self.fps;
+        // Each change moves to the first frame at or after it, so every screen lasts whole frames
+        let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
+        let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
+        let mut current: Option<(usize, std::sync::Arc<Vec<u8>>)> = None;
+        for n in 0..frames {
+            if n % 25 == 0 {
+                self.report_song(n as f64 / frames as f64, length);
             }
-            None => {
-                // One frame per screen, held exactly as long as it is shown. As with FFmpeg's concat list, every change
-                // lands on the next 1/25 s tick, and the last screen is repeated for one more tick so its length is recorded.
-                let scale = self.video_timescale as f64;
-                let tick = |t: f64| ((py::round_to(t * 25.0, 6)).ceil() / 25.0 * scale).round() as u64;
-                let mut last_frame: Option<std::sync::Arc<Vec<u8>>> = None;
-                for i in 0..count {
-                    self.report_song(i as f64 / count as f64, length);
-                    let (from, to) = (tick(plan.times[i]), tick(plan.times[i + 1]));
-                    if to <= from {
-                        continue;
-                    }
-                    let yuv = std::sync::Arc::new(to_yuv420(&plan.render(i, backdrop)?));
-                    self.push_frame(&yuv, to - from)?;
-                    last_frame = Some(yuv);
-                }
-                let yuv = last_frame.unwrap_or_else(|| std::sync::Arc::new(to_yuv420(backdrop)));
-                self.push_frame(&yuv, (self.video_timescale / 25) as u64)?;
+            let screen = (0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
+            let screen = if count == 0 { usize::MAX } else { screen };
+            if current.as_ref().map(|c| c.0) != Some(screen) {
+                let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop)? };
+                current = Some((screen, std::sync::Arc::new(to_yuv420(&frame))));
             }
+            self.push_frame(&current.as_ref().unwrap().1, 1000)?;
         }
         // Audio covers the same span as this song's video
         let video_secs = (self.video_time - segment_start) as f64 / self.video_timescale as f64;
@@ -1178,8 +1150,8 @@ fn output_path(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{}_{}.mp4", py::clean_prefix(prefix), py::time_now() as i64)))
 }
 
-/// Constant frame rate used at least for songs whose words are highlighted one by one: at 5 fps two words sung within
-/// 0.2 s of each other would light up on the same frame.
+/// Constant frame rate used at least for songs whose words are highlighted one by one: at low rates two words sung
+/// within a few frames of each other would light up on the same frame.
 pub const KARAOKE_FRAME_RATE: f64 = 25.0;
 
 fn has_word_timing(song: &Dict) -> bool {
@@ -1187,8 +1159,8 @@ fn has_word_timing(song: &Dict) -> bool {
 }
 
 /// Render several songs one after another into one MP4.
-fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
-    let frame_rate = frame_rate.map(|f| if songs.iter().any(has_word_timing) { f.max(KARAOKE_FRAME_RATE) } else { f });
+fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: f64, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
+    let frame_rate = if songs.iter().any(has_word_timing) { frame_rate.max(KARAOKE_FRAME_RATE) } else { frame_rate };
     let prepared: Vec<(Option<audio::Pcm>, f64)> = songs.iter().map(song_audio).collect();
     // One audio format for the whole file: the first song's, else 44.1 kHz stereo (as the silent track was)
     let (rate, channels, bitrate) = match prepared.iter().find_map(|(p, _)| p.as_ref()) {
@@ -1202,15 +1174,13 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path
         let backdrop = backdrop(theme, background::render(song, theme));
         let script = generate_ass_subtitles(song, *duration, theme);
         let plan = ScreenPlan::new(&script);
-        // In a performance each song's part runs a moment past its end in variable-frame-rate mode, as before
-        let length = *duration;
-        movie.add_song(&plan, &backdrop, length, pcm.as_ref())?;
+        movie.add_song(&plan, &backdrop, *duration, pcm.as_ref())?;
     }
     movie.finish(out_path, bitrate)
 }
 
 /// Render a 1080p MP4 karaoke video for a song; returns its path.
-pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>, progress: Option<Progress>) -> Result<PathBuf, String> {
+pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<&Dict>, frame_rate: f64, progress: Option<Progress>) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     let theme = resolve_theme(theme);
     let id = py::get_str(song, "id", filename_prefix);
@@ -1220,7 +1190,7 @@ pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<
 }
 
 /// Render one MP4 with all songs of a performance, one after another; returns its path.
-pub fn generate_performance_video(songs: &[Dict], filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>, progress: Option<Progress>) -> Result<PathBuf, String> {
+pub fn generate_performance_video(songs: &[Dict], filename_prefix: &str, theme: Option<&Dict>, frame_rate: f64, progress: Option<Progress>) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     if songs.is_empty() {
         return Err("No songs provided for performance video".into());

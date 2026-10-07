@@ -291,55 +291,45 @@ async function exportSongPptx(songId) {
 
 // ==================== VIDEO EXPORT OPTIONS ====================
 const VIDEO_OPTIONS_KEY = "videoExportOptions";
-const VIDEO_FPS_DEFAULT = 5, VIDEO_FPS_MIN = 1, VIDEO_FPS_MAX = 30;
+const VIDEO_FPS_DEFAULT = 20, VIDEO_FPS_MIN = 1, VIDEO_FPS_MAX = 30;
 
-// Ask how the video should be built. Resolves to { frame_rate } (null = variable frame rate, otherwise a
-// constant rate in frames per second), or to null if the user cancels. The last choice is remembered.
+// Ask how the video should be built. Resolves to { frame_rate } (frames per second), or to null if the user
+// cancels. The last choice is remembered.
 function askVideoOptions() {
   const modal = document.getElementById("video-options-modal");
   const fpsInput = document.getElementById("video-fps");
-  const radios = Array.from(document.querySelectorAll('input[name="video-frame-mode"]'));
-  const selectedMode = () => radios.find(r => r.checked).value;
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(VIDEO_OPTIONS_KEY) || "{}"); } catch (e) { /* ignore a corrupt value */ }
-  const savedMode = saved.mode === "variable" ? "variable" : "constant";  // constant plays everywhere, so it is the default
-  radios.forEach(r => { r.checked = r.value === savedMode; });
   fpsInput.value = saved.fps >= VIDEO_FPS_MIN && saved.fps <= VIDEO_FPS_MAX ? saved.fps : VIDEO_FPS_DEFAULT;
-  const syncFpsEnabled = () => { fpsInput.disabled = selectedMode() !== "constant"; };
-  syncFpsEnabled();
 
   return new Promise(resolve => {
     const finish = (value) => {
       modal.classList.remove("active");
       modal.onclick = null;
       document.removeEventListener("keydown", onKey);
-      radios.forEach(r => { r.onchange = null; });
       resolve(value);
     };
     const submit = () => {
-      const mode = selectedMode();
       const fps = Number(fpsInput.value);
-      const fpsValid = fpsInput.value !== "" && fps >= VIDEO_FPS_MIN && fps <= VIDEO_FPS_MAX;
-      if (mode === "constant" && !fpsValid) {
+      if (fpsInput.value === "" || !(fps >= VIDEO_FPS_MIN && fps <= VIDEO_FPS_MAX)) {
         showToast(`קצב הפריימים חייב להיות מספר בין ${VIDEO_FPS_MIN} ל-${VIDEO_FPS_MAX}`, "error");
         fpsInput.focus();
         return;
       }
-      localStorage.setItem(VIDEO_OPTIONS_KEY, JSON.stringify({ mode, fps: fpsValid ? fps : VIDEO_FPS_DEFAULT }));
-      finish({ frame_rate: mode === "constant" ? fps : null });
+      localStorage.setItem(VIDEO_OPTIONS_KEY, JSON.stringify({ fps }));
+      finish({ frame_rate: fps });
     };
     const onKey = (e) => {
       if (e.key === "Escape") finish(null);
       else if (e.key === "Enter") { e.preventDefault(); submit(); }
     };
-    radios.forEach(r => { r.onchange = syncFpsEnabled; });
     document.addEventListener("keydown", onKey);
     modal.onclick = (e) => { if (e.target === modal) finish(null); };  // a click on the dark backdrop cancels
     document.getElementById("video-options-confirm").onclick = submit;
     document.getElementById("video-options-cancel").onclick = () => finish(null);
     modal.classList.add("active");
-    (fpsInput.disabled ? radios.find(r => r.checked) : fpsInput).focus();
+    fpsInput.focus();
   });
 }
 
