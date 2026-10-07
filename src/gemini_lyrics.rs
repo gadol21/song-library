@@ -264,14 +264,12 @@ pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>
     }
 
     let mut cost = add_costs(found.cost, &result.cost);
-    // List price: whether the searches are actually charged depends on the month's free allowance, which we can't see
+    // List price, shown struck through and left out of the total: we assume the free monthly allowance is never used up
     let search_cost = found.queries.len() as f64 * SEARCH_PRICE_PER_1000 / 1000.0;
     cost.insert("search_query_count".into(), json!(found.queries.len()));
     cost.insert("search_price_per_1000".into(), json!(SEARCH_PRICE_PER_1000));
     cost.insert("search_free_per_month".into(), json!(SEARCH_FREE_PER_MONTH));
     cost.insert("search_cost_usd".into(), json!(search_cost));
-    let total = cost["total_cost_usd"].as_f64().unwrap_or(0.0) + search_cost;
-    cost.insert("total_cost_usd".into(), json!(total));
 
     let mut out = Map::new();
     out.insert("lyrics".into(), json!(result.lyrics));
