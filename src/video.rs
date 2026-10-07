@@ -212,6 +212,8 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         // End: until the next verse starts, or end_time, or start + 6s
         let end_time = v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float);
         let end = match end_time {
+            // The last verse stays until the end of the song
+            _ if idx + 1 == verses.len() && total_duration > start => total_duration,
             Some(e) if e > start => e,
             _ if idx + 1 < verses.len() => {
                 let next = &verses[idx + 1];
