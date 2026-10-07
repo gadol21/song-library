@@ -425,7 +425,7 @@ pub struct SlidePlan {
 /// Seconds each of the song's slides is shown so the deck follows the audio, or None if the verses have no timings.
 ///
 /// A verse slide lasts from its start to the next verse's start (so gaps stay on screen and the slides never drift
-/// from the audio); the last one lasts until its end_time, else the end of the audio. The audio starts on the title
+/// from the audio); the last one lasts until the end of the audio, else its end_time. The audio starts on the title
 /// slide, which then lasts until the first verse starts; if that is (almost) at 0 the title slide is a short lead-in
 /// and the audio starts on the first verse slide.
 pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
@@ -446,8 +446,8 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
     let last_start = *starts.last().unwrap();
     let last_end = verses.last().unwrap().get("end_time").filter(|v| !v.is_null()).and_then(py::float);
     let end = match last_end {
-        Some(e) if e > last_start => e,
         _ if audio_length > last_start => audio_length,
+        Some(e) if e > last_start => e,
         _ => last_start + LAST_VERSE_FALLBACK_SECONDS,
     };
     let mut durations: Vec<f64> = starts.iter().zip(starts.iter().skip(1).chain(std::iter::once(&end))).map(|(a, b)| b - a).collect();
