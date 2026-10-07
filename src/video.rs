@@ -814,9 +814,6 @@ impl VideoEncoder {
 /// How far an export has got, in thousandths (0..=1000), readable from another thread while it runs.
 pub type Progress = std::sync::Arc<std::sync::atomic::AtomicU32>;
 
-/// Share of the bar given to drawing and encoding the pictures; the rest is the audio encoding and writing the file.
-const PICTURE_SHARE: f64 = 0.9;
-
 fn report(progress: &Option<Progress>, fraction: f64) {
     if let Some(p) = progress {
         p.store((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
@@ -942,11 +939,10 @@ impl Movie {
 
     /// Progress while a song is being drawn: `within` (0..1) of its `length` seconds is done.
     fn report_song(&self, within: f64, length: f64) {
-        report(&self.progress, (self.done_secs + within * length) / self.total_secs * PICTURE_SHARE);
+        report(&self.progress, (self.done_secs + within * length) / self.total_secs);
     }
 
     fn finish(self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
-        report(&self.progress, PICTURE_SHARE);
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
         let frames = self.pcm.len() / self.audio_channels;
         let units = aac.encode_all(&self.pcm)?;
