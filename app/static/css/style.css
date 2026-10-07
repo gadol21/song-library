@@ -3820,6 +3820,43 @@ main {
   box-shadow: none;
 }
 
+[data-theme="original"] .mode-card {
+  background: var(--surface-muted);
+  border-width: 2px;
+}
+
+[data-theme="original"] .mode-card:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: none;
+}
+
+[data-theme="original"] .source-tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+[data-theme="original"] .progress .progress-bar {
+  background: linear-gradient(90deg, #7c3aed, #38bdf8);
+}
+
+[data-theme="original"] .toast .progress-bar-fill {
+  background: var(--primary);
+}
+
+[data-theme="original"] .word-chip.sung {
+  border-color: var(--gold);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+[data-theme="original"] .word-chip.now {
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+}
+
+[data-theme="original"] .word-chip.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
 [data-theme="original"] .toast {
   border-inline-start: 4px solid var(--primary);
 }
