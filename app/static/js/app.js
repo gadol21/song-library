@@ -1107,7 +1107,11 @@ function renderTranscriptionUsage(usage) {
         <td>${formatUsd(usage.cost_usd)}</td>
       </tr>
     </table>
-    <p class="ai-note">זה המחיר לפי התעריף בתשלום. בתוכנית החינמית של ElevenLabs הדקות נספרות מול המכסה בלבד.</p>`;
+    <p class="ai-note">
+      זה המחיר לפי התעריף בתשלום.
+      הסכום בשקלים לפי $1 = ₪${usdToIls.toFixed(2)}${usdToIlsLive ? "" : " (שער קבוע, השער העדכני לא זמין)"}; התעריף ליחידה מוצג בדולרים.
+      בתוכנית החינמית של ElevenLabs הדקות נספרות מול המכסה בלבד.
+    </p>`;
 }
 
 function setupAutoTiming() {
