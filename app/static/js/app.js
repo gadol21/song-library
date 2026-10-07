@@ -1779,7 +1779,12 @@ function renderPreviewWords(box, verse, curTime) {
   const words = verseWords(verse);
   const sel = selectedWordContext();
   previewWords.els.forEach((el, i) => {
-    el.classList.toggle("sung", curTime >= words[i].word.start_time);
+    // The word fills in gradually from its start to its end (--fill is the colored share of the word)
+    const { start_time: start, end_time: end } = words[i].word;
+    const fill = curTime <= start ? 0 : (end > start ? Math.min(1, (curTime - start) / (end - start)) : 1);
+    el.style.setProperty("--fill", `${(fill * 100).toFixed(1)}%`);
+    el.classList.toggle("sung", fill >= 1);
+    el.classList.toggle("singing", fill > 0 && fill < 1);
     el.classList.toggle("editing", !!sel && sel.verse === verse && sel.ref.li === words[i].li && sel.ref.wi === words[i].wi);
   });
 }

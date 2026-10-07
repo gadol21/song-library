@@ -587,12 +587,20 @@ main {
 }
 
 /* Karaoke highlight in the preview: words that have started take the highlight color the video will use */
-.stage-preview-lyrics .pw {
-  transition: color 0.08s linear;
-}
-
 .stage-preview-lyrics .pw.sung {
   color: var(--prev-highlight, #ffd84d);
+}
+
+/* The word being sung fills in from its reading side (right for Hebrew) */
+.stage-preview-lyrics[dir="rtl"] .pw.singing {
+  background-image: linear-gradient(to left, var(--prev-highlight, #ffd84d) var(--fill, 0%), currentColor var(--fill, 0%));
+}
+
+.stage-preview-lyrics .pw.singing {
+  background: linear-gradient(to right, var(--prev-highlight, #ffd84d) var(--fill, 0%), currentColor var(--fill, 0%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .stage-preview-lyrics .pw.editing {
