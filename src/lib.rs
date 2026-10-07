@@ -21,6 +21,7 @@ pub mod server;
 pub mod py;
 mod py_tables;
 pub mod storage;
+pub mod sync;
 pub mod text_fit;
 pub mod theme;
 pub mod video;

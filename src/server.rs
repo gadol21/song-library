@@ -305,33 +305,60 @@ async fn ai_time_verses_singer(multipart: Multipart) -> ApiResult<Json<Value>> {
         .map_err(|e| bad_request(e.0))
 }
 
-/// Verse, line and word timing from the song's karaoke video (lyrics colored in on screen as they are sung).
-/// Form fields: `verses` (JSON list of verse texts), `title`, `artist`, and `youtube_url` (downloaded here) or the
-/// video itself as the file `video`.
-async fn ai_time_lines(multipart: Multipart) -> ApiResult<Json<Value>> {
-    let form = read_form(multipart, "video").await?;
-    let field = |k: &str| form.fields.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
-    let verses = serde_json::from_str::<Value>(verses_raw).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+/// Verse, line and word timing for a karaoke track, guided by a version of the song with the singer. Form fields:
+/// `verses` (JSON list of verse texts); the karaoke track as the file `karaoke_audio` or the saved song `song_id`; the
+/// singer version as `singer_url` (downloaded here) or the file `singer_audio`.
+async fn ai_time_lines(mut multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut fields: Map<String, Value> = Map::new();
+    let mut files: std::collections::HashMap<String, (String, Vec<u8>)> = std::collections::HashMap::new();
+    while let Some(field) = multipart.next_field().await.map_err(|e| bad_request(e.to_string()))? {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "karaoke_audio" || name == "singer_audio" {
+            let filename = field.file_name().unwrap_or("").to_string();
+            let data = field.bytes().await.map_err(|e| bad_request(e.to_string()))?;
+            if !filename.is_empty() {
+                files.insert(name, (filename, data.to_vec()));
+            }
+        } else {
+            let text = field.text().await.map_err(|e| bad_request(e.to_string()))?;
+            fields.insert(name, Value::String(text));
+        }
+    }
+    let field = |k: &str| fields.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let verses = serde_json::from_str::<Value>(&field("verses")).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
     gemini::api_key().map_err(|e| bad_request(e.0))?; // fail early, before downloading anything
 
     let work = tempfile::Builder::new().prefix("singalong-ai-").tempdir().map_err(|e| internal(e.to_string()))?;
-    let (video_path, duration) = match &form.file {
-        Some((_, bytes)) => {
-            let path = work.path().join("video.mp4");
-            std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
-            (path, 0.0)
-        }
+    let save = |(name, bytes): &(String, Vec<u8>), stem: &str| -> ApiResult<PathBuf> {
+        let ext = suffix(name);
+        let path = work.path().join(format!("{}{}", stem, if ext.is_empty() { ".mp3" } else { &ext }));
+        std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
+        Ok(path)
+    };
+    let karaoke_path = match files.get("karaoke_audio") {
+        Some(f) => save(f, "karaoke")?,
         None => {
-            let url = field("youtube_url");
-            if url.is_empty() {
-                return Err(bad_request("תזמון מילים דורש את סרטון הקריוקי של השיר: ייבא את השיר מקישור יוטיוב."));
+            let song = Some(field("song_id")).filter(|s| !s.is_empty()).and_then(|id| storage::get_song(&id));
+            match song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                Some(p) => PathBuf::from(p),
+                None => return Err(bad_request("לשיר אין קובץ שמע. הוסף קובץ שמע או שמור את השיר קודם.")),
             }
-            let (path, info) = youtube::download_video(&url, work.path()).await.map_err(|e| bad_request(e.0))?;
-            (path, info.duration)
         }
     };
-    gemini_lines::time_from_video(&video_path, duration, &verses, &field("title"), &field("artist")).await.map(dict_response).map_err(|e| bad_request(e.0))
+    let singer_path = match files.get("singer_audio") {
+        Some(f) => save(f, "singer")?,
+        None => {
+            let url = field("singer_url");
+            if url.is_empty() {
+                return Err(unprocessable("Field required: singer_url"));
+            }
+            let (mp3, _) = youtube::download_audio_mp3(&url).await.map_err(|e| bad_request(e.0))?;
+            let path = work.path().join("singer.mp3");
+            std::fs::write(&path, mp3).map_err(|e| internal(e.to_string()))?;
+            path
+        }
+    };
+    gemini_lines::time_with_singer(&karaoke_path, &singer_path, &verses).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 // ---------------------------------------------------------------- performances

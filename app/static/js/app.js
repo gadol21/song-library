@@ -809,11 +809,11 @@ function setupAiTiming() {
     document.getElementById("ai-opt-singer-hint").innerText = hasAudio
       ? "לשירים בלי סרטון קריוקי: צרף קישור לגרסה עם זמר"
       : "דורש קובץ שמע לשיר (גרסת הקריוקי)";
-    // Word timing reads the colored-in lyrics of the song's karaoke video
-    linesOption.disabled = !youtubeAvailable;
-    document.getElementById("ai-opt-lines-hint").innerText = youtubeAvailable
-      ? "לפי המילים הנצבעות בסרטון הקריוקי: מתזמן בתים, שורות ומילים"
-      : "זמין רק לשירים שיובאו מקישור יוטיוב של סרטון קריוקי";
+    // Word timing also needs the song's audio (the karaoke version) and a version with a singer
+    linesOption.disabled = !hasAudio;
+    document.getElementById("ai-opt-lines-hint").innerText = hasAudio
+      ? "צרף קישור לגרסה עם זמר: מתזמן בתים, שורות ומילים"
+      : "דורש קובץ שמע לשיר (גרסת הקריוקי)";
     menu.hidden = false;
     btn.setAttribute("aria-expanded", "true");
   };
@@ -834,11 +834,11 @@ function setupAiTiming() {
   });
   singerOption.addEventListener("click", () => {
     closeMenu();
-    showAiSingerInput();
+    showAiSingerInput("verses");
   });
   linesOption.addEventListener("click", () => {
     closeMenu();
-    timeLinesAndWords();
+    showAiSingerInput("words");
   });
 
   const startSingerTiming = () => {
@@ -847,7 +847,7 @@ function setupAiTiming() {
       showToast("נא להדביק קישור ליוטיוב של גרסה עם זמר", "error");
       return;
     }
-    timeLyricsWithSingerVersion(url);
+    if (aiSingerMode === "words") timeLinesAndWords(url); else timeLyricsWithSingerVersion(url);
   };
   document.getElementById("ai-singer-start").addEventListener("click", startSingerTiming);
   singerUrlInput.addEventListener("keydown", (e) => {
@@ -861,6 +861,7 @@ function setupAiTiming() {
 }
 
 // The shared AI dialog's heading and the "usually takes" line, which differ per operation
+const AI_DIALOG_WORDS = { title: "תזמון שורות ומילים", usual: "זה לוקח בדרך כלל דקה עד שתיים." };
 const AI_DIALOG_TIMING = { title: "תזמון אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." };
 const AI_DIALOG_LYRICS = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
 const AI_DIALOG_BACKGROUND = { title: "יצירת רקע", usual: "זה לוקח בדרך כלל חצי דקה." };
@@ -871,8 +872,12 @@ function setAiDialogText({ title, usual }) {
   document.getElementById("ai-modal-usual").innerText = usual;
 }
 
-function showAiSingerInput() {
-  setAiDialogText(AI_DIALOG_TIMING);
+// What the singer-version link is for: "verses" (verse timing) or "words" (verse, line and word timing)
+let aiSingerMode = "verses";
+
+function showAiSingerInput(mode) {
+  aiSingerMode = mode;
+  setAiDialogText(mode === "words" ? AI_DIALOG_WORDS : AI_DIALOG_TIMING);
   document.getElementById("ai-modal-progress").hidden = true;
   document.getElementById("ai-modal-result").hidden = true;
   document.getElementById("ai-modal-close").hidden = true;
@@ -945,7 +950,7 @@ function renderAiCost(cost) {
 
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
-async function runAiTiming(progressMessage, sendRequest) {
+async function runAiTiming(progressMessage, sendRequest, dialogText = AI_DIALOG_TIMING) {
   syncVersesFromLyrics();  // apply any edit still waiting for the delay
   if (studioVerses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
@@ -956,7 +961,7 @@ async function runAiTiming(progressMessage, sendRequest) {
   }
 
   const sentTexts = studioVerses.map(v => v.text);
-  setAiDialogText(AI_DIALOG_TIMING);
+  setAiDialogText(dialogText);
   showAiProgress(progressMessage);
   try {
     const res = await sendRequest(sentTexts);
@@ -1032,23 +1037,26 @@ function timeLyricsWithSingerVersion(singerUrl) {
   });
 }
 
-// Option 3: the song's YouTube video is a karaoke video whose words are colored in as they are sung: time every verse,
-// line and word from it (the exported video then highlights each word as it is sung)
-const AI_PROGRESS_LINES = "מוריד את סרטון הקריוקי, מעלה אותו ל-Google ומבקש מ-Gemini לתזמן כל מילה לפי הצביעה שלה...";
+// Option 3: like option 2 (the song's audio is a karaoke version, a YouTube version with a singer guides the timing),
+// but every line and word is timed too (the exported video then highlights each word as it is sung)
+const AI_PROGRESS_LINES = "מוריד את גרסת הזמר, מתאים אותה לגרסת הקריוקי ומבקש מ-Gemini לתזמן כל מילה...";
 
-function timeLinesAndWords() {
-  if (!studioYoutubeUrl) {
-    showToast("תזמון מילים זמין רק לשיר שיובא מקישור יוטיוב של סרטון קריוקי", "error");
+function timeLinesAndWords(singerUrl) {
+  if (!studioHasAudio()) {
+    showToast("לשיר אין קובץ שמע (גרסת קריוקי)", "error");
     return;
   }
   return runAiTiming(AI_PROGRESS_LINES, (verseTexts) => {
     const form = new FormData();
-    form.append("youtube_url", studioYoutubeUrl);
+    form.append("singer_url", singerUrl);
     form.append("verses", JSON.stringify(verseTexts));
-    form.append("title", document.getElementById("song-title").value.trim());
-    form.append("artist", document.getElementById("song-artist").value.trim());
+    if (selectedAudioFile) {
+      form.append("karaoke_audio", selectedAudioFile, selectedAudioFile.name || "karaoke.mp3");
+    } else if (currentEditingSong && currentEditingSong.id) {
+      form.append("song_id", currentEditingSong.id);  // the server reads the saved audio itself
+    }
     return fetch("/api/ai/time-lines", { method: "POST", body: form });
-  });
+  }, AI_DIALOG_WORDS);
 }
 
 // ---------- AI lyrics search (Gemini + Google Search) ----------

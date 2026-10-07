@@ -1,43 +1,45 @@
-//! AI verse, line and word timing from a karaoke video (lyrics on screen, each word colored in as it is sung): Gemini
-//! *watches* when every word is highlighted.
+//! AI verse, line and word timing for a song whose audio is a karaoke track (no lead singer), using a version of the song
+//! *with* the singer: Gemini hears when each word is sung there, and the karaoke track supplies the timeline.
 //!
-//! Experiments on a real song against hand-made word times (see CLAUDE.md): the song's audio is usually an instrumental
-//! karaoke track, so asking Gemini to *listen* for the words only produced guesses (1-3 s off, anchored to wherever
-//! the clip began). Watching the video works, but only with more frames than the default 1 per second (5 fps: median
-//! ~0.15 s; 1 fps: ~0.8 s late), and only for short ranges: a whole song in one request drifted and confused the repeated
-//! choruses, and a word-level answer for a whole song did not come back at all. Hence two passes over one upload:
+//! What was measured (Oct 2026, one song, against hand-made word times and the karaoke video's highlighting, see
+//! CLAUDE.md): the karaoke track alone has no voice, so asking the model to listen to it only produced guesses; watching a
+//! karaoke video's colored-in lyrics reached ~0.15-0.3 s; sending the karaoke clip and the matching singer clip together
+//! reached ~0.08-0.2 s (worst words 0.3-0.5 s) at a fraction of the cost, and the owner found it good enough. More frames,
+//! shorter clips (per line), phase-shifted runs and whole-song requests did not beat it.
 //!
-//! 1. Coarse: overlapping 20 s windows. Gemini lists the words it sees highlighted, as written on screen (it does not
-//!    have to know which repeat of a chorus it is in). The words are aligned to the lyrics by order (`align`), giving
-//!    each verse's rough position (~0.4 s) without relying on the verse times the song already has.
-//! 2. Fine: one request per verse over the range from the previous verse to the next, with the verse's numbered words.
-//!
-//! Requests point at parts of the uploaded file with `videoMetadata` start/end offsets; the times Gemini reports are
-//! then video times (checked: relative times would have been off by the offset). About 20 cents for a 3-minute song.
+//! The two recordings are first lined up by their music without AI (`sync::find_offset`: karaoke tracks follow the
+//! original's tempo, so one shift fits the whole song). Then:
+//! 1. Coarse: overlapping 20 s windows of the singer version; Gemini lists the words it hears. They are aligned to the
+//!    lyrics by order (`align`, Needleman-Wunsch), which places each verse without trusting stored verse times.
+//! 2. Fine: per verse, the karaoke clip and the singer clip that plays in sync with it, with the verse's numbered words.
+//! Words given the same moment are spread apart (`spread_ties`) so they never light up together. About 7 cents for a
+//! 3-minute song.
 
 use std::path::Path;
 
+use base64::Engine;
 use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Map, Value};
 
-use crate::gemini::{self, Client, GeminiError, UploadedFile};
+use crate::gemini::{self, Client, GeminiError};
 use crate::gemini_timing::parse_timestamp;
 use crate::py;
+use crate::sync;
 
-/// Frames per second Gemini samples from the video (its default, 1, is too coarse for words)
-const FPS: u32 = 5;
 const WINDOW_SECONDS: f64 = 20.0;
 const WINDOW_STEP_SECONDS: f64 = 16.0;
-/// Words this close to a window's edge are left to the neighboring window, which sees them whole
+/// Words this close to a window's edge are left to the neighboring window, which hears them whole
 const WINDOW_EDGE_SECONDS: f64 = 2.0;
 /// Requests sent at the same time
 const PARALLEL_REQUESTS: usize = 4;
-/// Extra video before and after a verse's range in the fine pass
+/// Extra audio before and after a verse's range in the fine pass
 const VERSE_MARGIN_SECONDS: f64 = 1.0;
 /// A word with no usable end lasts this long (or until the next word)
 const DEFAULT_WORD_SECONDS: f64 = 0.6;
-
-const KARAOKE_INTRO: &str = "This is a karaoke video. The lyrics are shown on screen and each word is colored in (highlighted) as it should be sung. ";
+/// Words closer than this are treated as given the same moment and spread apart
+const TIE_SECONDS: f64 = 0.08;
+/// Below this share of the song agreeing on one shift, the recordings probably differ in tempo or structure
+const MIN_AGREEMENT: f64 = 0.5;
 
 fn coarse_schema() -> Value {
     json!({
@@ -48,8 +50,8 @@ fn coarse_schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "word": {"type": "string", "description": "The word as written on screen"},
-                        "start": {"type": "string", "description": "MM:SS.ss when its highlighting starts"},
+                        "word": {"type": "string", "description": "The word as sung"},
+                        "start": {"type": "string", "description": "MM:SS.ss from the start of the clip when it starts being sung"},
                     },
                     "required": ["word", "start"],
                 },
@@ -70,8 +72,8 @@ fn fine_schema() -> Value {
                     "properties": {
                         "n": {"type": "integer", "description": "The word number"},
                         "word": {"type": "string"},
-                        "start": {"type": "string", "description": "MM:SS.ss when its highlighting starts"},
-                        "end": {"type": "string", "description": "MM:SS.ss when its highlighting is complete"},
+                        "start": {"type": "string", "description": "MM:SS.ss from the start of recording 1 when the word starts"},
+                        "end": {"type": "string", "description": "MM:SS.ss from the start of recording 1 when the word ends"},
                     },
                     "required": ["n", "word", "start", "end"],
                 },
@@ -81,16 +83,17 @@ fn fine_schema() -> Value {
     })
 }
 
-pub fn coarse_prompt() -> String {
+pub fn coarse_prompt(clip_seconds: f64, lyrics: &str) -> String {
     format!(
-        "{}List, in order, every word whose highlighting STARTS during this part of the video, copied exactly as shown on \
-         screen, with the moment its highlighting starts (its first letter starts changing color) as MM:SS.ss. Do not list \
-         words that were already highlighted when this part starts or that are not highlighted by its end.",
-        KARAOKE_INTRO
+        "This is a {:.0}-second clip of a song with a lead singer. List, in order, every word the singer starts singing \
+         in this clip, with the moment it starts as MM:SS.ss from the start of the clip. Do not list words that were already \
+         being sung when the clip starts. The song's lyrics are below, so you can spell the words as written there; list \
+         only words actually sung in this clip.\n\nLyrics:\n{}",
+        clip_seconds, lyrics
     )
 }
 
-pub fn fine_prompt(lines: &[Vec<String>]) -> String {
+pub fn fine_prompt(lines: &[Vec<String>], clip_seconds: f64) -> String {
     let mut n = 0;
     let rows: Vec<String> = lines
         .iter()
@@ -104,11 +107,12 @@ pub fn fine_prompt(lines: &[Vec<String>]) -> String {
         })
         .collect();
     format!(
-        "{}This part of the video contains this verse (it may also show the end of the previous verse or the start of the \
-         next one; ignore those). Its words, numbered:\n\n{}\n\nThe words on screen may be spelled slightly differently. For \
-         every numbered word, report the moment its highlighting starts (its first letter starts changing color) and the \
-         moment its highlighting is complete, as MM:SS.ss.",
-        KARAOKE_INTRO,
+        "Recording 1 is a {:.1}-second clip of a KARAOKE version of a song (the backing track without the lead singer). \
+         Recording 2 is the matching clip of the song WITH the singer; it runs in sync with recording 1. They contain this \
+         verse (possibly also the end of the previous part or the start of the next; ignore those). Its words, \
+         numbered:\n\n{}\n\nUse the singer in recording 2 to hear when each word is sung. For every numbered word, report \
+         the moment it starts and the moment it ends, as MM:SS.ss measured from the start of recording 1.",
+        clip_seconds,
         rows.join("\n")
     )
 }
@@ -176,15 +180,16 @@ pub fn verse_ranges(coarse: &[Vec<Option<f64>>], duration: f64) -> Vec<(f64, f64
         .collect()
 }
 
-/// One verse's words as the fine pass reported them: (start, end) per word, None where unusable.
+/// One verse's words as the fine pass reported them (times from the start of the clip, which plays `range`): song times
+/// (start, end) per word, None where unusable.
 fn parse_fine(raw: &str, word_count: usize, range: (f64, f64)) -> Option<Vec<Option<(f64, Option<f64>)>>> {
     let value: Value = serde_json::from_str(raw).ok()?;
     let entries = value.get("words")?.as_array()?;
     let mut out = vec![None; word_count];
     for e in entries {
         let Some(n) = e.get("n").and_then(Value::as_i64).filter(|n| *n >= 1 && *n as usize <= word_count) else { continue };
-        let Some(start) = e.get("start").and_then(parse_timestamp).filter(|t| *t >= range.0 - 0.5 && *t <= range.1 + 0.5) else { continue };
-        let end = e.get("end").and_then(parse_timestamp).filter(|t| *t > start);
+        let Some(start) = e.get("start").and_then(parse_timestamp).map(|t| range.0 + t).filter(|t| *t >= range.0 - 0.5 && *t <= range.1 + 0.5) else { continue };
+        let end = e.get("end").and_then(parse_timestamp).map(|t| range.0 + t).filter(|t| *t > start);
         out[n as usize - 1] = Some((start, end));
     }
     out.iter().any(Option::is_some).then_some(out)
@@ -244,16 +249,46 @@ fn add_usage(total: &mut Map<String, Value>, usage: &Value) {
     }
 }
 
-/// Ask about a part of the uploaded video; returns the answer's text and the usage to bill.
-async fn ask(client: &Client, file: &UploadedFile, from: f64, to: f64, prompt: &str, schema: Value) -> Result<(Option<String>, Value), GeminiError> {
+fn split_verse(text: &str) -> Vec<Vec<String>> {
+    text.split('\n')
+        .map(py::strip)
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split_whitespace().map(String::from).collect())
+        .collect()
+}
+
+
+/// Words given (almost) the same moment are spread evenly up to the next word's time (at most 0.3 s apart), so the
+/// highlight moves word by word instead of jumping over several at once.
+fn spread_ties(starts: &mut [f64], next: Option<f64>) {
+    let mut i = 0;
+    while i < starts.len() {
+        let mut j = i;
+        while j + 1 < starts.len() && starts[j + 1] - starts[i] < TIE_SECONDS {
+            j += 1;
+        }
+        if j > i {
+            let count = (j - i + 1) as f64;
+            let limit = starts.get(j + 1).copied().or(next).unwrap_or(starts[i] + 0.3 * count);
+            let step = ((limit - starts[i]) / count).clamp(0.0, 0.3);
+            for q in i + 1..=j {
+                starts[q] = starts[i] + step * (q - i) as f64;
+            }
+        }
+        i = j + 1;
+    }
+}
+
+fn audio_part(x: &[f32], from: f64, to: f64) -> Value {
+    let data = base64::engine::general_purpose::STANDARD.encode(sync::wav_clip(x, from, to));
+    json!({"inline_data": {"mime_type": "audio/wav", "data": data}})
+}
+
+/// Ask Gemini; returns the answer's text and the usage to bill.
+async fn ask(client: &Client, mut parts: Vec<Value>, prompt: String, schema: Value) -> Result<(Option<String>, Value), GeminiError> {
+    parts.push(json!({"text": prompt}));
     let body = json!({
-        "contents": [{"role": "user", "parts": [
-            {
-                "fileData": {"file_uri": file.uri, "mime_type": file.mime_type},
-                "videoMetadata": {"startOffset": format!("{:.2}s", from), "endOffset": format!("{:.2}s", to), "fps": FPS},
-            },
-            {"text": prompt},
-        ]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseJsonSchema": schema,
@@ -264,56 +299,60 @@ async fn ask(client: &Client, file: &UploadedFile, from: f64, to: f64, prompt: &
     Ok((gemini::response_text(&response), response.get("usageMetadata").cloned().unwrap_or(Value::Null)))
 }
 
-fn split_verse(text: &str) -> Vec<Vec<String>> {
-    text.split('\n')
-        .map(py::strip)
-        .filter(|l| !l.is_empty())
-        .map(|l| l.split_whitespace().map(String::from).collect())
-        .collect()
-}
-
-/// Time every verse, line and word of a song from its karaoke video (`duration` seconds long).
+/// Time every verse, line and word of a karaoke track (`karaoke`, the song's own audio) with the help of a version of
+/// the song with the singer (`singer`).
 ///
 /// Result keys: `timings` (per verse {start_time, end_time}, nulls when it could not be timed), `lines` (per verse a list
-/// of {text, start_time, end_time, words: [{text, start_time, end_time}]} or null), `warnings`, `cost`.
-pub async fn time_from_video(video: &Path, duration: f64, verses: &[String], title: &str, artist: &str) -> Result<Map<String, Value>, GeminiError> {
-    let _ = (title, artist); // the screen shows the words; the song's name adds nothing
+/// of {text, start_time, end_time, words: [{text, start_time, end_time}]} or null), `warnings`, `cost`, `singer_offset`.
+pub async fn time_with_singer(karaoke: &Path, singer: &Path, verses: &[String]) -> Result<Map<String, Value>, GeminiError> {
     let verses: Vec<Vec<Vec<String>>> = verses.iter().map(|v| split_verse(v)).collect();
     if verses.iter().all(Vec::is_empty) {
         return Err(GeminiError("אין מילים לתזמון. הוסף מילים קודם.".into()));
     }
-    let key = gemini::api_key()?;
-    let client = Client::new(key);
-    let duration = if duration > 0.0 { duration } else { crate::audio::probe_duration(video) };
-    if duration <= 0.0 {
-        return Err(GeminiError("לא ניתן לקבוע את אורך הסרטון.".into()));
-    }
-    let file = client.upload(video, "video/mp4").await?;
-    let file = match client.wait_until_active(file).await {
-        Ok(f) => f,
-        Err(e) => return Err(e),
+    let client = Client::new(gemini::api_key()?);
+    let (karaoke, singer) = (karaoke.to_path_buf(), singer.to_path_buf());
+    let decoded = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let k = sync::mono_16k(&crate::audio::decode(&karaoke).map_err(|e| format!("קובץ השמע של השיר: {}", e))?);
+        let s = sync::mono_16k(&crate::audio::decode(&singer).map_err(|e| format!("גרסת הזמר: {}", e))?);
+        let offset = sync::find_offset(&k, &s);
+        Ok((k, s, offset))
+    })
+    .await
+    .map_err(|e| GeminiError(e.to_string()))?
+    .map_err(GeminiError)?;
+    let (k, s, offset) = decoded;
+    let Some(offset) = offset else {
+        return Err(GeminiError("לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).".into()));
     };
-    let result = run(&client, &file, duration, &verses).await;
-    client.delete_file(&file.name).await;
-    result
+    let mut warnings = Vec::new();
+    if offset.agreement < MIN_AGREEMENT {
+        warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
+    }
+    crate::log::info(&format!("word timing: singer = karaoke {:+.3} s (agreement {:.0} %)", offset.offset, offset.agreement * 100.0));
+    let mut out = run(&client, &k, &s, offset.offset, &verses, warnings).await?;
+    out.insert("singer_offset".into(), json!(offset.offset));
+    Ok(out)
 }
 
-async fn run(client: &Client, file: &UploadedFile, duration: f64, verses: &[Vec<Vec<String>>]) -> Result<Map<String, Value>, GeminiError> {
+async fn run(client: &Client, k: &[f32], s: &[f32], offset: f64, verses: &[Vec<Vec<String>>], mut warnings: Vec<String>) -> Result<Map<String, Value>, GeminiError> {
     let mut usage = Map::new();
-    let mut warnings: Vec<String> = Vec::new();
+    let rate = sync::RATE as f64;
+    let (duration, singer_duration) = (k.len() as f64 / rate, s.len() as f64 / rate);
+    // The part of the karaoke timeline the singer version covers
+    let (covered_from, covered_to) = ((-offset).max(0.0), (singer_duration - offset).min(duration));
 
-    // 1. Coarse: overlapping windows, words as seen on screen
+    // 1. Coarse: overlapping windows of the singer version, words as heard
+    let lyrics: String = verses.iter().map(|v| v.iter().map(|l| l.join(" ")).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n");
     let mut windows = Vec::new();
     let mut at = 0.0;
-    while at < duration - WINDOW_EDGE_SECONDS || windows.is_empty() {
-        windows.push((at, (at + WINDOW_SECONDS).min(duration)));
+    while at < singer_duration - WINDOW_EDGE_SECONDS || windows.is_empty() {
+        windows.push((at, (at + WINDOW_SECONDS).min(singer_duration)));
         at += WINDOW_STEP_SECONDS;
     }
-    let prompt = coarse_prompt();
-    let (windows_ref, prompt_ref) = (&windows, &prompt);
+    let (windows_ref, lyrics_ref) = (&windows, &lyrics);
     let answers: Vec<_> = stream::iter((0..windows.len()).map(|i| async move {
         let (a, b) = windows_ref[i];
-        ((a, b), ask(client, file, a, b, prompt_ref, coarse_schema()).await)
+        ((a, b), ask(client, vec![audio_part(s, a, b)], coarse_prompt(b - a, lyrics_ref), coarse_schema()).await)
     }))
     .buffered(PARALLEL_REQUESTS)
     .collect()
@@ -333,13 +372,13 @@ async fn run(client: &Client, file: &UploadedFile, duration: f64, verses: &[Vec<
             }
         };
         add_usage(&mut usage, &used);
-        let lo = if a > 0.0 { a + WINDOW_EDGE_SECONDS } else { f64::NEG_INFINITY };
-        let hi = if b < duration { b - WINDOW_EDGE_SECONDS } else { f64::INFINITY };
+        let lo = if a > 0.0 { WINDOW_EDGE_SECONDS } else { f64::NEG_INFINITY };
+        let hi = if b < singer_duration { b - a - WINDOW_EDGE_SECONDS } else { f64::INFINITY };
         let words = text.and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.get("words").cloned());
         for w in words.as_ref().and_then(Value::as_array).into_iter().flatten() {
             let (Some(word), Some(t)) = (w.get("word").and_then(Value::as_str), w.get("start").and_then(parse_timestamp)) else { continue };
-            if t >= lo && t < hi && t >= a - 0.5 && t <= b + 0.5 {
-                seen.push((t, word.to_string()));
+            if t >= lo && t < hi && t >= -0.5 && t <= b - a + 0.5 {
+                seen.push((a + t - offset, word.to_string())); // as karaoke time
             }
         }
     }
@@ -347,28 +386,34 @@ async fn run(client: &Client, file: &UploadedFile, duration: f64, verses: &[Vec<
         return Err(first_error.unwrap());
     }
     if failures > 0 {
-        warnings.push(format!("{} מתוך {} קטעי הסרטון נכשלו בסריקה הראשונה", failures, windows.len()));
+        warnings.push(format!("{} מתוך {} קטעי ההקלטה נכשלו בסריקה הראשונה", failures, windows.len()));
     }
     seen.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
     let lyric_words: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
     let matched = align(&seen, &lyric_words);
     let mut coarse: Vec<Vec<Option<f64>>> = Vec::new();
-    let mut k = 0;
+    let mut k_at = 0;
     for v in verses {
         let n = v.iter().map(Vec::len).sum::<usize>();
-        coarse.push(matched[k..k + n].to_vec());
-        k += n;
+        coarse.push(matched[k_at..k_at + n].to_vec());
+        k_at += n;
     }
 
-    // 2. Fine: each verse in its own range, with its numbered words
-    let ranges = verse_ranges(&coarse, duration);
+    // 2. Fine: each verse's karaoke clip with the singer clip that plays in sync with it, and its numbered words
+    let ranges: Vec<(f64, f64)> = verse_ranges(&coarse, duration).into_iter().map(|(a, b)| (a.max(covered_from), b.min(covered_to))).collect();
     let ranges_ref = &ranges;
     let fine: Vec<_> = stream::iter((0..verses.len()).map(|i| async move {
         let (a, b) = ranges_ref[i];
-        if verses[i].is_empty() {
+        if verses[i].is_empty() || b - a < 1.0 {
             return Ok((None, Value::Null));
         }
-        ask(client, file, a, b, &fine_prompt(&verses[i]), fine_schema()).await
+        let parts = vec![
+            json!({"text": "Recording 1 (karaoke):"}),
+            audio_part(k, a, b),
+            json!({"text": "Recording 2 (with singer):"}),
+            audio_part(s, a + offset, b + offset),
+        ];
+        ask(client, parts, fine_prompt(&verses[i], b - a), fine_schema()).await
     }))
     .buffered(PARALLEL_REQUESTS)
     .collect()
@@ -390,7 +435,10 @@ async fn run(client: &Client, file: &UploadedFile, duration: f64, verses: &[Vec<
         add_usage(&mut usage, &used);
         let words: Vec<String> = lines.iter().flatten().cloned().collect();
         let found = text.and_then(|t| parse_fine(&t, words.len(), ranges[i]));
-        let starts = found.as_ref().and_then(|f| fill_starts(f, &words, not_before));
+        let mut starts = found.as_ref().and_then(|f| fill_starts(f, &words, not_before));
+        if let Some(st) = starts.as_mut() {
+            spread_ties(st, None);
+        }
         let Some(starts) = starts else {
             if !words.is_empty() {
                 warnings.push(format!("בית {}: לא התקבל תזמון", i + 1));
@@ -446,7 +494,6 @@ async fn run(client: &Client, file: &UploadedFile, duration: f64, verses: &[Vec<
     out.insert("lines".into(), Value::Array(lines_out));
     out.insert("warnings".into(), json!(warnings));
     out.insert("cost".into(), Value::Object(gemini::compute_cost(&Value::Object(usage))));
-    out.insert("video_seconds".into(), json!(duration));
     Ok(out)
 }
 
@@ -486,5 +533,17 @@ mod tests {
         assert!((starts[1] - 10.666).abs() < 0.01 && (starts[2] - 11.333).abs() < 0.01);
         assert_eq!(starts[3], 12.0);
         assert!(fill_starts(&[None, None], &w("a b"), 0.0).is_none());
+    }
+
+    #[test]
+    fn words_given_the_same_moment_are_spread_apart() {
+        let mut t = vec![8.8, 8.8, 8.8, 9.6];
+        spread_ties(&mut t, None);
+        assert_eq!(t[0], 8.8);
+        assert!((t[1] - 9.067).abs() < 0.01 && (t[2] - 9.333).abs() < 0.01 && t[3] == 9.6, "{:?}", t);
+        // At most 0.3 s apart when the next word is far away
+        let mut t = vec![1.0, 1.0];
+        spread_ties(&mut t, Some(5.0));
+        assert_eq!(t, vec![1.0, 1.3]);
     }
 }

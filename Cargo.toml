@@ -39,6 +39,7 @@ symphonia = { version = "0.6", default-features = false, features = ["mp3", "mp1
 mp3lame-encoder = "0.2"
 fdk-aac-sys = "0.5"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
+rustfft = "6"
 
 [target.'cfg(windows)'.dependencies]
 wry = "0.57"

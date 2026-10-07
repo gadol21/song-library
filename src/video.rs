@@ -1178,8 +1178,17 @@ fn output_path(prefix: &str) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{}_{}.mp4", py::clean_prefix(prefix), py::time_now() as i64)))
 }
 
+/// Constant frame rate used at least for songs whose words are highlighted one by one: at 5 fps two words sung within
+/// 0.2 s of each other would light up on the same frame.
+pub const KARAOKE_FRAME_RATE: f64 = 25.0;
+
+fn has_word_timing(song: &Dict) -> bool {
+    matches!(song.get("verses"), Some(Value::Array(vs)) if vs.iter().any(|v| karaoke_steps(v).is_some()))
+}
+
 /// Render several songs one after another into one MP4.
 fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
+    let frame_rate = frame_rate.map(|f| if songs.iter().any(has_word_timing) { f.max(KARAOKE_FRAME_RATE) } else { f });
     let prepared: Vec<(Option<audio::Pcm>, f64)> = songs.iter().map(song_audio).collect();
     // One audio format for the whole file: the first song's, else 44.1 kHz stereo (as the silent track was)
     let (rate, channels, bitrate) = match prepared.iter().find_map(|(p, _)| p.as_ref()) {
