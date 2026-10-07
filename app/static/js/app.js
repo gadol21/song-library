@@ -847,8 +847,8 @@ function renderAiCost(cost) {
   const search = cost.search_query_count === undefined ? "" : `
       <tr>
         <td>חיפושי Google: ${cost.search_query_count}<br>
-            <small style="color: var(--text-muted);">$${cost.search_price_per_1000} לאלף חיפושים. ${cost.search_free_per_month.toLocaleString("en-US")} הראשונים בכל חודש חינם</small></td>
-        <td>${formatUsd(cost.search_cost_usd)}</td>
+            <small style="color: var(--text-muted);">$${cost.search_price_per_1000} לאלף חיפושים. ${cost.search_free_per_month.toLocaleString("en-US")} הראשונים בכל חודש חינם, ולכן לא נכלל בסכום</small></td>
+        <td><s style="color: var(--text-muted);">${formatUsd(cost.search_cost_usd)}</s></td>
       </tr>`;
   return `
     <div class="ai-result-cost">${formatUsd(cost.total_cost_usd)}</div>
