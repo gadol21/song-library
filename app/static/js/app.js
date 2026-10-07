@@ -706,8 +706,27 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// AI costs are computed in dollars by the server and shown in shekels. The rate comes from a free
+// no-key API at startup; if it is unreachable the fixed fallback rate is used.
+const FALLBACK_USD_ILS = 3.1;
+let usdToIls = FALLBACK_USD_ILS;
+let usdToIlsLive = false;
+
+async function loadUsdRate() {
+  try {
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    const rate = (await res.json()).rates?.ILS;
+    if (typeof rate === "number" && rate > 0.5 && rate < 20) {
+      usdToIls = rate;
+      usdToIlsLive = true;
+    }
+  } catch (_) { /* keep the fallback rate */ }
+}
+loadUsdRate();
+
 function formatUsd(amount) {
-  return `$${amount.toFixed(amount < 0.1 ? 4 : 3)}`;
+  const ils = amount * usdToIls;
+  return `₪${ils.toFixed(ils < 0.1 ? 4 : 3)}`;
 }
 
 function formatIsoDateHe(iso) {
@@ -866,6 +885,7 @@ function renderAiCost(cost) {
     </table>
     <p class="ai-note">
       זה המחיר לפי התעריף בתשלום של ${escapeHtml(cost.model)}.${promo}
+      הסכומים בשקלים לפי $1 = ₪${usdToIls.toFixed(2)}${usdToIlsLive ? "" : " (שער קבוע, השער העדכני לא זמין)"}; התעריפים ליחידה מוצגים בדולרים.
       אם המפתח שלך בתוכנית החינמית של Google AI Studio, לא תחויב בפועל.
     </p>`;
 }
