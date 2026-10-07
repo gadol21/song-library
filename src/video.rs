@@ -70,6 +70,13 @@ pub fn format_ass_time(seconds: f64) -> String {
 }
 
 /// #RRGGBB as ASS &HAABBGGRR (alpha 0 = opaque, 255 = transparent).
+/// Dark text gets a thin light outline and no shadow: the usual dark outline would merge with the letters and make
+/// them look fat and blurry.
+fn is_dark(hex: &str) -> bool {
+    let (r, g, b) = hex_to_rgb(hex);
+    0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * (b as f64) < 128.0
+}
+
 fn ass_color(hex: &str, alpha: u8) -> String {
     let (r, g, b) = hex_to_rgb(hex);
     format!("&H{:02X}{:02X}{:02X}{:02X}", alpha, b, g, r)
@@ -118,6 +125,14 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
     // Next-verse preview: text color, partly transparent so it reads as secondary
     let next_col = ass_color(&theme.text_color, 0x70);
 
+    // (outline color, outline width, shadow) per text color
+    let look = |color: &str, outline: u32, shadow: u32| {
+        if is_dark(color) { ("&H00FFFFFF", 1, 0) } else { ("&H00000000", outline, shadow) }
+    };
+    let (header_outline, header_border, header_shadow) = look(&theme.title_color, 2, 1);
+    let (next_outline, next_border, next_shadow) = look(&theme.text_color, 2, 1);
+    let (verse_outline, verse_border, verse_shadow) = look(&theme.text_color, 3, 2);
+
     let mut lines = vec![
         "[Script Info]".to_string(),
         "Title: Karaoke Video".into(),
@@ -130,11 +145,11 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         "[V4+ Styles]".into(),
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".into(),
         // Title at the top center
-        format!("Style: Header,Arial,{},{},&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,{},{},{},1", header_size, title_col, HEADER_MARGIN_X, HEADER_MARGIN_X, HEADER_MARGIN_TOP),
+        format!("Style: Header,Arial,{},{},&H00000000,{},&H80000000,1,0,0,0,100,100,0,0,1,{},{},8,{},{},{},1", header_size, title_col, header_outline, header_border, header_shadow, HEADER_MARGIN_X, HEADER_MARGIN_X, HEADER_MARGIN_TOP),
         // Active verse: centered, as large as fits, with a dark outline
-        format!("Style: ActiveVerse,Arial,{},{},&H00000000,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,{},{},0,1", verse_size, text_col, VERSE_MARGIN_X, VERSE_MARGIN_X),
+        format!("Style: ActiveVerse,Arial,{},{},&H00000000,{},&HA0000000,1,0,0,0,100,100,0,0,1,{},{},5,{},{},0,1", verse_size, text_col, verse_outline, verse_border, verse_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X),
         // Next verse preview: bottom, smaller, faded text color
-        format!("Style: NextVerse,Arial,{},{},&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,{},{},{},1", NEXT_FONT_SIZE, next_col, VERSE_MARGIN_X, VERSE_MARGIN_X, NEXT_MARGIN_BOTTOM),
+        format!("Style: NextVerse,Arial,{},{},&H00000000,{},&HA0000000,0,0,0,0,100,100,0,0,1,{},{},2,{},{},{},1", NEXT_FONT_SIZE, next_col, next_outline, next_border, next_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X, NEXT_MARGIN_BOTTOM),
         String::new(),
         "[Events]".into(),
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text".into(),
