@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 use crate::config::paths;
 use crate::py::{self, Dict};
-use crate::{background, gemini_background, gemini_lines, gemini_lyrics, gemini_timing, karaoke_search, pptx, sample, storage, video, youtube};
+use crate::{background, gemini, gemini_background, gemini_lines, gemini_lyrics, gemini_timing, karaoke_search, pptx, sample, storage, video, youtube};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -305,36 +305,33 @@ async fn ai_time_verses_singer(multipart: Multipart) -> ApiResult<Json<Value>> {
         .map_err(|e| bad_request(e.0))
 }
 
-/// Line and word timing for karaoke highlighting. Form fields: `verses` (JSON list of {text, start_time, end_time}),
-/// `title`, `artist`, and the song's audio as the file `audio` or the saved song `song_id`.
+/// Verse, line and word timing from the song's karaoke video (lyrics colored in on screen as they are sung).
+/// Form fields: `verses` (JSON list of verse texts), `title`, `artist`, and `youtube_url` (downloaded here) or the
+/// video itself as the file `video`.
 async fn ai_time_lines(multipart: Multipart) -> ApiResult<Json<Value>> {
-    let form = read_form(multipart, "audio").await?;
+    let form = read_form(multipart, "video").await?;
     let field = |k: &str| form.fields.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
-    let parsed: Vec<Value> = serde_json::from_str(verses_raw).map_err(|_| bad_request("רשימת הבתים אינה תקינה"))?;
-    let time = |v: &Value, key: &str| v.get(key).and_then(py::float);
-    let verses: Vec<gemini_lines::VerseInput> = parsed
-        .iter()
-        .map(|v| gemini_lines::VerseInput { text: v.get("text").and_then(Value::as_str).unwrap_or("").to_string(), start: time(v, "start_time"), end: time(v, "end_time") })
-        .collect();
+    let verses = serde_json::from_str::<Value>(verses_raw).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+    gemini::api_key().map_err(|e| bad_request(e.0))?; // fail early, before downloading anything
 
-    let work = tempfile::tempdir().map_err(|e| internal(e.to_string()))?;
-    let audio_path = match &form.file {
-        Some((name, bytes)) => {
-            let ext = suffix(name);
-            let path = work.path().join(format!("audio{}", if ext.is_empty() { ".mp3" } else { &ext }));
+    let work = tempfile::Builder::new().prefix("singalong-ai-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let (video_path, duration) = match &form.file {
+        Some((_, bytes)) => {
+            let path = work.path().join("video.mp4");
             std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
-            path
+            (path, 0.0)
         }
         None => {
-            let song = form.fields.get("song_id").and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(storage::get_song);
-            match song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()) {
-                Some(p) => PathBuf::from(p),
-                None => return Err(bad_request("לשיר אין קובץ שמע. הוסף קובץ שמע או שמור את השיר קודם.")),
+            let url = field("youtube_url");
+            if url.is_empty() {
+                return Err(bad_request("תזמון מילים דורש את סרטון הקריוקי של השיר: ייבא את השיר מקישור יוטיוב."));
             }
+            let (path, info) = youtube::download_video(&url, work.path()).await.map_err(|e| bad_request(e.0))?;
+            (path, info.duration)
         }
     };
-    gemini_lines::time_lines(&audio_path, &verses, &field("title"), &field("artist")).await.map(dict_response).map_err(|e| bad_request(e.0))
+    gemini_lines::time_from_video(&video_path, duration, &verses, &field("title"), &field("artist")).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 // ---------------------------------------------------------------- performances

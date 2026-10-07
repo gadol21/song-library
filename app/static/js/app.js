@@ -809,12 +809,11 @@ function setupAiTiming() {
     document.getElementById("ai-opt-singer-hint").innerText = hasAudio
       ? "לשירים בלי סרטון קריוקי: צרף קישור לגרסה עם זמר"
       : "דורש קובץ שמע לשיר (גרסת הקריוקי)";
-    // Line and word timing needs the verses timed first, and the song's audio
-    const verseTimed = studioVerses.some(isVerseTimed);
-    linesOption.disabled = !(hasAudio && verseTimed);
-    document.getElementById("ai-opt-lines-hint").innerText = !hasAudio
-      ? "דורש קובץ שמע לשיר"
-      : verseTimed ? "מדגיש בווידאו כל מילה בזמן שרים אותה" : "תזמן את הבתים קודם";
+    // Word timing reads the colored-in lyrics of the song's karaoke video
+    linesOption.disabled = !youtubeAvailable;
+    document.getElementById("ai-opt-lines-hint").innerText = youtubeAvailable
+      ? "לפי המילים הנצבעות בסרטון הקריוקי: מתזמן בתים, שורות ומילים"
+      : "זמין רק לשירים שיובאו מקישור יוטיוב של סרטון קריוקי";
     menu.hidden = false;
     btn.setAttribute("aria-expanded", "true");
   };
@@ -973,6 +972,7 @@ async function runAiTiming(progressMessage, sendRequest) {
       verse.start_time = timing.start_time;
       verse.end_time = timing.end_time;
       delete verse.lines;
+      if (data.lines && data.lines[i]) verse.lines = data.lines[i];
       if (timing.start_time !== null) timed++;
     });
     if (studioVerses.length !== sentTexts.length || studioVerses.some((v, i) => v.text !== sentTexts[i])) {
@@ -1032,50 +1032,23 @@ function timeLyricsWithSingerVersion(singerUrl) {
   });
 }
 
-// Option 3: with the verses timed, time every line and word (the video highlights each word as it is sung)
-const AI_PROGRESS_LINES = "שולח כל בית ל-Gemini ומתזמן את השורות והמילים...";
+// Option 3: the song's YouTube video is a karaoke video whose words are colored in as they are sung: time every verse,
+// line and word from it (the exported video then highlights each word as it is sung)
+const AI_PROGRESS_LINES = "מוריד את סרטון הקריוקי, מעלה אותו ל-Google ומבקש מ-Gemini לתזמן כל מילה לפי הצביעה שלה...";
 
-async function timeLinesAndWords() {
-  syncVersesFromLyrics();
-  const sent = studioVerses.map(v => ({ text: v.text, start_time: v.start_time, end_time: v.end_time }));
-  if (!studioHasAudio() || !sent.some(v => isVerseTimed(v))) {
-    showToast("תזמון שורות ומילים דורש קובץ שמע ובתים מתוזמנים", "error");
+function timeLinesAndWords() {
+  if (!studioYoutubeUrl) {
+    showToast("תזמון מילים זמין רק לשיר שיובא מקישור יוטיוב של סרטון קריוקי", "error");
     return;
   }
-  setAiDialogText({ title: "תזמון שורות ומילים", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." });
-  showAiProgress(AI_PROGRESS_LINES);
-  try {
+  return runAiTiming(AI_PROGRESS_LINES, (verseTexts) => {
     const form = new FormData();
-    form.append("verses", JSON.stringify(sent));
+    form.append("youtube_url", studioYoutubeUrl);
+    form.append("verses", JSON.stringify(verseTexts));
     form.append("title", document.getElementById("song-title").value.trim());
     form.append("artist", document.getElementById("song-artist").value.trim());
-    if (selectedAudioFile) {
-      form.append("audio", selectedAudioFile, selectedAudioFile.name || "audio.mp3");
-    } else if (currentEditingSong && currentEditingSong.id) {
-      form.append("song_id", currentEditingSong.id);
-    }
-    const res = await fetch("/api/ai/time-lines", { method: "POST", body: form });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || "תזמון השורות נכשל");
-
-    // Apply to verses whose text and times are still what was sent
-    let done = 0;
-    data.lines.forEach((lines, i) => {
-      const verse = studioVerses[i];
-      if (!lines || !verse || verse.text !== sent[i].text || verse.start_time !== sent[i].start_time || verse.end_time !== sent[i].end_time) return;
-      verse.lines = lines;
-      done++;
-    });
-    renderVersesList();
-    showAiResult(`
-      <p style="font-weight: 700;">✅ תוזמנו שורות ומילים ב-${done} בתים</p>
-      ${data.warnings.length ? `<div class="ai-warnings">${data.warnings.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
-      <p class="ai-note" style="margin-top: 0.4rem;">התזמון נשמר עם השיר (לחץ "שמור"). שינוי בזמני הבית מוחק את תזמון השורות שלו.</p>
-      ${renderAiCost(data.cost)}
-    `);
-  } catch (err) {
-    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
-  }
+    return fetch("/api/ai/time-lines", { method: "POST", body: form });
+  });
 }
 
 // ---------- AI lyrics search (Gemini + Google Search) ----------
