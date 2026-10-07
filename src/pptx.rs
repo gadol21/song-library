@@ -459,12 +459,7 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
     Some(SlidePlan { title: LEAD_IN_SECONDS, verses: durations, audio_on_title: false })
 }
 
-/// PowerPoint starts each slide's auto-advance timer only after the slide has been shown, so every change runs a little
-/// late and the delays add up over a song. Each slide's time is shortened by this much to keep the deck on the audio.
-const ADVANCE_OVERHEAD_SECONDS: f64 = 0.1;
-
 fn auto_advance(seconds: f64) -> String {
-    let seconds = (seconds - ADVANCE_OVERHEAD_SECONDS).max(seconds / 2.0);
     format!(r#"<p:transition advTm="{}"/>"#, 1.max(py::round_int(seconds * 1000.0)))
 }
 
