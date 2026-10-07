@@ -900,6 +900,13 @@ const PICTURE_SHARE: f64 = 0.99;
 /// Of that, the share for drawing the screens (the encoding of the pictures takes the rest)
 const DRAW_SHARE: f64 = 0.1;
 
+/// Like `report`, but never moves the bar back (several threads report at once and may arrive out of order).
+fn report_at_least(progress: &Option<Progress>, fraction: f64) {
+    if let Some(p) = progress {
+        p.fetch_max((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 fn report(progress: &Option<Progress>, fraction: f64) {
     if let Some(p) = progress {
         p.store((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
@@ -958,7 +965,8 @@ impl Movie {
         let chunks: Vec<&[(std::sync::Arc<Vec<u8>>, u64)]> = self.frames.chunks(keyint).collect();
         let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(chunks.len()).max(1);
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let chunks_done = std::sync::atomic::AtomicUsize::new(0);
+        let frames_done = std::sync::atomic::AtomicUsize::new(0);
+        let total_frames = self.frames.len().max(1);
         type Done = (usize, Vec<OutSample>, Vec<u8>, Vec<u8>);
         let results: Vec<Result<Vec<Done>, String>> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
@@ -977,10 +985,11 @@ impl Movie {
                                     Some(last) if data.is_empty() => last.duration += *duration as u32,
                                     _ => samples.push(OutSample { data, duration: *duration as u32, cts: 0, sync }),
                                 }
+                                // Every frame counts, so the bar moves smoothly instead of once per group of pictures
+                                let finished = frames_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                                report_at_least(&self.progress, DRAW_SHARE + (PICTURE_SHARE - DRAW_SHARE) * finished as f64 / total_frames as f64);
                             }
                             done.push((i, samples, encoder.sps, encoder.pps));
-                            let finished = chunks_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                            report(&self.progress, DRAW_SHARE + (PICTURE_SHARE - DRAW_SHARE) * finished as f64 / chunks.len() as f64);
                         }
                     })
                 })
