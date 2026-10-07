@@ -20,6 +20,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - **🎹 + 🎤 The song's audio, two ways**: give the app a karaoke version and a version with the singer (each a file or a YouTube link), or just a version with the singer: the app then removes the voice itself (**✂️ Remove vocals**, an AI model that runs on your computer; the first use downloads ~330 MB, and it takes a minute or two per song).
    - **🪄 Automatic word timing (AI)**: the version with the singer is transcribed (ElevenLabs Scribe v2) and the app times every verse, line and word, shifting the times onto the karaoke version (it lines the two recordings up by their music). The exported video then highlights each word as it is sung, starting 0.2 s before the singer. Needs `ELEVENLABS_API_KEY` in `.env`.
    - Micro-adjust timings anytime with `[-0.5s]` and `[+0.5s]` buttons.
+   - **Word-level fine tuning**: a verse with word timing has a `⏷ Words` button that opens its words as chips (each with its start time). Click a word, then nudge it by 0.05 s, stamp it at the playback position, or play from it. Keys: arrows pick the neighbouring word, `,` / `.` nudge, `Enter` stamps the word at the playback position and moves on, `Space` plays/pauses. The live preview colors every word as it starts, like the exported video. Moving a verse with `-0.5s`/`+0.5s` moves its words with it.
    - Real-time stage preview lets you verify the visual flow before saving.
 
 3. **🇮🇱 Seamless Hebrew (RTL) & English Support**:

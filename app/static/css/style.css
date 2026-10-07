@@ -586,6 +586,83 @@ main {
   text-shadow: 0 2px 10px rgba(0,0,0,0.8);
 }
 
+/* Karaoke highlight in the preview: words that have started take the highlight color the video will use */
+.stage-preview-lyrics .pw {
+  transition: color 0.08s linear;
+}
+
+.stage-preview-lyrics .pw.sung {
+  color: var(--prev-highlight, #ffd84d);
+}
+
+.stage-preview-lyrics .pw.editing {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+/* Word timing editor inside an open verse */
+.word-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.word-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.word-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  padding: 0.25rem 0.55rem;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.word-chip small {
+  font-family: monospace;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.word-chip.sung {
+  border-color: var(--accent-gold);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.word-chip.now {
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.55);
+}
+
+.word-chip.selected {
+  border-color: var(--accent-cyan);
+  outline: 2px solid var(--accent-cyan);
+}
+
+.word-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px dashed var(--border-color);
+}
+
+.word-hint {
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 .stage-preview-next {
   position: absolute;
   bottom: 0.85rem;

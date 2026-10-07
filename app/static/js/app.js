@@ -475,6 +475,9 @@ function setupStudio() {
     // Don't trigger if user is typing in an input or textarea
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
 
+    // With a word selected the keys edit that word (Space plays/pauses instead of tapping a verse start)
+    if (handleWordKey(e)) return;
+
     if (e.code === "Space") {
       e.preventDefault();
       recordTapTimestamp();
@@ -483,6 +486,7 @@ function setupStudio() {
 
   // Audio Events
   audio.addEventListener("play", () => {
+    startPreviewLoop();
     document.getElementById("play-icon").innerText = "⏸️";
     document.getElementById("play-text").innerText = "השהה";
     tapBtn.classList.add("pulsing");
@@ -824,7 +828,7 @@ async function runAiTiming(progressMessage, sendRequest) {
     showAiResult(`
       <p style="font-weight: 700;">✅ תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
-      <p class="ai-note" style="margin-top: 0.4rem;">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך.</p>
+      <p class="ai-note" style="margin-top: 0.4rem;">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
@@ -1426,8 +1430,7 @@ function recordTapTimestamp() {
 
   const curTime = Number(audio.currentTime.toFixed(1));
   const verse = studioVerses[nextUntimedVerseIndex];
-  verse.start_time = curTime;
-  delete verse.lines;
+  moveVerseStart(verse, curTime);
 
   // Set previous verse end time
   if (nextUntimedVerseIndex > 0) {
@@ -1449,8 +1452,204 @@ function recordTapTimestamp() {
   }
 }
 
+// ---------- Word timing editor ----------
+// A verse with word timing keeps `lines: [{text, start_time, end_time, words: [{text, start_time, end_time}]}]`.
+// Only the word starts are edited; every end is derived (a word lasts until the next one starts).
+const WORD_STEP = 0.05;  // seconds per nudge
+const WORD_GAP = 0.01;   // words keep at least this much between their starts
+let expandedVerseId = null;  // the verse whose words are open for editing (one at a time)
+let selectedWord = null;     // { verseId, li, wi }
+
+const round2 = (x) => Math.round(x * 100) / 100;
+
+function verseTextLines(verse) {
+  return verse.text.split("\n").map(l => l.trim()).filter(Boolean);
+}
+
+// The words can be edited only while they still match the verse's text (editing the lyrics makes them stale)
+function verseHasWords(verse) {
+  if (!isVerseTimed(verse) || !Array.isArray(verse.lines) || verse.lines.length === 0) return false;
+  const shown = verseTextLines(verse);
+  if (shown.length !== verse.lines.length) return false;
+  const tokens = (s) => s.split(/\s+/).filter(Boolean).join(" ");
+  return verse.lines.every((line, i) =>
+    Array.isArray(line.words) && line.words.length > 0 &&
+    line.words.every(w => typeof w.start_time === "number") &&
+    tokens(line.words.map(w => w.text).join(" ")) === tokens(shown[i]));
+}
+
+// All words of a verse in singing order
+function verseWords(verse) {
+  return verse.lines.flatMap((line, li) => line.words.map((word, wi) => ({ li, wi, word })));
+}
+
+// Recompute every derived time after a word start changed: word ends, line times, and the verse's own start and end
+function refreshWordTimes(verse) {
+  const all = verseWords(verse);
+  all.forEach(({ word }, i) => {
+    const next = all[i + 1];
+    if (next) {
+      word.end_time = round2(next.word.start_time);
+    } else {
+      const cap = typeof verse.end_time === "number" ? verse.end_time : Infinity;
+      word.end_time = round2(Math.max(word.start_time + 0.1, Math.min(word.end_time ?? Infinity, cap)));
+    }
+  });
+  verse.lines.forEach(line => {
+    line.start_time = line.words[0].start_time;
+    line.end_time = line.words[line.words.length - 1].end_time;
+  });
+  const last = all[all.length - 1].word;
+  verse.start_time = all[0].word.start_time;
+  if (!(typeof verse.end_time === "number" && verse.end_time >= last.start_time + 0.1)) {
+    verse.end_time = round2(last.start_time + 0.8);
+  }
+}
+
+// Move a verse to a new start. A verse with word timing moves with all its words; otherwise it just starts there.
+function moveVerseStart(verse, newStart) {
+  newStart = Math.max(0, newStart);
+  if (!verseHasWords(verse)) {
+    verse.start_time = newStart;
+    delete verse.lines;
+    return;
+  }
+  const delta = round2(newStart - verse.start_time);
+  verseWords(verse).forEach(({ word }) => {
+    word.start_time = round2(word.start_time + delta);
+    word.end_time = round2(word.end_time + delta);
+  });
+  if (typeof verse.end_time === "number") verse.end_time = round2(verse.end_time + delta);
+  refreshWordTimes(verse);
+}
+
+// Set one word's start, kept between its neighbours (and clear of the neighbouring verses)
+function setWordStart(verse, ref, time) {
+  const all = verseWords(verse);
+  const i = all.findIndex(r => r.li === ref.li && r.wi === ref.wi);
+  const idx = studioVerses.indexOf(verse);
+  const prevVerse = studioVerses.slice(0, idx).reverse().find(isVerseTimed);
+  const nextVerse = studioVerses.slice(idx + 1).find(isVerseTimed);
+  let lo = i > 0 ? all[i - 1].word.start_time + WORD_GAP : (prevVerse ? prevVerse.start_time + 0.1 : 0);
+  let hi = i + 1 < all.length ? all[i + 1].word.start_time - WORD_GAP : (nextVerse ? nextVerse.start_time - 0.05 : Infinity);
+  hi = Math.max(lo, hi);
+  all[i].word.start_time = round2(Math.min(Math.max(time, lo), hi));
+  refreshWordTimes(verse);
+  // The first word is where the verse starts: the verse before it must end earlier than that
+  if (i === 0 && prevVerse && typeof prevVerse.end_time === "number" && prevVerse.end_time > verse.start_time - 0.05) {
+    prevVerse.end_time = round2(Math.max(prevVerse.start_time + 0.1, verse.start_time - 0.1));
+    if (verseHasWords(prevVerse)) refreshWordTimes(prevVerse);
+  }
+}
+
+function selectedWordContext() {
+  if (!selectedWord) return null;
+  const verse = studioVerses.find(v => v.id === selectedWord.verseId);
+  if (!verse || !verseHasWords(verse)) return null;
+  const ref = verseWords(verse).find(r => r.li === selectedWord.li && r.wi === selectedWord.wi);
+  return ref ? { verse, ref } : null;
+}
+
+function afterWordEdit(seekToWord) {
+  const audio = document.getElementById("studio-audio");
+  renderVersesList();
+  // When paused, jump to the word so the preview shows the verse exactly as it is at that moment
+  const ctx = selectedWordContext();
+  if (seekToWord && ctx && audio.paused) audio.currentTime = ctx.ref.word.start_time;
+  updateLivePreview(audio.currentTime);
+}
+
+function selectWord(verse, li, wi) {
+  selectedWord = { verseId: verse.id, li, wi };
+  afterWordEdit(true);
+}
+
+function nudgeSelectedWord(delta) {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  setWordStart(ctx.verse, ctx.ref, ctx.ref.word.start_time + delta);
+  afterWordEdit(true);
+}
+
+// Stamp the selected word at the playback position and move on to the next word
+function stampSelectedWord() {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const audio = document.getElementById("studio-audio");
+  setWordStart(ctx.verse, ctx.ref, audio.currentTime);
+  const all = verseWords(ctx.verse);
+  const i = all.findIndex(r => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
+  if (all[i + 1]) selectedWord = { verseId: ctx.verse.id, li: all[i + 1].li, wi: all[i + 1].wi };
+  afterWordEdit(false);
+}
+
+function moveWordSelection(step) {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const all = verseWords(ctx.verse);
+  const i = all.findIndex(r => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
+  const next = all[Math.min(Math.max(i + step, 0), all.length - 1)];
+  selectedWord = { verseId: ctx.verse.id, li: next.li, wi: next.wi };
+  afterWordEdit(true);
+}
+
+function playFromSelectedWord() {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const audio = document.getElementById("studio-audio");
+  audio.currentTime = Math.max(0, ctx.ref.word.start_time - 1);
+  audio.play();
+}
+
+// Keys while a word is selected (returns true when the key was used): arrows pick the neighbouring word (in reading
+// direction), , and . nudge it, Enter stamps it at the playback position and moves on, Space plays or pauses.
+function handleWordKey(e) {
+  const ctx = selectedWordContext();
+  if (!ctx) return false;
+  // A focused button elsewhere on the page keeps its own Enter/Space behavior
+  if (e.target.closest && e.target.closest("button") && !e.target.closest("#verses-list")) return false;
+  const audio = document.getElementById("studio-audio");
+  const rtl = isHebrew(ctx.verse.text);
+  let handled = true;
+  if (e.code === "ArrowRight") moveWordSelection(rtl ? -1 : 1);
+  else if (e.code === "ArrowLeft") moveWordSelection(rtl ? 1 : -1);
+  else if (e.code === "Comma") nudgeSelectedWord(-WORD_STEP);
+  else if (e.code === "Period") nudgeSelectedWord(WORD_STEP);
+  else if (e.code === "Enter") stampSelectedWord();
+  else if (e.code === "Space") { if (audio.paused) audio.play(); else audio.pause(); }
+  else if (e.code === "Escape") { selectedWord = null; afterWordEdit(false); }
+  else handled = false;
+  if (handled) e.preventDefault();
+  return handled;
+}
+
+function wordEditorHtml(verse) {
+  const ctx = selectedWordContext();
+  const sel = ctx && ctx.verse === verse ? ctx : null;
+  const dir = isHebrew(verse.text) ? "rtl" : "ltr";
+  const lines = verse.lines.map((line, li) => `
+    <div class="word-line" dir="${dir}">${line.words.map((w, wi) => `
+      <button type="button" class="word-chip${sel && sel.ref.li === li && sel.ref.wi === wi ? " selected" : ""}" data-li="${li}" data-wi="${wi}" data-start="${w.start_time}">
+        <span>${escapeHtml(w.text)}</span><small>${w.start_time.toFixed(2)}</small>
+      </button>`).join("")}
+    </div>`).join("");
+  const toolbar = sel ? `
+    <div class="word-toolbar">
+      <strong dir="auto">${escapeHtml(sel.ref.word.text)}</strong>
+      <span class="verse-time-badge">${sel.ref.word.start_time.toFixed(2)}</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${-WORD_STEP}">-0.05</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${WORD_STEP}">+0.05</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">⏱️ כעת</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="play" title="נגן מהמילה הזו">▶️ מכאן</button>
+    </div>
+    <small class="word-hint">מקשים: חצים בוחרים מילה · , ו-. מזיזים ב-0.05 שנ' · Enter קובע לזמן הנוכחי · רווח מנגן ועוצר</small>`
+    : `<small class="word-hint">בחר מילה כדי לכוון את התזמון שלה. כל מילה נצבעת כשהיא מתחילה להישמע.</small>`;
+  return `<div class="word-editor">${lines}${toolbar}</div>`;
+}
+
 function renderVersesList() {
   const container = document.getElementById("verses-list");
+  const scrollTop = container.scrollTop;  // rebuilding the list must not throw the reader back to the top
   container.innerHTML = "";
 
   if (studioVerses.length === 0) {
@@ -1471,6 +1670,8 @@ function renderVersesList() {
 
     const isTimed = verse.start_time !== null && verse.start_time !== undefined && verse.start_time >= 0;
     const timeStr = isTimed ? formatTime(verse.start_time) : "--:--.-";
+    const hasWords = verseHasWords(verse);
+    const open = hasWords && expandedVerseId === verse.id;
 
     row.innerHTML = `
       <div class="verse-meta">
@@ -1481,56 +1682,132 @@ function renderVersesList() {
           <button class="btn btn-secondary btn-sm btn-nudge-plus" title="אחר 0.5 שנ'">+0.5s</button>
           <button class="btn btn-secondary btn-sm btn-set-now" title="קבע לזמן הנוכחי">⏱️ כעת</button>
           <button class="btn btn-secondary btn-sm btn-seek" title="קפוץ לבית זה">▶️</button>
+          ${hasWords ? `<button class="btn btn-secondary btn-sm btn-words" title="כוון את התזמון של כל מילה">${open ? "⏶" : "⏷"} מילים</button>` : ""}
         </div>
       </div>
-      <div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${verse.text}</div>
+      ${open
+        ? wordEditorHtml(verse)
+        : `<div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${verse.text}</div>`}
     `;
 
-    // Nudge and Time Set Handlers
-    row.querySelector(".btn-nudge-minus").onclick = () => {
-      if (verse.start_time !== null) {
-        verse.start_time = Math.max(0, Number((verse.start_time - 0.5).toFixed(1)));
-        delete verse.lines;
-        renderVersesList();
-        updateLivePreview(audio.currentTime);
-      }
-    };
-    row.querySelector(".btn-nudge-plus").onclick = () => {
-      if (verse.start_time !== null) {
-        verse.start_time = Number((verse.start_time + 0.5).toFixed(1));
-        delete verse.lines;
-        renderVersesList();
-        updateLivePreview(audio.currentTime);
-      }
-    };
-    row.querySelector(".btn-set-now").onclick = () => {
-      verse.start_time = Number(audio.currentTime.toFixed(1));
-      delete verse.lines;
+    // Nudge and Time Set Handlers (a verse with word timing moves with all its words)
+    const moveVerse = (newStart) => {
+      moveVerseStart(verse, newStart);
       renderVersesList();
       updateLivePreview(audio.currentTime);
     };
+    row.querySelector(".btn-nudge-minus").onclick = () => {
+      if (verse.start_time !== null) moveVerse(Number((verse.start_time - 0.5).toFixed(2)));
+    };
+    row.querySelector(".btn-nudge-plus").onclick = () => {
+      if (verse.start_time !== null) moveVerse(Number((verse.start_time + 0.5).toFixed(2)));
+    };
+    row.querySelector(".btn-set-now").onclick = () => moveVerse(Number(audio.currentTime.toFixed(2)));
     row.querySelector(".btn-seek").onclick = () => {
       if (verse.start_time !== null) {
         audio.currentTime = verse.start_time;
         audio.play();
       }
     };
+    if (hasWords) {
+      row.querySelector(".btn-words").onclick = () => {
+        expandedVerseId = open ? null : verse.id;
+        if (selectedWord && selectedWord.verseId !== expandedVerseId) selectedWord = null;
+        renderVersesList();
+        updateLivePreview(audio.currentTime);
+      };
+    }
+    if (open) {
+      row.querySelectorAll(".word-chip").forEach(chip => {
+        chip.onclick = () => selectWord(verse, Number(chip.dataset.li), Number(chip.dataset.wi));
+      });
+      row.querySelectorAll("[data-word-act]").forEach(btn => {
+        btn.onclick = () => {
+          const act = btn.dataset.wordAct;
+          if (act === "nudge") nudgeSelectedWord(Number(btn.dataset.delta));
+          else if (act === "stamp") stampSelectedWord();
+          else if (act === "play") playFromSelectedWord();
+        };
+      });
+    }
 
     container.appendChild(row);
   });
+  container.scrollTop = scrollTop;
+}
+
+// Set a preview element's text only when it changed (the preview is redrawn every animation frame during playback)
+function setPreviewText(el, text, dir) {
+  if (dir) el.setAttribute("dir", dir);
+  if (el._previewText === text) return;
+  el.innerText = text;
+  el._previewText = text;
+}
+
+// The karaoke highlight color the video will use: the song's own, else gold on light text and crimson on dark text
+function previewHighlightColor() {
+  const own = currentEditingSong && currentEditingSong.highlight_color;
+  if (typeof own === "string" && /^#[0-9a-fA-F]{6}$/.test(own)) return own;
+  return colorLuminance(effectiveTextColor()) * 255 >= 128 ? "#FFD84D" : "#D81B60";
+}
+
+// A verse with word timing: every word that has started is colored, like the exported video
+let previewWords = { key: null, els: [] };
+function renderPreviewWords(box, verse, curTime) {
+  const key = `${verse.id}|${verse.lines.map(l => l.words.map(w => w.text).join(" ")).join("\n")}`;
+  if (previewWords.key !== key || !previewWords.els.length || !box.contains(previewWords.els[0])) {
+    box.innerHTML = verse.lines
+      .map(line => line.words.map(w => `<span class="pw">${escapeHtml(w.text)}</span>`).join(" "))
+      .join("\n");
+    box._previewText = null;
+    previewWords = { key, els: Array.from(box.querySelectorAll(".pw")) };
+  }
+  const words = verseWords(verse);
+  const sel = selectedWordContext();
+  previewWords.els.forEach((el, i) => {
+    el.classList.toggle("sung", curTime >= words[i].word.start_time);
+    el.classList.toggle("editing", !!sel && sel.verse === verse && sel.ref.li === words[i].li && sel.ref.wi === words[i].wi);
+  });
+}
+
+// Mark the words of the open verse editor that have started (and the one being sung now)
+function updateWordChips(curTime) {
+  if (expandedVerseId === null) return;
+  const verse = studioVerses.find(v => v.id === expandedVerseId);
+  if (!verse || !verseHasWords(verse)) return;
+  const chips = document.querySelectorAll(`#verse-row-${verse.id} .word-chip`);
+  let current = -1;
+  chips.forEach((chip, i) => { if (curTime >= Number(chip.dataset.start)) current = i; });
+  chips.forEach((chip, i) => {
+    chip.classList.toggle("sung", i <= current);
+    chip.classList.toggle("now", i === current);
+  });
+}
+
+let previewFrame = null;
+function startPreviewLoop() {
+  const audio = document.getElementById("studio-audio");
+  if (previewFrame !== null) return;
+  const tick = () => {
+    updateLivePreview(audio.currentTime);
+    previewFrame = audio.paused ? null : requestAnimationFrame(tick);
+  };
+  previewFrame = requestAnimationFrame(tick);
 }
 
 function updateLivePreview(curTime) {
   const title = document.getElementById("song-title").value || "שם השיר";
   const artist = document.getElementById("song-artist").value;
-  document.getElementById("stage-preview-title").innerText = artist ? `${title} • ${artist}` : title;
+  setPreviewText(document.getElementById("stage-preview-title"), artist ? `${title} • ${artist}` : title);
 
   const previewLyrics = document.getElementById("stage-preview-text");
   const previewNext = document.getElementById("stage-preview-next");
+  document.getElementById("stage-preview-box").style.setProperty("--prev-highlight", previewHighlightColor());
+  updateWordChips(curTime);
 
   if (!studioVerses || studioVerses.length === 0) {
-    previewLyrics.innerText = "המילים יופיעו כאן בזמן אמת...";
-    previewNext.innerText = "";
+    setPreviewText(previewLyrics, "המילים יופיעו כאן בזמן אמת...");
+    setPreviewText(previewNext, "");
     return;
   }
 
@@ -1542,18 +1819,16 @@ function updateLivePreview(curTime) {
   // If no verses are timed yet, show the first verse as waiting to start!
   if (timedVerses.length === 0) {
     const firstV = studioVerses[0];
-    previewLyrics.innerText = firstV.text;
-    previewLyrics.setAttribute("dir", isHebrew(firstV.text) ? "rtl" : "ltr");
-    previewNext.innerText = "הקש [רווח] כדי לסמן את תחילת הבית הראשון";
+    setPreviewText(previewLyrics, firstV.text, isHebrew(firstV.text) ? "rtl" : "ltr");
+    setPreviewText(previewNext, "הקש [רווח] כדי לסמן את תחילת הבית הראשון");
     return;
   }
 
   // If the audio is currently playing before the first timed verse starts
   if (curTime < timedVerses[0].start_time) {
-    previewLyrics.innerText = "מוזיקת פתיחה...";
-    previewLyrics.setAttribute("dir", "rtl");
+    setPreviewText(previewLyrics, "מוזיקת פתיחה...", "rtl");
     const firstLine = timedVerses[0].text.split("\n")[0];
-    previewNext.innerText = `בית ראשון מתחיל ב: ${formatTime(timedVerses[0].start_time)} ("${firstLine}")`;
+    setPreviewText(previewNext, `בית ראשון מתחיל ב: ${formatTime(timedVerses[0].start_time)} ("${firstLine}")`);
     return;
   }
 
@@ -1579,8 +1854,14 @@ function updateLivePreview(curTime) {
   }
 
   if (activeVerse) {
-    previewLyrics.innerText = activeVerse.text;
-    previewLyrics.setAttribute("dir", isHebrew(activeVerse.text) ? "rtl" : "ltr");
+    const verse = studioVerses[activeOriginalIndex];
+    const dir = isHebrew(verse.text) ? "rtl" : "ltr";
+    if (verseHasWords(verse)) {
+      previewLyrics.setAttribute("dir", dir);
+      renderPreviewWords(previewLyrics, verse, curTime);
+    } else {
+      setPreviewText(previewLyrics, verse.text, dir);
+    }
 
     // Preview subsequent verse
     if (activeOriginalIndex + 1 < studioVerses.length) {
@@ -1588,13 +1869,13 @@ function updateLivePreview(curTime) {
       const firstLine = nextV.text.split("\n")[0];
       const isNextTimed = nextV.start_time !== null && nextV.start_time !== undefined;
       const timeTag = isNextTimed ? `[${formatTime(nextV.start_time)}]` : "(הבא לתזמון - הקש רווח)";
-      previewNext.innerText = `הבא ${timeTag}: ${firstLine}`;
+      setPreviewText(previewNext, `הבא ${timeTag}: ${firstLine}`);
     } else {
-      previewNext.innerText = "סוף השיר";
+      setPreviewText(previewNext, "סוף השיר");
     }
   } else {
-    previewLyrics.innerText = "סוף השיר 🎵";
-    previewNext.innerText = "";
+    setPreviewText(previewLyrics, "סוף השיר 🎵");
+    setPreviewText(previewNext, "");
   }
 }
 
