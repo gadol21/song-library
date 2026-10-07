@@ -1,7 +1,7 @@
 //! AI-generated slide background: Gemini's image model paints a picture for a song from its title, artist and lyrics.
 //!
 //! The lyrics are shown as large text in the middle of the slide, so the prompt tells the model the text's color and
-//! asks for a calm, low-detail center with strong contrast against it (and no letters of its own). The picture is
+//! asks for a clear, sharp (never blurred) and uncluttered center with strong contrast against it (and no letters of its own). The picture is
 //! cropped to 16:9 at 1920x1080 and stored as the song's `background.png` by the caller.
 
 use serde_json::{json, Map, Value};
@@ -39,10 +39,12 @@ pub fn build_prompt(title: &str, artist: &str, lyrics: &str, extra: &str, text_c
         "Create a background image for a presentation slide shown at a sing-along event, for the song \"{title}\"{by}.\n\
 \n\
 The slide is a wide 16:9 landscape. The song's lyrics will be displayed on top of the image as large text in the CENTER of the slide, in the color {color} ({shade}). Because of that:\n\
-- Keep the whole central area calm, soft and low in detail, with no bright or busy elements there.\n\
+- The whole picture, the center included, must be sharp, crisp and in focus, like a clear high-resolution photograph or illustration. Do NOT blur, fog, haze or smear the center, and do not use a depth-of-field or soft-focus effect or a washed-out, faded or semi-transparent overlay there.\n\
+- Keep the central area uncluttered, with no bright or busy elements: fill it with a clear, clean, simple continuation of the scene (open sky, calm water, a smooth wall, a gentle gradient, a quiet landscape) rather than a blur.\n\
+- Do NOT put any text, letters, numbers, captions, signs, banners, frames, boxes or placeholder shapes in the center or anywhere else.\n\
 - The picture must contrast strongly with the {color} text: make the image overall {tone}, and especially the center. Do not use {color}, or any {avoid} tones similar to it, in the center.\n\
 - Put any richer detail, color and interest toward the edges and corners, like a vignette or frame.\n\
-- Do NOT include any text, letters, numbers, words, captions, signs, logos or watermarks anywhere in the image.\n\
+- Do NOT include any logos or watermarks.\n\
 \n\
 Make it an artistic, atmospheric picture that captures the mood, theme and imagery of the song and its lyrics.\n",
         title = title,
