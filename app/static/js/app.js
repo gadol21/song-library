@@ -2166,6 +2166,33 @@ function setupSetlist() {
     resetPerformance();
     showToast("נפתחה הופעה חדשה ונקייה. כעת הוסף שירים מהמאגר.", "info");
   });
+  document.getElementById("btn-order-by-bpm").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const ids = currentPerformance.song_ids || [];
+    if (ids.length < 2) return;
+    btn.disabled = true;
+    showToast("מחשב קצב (BPM) לשירים...", "info");
+    try {
+      const bpms = {};
+      await Promise.all([...new Set(ids)].map(async (id) => {
+        try {
+          const res = await fetch(`/api/songs/${encodeURIComponent(id)}/bpm`);
+          bpms[id] = (await res.json()).bpm;
+        } catch (err) {
+          bpms[id] = null;
+        }
+      }));
+      // lowest to highest; songs without a measurable tempo go last (sort is stable)
+      const key = (id) => (typeof bpms[id] === "number" ? bpms[id] : Infinity);
+      currentPerformance.song_ids = [...ids].sort((a, b) => key(a) - key(b));
+      renderSetlistQueue();
+      renderSetlistAvailableSongs();
+      const missing = ids.filter(id => typeof bpms[id] !== "number").length;
+      showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא שמע הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
+    } finally {
+      btn.disabled = false;
+    }
+  });
   document.getElementById("btn-clear-setlist-queue").addEventListener("click", () => {
     currentPerformance.song_ids = [];
     renderSetlistQueue();

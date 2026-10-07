@@ -76,6 +76,32 @@ fn correlation(a: &[f32], b: &[f32], lag: i64, min_overlap: usize) -> Option<f32
     Some(sum / (end - start) as f32)
 }
 
+/// Tempo in beats per minute (mono 16 kHz): the strongest repeat period of the onset curve between 60 and 200 BPM,
+/// folded into 70-180 so a half or double reading lands on the usual one.
+pub fn estimate_bpm(x: &[f32]) -> Option<f64> {
+    let c = onset_curve(x);
+    let frame = HOP as f64 / RATE as f64;
+    let (min_lag, max_lag) = ((60.0 / 200.0 / frame) as i64, (60.0 / 60.0 / frame) as i64);
+    if (c.len() as i64) < max_lag * 4 {
+        return None;
+    }
+    let scores: Vec<f32> = (min_lag - 1..=max_lag + 1).map(|l| correlation(&c, &c, l, 1).unwrap_or(0.0)).collect();
+    let (i, best) = (1..scores.len() - 1).map(|i| (i, scores[i])).filter(|(i, v)| *v >= scores[i - 1] && *v >= scores[i + 1]).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    if best <= 0.0 {
+        return None;
+    }
+    let (a, b, d) = (scores[i - 1], scores[i], scores[i + 1]);
+    let shift = if a - 2.0 * b + d != 0.0 { 0.5 * (a - d) / (a - 2.0 * b + d) } else { 0.0 };
+    let mut bpm = 60.0 / ((min_lag - 1 + i as i64) as f64 + shift as f64) / frame;
+    while bpm < 70.0 {
+        bpm *= 2.0;
+    }
+    while bpm >= 180.0 {
+        bpm /= 2.0;
+    }
+    Some(bpm)
+}
+
 /// How two recordings line up: `singer time = karaoke time + offset`.
 #[derive(Debug, Clone, Copy)]
 pub struct Sync {
@@ -187,6 +213,13 @@ mod tests {
         let sync = find_offset(&karaoke, &singer).unwrap();
         assert!((sync.offset - 2.5).abs() < 0.011, "{:?}", sync);
         assert!(sync.agreement > 0.8, "{:?}", sync);
+    }
+
+    #[test]
+    fn estimates_the_tempo_of_a_click_track() {
+        let times: Vec<f64> = (0..80).map(|i| 0.2 + i as f64 * 0.5).collect(); // 120 BPM
+        let bpm = estimate_bpm(&clicks(&times, 42.0)).unwrap();
+        assert!((bpm - 120.0).abs() < 1.5, "{}", bpm);
     }
 
     #[test]

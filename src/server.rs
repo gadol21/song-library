@@ -209,6 +209,19 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
     song_recording(&id, "audio_path", &headers).await
 }
 
+/// Estimated tempo of the song's audio (`bpm` is null when it has no audio or no clear beat)
+async fn song_bpm(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    let song = storage::get_song(&id);
+    let path = song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
+    let Some(path) = path.filter(|p| p.exists()) else {
+        return Ok(Json(json!({ "bpm": null })));
+    };
+    let bpm = tokio::task::spawn_blocking(move || audio::decode(&path).ok().and_then(|pcm| crate::sync::estimate_bpm(&crate::sync::mono_16k(&pcm))))
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    Ok(Json(json!({ "bpm": bpm.map(|b| (b * 10.0).round() / 10.0) })))
+}
+
 /// The saved recording with the singer's voice
 async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     song_recording(&id, "singer_path", &headers).await
@@ -638,6 +651,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
         .route("/api/songs/{id}/singer", get(song_singer))
+        .route("/api/songs/{id}/bpm", get(song_bpm))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route("/api/ai/generate-background", post(ai_generate_background))
