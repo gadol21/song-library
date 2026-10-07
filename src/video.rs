@@ -663,21 +663,42 @@ fn draw_sung(frame: &mut Frame, style: &Style, karaoke: &KaraokeGlyphs, sung: f6
     let (whole, part) = (sung.floor() as usize, sung.fract());
     for g in &karaoke.glyphs {
         if g.index < whole {
-            frame.blend(&g.mask, g.w, g.h, g.left, g.top, style.secondary);
+            draw_glyph(frame, style, g, 1.0);
         } else if g.index == whole && part > 0.0 {
-            // The letter being sung now is colored only up to the sung part of its width
-            let clip = g.x + (g.next_x - g.x) * part as f32;
-            let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
-            if cut == 0 {
-                continue;
-            }
-            let mut mask = g.mask.clone();
-            for row in mask.chunks_mut(g.w) {
-                row[cut..].fill(0);
-            }
-            frame.blend(&mask, g.w, g.h, g.left, g.top, style.secondary);
+            draw_glyph(frame, style, g, part);
         }
     }
+}
+
+/// Color a glyph, its left `part` (0..1] of the way along its width only when the letter is being sung right now.
+fn draw_glyph(frame: &mut Frame, style: &Style, g: &SungGlyph, part: f64) {
+    if part >= 1.0 {
+        frame.blend(&g.mask, g.w, g.h, g.left, g.top, style.secondary);
+        return;
+    }
+    let clip = g.x + (g.next_x - g.x) * part as f32;
+    let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
+    if cut == 0 {
+        return;
+    }
+    let mut mask = g.mask.clone();
+    for row in mask.chunks_mut(g.w) {
+        row[cut..].fill(0);
+    }
+    frame.blend(&mask, g.w, g.h, g.left, g.top, style.secondary);
+}
+
+/// A rectangle of the frame in pixels: left, top, right, bottom (the last two excluded).
+type Rect = (usize, usize, usize, usize);
+
+fn glyph_rect(g: &SungGlyph) -> Option<Rect> {
+    let (l, t) = (g.left.max(0), g.top.max(0));
+    let (r, b) = ((g.left + g.w as i64).min(OUTPUT_W as i64), (g.top + g.h as i64).min(OUTPUT_H as i64));
+    (r > l && b > t).then_some((l as usize, t as usize, r as usize, b as usize))
+}
+
+fn union(a: Option<Rect>, b: Rect) -> Rect {
+    a.map_or(b, |a| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 /// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text. A karaoke event is drawn
@@ -879,6 +900,80 @@ impl ScreenPlan {
     /// karaoke verse is sung share one plainly drawn picture (kept in `cache`, so a caller should render consecutive
     /// screens with the same cache and always over the same backdrop); the sung part is added on top of it.
     pub fn render(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Frame, String> {
+        let active = self.prepare(i, backdrop, cache)?;
+        let mut frame = cache.base.clone().expect("base was just drawn");
+        // Sung parts go over everything else; the only karaoke events are on the topmost layer
+        let mut next = 0;
+        for e in &active {
+            if e.text.starts_with("{\\hl") {
+                draw_sung(&mut frame, &self.styles[e.style], &cache.karaoke[next], sung_letters(&e.text));
+                next += 1;
+            }
+        }
+        Ok(frame)
+    }
+
+    /// The same screen as `render`, as the YUV picture the encoder takes. Karaoke screens that follow each other change
+    /// only around the letters sung since the previous one, so only that part is drawn and converted again.
+    pub fn render_yuv(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Vec<u8>, String> {
+        let active = self.prepare(i, backdrop, cache)?;
+        let karaoke_events: Vec<&&Event> = active.iter().filter(|e| e.text.starts_with("{\\hl")).collect();
+        if cache.base_yuv.is_none() {
+            cache.base_yuv = Some(to_yuv420(cache.base.as_ref().expect("base was just drawn")));
+        }
+        let base_yuv = cache.base_yuv.as_ref().expect("just made");
+        let [event] = karaoke_events[..] else {
+            return if karaoke_events.is_empty() { Ok(base_yuv.clone()) } else { Ok(to_yuv420(&self.render(i, backdrop, cache)?)) };
+        };
+        let style = &self.styles[event.style];
+        let (whole, part) = {
+            let sung = sung_letters(&event.text);
+            (sung.floor() as usize, sung.fract())
+        };
+        let base = cache.base.as_ref().expect("base was just drawn");
+        // Start over from the plain picture when there is no working picture yet or the song went backwards
+        if cache.work.is_none() || whole < cache.applied {
+            cache.work = Some(base.clone());
+            cache.current = base_yuv.clone();
+            cache.applied = 0;
+            cache.partial = None;
+        }
+        let work = cache.work.as_mut().expect("just made");
+        let glyphs = &cache.karaoke[0].glyphs;
+        // The letter sung part-way last time is reconverted too (it is put back to plain below)
+        let mut dirty = cache.partial.take();
+        for g in glyphs.iter().filter(|g| g.index >= cache.applied && g.index < whole) {
+            draw_glyph(work, style, g, 1.0);
+            if let Some(r) = glyph_rect(g) {
+                dirty = Some(union(dirty, r));
+            }
+        }
+        cache.applied = whole;
+        // The letter being sung now: drawn for this screen only, its plain pixels are kept to put back
+        let mut saved: Option<(Rect, Vec<u8>)> = None;
+        if part > 0.0 {
+            let partial_glyphs: Vec<&SungGlyph> = glyphs.iter().filter(|g| g.index == whole).collect();
+            if let Some(rect) = partial_glyphs.iter().filter_map(|g| glyph_rect(g)).fold(None, |acc, r| Some(union(acc, r))) {
+                saved = Some((rect, copy_rect(&work.rgb, rect)));
+                for g in partial_glyphs {
+                    draw_glyph(work, style, g, part);
+                }
+                dirty = Some(union(dirty, rect));
+            }
+        }
+        if let Some(rect) = dirty {
+            convert_region(&work.rgb, &mut cache.current, rect);
+        }
+        let out = cache.current.clone();
+        if let Some((rect, plain)) = saved {
+            paste_rect(&mut work.rgb, rect, &plain);
+            cache.partial = Some(rect);
+        }
+        Ok(out)
+    }
+
+    /// Make sure `cache` holds the plain picture of screen i, and return the events shown on it.
+    fn prepare(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Vec<&Event>, String> {
         let t = self.times[i];
         let active: Vec<&Event> = self.events.iter().filter(|e| e.start <= t && t < e.end).collect();
         let key: Vec<(usize, &str)> = active.iter().map(|e| (e.style, without_hl(&e.text))).collect();
@@ -894,17 +989,10 @@ impl ScreenPlan {
             cache.key = key.iter().map(|&(s, text)| (s, text.to_string())).collect();
             cache.base = Some(base);
             cache.karaoke = karaoke;
+            cache.base_yuv = None;
+            cache.work = None;
         }
-        let mut frame = cache.base.clone().expect("base was just drawn");
-        // Sung parts go over everything else; the only karaoke events are on the topmost layer
-        let mut next = 0;
-        for e in &active {
-            if e.text.starts_with("{\\hl") {
-                draw_sung(&mut frame, &self.styles[e.style], &cache.karaoke[next], sung_letters(&e.text));
-                next += 1;
-            }
-        }
-        Ok(frame)
+        Ok(active)
     }
 }
 
@@ -914,26 +1002,52 @@ pub struct ScreenCache {
     key: Vec<(usize, String)>,
     base: Option<Frame>,
     karaoke: Vec<KaraokeGlyphs>,
+    /// For `render_yuv`: the plain picture as YUV; a working copy of the plain picture with the letters sung so far
+    /// (fewer than `applied` letters, without the one being sung) and the YUV of the last screen made from it
+    base_yuv: Option<Vec<u8>>,
+    work: Option<Frame>,
+    current: Vec<u8>,
+    applied: usize,
+    /// Where the last screen colored a letter part-way
+    partial: Option<Rect>,
+}
+
+fn copy_rect(rgb: &[u8], (x0, y0, x1, y1): Rect) -> Vec<u8> {
+    (y0..y1).flat_map(|y| rgb[(y * OUTPUT_W + x0) * 3..(y * OUTPUT_W + x1) * 3].iter().copied()).collect()
+}
+
+fn paste_rect(rgb: &mut [u8], (x0, y0, x1, y1): Rect, rows: &[u8]) {
+    let width = (x1 - x0) * 3;
+    for (row, y) in rows.chunks_exact(width).zip(y0..y1) {
+        rgb[(y * OUTPUT_W + x0) * 3..(y * OUTPUT_W + x1) * 3].copy_from_slice(row);
+    }
 }
 
 // ---------------------------------------------------------------- encoding
 
 /// BT.601 limited-range 4:2:0, as FFmpeg converted the drawn screens.
 fn to_yuv420(frame: &Frame) -> Vec<u8> {
+    let mut out = vec![0u8; OUTPUT_W * OUTPUT_H * 3 / 2];
+    convert_region(&frame.rgb, &mut out, (0, 0, OUTPUT_W, OUTPUT_H));
+    out
+}
+
+/// Convert a rectangle of an RGB frame into an existing YUV 4:2:0 picture (the rest of it is left as it is). The
+/// rectangle grows to even coordinates, as a chroma sample covers 2x2 pixels.
+fn convert_region(rgb: &[u8], out: &mut [u8], (x0, y0, x1, y1): Rect) {
     let (w, h) = (OUTPUT_W, OUTPUT_H);
-    let mut out = vec![0u8; w * h * 3 / 2];
+    let (x0, y0, x1, y1) = (x0 & !1, y0 & !1, ((x1 + 1) & !1).min(w), ((y1 + 1) & !1).min(h));
     let (y_plane, uv) = out.split_at_mut(w * h);
     let (u_plane, v_plane) = uv.split_at_mut(w * h / 4);
-    let rgb = &frame.rgb;
-    for y in 0..h {
-        for x in 0..w {
+    for y in y0..y1 {
+        for x in x0..x1 {
             let p = (y * w + x) * 3;
             let (r, g, b) = (rgb[p] as f32, rgb[p + 1] as f32, rgb[p + 2] as f32);
             y_plane[y * w + x] = (16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
-    for cy in 0..h / 2 {
-        for cx in 0..w / 2 {
+    for cy in y0 / 2..y1 / 2 {
+        for cx in x0 / 2..x1 / 2 {
             let mut sum = [0f32; 3];
             for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
                 let p = ((cy * 2 + dy) * w + cx * 2 + dx) * 3;
@@ -946,7 +1060,6 @@ fn to_yuv420(frame: &Frame) -> Vec<u8> {
             v_plane[cy * (w / 2) + cx] = (128.0 + (112.0 * r - 93.786 * g - 18.214 * b) / 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
-    out
 }
 
 struct VideoEncoder {
@@ -1174,8 +1287,8 @@ impl Movie {
                             }
                             let mut pictures = Vec::new();
                             for &(screen, length_frames) in &runs[b * BLOCK..((b + 1) * BLOCK).min(runs.len())] {
-                                let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop, &mut cache)? };
-                                pictures.push(std::sync::Arc::new(to_yuv420(&frame)));
+                                let yuv = if screen == usize::MAX { to_yuv420(backdrop) } else { plan.render_yuv(screen, backdrop, &mut cache)? };
+                                pictures.push(std::sync::Arc::new(yuv));
                                 let finished = frames_done.fetch_add(length_frames, std::sync::atomic::Ordering::Relaxed) + length_frames;
                                 report_at_least(&progress, (done_secs + finished as f64 / frames as f64 * length) / total_secs * DRAW_SHARE);
                             }
@@ -1438,6 +1551,71 @@ mod tests {
         let green = |f: &Frame| f.rgb.chunks_exact(3).filter(|p| p[1] > 200 && p[0] < 100).count();
         assert_eq!(green(&frames[0]), 0);
         assert!(green(&frames[1]) > 0 && green(&frames[2]) > green(&frames[1]));
+        // The incremental YUV pictures equal a full conversion, going forward and then back again
+        let mut yuv_cache = ScreenCache::default();
+        for i in (0..plan.count()).chain((0..plan.count()).rev()) {
+            let yuv = plan.render_yuv(i, &backdrop, &mut yuv_cache).unwrap();
+            assert!(yuv == to_yuv420(&frames[i]), "yuv of screen {i} differs from a full conversion");
+        }
+    }
+
+    #[test]
+    fn gradual_yuv_matches_full_conversion_on_many_small_steps() {
+        if font(true).is_err() {
+            return;
+        }
+        let mut script = "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: ActiveVerse,Arial,70,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,50,50,0,1\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n".to_string();
+        for n in 0..40 {
+            script += &format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}Hello there world\\Nsecond line\n", format_ass_time(n as f64 * 0.04), format_ass_time((n + 1) as f64 * 0.04), n as f64 * 0.37);
+        }
+        let plan = ScreenPlan::new(&script);
+        let backdrop = Frame::new((10, 20, 30));
+        let (mut a, mut b) = (ScreenCache::default(), ScreenCache::default());
+        for i in 0..plan.count() {
+            let full = to_yuv420(&plan.render(i, &backdrop, &mut a).unwrap());
+            assert!(plan.render_yuv(i, &backdrop, &mut b).unwrap() == full, "screen {i}");
+        }
+    }
+
+    /// Timing of the pieces of drawing a karaoke screen: `cargo test --release --lib drawing_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn drawing_speed() {
+        let mut script = "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: ActiveVerse,Arial,70,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,50,50,0,1\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n".to_string();
+        for n in 0..100 {
+            let (a, b) = (n as f64 * 0.04, (n + 1) as f64 * 0.04);
+            script += &format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}Hello there world of singing\\Nand a second line of words\n", format_ass_time(a), format_ass_time(b), n as f64 * 0.5);
+        }
+        let plan = ScreenPlan::new(&script);
+        let backdrop = Frame::new((10, 20, 30));
+        let mut cache = ScreenCache::default();
+        let t = std::time::Instant::now();
+        let first = plan.render(0, &backdrop, &mut cache).unwrap();
+        println!("first screen (plain picture built): {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let mut frames = Vec::new();
+        for i in 1..plan.count() {
+            frames.push(plan.render(i, &backdrop, &mut cache).unwrap());
+        }
+        println!("per further screen render: {:?}", t.elapsed() / frames.len() as u32);
+        let t = std::time::Instant::now();
+        for f in &frames {
+            std::hint::black_box(to_yuv420(f));
+        }
+        println!("per screen to_yuv420: {:?}", t.elapsed() / frames.len() as u32);
+        let mut cache = ScreenCache::default();
+        let t = std::time::Instant::now();
+        for i in 0..plan.count() {
+            std::hint::black_box(plan.render_yuv(i, &backdrop, &mut cache).unwrap());
+        }
+        println!("per screen render_yuv (whole path, incl. the first): {:?}", t.elapsed() / plan.count() as u32);
+        std::hint::black_box(first);
     }
 
     #[test]
