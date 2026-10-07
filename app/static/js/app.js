@@ -345,9 +345,17 @@ async function postVideoExport(payload, label) {
   toast.innerHTML = '<div class="toast-label"></div><div class="progress-bar"><div class="progress-bar-fill"></div></div>';
   const labelEl = toast.querySelector(".toast-label");
   const fill = toast.querySelector(".progress-bar-fill");
+  const startedAt = Date.now();
   const setProgress = (fraction) => {
     const pct = Math.round(fraction * 100);
-    labelEl.innerText = `${label} \u200E${pct}%\u200E`;
+    // Remaining time at the pace so far; only shown once there is enough to go on
+    const elapsed = (Date.now() - startedAt) / 1000;
+    let eta = "";
+    if (fraction >= 0.03 && fraction < 1 && elapsed >= 3) {
+      const left = Math.max(1, Math.round(elapsed * (1 - fraction) / fraction));
+      eta = ` \u00B7 \u05E0\u05D5\u05EA\u05E8\u05D5 \u05DB-\u200E${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}\u200E`;
+    }
+    labelEl.innerText = `${label} \u200E${pct}%\u200E${eta}`;
     fill.style.width = pct + "%";
   };
   setProgress(0);
