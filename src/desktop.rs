@@ -38,6 +38,16 @@ fn reveal_in_explorer(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
 }
 
+/// Open a web link in the user's default browser (target="_blank" links would otherwise do nothing in the window).
+fn open_in_browser(url: &str) {
+    use std::os::windows::process::CommandExt;
+    // Only web links, and no shell: the URL is a single argument to the protocol handler
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    let _ = std::process::Command::new("rundll32.exe").raw_arg(format!("url.dll,FileProtocolHandler \"{}\"", url.replace('"', "%22"))).spawn();
+}
+
 /// Copy a finished export to a place the user picks. Returns the saved path, or None if cancelled.
 fn save_export(folder: &str, filename: &str) -> Result<Option<String>, String> {
     let dir = match folder {
@@ -133,6 +143,10 @@ pub fn run() {
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(format!("http://127.0.0.1:{}/", port))
         .with_initialization_script(SHIM)
+        .with_new_window_req_handler(|url, _| {
+            open_in_browser(&url);
+            wry::NewWindowResponse::Deny
+        })
         .build(&window)
         .expect("WebView2 (the Edge WebView2 Runtime is needed; it ships with Windows 11)");
 
