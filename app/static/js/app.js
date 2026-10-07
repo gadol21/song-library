@@ -39,7 +39,7 @@ let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
 let selectedAudioFile = null;     // the karaoke version (or the one made from the singer version)
 let selectedSingerFile = null;    // the version with the singer
-let audioMode = "two_versions";   // "two_versions" (karaoke + singer) or "singer_only" (karaoke made from the singer version)
+let audioMode = "singer_only";   // "singer_only" (karaoke made from the singer version, the default) or "two_versions" (karaoke + singer)
 let karaokeDerived = false;       // the karaoke audio was made from the singer version, so both share one timeline
 let karaokeStale = false;         // ...but the singer version was replaced since
 let studioSingerUrl = null;       // link the singer version came from
@@ -2025,7 +2025,7 @@ function resetStudio() {
   selectedSingerFile = null;
   studioYoutubeUrl = null;
   studioSingerUrl = null;
-  audioMode = "two_versions";
+  audioMode = "singer_only";
   karaokeDerived = false;
   karaokeStale = false;
   studioVerses = [];
