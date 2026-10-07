@@ -400,8 +400,40 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     })))
 }
 
+/// Progress of running video exports by the id the page chose, so the page can poll while the export request is open.
+fn export_progress() -> &'static std::sync::Mutex<std::collections::HashMap<String, video::Progress>> {
+    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, video::Progress>>> = std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// Removes an export's progress entry when the export ends, however it ends.
+struct ProgressGuard(Option<String>);
+
+impl Drop for ProgressGuard {
+    fn drop(&mut self) {
+        if let Some(id) = &self.0 {
+            export_progress().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        }
+    }
+}
+
+async fn export_video_progress(UrlPath(id): UrlPath<String>) -> Json<Value> {
+    let found = export_progress().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    match found {
+        Some(p) => Json(json!({ "progress": p.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0 })),
+        None => Json(json!({ "progress": null })),
+    }
+}
+
 async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
+    let progress = video::Progress::default();
+    let progress_id = opt_id(&body, "progress_id");
+    if let Some(id) = &progress_id {
+        export_progress().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), progress.clone());
+    }
+    let _guard = ProgressGuard(progress_id);
+    let progress = Some(progress);
     // A number = constant frame rate in frames per second. An explicit null = variable frame rate. Left out: the default.
     let requested = match body.get("frame_rate") {
         None => Some(video::DEFAULT_FRAME_RATE),
@@ -417,7 +449,7 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
             return Err(bad_request("Performance contains no songs"));
         }
         let (prefix, perf_title, count) = (py::get_str(&perf, "id", "performance").to_string(), perf.get("title").cloned().unwrap_or(Value::Null), songs.len());
-        let path = tokio::task::spawn_blocking(move || video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate))
+        let path = tokio::task::spawn_blocking(move || video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate, progress))
             .await
             .map_err(|e| internal(e.to_string()))?
             .map_err(internal)?;
@@ -433,7 +465,7 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
         let song_title = song.get("title").cloned().unwrap_or(Value::Null);
         let prefix = py::get_str(&song, "id", "karaoke").to_string();
-        let path = tokio::task::spawn_blocking(move || video::generate_karaoke_video(&song, &prefix, None, frame_rate))
+        let path = tokio::task::spawn_blocking(move || video::generate_karaoke_video(&song, &prefix, None, frame_rate, progress))
             .await
             .map_err(|e| internal(e.to_string()))?
             .map_err(internal)?;
@@ -539,6 +571,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/performances/{id}", get(get_performance).delete(delete_performance))
         .route("/api/export/pptx", post(export_pptx))
         .route("/api/export/video", post(export_video))
+        .route("/api/export/video/progress/{id}", get(export_video_progress))
         .route("/api/downloads/{folder}/{filename}", get(download_file))
         .route("/static/{*path}", get(static_file))
         .route("/", get(index));

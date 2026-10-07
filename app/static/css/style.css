@@ -646,6 +646,22 @@ main {
   animation: slideIn 0.2s ease-out;
 }
 
+.toast .progress-bar {
+  margin-top: 0.5rem;
+  height: 6px;
+  min-width: 220px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.toast .progress-bar-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent-cyan);
+  transition: width 0.4s linear;
+}
+
 .toast.toast-success { border-left-color: var(--accent-green); }
 .toast.toast-error { border-left-color: var(--accent-red); }
 
