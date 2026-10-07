@@ -347,7 +347,7 @@ async function postVideoExport(payload, label) {
   const fill = toast.querySelector(".progress-bar-fill");
   const setProgress = (fraction) => {
     const pct = Math.round(fraction * 100);
-    labelEl.innerText = `${label} ${pct}%`;
+    labelEl.innerText = `${label} \u200E${pct}%\u200E`;
     fill.style.width = pct + "%";
   };
   setProgress(0);
