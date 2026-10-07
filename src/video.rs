@@ -92,12 +92,17 @@ fn start_of(v: &Value) -> f64 {
     v.get("start_time").filter(|t| py::truthy(Some(t))).and_then(py::float).unwrap_or(0.0)
 }
 
+/// Untimed verses (start_time missing or null) are not shown in the video.
+fn is_timed(v: &Value) -> bool {
+    v.get("start_time").map_or(false, |t| py::float(t).is_some())
+}
+
 /// The Advanced SubStation Alpha script describing the whole song.
 pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -> String {
     let title = py::get_str(song, "title", "");
     let artist = py::get_str(song, "artist", "");
     let mut verses: Vec<Value> = match song.get("verses") {
-        Some(Value::Array(v)) => v.clone(),
+        Some(Value::Array(v)) => v.iter().filter(|v| is_timed(v)).cloned().collect(),
         _ => Vec::new(),
     };
     verses.sort_by(|a, b| start_of(a).partial_cmp(&start_of(b)).unwrap_or(std::cmp::Ordering::Equal));
@@ -974,7 +979,7 @@ fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
     }
     if duration <= 0.0 {
         let verses = match song.get("verses") {
-            Some(Value::Array(v)) => v.clone(),
+            Some(Value::Array(v)) => v.iter().filter(|v| is_timed(v)).cloned().collect(),
             _ => Vec::new(),
         };
         duration = if verses.is_empty() {
