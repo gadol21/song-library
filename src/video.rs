@@ -811,8 +811,24 @@ impl VideoEncoder {
     }
 }
 
+/// How far an export has got, in thousandths (0..=1000), readable from another thread while it runs.
+pub type Progress = std::sync::Arc<std::sync::atomic::AtomicU32>;
+
+/// Share of the bar given to drawing and encoding the pictures; the rest is the audio encoding and writing the file.
+const PICTURE_SHARE: f64 = 0.9;
+
+fn report(progress: &Option<Progress>, fraction: f64) {
+    if let Some(p) = progress {
+        p.store((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Encoded tracks being assembled (a song, or a whole performance one song after another).
 struct Movie {
+    progress: Option<Progress>,
+    /// Seconds of all songs together, and of the songs finished so far (for the progress)
+    total_secs: f64,
+    done_secs: f64,
     fps: Option<f64>,
     video: VideoEncoder,
     video_timescale: u32,
@@ -827,7 +843,7 @@ struct Movie {
 const VFR_TIMESCALE: u32 = 90_000;
 
 impl Movie {
-    fn new(fps: Option<f64>, audio_rate: u32, audio_channels: usize) -> Result<Movie, String> {
+    fn new(fps: Option<f64>, audio_rate: u32, audio_channels: usize, progress: Option<Progress>, total_secs: f64) -> Result<Movie, String> {
         let (keyint, timescale) = match fps {
             // x264's default keyframe interval; one tick per thousandth of a frame keeps every frame the same length
             Some(f) => (250, (f * 1000.0).round() as u32),
@@ -835,6 +851,9 @@ impl Movie {
             None => (30, VFR_TIMESCALE),
         };
         Ok(Movie {
+            progress,
+            total_secs: total_secs.max(1e-9),
+            done_secs: 0.0,
             fps,
             video: VideoEncoder::new(keyint)?,
             video_timescale: timescale,
@@ -875,7 +894,10 @@ impl Movie {
                 let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
                 let mut current: Option<(usize, Vec<u8>)> = None;
                 for n in 0..frames {
-                    let screen = (0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
+                    if n % 25 == 0 {
+                        self.report_song(n as f64 / frames as f64, length);
+                    }
+                    let screen =(0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
                     let screen = if count == 0 { usize::MAX } else { screen };
                     if current.as_ref().map(|c| c.0) != Some(screen) {
                         let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop)? };
@@ -891,6 +913,7 @@ impl Movie {
                 let tick = |t: f64| ((py::round_to(t * 25.0, 6)).ceil() / 25.0 * scale).round() as u64;
                 let mut last_frame: Option<Vec<u8>> = None;
                 for i in 0..count {
+                    self.report_song(i as f64 / count as f64, length);
                     let (from, to) = (tick(plan.times[i]), tick(plan.times[i + 1]));
                     if to <= from {
                         continue;
@@ -912,10 +935,18 @@ impl Movie {
             self.pcm.extend_from_slice(&converted[..converted.len().min(want)]);
         }
         self.pcm.resize(start + want, 0.0);
+        self.done_secs += length;
+        self.report_song(0.0, 0.0);
         Ok(())
     }
 
+    /// Progress while a song is being drawn: `within` (0..1) of its `length` seconds is done.
+    fn report_song(&self, within: f64, length: f64) {
+        report(&self.progress, (self.done_secs + within * length) / self.total_secs * PICTURE_SHARE);
+    }
+
     fn finish(self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
+        report(&self.progress, PICTURE_SHARE);
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
         let frames = self.pcm.len() / self.audio_channels;
         let units = aac.encode_all(&self.pcm)?;
@@ -940,7 +971,10 @@ impl Movie {
             edits: vec![(audio_ms, aac.delay as i64)],
             samples: audio_samples,
         };
-        mp4::write_movie(out_path, &[video, audio])
+        let progress = self.progress;
+        mp4::write_movie(out_path, &[video, audio])?;
+        report(&progress, 1.0);
+        Ok(())
     }
 }
 
@@ -1017,14 +1051,15 @@ fn output_path(prefix: &str) -> Result<PathBuf, String> {
 }
 
 /// Render several songs one after another into one MP4.
-fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path: &Path) -> Result<(), String> {
+fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
     let prepared: Vec<(Option<audio::Pcm>, f64)> = songs.iter().map(song_audio).collect();
     // One audio format for the whole file: the first song's, else 44.1 kHz stereo (as the silent track was)
     let (rate, channels, bitrate) = match prepared.iter().find_map(|(p, _)| p.as_ref()) {
         Some(p) => (p.rate, p.channels, 192_000),
         None => (44_100, 2, 128_000),
     };
-    let mut movie = Movie::new(frame_rate, rate, channels)?;
+    let total_secs = prepared.iter().map(|(_, d)| *d).sum();
+    let mut movie = Movie::new(frame_rate, rate, channels, progress, total_secs)?;
     for (song, (pcm, duration)) in songs.iter().zip(&prepared) {
         let theme = &theme.for_song(song);
         let backdrop = backdrop(theme, background::render(song, theme));
@@ -1038,27 +1073,27 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: Option<f64>, out_path
 }
 
 /// Render a 1080p MP4 karaoke video for a song; returns its path.
-pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>) -> Result<PathBuf, String> {
+pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>, progress: Option<Progress>) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     let theme = resolve_theme(theme);
     let id = py::get_str(song, "id", filename_prefix);
     let out = output_path(id)?;
-    render_songs(std::slice::from_ref(song), &theme, frame_rate, &out)?;
+    render_songs(std::slice::from_ref(song), &theme, frame_rate, &out, progress)?;
     Ok(out)
 }
 
 /// Render one MP4 with all songs of a performance, one after another; returns its path.
-pub fn generate_performance_video(songs: &[Dict], filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>) -> Result<PathBuf, String> {
+pub fn generate_performance_video(songs: &[Dict], filename_prefix: &str, theme: Option<&Dict>, frame_rate: Option<f64>, progress: Option<Progress>) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     if songs.is_empty() {
         return Err("No songs provided for performance video".into());
     }
     if songs.len() == 1 {
-        return generate_karaoke_video(&songs[0], filename_prefix, theme, frame_rate);
+        return generate_karaoke_video(&songs[0], filename_prefix, theme, frame_rate, progress);
     }
     let theme = resolve_theme(theme);
     let out = output_path(filename_prefix)?;
-    render_songs(songs, &theme, frame_rate, &out)?;
+    render_songs(songs, &theme, frame_rate, &out, progress)?;
     Ok(out)
 }
 

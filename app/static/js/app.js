@@ -337,18 +337,52 @@ function askVideoOptions() {
   });
 }
 
-// options: what askVideoOptions resolved to; asked for here when the caller has not already done so
-async function exportSongVideo(songId, options) {
-  if (options === undefined) options = await askVideoOptions();
-  if (!options) return;
-  showToast("מרנדר סרטון קריוקי (עשוי לקחת מספר שניות)...", "info");
+// Posts a video export and shows a toast with a progress bar for as long as the server is rendering.
+async function postVideoExport(payload, label) {
+  const progressId = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^\w-]/g, "");
+  const toast = document.createElement("div");
+  toast.className = "toast toast-info";
+  toast.innerHTML = '<div class="toast-label"></div><div class="progress-bar"><div class="progress-bar-fill"></div></div>';
+  const labelEl = toast.querySelector(".toast-label");
+  const fill = toast.querySelector(".progress-bar-fill");
+  const setProgress = (fraction) => {
+    const pct = Math.round(fraction * 100);
+    labelEl.innerText = `${label} ${pct}%`;
+    fill.style.width = pct + "%";
+  };
+  setProgress(0);
+  document.getElementById("toast-container").appendChild(toast);
+  let polling = true;
+  const poll = async () => {
+    while (polling) {
+      await new Promise(r => setTimeout(r, 1000));
+      if (!polling) break;
+      try {
+        const p = (await (await fetch(`/api/export/video/progress/${progressId}`)).json()).progress;
+        if (typeof p === "number" && polling) setProgress(p);
+      } catch (e) { /* the next poll tries again */ }
+    }
+  };
+  poll();
   try {
     const res = await fetch("/api/export/video", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ song_id: songId, frame_rate: options.frame_rate })
+      body: JSON.stringify({ ...payload, progress_id: progressId })
     });
-    const data = await res.json();
+    return await res.json();
+  } finally {
+    polling = false;
+    toast.remove();
+  }
+}
+
+// options: what askVideoOptions resolved to; asked for here when the caller has not already done so
+async function exportSongVideo(songId, options) {
+  if (options === undefined) options = await askVideoOptions();
+  if (!options) return;
+  try {
+    const data = await postVideoExport({ song_id: songId, frame_rate: options.frame_rate }, "מרנדר סרטון קריוקי");
     if (data.download_url) {
       await deliverDownload(data, "סרטון הקריוקי נוצר בהצלחה!");
     } else {
@@ -1830,14 +1864,8 @@ async function exportPerformanceVideo() {
   const options = await askVideoOptions();
   if (!options) return;
   await savePerformance();
-  showToast("מרנדר סרטון וידאו מלא לכל שירי ההופעה (MP4)... עשוי לקחת מספר רגעים", "info");
   try {
-    const res = await fetch("/api/export/video", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ performance_id: currentPerformance.id, frame_rate: options.frame_rate })
-    });
-    const data = await res.json();
+    const data = await postVideoExport({ performance_id: currentPerformance.id, frame_rate: options.frame_rate }, "מרנדר סרטון לכל שירי ההופעה");
     if (data.download_url) {
       await deliverDownload(data, `סרטון הווידאו של ההופעה נוצר בהצלחה! (${data.song_count} שירים)`);
     } else {
