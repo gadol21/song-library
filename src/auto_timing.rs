@@ -62,7 +62,7 @@ pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String],
             t
         }
     };
-    let timed = word_timing::time_words(verses, &transcript.words, shift)?;
+    let timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
 
     let mut extra = Map::new();
     extra.insert("usage".into(), json!({"provider": "elevenlabs", "audio_seconds": transcript.audio_seconds, "price_per_hour": scribe::PRICE_PER_HOUR_USD, "cost_usd": scribe::cost_usd(transcript.audio_seconds)}));

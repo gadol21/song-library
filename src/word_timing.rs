@@ -25,6 +25,12 @@ const BUNCH_SECONDS: f64 = 0.45;
 const TIE_SECONDS: f64 = 0.08;
 /// Words whose time is guessed (not heard) before the first and after the last heard word of a verse
 const GUESSED_WORD_SECONDS: f64 = 0.35;
+/// Heard stretches of at least this many words that the lyrics do not have are reported (and handled)
+const MIN_EXTRA_WORDS: usize = 5;
+/// A heard stretch is a repeat of a passage when this share of its words appear in that passage in the same order
+const MIN_REPEAT_SIMILARITY: f64 = 0.75;
+/// A heard stretch that starts within this long of the verse before it is taken to be the rest of that verse
+const TAIL_GAP_SECONDS: f64 = 1.5;
 /// Below this share of the lyrics' words found in the recording, the recording is probably not this song
 const MIN_MATCH_SHARE: f64 = 0.6;
 
@@ -53,35 +59,51 @@ pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
     (0..words.len()).filter(|&k| !dropped[k]).collect()
 }
 
-/// Align the words that were sung to the lyrics' words (Needleman-Wunsch: +2 for a match, -1 for a mismatch or a gap).
-/// Returns, per lyrics word, the index of the sung word matched to it.
+/// Alignment scores. Words heard that are not in the lyrics cost little between verses (a repeated chorus the lyrics
+/// leave out, an intro, an outro) and much inside a verse, so a verse stays on one stretch of the recording instead of
+/// borrowing words from several repeats of the same chorus.
+const MATCH: i32 = 8;
+const MISMATCH: i32 = -4;
+const NOT_HEARD: i32 = -4;
+const EXTRA_INSIDE_VERSE: i32 = -5;
+const EXTRA_BETWEEN_VERSES: i32 = -2;
+
+/// `align_verses` for lyrics that are one verse
 pub fn align(sung: &[String], lyrics: &[String]) -> Vec<Option<usize>> {
+    align_verses(sung, lyrics, &vec![0; lyrics.len()])
+}
+
+/// Align the words that were sung to the lyrics' words (Needleman-Wunsch, scores above); `verse_of` is the verse of each
+/// lyrics word. Returns, per lyrics word, the index of the sung word matched to it.
+pub fn align_verses(sung: &[String], lyrics: &[String], verse_of: &[usize]) -> Vec<Option<usize>> {
     let x: Vec<String> = sung.iter().map(|w| normalize(w)).collect();
     let y: Vec<String> = lyrics.iter().map(|w| normalize(w)).collect();
     let (n, m) = (x.len(), y.len());
-    let pair = |i: usize, j: usize| if x[i] == y[j] && !y[j].is_empty() { 2 } else { -1 };
+    let pair = |i: usize, j: usize| if x[i] == y[j] && !y[j].is_empty() { MATCH } else { MISMATCH };
+    // Cost of a heard word that has no lyrics word, when `j` lyrics words have been used
+    let extra = |j: usize| if j == 0 || j == m || verse_of[j] != verse_of[j - 1] { EXTRA_BETWEEN_VERSES } else { EXTRA_INSIDE_VERSE };
     let mut score = vec![vec![0i32; m + 1]; n + 1];
     for (i, row) in score.iter_mut().enumerate() {
-        row[0] = -(i as i32);
+        row[0] = i as i32 * EXTRA_BETWEEN_VERSES;
     }
     for j in 0..=m {
-        score[0][j] = -(j as i32);
+        score[0][j] = j as i32 * NOT_HEARD;
     }
     for i in 1..=n {
         for j in 1..=m {
-            score[i][j] = (score[i - 1][j - 1] + pair(i - 1, j - 1)).max(score[i - 1][j] - 1).max(score[i][j - 1] - 1);
+            score[i][j] = (score[i - 1][j - 1] + pair(i - 1, j - 1)).max(score[i - 1][j] + extra(j)).max(score[i][j - 1] + NOT_HEARD);
         }
     }
     let mut out = vec![None; m];
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
         if score[i][j] == score[i - 1][j - 1] + pair(i - 1, j - 1) {
-            if pair(i - 1, j - 1) > 0 {
+            if pair(i - 1, j - 1) == MATCH {
                 out[j - 1] = Some(i - 1);
             }
             i -= 1;
             j -= 1;
-        } else if score[i][j] == score[i - 1][j] - 1 {
+        } else if score[i][j] == score[i - 1][j] + extra(j) {
             i -= 1;
         } else {
             j -= 1;
@@ -158,30 +180,226 @@ pub struct Timed {
     /// Per verse a list of {text, start_time, end_time, words: [{text, start_time, end_time}]}, or null
     pub lines: Vec<Value>,
     pub warnings: Vec<String>,
+    /// Stretches that were sung but are not in the lyrics (a chorus the author wrote once, or only the start of)
+    pub extras: Vec<Value>,
+    /// The same song timed as if the repeated passages were verses of their own, see `with_repeats`
+    pub with_repeats: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExtraKind {
+    /// Sung again from this verse of the lyrics (or from a passage that starts like it)
+    Repeat(usize),
+    /// Follows a verse straight away: the lines the author left out of it
+    Tail,
+    /// Anything else (an ad-lib, a bridge missing from the lyrics)
+    Other,
+}
+
+/// A stretch of heard words (indexes into the kept words, inclusive) that no lyrics word was matched to
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extra {
+    pub first: usize,
+    pub last: usize,
+    /// The verses of the matched lyrics words on either side
+    pub after_verse: Option<usize>,
+    pub before_verse: Option<usize>,
+    pub kind: ExtraKind,
+}
+
+/// Length of the longest common subsequence
+fn lcs(a: &[String], b: &[String]) -> usize {
+    let mut row = vec![0usize; b.len() + 1];
+    for x in a {
+        let mut diagonal = 0;
+        for (j, y) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = if x == y { diagonal + 1 } else { row[j + 1].max(row[j]) };
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+/// The stretches of heard words between matched lyrics words (or before the first / after the last) that no lyrics word
+/// was matched to, with what each one is. `heard` and `lyrics` are normalized words, `verse_of` the verse of each lyrics
+/// word, `matched` as `align_verses` returns it and `starts` the times the heard words start.
+fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched: &[Option<usize>], starts: &[f64]) -> Vec<Extra> {
+    let n = heard.len();
+    let mut owner: Vec<Option<usize>> = vec![None; n];
+    for (j, m) in matched.iter().enumerate() {
+        if let Some(s) = m {
+            owner[*s] = Some(j);
+        }
+    }
+    let pairs: Vec<(usize, usize)> = (0..n).filter_map(|s| owner[s].map(|j| (j, s))).collect();
+    if pairs.is_empty() {
+        return Vec::new();
+    }
+    let verse_count = verse_of.last().map_or(0, |v| v + 1);
+    let mut verse_words: Vec<Vec<String>> = vec![Vec::new(); verse_count];
+    for (j, w) in lyrics.iter().enumerate() {
+        verse_words[verse_of[j]].push(w.clone());
+    }
+
+    let mut out = Vec::new();
+    for g in 0..=pairs.len() {
+        let left = if g > 0 { Some(pairs[g - 1]) } else { None };
+        let right = pairs.get(g).copied();
+        let from = left.map_or(0, |(_, s)| s + 1);
+        let to = right.map_or(n, |(_, s)| s);
+        if to < from + MIN_EXTRA_WORDS {
+            continue;
+        }
+        let (after_verse, before_verse) = (left.map(|(j, _)| verse_of[j]), right.map(|(j, _)| verse_of[j]));
+        if after_verse.is_some() && after_verse == before_verse {
+            continue; // inside a verse: heard words that are not in it, not a passage of their own
+        }
+        let run = &heard[from..to];
+        let r = run.len();
+
+        // Sung before, with a lyrics verse among it?
+        let mut best: Option<(f64, usize)> = None;
+        for w in (0..=n - r).filter(|&w| w + r <= from || w >= to) {
+            let mut verses_here = vec![0usize; verse_count];
+            for s in w..w + r {
+                if let Some(j) = owner[s] {
+                    verses_here[verse_of[j]] += 1;
+                }
+            }
+            let Some((verse, &count)) = verses_here.iter().enumerate().max_by_key(|&(v, &c)| (c, std::cmp::Reverse(v))) else { continue };
+            if count == 0 {
+                continue;
+            }
+            let similarity = lcs(run, &heard[w..w + r]) as f64 / r as f64;
+            if best.map_or(true, |(b, _)| similarity > b + 1e-9) {
+                best = Some((similarity, verse));
+            }
+        }
+        // ... or the lyrics have it as a verse of their own
+        for (v, words) in verse_words.iter().enumerate() {
+            let similarity = lcs(run, words) as f64 / r as f64;
+            if best.map_or(true, |(b, _)| similarity > b + 1e-9) {
+                best = Some((similarity, v));
+            }
+        }
+        let kind = match best {
+            Some((similarity, verse)) if similarity >= MIN_REPEAT_SIMILARITY => ExtraKind::Repeat(verse),
+            _ if left.is_some_and(|(_, s)| starts[from] - starts[s] <= TAIL_GAP_SECONDS) => ExtraKind::Tail,
+            _ => ExtraKind::Other,
+        };
+        out.push(Extra { first: from, last: to - 1, after_verse, before_verse, kind });
+    }
+    out
 }
 
 fn split_verse(text: &str) -> Vec<Vec<String>> {
     text.split('\n').map(py::strip).filter(|l| !l.is_empty()).map(|l| l.split_whitespace().map(String::from).collect()).collect()
 }
 
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0).round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 /// Time every verse, line and word. `karaoke_minus_singer` is added to the transcript's times (the karaoke recording's time
-/// of a moment minus the singer recording's time of it).
-pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_singer: f64) -> Result<Timed, String> {
+/// of a moment minus the singer recording's time of it). `whole_song` is false when the transcript is only a piece of the
+/// song (one verse timed again), where words around the piece are not extra.
+pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_singer: f64, whole_song: bool) -> Result<Timed, String> {
     let verses: Vec<Vec<Vec<String>>> = verse_texts.iter().map(|t| split_verse(t)).collect();
-    let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
-    if lyrics.is_empty() {
+    if verses.iter().flatten().flatten().next().is_none() {
         return Err("אין מילים לתזמון. הוסף מילים קודם.".into());
     }
     if transcript.is_empty() {
         return Err("לא זוהו מילים בהקלטת הזמר. ודא שזו הקלטה עם שירה.".into());
     }
     let kept = drop_bunched(transcript);
+    let (mut timed, extras) = time_verses(&verses, transcript, &kept, karaoke_minus_singer, whole_song);
+
+    // Repeats the lyrics leave out, as verses of their own: timed again with those verses added
+    let repeats: Vec<(usize, Option<usize>, usize)> = extras.iter().filter_map(|e| if let ExtraKind::Repeat(v) = e.kind { Some((e.first, e.after_verse, v)) } else { None }).collect();
+    let time_of = |s: usize| transcript[kept[s]].start + karaoke_minus_singer - LEAD_SECONDS;
+    for e in &extras {
+        let (a, b) = (e.after_verse.map(|v| v + 1), e.before_verse.map(|v| v + 1));
+        let place = match (a, b) {
+            (Some(a), Some(b)) => format!("בין בית {} לבית {}", a, b),
+            (Some(a), None) => format!("אחרי בית {}", a),
+            (None, Some(b)) => format!("לפני בית {}", b),
+            (None, None) => String::new(),
+        };
+        let when = format!("{}–{}", clock(time_of(e.first)), clock(transcript[kept[e.last]].end + karaoke_minus_singer));
+        let heard: Vec<&str> = (e.first..=e.last).take(8).map(|s| transcript[kept[s]].text.as_str()).collect();
+        let heard = format!("{}{}", heard.join(" "), if e.last - e.first >= 8 { "…" } else { "" });
+        let message = match &e.kind {
+            ExtraKind::Repeat(v) => format!("{} ({}) נשמע שוב בית {} שאינו כתוב במילים שוב: ״{}״. אפשר להוסיף אותו כבית נפרד כדי שיוצג גם בפעם הזו", place, when, v + 1, heard),
+            ExtraKind::Tail => format!("אחרי בית {} ({}) נשמעות עוד מילים שאינן במילים: ״{}״. הבית נשאר על המסך עד שהן נגמרות", e.after_verse.map_or(0, |v| v + 1), when, heard),
+            ExtraKind::Other => format!("{} ({}) נשמעו {} מילים שאינן במילים: ״{}״. בזמן הקטע הזה לא מוצג בית", place, when, e.last - e.first + 1, heard),
+        };
+        timed.warnings.push(message);
+    }
+    timed.extras = extras
+        .iter()
+        .map(|e| {
+            let (kind, source) = match e.kind {
+                ExtraKind::Repeat(v) => ("repeat", json!(v)),
+                ExtraKind::Tail => ("tail", Value::Null),
+                ExtraKind::Other => ("other", Value::Null),
+            };
+            let text: Vec<&str> = (e.first..=e.last).map(|s| transcript[kept[s]].text.as_str()).collect();
+            json!({"kind": kind, "after_verse": e.after_verse, "before_verse": e.before_verse, "repeat_of_verse": source,
+                   "start_time": round2(time_of(e.first).max(0.0)), "end_time": round2(transcript[kept[e.last]].end + karaoke_minus_singer), "text": text.join(" ")})
+        })
+        .collect();
+
+    if !repeats.is_empty() {
+        let mut texts: Vec<String> = Vec::new();
+        let mut augmented: Vec<Vec<Vec<String>>> = Vec::new();
+        let mut inserted = Vec::new();
+        let mut add_repeats_after = |after: Option<usize>, texts: &mut Vec<String>, augmented: &mut Vec<Vec<Vec<String>>>| {
+            for &(_, a, v) in repeats.iter().filter(|(_, a, _)| *a == after) {
+                inserted.push(json!({"index": texts.len(), "after_verse": a, "source_verse": v}));
+                texts.push(verse_texts[v].clone());
+                augmented.push(verses[v].clone());
+            }
+        };
+        add_repeats_after(None, &mut texts, &mut augmented);
+        for (i, text) in verse_texts.iter().enumerate() {
+            texts.push(text.clone());
+            augmented.push(verses[i].clone());
+            add_repeats_after(Some(i), &mut texts, &mut augmented);
+        }
+        let (more, _) = time_verses(&augmented, transcript, &kept, karaoke_minus_singer, false);
+        timed.with_repeats = Some(json!({"verses": texts, "timings": more.timings, "lines": more.lines, "inserted": inserted}));
+    }
+    Ok(timed)
+}
+
+/// `time_words` for verses split into lines of words and the words that survived `drop_bunched` (indexes into the transcript).
+/// Also returns the stretches heard that are not in the lyrics (when `find` is set).
+fn time_verses(verses: &[Vec<Vec<String>>], transcript: &[Word], kept: &[usize], karaoke_minus_singer: f64, find: bool) -> (Timed, Vec<Extra>) {
+    let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
+    let verse_of: Vec<usize> = verses.iter().enumerate().flat_map(|(v, verse)| std::iter::repeat(v).take(verse.iter().map(|l| l.len()).sum())).collect();
     let sung: Vec<String> = kept.iter().map(|&k| transcript[k].text.clone()).collect();
-    let matched = align(&sung, &lyrics);
+    let matched = align_verses(&sung, &lyrics, &verse_of);
     let found = matched.iter().filter(|m| m.is_some()).count();
     let mut warnings = Vec::new();
     if (found as f64) < MIN_MATCH_SHARE * lyrics.len() as f64 {
         warnings.push(format!("זוהו בהקלטה רק {} מתוך {} מילות השיר. ייתכן שההקלטה או המילים לא תואמות, ולכן התזמון עלול להיות לא מדויק", found, lyrics.len()));
+    }
+    let extras = if find {
+        let heard: Vec<String> = sung.iter().map(|w| normalize(w)).collect();
+        let lyrics_normalized: Vec<String> = lyrics.iter().map(|w| normalize(w)).collect();
+        let starts: Vec<f64> = kept.iter().map(|&k| transcript[k].start).collect();
+        find_extras(&heard, &lyrics_normalized, &verse_of, &matched, &starts)
+    } else {
+        Vec::new()
+    };
+    // Where each verse's rest ends: the last word of the stretch that follows it
+    let mut tail_end: Vec<Option<f64>> = vec![None; verses.len()];
+    for e in extras.iter().filter(|e| e.kind == ExtraKind::Tail) {
+        if let Some(v) = e.after_verse {
+            tail_end[v] = Some((transcript[kept[e.last]].start + karaoke_minus_singer - LEAD_SECONDS).max(0.0));
+        }
     }
 
     // Each verse's words with the time the voice starts them (on the karaoke timeline), then the missing ones filled in
@@ -217,9 +435,12 @@ pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_sin
             continue;
         };
         let next_start = first_of(vi + 1);
-        // The verse ends a little after its last word starts, but not after the next verse does
+        let cap = next_start.map_or(f64::INFINITY, |n| n - 0.1);
+        // The last word ends a little after it starts, but not after the next verse starts
         let last = *starts.last().unwrap();
-        let end = (last + 0.8).min(next_start.map_or(f64::INFINITY, |n| n - 0.1)).max(last + 0.3);
+        let end = (last + 0.8).min(cap).max(last + 0.3);
+        // The verse stays on screen while its omitted lines are sung
+        let shown_until = tail_end[vi].map_or(end, |t| (t + 0.8).min(cap).max(end));
         let mut lines = Vec::new();
         let mut at = 0;
         for line in verse {
@@ -236,10 +457,10 @@ pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_sin
             lines.push(json!({"text": line.join(" "), "start_time": ls, "end_time": le, "words": words}));
             at += line.len();
         }
-        timings.push(json!({"start_time": round2(starts[0]), "end_time": round2(end.max(starts[0] + 0.1))}));
+        timings.push(json!({"start_time": round2(starts[0]), "end_time": round2(shown_until.max(starts[0] + 0.1))}));
         lines_out.push(Value::Array(lines));
     }
-    Ok(Timed { timings, lines: lines_out, warnings })
+    (Timed { timings, lines: lines_out, warnings, extras: Vec::new(), with_repeats: None }, extras)
 }
 
 /// The result as the API returns it.
@@ -248,6 +469,10 @@ pub fn to_json(timed: Timed, extra: Map<String, Value>) -> Map<String, Value> {
     out.insert("timings".into(), Value::Array(timed.timings));
     out.insert("lines".into(), Value::Array(timed.lines));
     out.insert("warnings".into(), json!(timed.warnings));
+    out.insert("extra_passages".into(), Value::Array(timed.extras));
+    if let Some(more) = timed.with_repeats {
+        out.insert("with_repeats".into(), more);
+    }
     out.extend(extra);
     out
 }
@@ -312,7 +537,7 @@ mod tests {
             w("If", 16.0), w("you", 16.3), w("need", 16.6), w("me", 17.0),
         ];
         // The karaoke recording runs 0.5 s behind the singer recording
-        let timed = time_words(&verses, &transcript, 0.5).unwrap();
+        let timed = time_words(&verses, &transcript, 0.5, true).unwrap();
         let first = &timed.lines[0][0]["words"][0];
         assert_eq!(first["text"], "Listen");
         // 6.0 + 0.5 shift - 0.2 lead
@@ -326,5 +551,73 @@ mod tests {
         assert!(timed.timings[2]["start_time"].is_null());
         assert!(timed.lines[2].is_null());
         assert!(timed.warnings.iter().any(|m| m.contains("בית 3")));
+    }
+
+    /// "v1 | chorus | v2 | chorus" sung, with the chorus's words spread at 0.4 s from `at`
+    fn sing(text: &str, at: f64) -> Vec<Word> {
+        text.split_whitespace().enumerate().map(|(i, t)| w(t, at + 0.4 * i as f64)).collect()
+    }
+
+    #[test]
+    fn a_chorus_the_lyrics_write_once_or_only_the_start_of() {
+        let chorus = "hey jude dont make it bad take a sad song";
+        let v1 = "remember to let her into your heart";
+        let v2 = "and anytime you feel the pain";
+        let mut t = sing(v1, 0.0);
+        t.extend(sing(chorus, 10.0));
+        t.extend(sing(v2, 20.0));
+        t.extend(sing(chorus, 30.0));
+        // Written in full: the second chorus is a repeat; the lyrics get a verse for it
+        let verses = vec![v1.to_string(), chorus.to_string(), v2.to_string()];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        assert_eq!(timed.extras.len(), 1);
+        assert_eq!(timed.extras[0]["kind"], "repeat");
+        assert_eq!(timed.extras[0]["after_verse"], 2);
+        assert_eq!(timed.extras[0]["repeat_of_verse"], 1);
+        let more = timed.with_repeats.unwrap();
+        assert_eq!(more["verses"].as_array().unwrap().len(), 4);
+        assert_eq!(more["verses"][3], chorus);
+        assert_eq!(more["inserted"][0]["index"], 3);
+        // Timed from the later singing, and the verse before it is not stretched over it
+        assert_eq!(more["timings"][3]["start_time"], 29.8);
+        assert_eq!(more["timings"][1]["start_time"], 9.8);
+
+        // Only the start of the chorus is written: its omitted rest is a tail of it, and the second chorus a repeat of it
+        let verses = vec![v1.to_string(), "hey jude dont".to_string(), v2.to_string()];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        let kinds: Vec<_> = timed.extras.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, vec!["tail", "repeat"], "{:?}", timed.extras);
+        // The chorus stays up while its omitted lines are sung (the last of them starts at 10 + 0.4 * 9 - 0.2)
+        let end = timed.timings[1]["end_time"].as_f64().unwrap();
+        assert!(end > 13.4 && end < 20.0, "{}", end);
+        assert!(timed.warnings.iter().any(|m| m.contains("נשמע שוב")));
+    }
+
+    #[test]
+    fn a_verse_stays_on_one_repeat_of_its_chorus() {
+        // The first chorus has a misheard word, the second another: the verse must not be stitched from both
+        let chorus = "hey jude dont make it bad take a sad song and make it better";
+        let first = chorus.replace("make it bad", "bake it bad");
+        let second = chorus.replace("sad song", "sad sock");
+        let mut t = sing(&first, 0.0);
+        t.extend(sing("verse words that are not in the lyrics at all really", 20.0));
+        t.extend(sing(&second, 40.0));
+        let timed = time_words(&[chorus.to_string()], &t, 0.0, true).unwrap();
+        let words = &timed.lines[0][0]["words"];
+        let start = words[0]["start_time"].as_f64().unwrap();
+        let last = words.as_array().unwrap().last().unwrap()["start_time"].as_f64().unwrap();
+        assert!(last - start < 8.0, "{} .. {}", start, last);
+    }
+
+    #[test]
+    fn sung_words_the_lyrics_lack_are_not_reported_when_few_or_inside_a_verse() {
+        let verses = vec!["one two three four five six".to_string()];
+        let t = sing("one two yeah yeah yeah yeah yeah yeah three four five six", 0.0);
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        assert!(timed.extras.is_empty(), "{:?}", timed.extras);
+        // A window of the song holds words of the neighbours, not extra passages
+        let t = sing("one two three four five six and then seven more words follow here", 0.0);
+        assert!(time_words(&verses, &t, 0.0, false).unwrap().extras.is_empty());
+        assert_eq!(time_words(&verses, &t, 0.0, true).unwrap().extras.len(), 1);
     }
 }

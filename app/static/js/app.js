@@ -787,6 +787,36 @@ function renderAiCost(cost) {
     </p>`;
 }
 
+// Repeated passages found by the last automatic timing (the server timed the song with them added as verses)
+let pendingRepeats = null;
+
+function addRepeatedPassagesAsVerses() {
+  syncVersesFromLyrics();
+  const pending = pendingRepeats;
+  if (!pending || studioVerses.length !== pending.sentTexts.length || studioVerses.some((v, i) => v.text !== pending.sentTexts[i])) {
+    showToast("המילים שונו מאז התזמון, ולכן אי אפשר להוסיף את החזרות", "error");
+    return;
+  }
+  const { verses, timings, lines } = pending.more;
+  document.getElementById("song-raw-lyrics").value = verses.join("\n\n");
+  syncVersesFromLyrics();
+  // Texts alone can't tell a repeat from the verse it repeats, so the times are set by position
+  if (studioVerses.length === verses.length) {
+    studioVerses.forEach((verse, i) => {
+      verse.start_time = timings[i].start_time;
+      verse.end_time = timings[i].end_time;
+      delete verse.lines;
+      if (lines[i]) verse.lines = lines[i];
+    });
+  }
+  pendingRepeats = null;
+  nextUntimedVerseIndex = firstUntimedVerseIndex();
+  renderVersesList();
+  updateLivePreview(document.getElementById("studio-audio").currentTime);
+  document.getElementById("ai-timing-modal").classList.remove("active");
+  showToast("החזרות נוספו כבתים ותוזמנו", "success");
+}
+
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
 async function runAiTiming(progressMessage, sendRequest) {
@@ -827,9 +857,17 @@ async function runAiTiming(progressMessage, sendRequest) {
     renderVersesList();
     updateLivePreview(document.getElementById("studio-audio").currentTime);
 
+    // Passages sung again that the lyrics leave out: offered as verses of their own, already timed
+    const unchanged = studioVerses.length === sentTexts.length && studioVerses.every((v, i) => v.text === sentTexts[i]);
+    pendingRepeats = data.with_repeats && unchanged ? { sentTexts, more: data.with_repeats } : null;
+    const repeatsButton = pendingRepeats
+      ? `<p><button class="btn btn-gold" data-add-repeats="1">➕ הוסף ${data.with_repeats.inserted.length} חזרות כבתים (מתוזמנים)</button></p>`
+      : "";
+
     showAiResult(`
       <p style="font-weight: 700;">✅ תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
+      ${repeatsButton}
       <p class="ai-note" style="margin-top: 0.4rem;">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
     `);
@@ -1286,6 +1324,7 @@ function setupAiLyrics() {
   }
   // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it
   document.getElementById("ai-modal-result").addEventListener("click", (e) => {
+    if (e.target.closest("[data-add-repeats]")) { addRepeatedPassagesAsVerses(); return; }
     const btn = e.target.closest("[data-source-url]");
     if (!btn) return;
     const target = btn.dataset.sourceTarget;
