@@ -1149,16 +1149,112 @@ function autoTimeWords() {
   return runAiTiming("מתמלל את גרסת הזמר ומתזמן כל מילה...", (verseTexts) => {
     const form = new FormData();
     form.append("verses", JSON.stringify(verseTexts));
-    if (selectedSingerFile) form.append("singer_audio", selectedSingerFile, selectedSingerFile.name || "singer.mp3");
-    // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
-    if (audioMode === "singer_only" && (karaokeDerived || !studioHasKaraoke())) {
-      form.append("karaoke_from_singer", "1");
-    } else if (selectedAudioFile) {
-      form.append("karaoke_audio", selectedAudioFile, selectedAudioFile.name || "karaoke.mp3");
-    }
-    if (currentEditingSong && currentEditingSong.id) form.append("song_id", currentEditingSong.id);  // the saved recordings
+    appendTimingAudio(form);
     return fetch("/api/ai/time-words", { method: "POST", body: form });
   });
+}
+
+// The recordings the server times from: the singer version, and the karaoke version it is lined up with
+function appendTimingAudio(form) {
+  if (selectedSingerFile) form.append("singer_audio", selectedSingerFile, selectedSingerFile.name || "singer.mp3");
+  // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
+  if (audioMode === "singer_only" && (karaokeDerived || !studioHasKaraoke())) {
+    form.append("karaoke_from_singer", "1");
+  } else if (selectedAudioFile) {
+    form.append("karaoke_audio", selectedAudioFile, selectedAudioFile.name || "karaoke.mp3");
+  }
+  if (currentEditingSong && currentEditingSong.id) form.append("song_id", currentEditingSong.id);  // the saved recordings
+}
+
+// Time one verse's words again. Only the piece of the recording around the verse is transcribed (the verse's own
+// time, or the gap between its timed neighbours when it has none), so it is quick and costs a few seconds of audio.
+const RETIME_PADDING_SECONDS = 1.5;
+let retimeBusy = false;
+async function retimeVerseWithAi(verse) {
+  if (retimeBusy) return;
+  syncVersesFromLyrics();  // apply any edit still waiting for the delay
+  if (!studioVerses.includes(verse)) return;
+  if (!studioHasSinger()) {
+    showToast("חסרה גרסה עם זמר. הוסף אותה בחלק של השמע.", "error");
+    return;
+  }
+  if (audioMode === "two_versions" && !studioHasKaraoke()) {
+    showToast("חסרה גרסת קריוקי. הוסף אותה, או עבור ל\"גרסת זמר בלבד\".", "error");
+    return;
+  }
+  const idx = studioVerses.indexOf(verse);
+  const audio = document.getElementById("studio-audio");
+  const prev = studioVerses.slice(0, idx).reverse().find(isVerseTimed);
+  const next = studioVerses.slice(idx + 1).find(isVerseTimed);
+  let from, to;
+  if (isVerseTimed(verse)) {
+    from = verse.start_time - RETIME_PADDING_SECONDS;
+    to = (typeof verse.end_time === "number" ? verse.end_time : verse.start_time + 10) + RETIME_PADDING_SECONDS;
+  } else {
+    from = prev ? (typeof prev.end_time === "number" ? prev.end_time : prev.start_time) : 0;
+    to = next ? next.start_time + RETIME_PADDING_SECONDS : (Number.isFinite(audio.duration) ? audio.duration : NaN);
+  }
+  const windowed = Number.isFinite(from) && Number.isFinite(to) && to > from;
+  const sentText = verse.text;
+
+  retimeBusy = true;
+  setAiDialogText(AI_DIALOG_TIMING);
+  showAiProgress(`מתמלל ומתזמן מחדש את בית ${idx + 1}...`);
+  try {
+    const form = new FormData();
+    // Without a usable window the whole song is timed and this verse's share is taken
+    form.append("verses", JSON.stringify(windowed ? [sentText] : studioVerses.map(v => v.text)));
+    if (windowed) {
+      form.append("window_start", String(Math.max(0, from)));
+      form.append("window_end", String(to));
+    }
+    appendTimingAudio(form);
+    const res = await fetch("/api/ai/time-words", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
+
+    const at = windowed ? 0 : idx;
+    const timing = data.timings[at];
+    const notes = [...data.warnings];
+    const current = studioVerses.indexOf(verse);
+    if (current < 0 || verse.text !== sentText) {
+      notes.push("הבית שונה בזמן התזמון, ולכן התוצאה לא הוחלה");
+    } else if (!timing || timing.start_time === null) {
+      notes.push(`לא נמצאו מילים של בית ${idx + 1} בהקלטת הזמר, ולכן התזמון שלו לא שונה`);
+    } else {
+      // The verse stays between its neighbours
+      const before = studioVerses.slice(0, current).reverse().find(isVerseTimed);
+      const after = studioVerses.slice(current + 1).find(isVerseTimed);
+      verse.start_time = before ? Math.max(timing.start_time, round2(before.start_time + 0.1)) : timing.start_time;
+      verse.end_time = timing.end_time;
+      if (after) verse.end_time = round2(Math.max(verse.start_time + 0.1, Math.min(verse.end_time, after.start_time - 0.1)));
+      delete verse.lines;
+      if (data.lines && data.lines[at]) verse.lines = data.lines[at];
+      if (verseHasWords(verse)) {
+        // Words keep to the verse's new bounds, and the verse before it ends earlier than this one starts
+        const all = verseWords(verse);
+        all.forEach(({ word }) => { word.start_time = round2(Math.max(word.start_time, verse.start_time)); });
+        refreshWordTimes(verse);
+      }
+      if (before && typeof before.end_time === "number" && before.end_time > verse.start_time - 0.05) {
+        before.end_time = round2(Math.max(before.start_time + 0.1, verse.start_time - 0.1));
+        if (verseHasWords(before)) refreshWordTimes(before);
+      }
+      if (selectedWord && selectedWord.verseId === verse.id) selectedWord = null;
+      nextUntimedVerseIndex = firstUntimedVerseIndex();
+      renderVersesList();
+      updateLivePreview(audio.currentTime);
+      notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
+    }
+    showAiResult(`
+      ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
+      ${renderTranscriptionUsage(data.usage)}
+    `);
+  } catch (err) {
+    showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
+  } finally {
+    retimeBusy = false;
+  }
 }
 
 // ---------- AI lyrics search (Gemini + Google Search) ----------
@@ -1696,6 +1792,7 @@ function renderVersesList() {
           <button class="btn btn-secondary btn-sm btn-nudge-plus" title="אחר 0.5 שנ'">+0.5s</button>
           <button class="btn btn-secondary btn-sm btn-set-now" title="קבע לזמן הנוכחי">⏱️ כעת</button>
           <button class="btn btn-secondary btn-sm btn-seek" title="קפוץ לבית זה">▶️</button>
+          <button class="btn btn-secondary btn-sm btn-retime" title="תמלל ותזמן מחדש את המילים של בית זה עם AI">🤖 תזמן מילים</button>
           ${hasWords ? `<button class="btn btn-secondary btn-sm btn-words" title="כוון את התזמון של כל מילה">${open ? "⏶" : "⏷"} מילים</button>` : ""}
         </div>
       </div>
@@ -1723,6 +1820,7 @@ function renderVersesList() {
         audio.play();
       }
     };
+    row.querySelector(".btn-retime").onclick = () => retimeVerseWithAi(verse);
     if (hasWords) {
       row.querySelector(".btn-words").onclick = () => {
         expandedVerseId = open ? null : verse.id;

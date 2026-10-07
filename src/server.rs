@@ -348,7 +348,8 @@ async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
 
 /// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
 /// `singer_audio` or the saved song `song_id`; and, unless `karaoke_from_singer` is "1" (the karaoke audio was made from the
-/// singer recording), the karaoke version as the file `karaoke_audio` or the saved song `song_id`.
+/// singer recording), the karaoke version as the file `karaoke_audio` or the saved song `song_id`. Optional `window_start` and
+/// `window_end` (seconds on the karaoke timeline) limit the transcription to that piece, for timing a single verse again.
 async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
     let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
@@ -374,7 +375,13 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     } else {
         Some(upload("karaoke_audio", "karaoke")?.or_else(|| saved_path("audio_path")).ok_or_else(|| bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר."))?)
     };
-    auto_timing::time_song(&singer, karaoke.as_deref(), &verses).await.map(dict_response).map_err(bad_request)
+    // Timing one verse again: only the piece of the singer recording around it (karaoke timeline) is transcribed
+    let number = |key: &str| form.text(key).parse::<f64>().ok().filter(|v| v.is_finite());
+    let window = match (number("window_start"), number("window_end")) {
+        (Some(from), Some(to)) if to > from => Some((from, to)),
+        _ => None,
+    };
+    auto_timing::time_song(&singer, karaoke.as_deref(), &verses, window).await.map(dict_response).map_err(bad_request)
 }
 
 // ---------------------------------------------------------------- performances

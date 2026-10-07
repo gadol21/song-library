@@ -11,8 +11,9 @@ use crate::{audio, scribe, storage, sync, word_timing};
 const MIN_SYNC_AGREEMENT: f64 = 0.5;
 
 /// Time every verse, line and word. `karaoke` is None when the karaoke audio was made from the singer recording itself
-/// (the same timeline, nothing to line up).
-pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String]) -> Result<Map<String, Value>, String> {
+/// (the same timeline, nothing to line up). With `window` (from, to; on the karaoke timeline) only that piece of the
+/// singer recording is transcribed, which is how a single verse is timed again: `verses` then holds just that verse.
+pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String], window: Option<(f64, f64)>) -> Result<Map<String, Value>, String> {
     scribe::api_key().map_err(|e| e.0)?; // fail early, before any work
     let mut warnings = Vec::new();
 
@@ -36,7 +37,31 @@ pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String])
     }
 
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
-    let transcript = scribe::transcribe(singer, hebrew.then_some("heb")).await.map_err(|e| e.0)?;
+    let language = hebrew.then_some("heb");
+    let transcript = match window {
+        None => scribe::transcribe(singer, language).await.map_err(|e| e.0)?,
+        Some((from, to)) => {
+            // The same moment is `shift` seconds later in the karaoke recording than in the singer recording
+            let (from, to) = (from - shift, to - shift);
+            let path = singer.to_path_buf();
+            let (clip_from, clip) = tokio::task::spawn_blocking(move || -> Result<(f64, Vec<u8>), String> {
+                let x = sync::mono_16k(&audio::decode(&path).map_err(|e| format!("גרסת הזמר: {}", e))?);
+                let from = from.max(0.0);
+                Ok((from, sync::wav_clip(&x, from, to)))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            let dir = tempfile::Builder::new().prefix("singalong-clip-").tempdir().map_err(|e| e.to_string())?;
+            let clip_path = dir.path().join("verse.wav");
+            std::fs::write(&clip_path, clip).map_err(|e| e.to_string())?;
+            let mut t = scribe::transcribe(&clip_path, language).await.map_err(|e| e.0)?;
+            for w in t.words.iter_mut() {
+                w.start += clip_from;
+                w.end += clip_from;
+            }
+            t
+        }
+    };
     let timed = word_timing::time_words(verses, &transcript.words, shift)?;
 
     let mut extra = Map::new();
