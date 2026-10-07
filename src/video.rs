@@ -814,7 +814,7 @@ impl VideoEncoder {
 pub type Progress = std::sync::Arc<std::sync::atomic::AtomicU32>;
 
 /// Share of the bar given to drawing and encoding the pictures; the rest is the audio encoding and writing the file.
-const PICTURE_SHARE: f64 = 0.9;
+const PICTURE_SHARE: f64 = 0.99;
 /// Of that, the share for drawing the screens (the encoding of the pictures takes the rest)
 const DRAW_SHARE: f64 = 0.1;
 
