@@ -70,8 +70,8 @@ pub fn format_ass_time(seconds: f64) -> String {
 }
 
 /// #RRGGBB as ASS &HAABBGGRR (alpha 0 = opaque, 255 = transparent).
-/// Dark text gets a thin light outline and no shadow: the usual dark outline would merge with the letters and make
-/// them look fat and blurry.
+/// Dark text gets a thin outline of its own color and no shadow: the normal outline and shadow merge with the letters and
+/// clog them.
 fn is_dark(hex: &str) -> bool {
     let (r, g, b) = hex_to_rgb(hex);
     0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * (b as f64) < 128.0
@@ -127,7 +127,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
 
     // (outline color, outline width, shadow) per text color
     let look = |color: &str, outline: u32, shadow: u32| {
-        if is_dark(color) { ("&H00FFFFFF", 1, 0) } else { ("&H00000000", outline, shadow) }
+        if is_dark(color) { ("&H00000000", 1, 0) } else { ("&H00000000", outline, shadow) }
     };
     let (header_outline, header_border, header_shadow) = look(&theme.title_color, 2, 1);
     let (next_outline, next_border, next_shadow) = look(&theme.text_color, 2, 1);
