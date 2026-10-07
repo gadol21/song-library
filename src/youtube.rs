@@ -26,7 +26,6 @@ const RETRYABLE: [&str; 4] = ["403", "forbidden", "requested format is not avail
 
 /// Small video with its audio track: Gemini counts video tokens per second regardless of resolution,
 /// so a low resolution only saves download/upload time. Prefer MP4 (H.264 + AAC), which Gemini accepts.
-const VIDEO_FORMAT: &str = "bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=360][ext=mp4]+ba[ext=m4a]/b[height<=360][ext=mp4]/bv*[height<=360]+ba/b[height<=360]/w";
 
 /// Audio: YouTube's AAC stream when it has one (converted to MP3 here; Opus would need a decoder this app lacks)
 const AUDIO_FORMAT: &str = "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best";
@@ -320,29 +319,6 @@ pub async fn download_audio_mp3(url: &str) -> Result<(Vec<u8>, MediaInfo), Audio
         .map_err(|e| AudioDownloadError(e.to_string()))?
         .map_err(|e| AudioDownloadError(format!("ההמרה ל-MP3 נכשלה: {}", e)))?;
     Ok((mp3, media_info(&info)))
-}
-
-/// Download a small version of the video (with its audio) inside work_dir. Returns (video file, info).
-pub async fn download_video(url: &str, work_dir: &Path) -> Result<(PathBuf, MediaInfo), AudioDownloadError> {
-    let url = normalize_url(url)?;
-    let (out_dir, info) = download_with_retries(&url, work_dir, "video", VIDEO_FORMAT).await?;
-    let files = downloaded(&out_dir, "video");
-    let failed = || AudioDownloadError("הורדת הסרטון נכשלה: לא נוצר קובץ וידאו".into());
-    let video = match files.len() {
-        0 => return Err(failed()),
-        1 => files[0].clone(),
-        _ => {
-            // Separate video and audio streams: join them into one MP4, as yt-dlp's FFmpeg merger did
-            let target = out_dir.join("video.mp4");
-            let (files, t) = (files.clone(), target.clone());
-            tokio::task::spawn_blocking(move || crate::mp4::merge_streams(&files, &t))
-                .await
-                .map_err(|e| AudioDownloadError(e.to_string()))?
-                .map_err(|e| AudioDownloadError(format!("הורדת הסרטון נכשלה: {}", e)))?;
-            target
-        }
-    };
-    Ok((video, media_info(&info)))
 }
 
 #[cfg(test)]

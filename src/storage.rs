@@ -127,6 +127,12 @@ fn audio_files(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The song folder's singer.* files: the recording with the singer's voice (the first one is the song's)
+fn singer_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    entries.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("singer.")).map(|e| e.path()).collect()
+}
+
 fn read_json(path: &Path) -> Result<Dict, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
@@ -163,6 +169,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
         let audio = audio_files(&folder);
         data.insert("has_audio".into(), json!(!audio.is_empty()));
         data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
+        data.insert("has_singer".into(), json!(!singer_files(&folder).is_empty()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
         }
@@ -192,6 +199,11 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
             let audio = audio_files(&folder);
             data.insert("has_audio".into(), json!(!audio.is_empty()));
             data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
+            let singer = singer_files(&folder);
+            data.insert("has_singer".into(), json!(!singer.is_empty()));
+            if let Some(first) = singer.first() {
+                data.insert("singer_path".into(), json!(first.to_string_lossy()));
+            }
             if let Some(first) = audio.first() {
                 data.insert("audio_filename".into(), json!(file_name(first)));
                 data.insert("audio_path".into(), json!(first.to_string_lossy()));
@@ -205,8 +217,9 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
     }
 }
 
-/// Save or update a song; returns the stored dict (with the audio fields when audio was given).
-pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>) -> std::io::Result<Dict> {
+/// Save or update a song; returns the stored dict (with the audio fields when audio was given). `singer` is the recording
+/// with the singer's voice, kept next to the karaoke audio so the words can be timed from it later.
+pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&[u8], &str)>) -> std::io::Result<Dict> {
     ensure_dirs();
     let song_id = match song.get("id") {
         v if py::truthy(v) => match v.unwrap() {
@@ -241,6 +254,22 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>) -> std::io::Resul
         song.insert("audio_filename".into(), json!(file_name(&target)));
         song.insert("audio_path".into(), json!(target.to_string_lossy()));
     }
+
+    if let Some((bytes, ext)) = singer.filter(|(b, _)| !b.is_empty()) {
+        for old in singer_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+        std::fs::write(folder.join(format!("singer{}", ext)), bytes)?;
+    }
+    // `drop_singer` (sent by the studio when a new karaoke version was made from the singer version, which is not kept):
+    // a singer recording saved by an earlier version no longer belongs to the song's audio
+    let drop_singer = song.remove("drop_singer").is_some_and(|v| py::truthy(Some(&v)));
+    if drop_singer && singer.is_none() {
+        for old in singer_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    song.insert("has_singer".into(), json!(!singer_files(&folder).is_empty()));
 
     song.insert("updated_at".into(), json!(py::time_now()));
     write_text(&folder.join("song.json"), &py::json_pretty(&Value::Object(song.clone())))?;

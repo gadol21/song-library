@@ -37,7 +37,13 @@ let currentPerformance = {
 let studioVerses = [];
 let nextUntimedVerseIndex = 0;
 let isPreviewMode = false;
-let selectedAudioFile = null;
+let selectedAudioFile = null;     // the karaoke version (or the one made from the singer version)
+let selectedSingerFile = null;    // the version with the singer
+let audioMode = "singer_only";   // "singer_only" (karaoke made from the singer version, the default) or "two_versions" (karaoke + singer)
+let karaokeDerived = false;       // the karaoke audio was made from the singer version, so both share one timeline
+let karaokeStale = false;         // ...but the singer version was replaced since
+let studioSingerUrl = null;       // link the singer version came from
+let deriveBusy = false;           // the karaoke version is being made from the singer version
 let studioTheme = "blank";     // the song's background: blank, aurora, spotlight or ai
 const noColors = () => ({ bg_color: null, text_color: null, title_color: null, glow_color: null, light_color: null });
 let studioBrightness = null;   // Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default
@@ -92,7 +98,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupNavigation();
   setupLibrary();
   setupStudio();
-  setupAiTiming();
+  setupAutoTiming();
   setupAiLyrics();
   setupSongTheme();
   setupSetlist();
@@ -285,55 +291,45 @@ async function exportSongPptx(songId) {
 
 // ==================== VIDEO EXPORT OPTIONS ====================
 const VIDEO_OPTIONS_KEY = "videoExportOptions";
-const VIDEO_FPS_DEFAULT = 5, VIDEO_FPS_MIN = 1, VIDEO_FPS_MAX = 30;
+const VIDEO_FPS_DEFAULT = 20, VIDEO_FPS_MIN = 1, VIDEO_FPS_MAX = 30;
 
-// Ask how the video should be built. Resolves to { frame_rate } (null = variable frame rate, otherwise a
-// constant rate in frames per second), or to null if the user cancels. The last choice is remembered.
+// Ask how the video should be built. Resolves to { frame_rate } (frames per second), or to null if the user
+// cancels. The last choice is remembered.
 function askVideoOptions() {
   const modal = document.getElementById("video-options-modal");
   const fpsInput = document.getElementById("video-fps");
-  const radios = Array.from(document.querySelectorAll('input[name="video-frame-mode"]'));
-  const selectedMode = () => radios.find(r => r.checked).value;
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(VIDEO_OPTIONS_KEY) || "{}"); } catch (e) { /* ignore a corrupt value */ }
-  const savedMode = saved.mode === "variable" ? "variable" : "constant";  // constant plays everywhere, so it is the default
-  radios.forEach(r => { r.checked = r.value === savedMode; });
   fpsInput.value = saved.fps >= VIDEO_FPS_MIN && saved.fps <= VIDEO_FPS_MAX ? saved.fps : VIDEO_FPS_DEFAULT;
-  const syncFpsEnabled = () => { fpsInput.disabled = selectedMode() !== "constant"; };
-  syncFpsEnabled();
 
   return new Promise(resolve => {
     const finish = (value) => {
       modal.classList.remove("active");
       modal.onclick = null;
       document.removeEventListener("keydown", onKey);
-      radios.forEach(r => { r.onchange = null; });
       resolve(value);
     };
     const submit = () => {
-      const mode = selectedMode();
       const fps = Number(fpsInput.value);
-      const fpsValid = fpsInput.value !== "" && fps >= VIDEO_FPS_MIN && fps <= VIDEO_FPS_MAX;
-      if (mode === "constant" && !fpsValid) {
+      if (fpsInput.value === "" || !(fps >= VIDEO_FPS_MIN && fps <= VIDEO_FPS_MAX)) {
         showToast(`קצב הפריימים חייב להיות מספר בין ${VIDEO_FPS_MIN} ל-${VIDEO_FPS_MAX}`, "error");
         fpsInput.focus();
         return;
       }
-      localStorage.setItem(VIDEO_OPTIONS_KEY, JSON.stringify({ mode, fps: fpsValid ? fps : VIDEO_FPS_DEFAULT }));
-      finish({ frame_rate: mode === "constant" ? fps : null });
+      localStorage.setItem(VIDEO_OPTIONS_KEY, JSON.stringify({ fps }));
+      finish({ frame_rate: fps });
     };
     const onKey = (e) => {
       if (e.key === "Escape") finish(null);
       else if (e.key === "Enter") { e.preventDefault(); submit(); }
     };
-    radios.forEach(r => { r.onchange = syncFpsEnabled; });
     document.addEventListener("keydown", onKey);
     modal.onclick = (e) => { if (e.target === modal) finish(null); };  // a click on the dark backdrop cancels
     document.getElementById("video-options-confirm").onclick = submit;
     document.getElementById("video-options-cancel").onclick = () => finish(null);
     modal.classList.add("active");
-    (fpsInput.disabled ? radios.find(r => r.checked) : fpsInput).focus();
+    fpsInput.focus();
   });
 }
 
@@ -454,70 +450,7 @@ function setupStudio() {
     scheduleVerseSync();
   });
 
-  // Audio file input
-  document.getElementById("song-audio-file").addEventListener("change", (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      selectedAudioFile = file;
-      studioYoutubeUrl = null;
-      audio.src = URL.createObjectURL(file);
-      audio.load();
-      showToast(`קובץ שמע נטען: ${file.name}`, "info");
-    }
-  });
-
-  // Audio from a YouTube (or other video) link
-  const urlInput = document.getElementById("song-audio-url");
-  const urlBtn = document.getElementById("btn-download-audio-url");
-  const downloadFromUrl = async () => {
-    const url = urlInput.value.trim();
-    if (!url) {
-      showToast("נא להדביק קישור", "error");
-      return;
-    }
-    urlBtn.disabled = true;
-    urlBtn.innerText = "⏳ מוריד ומשנה לפורמט MP3...";
-    try {
-      const res = await fetch("/api/audio/from-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "ההורדה נכשלה");
-      }
-      const title = decodeURIComponent(res.headers.get("X-Audio-Title") || "");
-      const artist = decodeURIComponent(res.headers.get("X-Audio-Artist") || "");
-      const blob = await res.blob();
-      const file = new File([blob], `${title || "audio"}.mp3`, { type: "audio/mpeg" });
-
-      selectedAudioFile = file;
-      studioYoutubeUrl = url;
-      document.getElementById("song-audio-file").value = "";
-      audio.src = URL.createObjectURL(file);
-      audio.load();
-      // Fill in the details only if the user hasn't typed their own
-      const titleInput = document.getElementById("song-title");
-      const artistInput = document.getElementById("song-artist");
-      if (title && !titleInput.value.trim()) titleInput.value = title;
-      if (artist && !artistInput.value.trim()) artistInput.value = artist;
-      updateAiLyricsButton();  // setting a value from code fires no input event
-      showToast(`השמע הורד והומר בהצלחה${title ? `: ${title}` : ""}`, "success");
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      urlBtn.disabled = false;
-      urlBtn.innerText = "⬇️ הורד והמר ל-MP3";
-    }
-  };
-  urlBtn.addEventListener("click", downloadFromUrl);
-  urlInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      downloadFromUrl();
-    }
-  });
+  setupAudioSources();
 
   // Play/Pause
   playBtn.addEventListener("click", () => {
@@ -542,6 +475,9 @@ function setupStudio() {
     // Don't trigger if user is typing in an input or textarea
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
 
+    // With a word selected the keys edit that word (Space plays/pauses instead of tapping a verse start)
+    if (handleWordKey(e)) return;
+
     if (e.code === "Space") {
       e.preventDefault();
       recordTapTimestamp();
@@ -550,6 +486,7 @@ function setupStudio() {
 
   // Audio Events
   audio.addEventListener("play", () => {
+    startPreviewLoop();
     document.getElementById("play-icon").innerText = "⏸️";
     document.getElementById("play-text").innerText = "השהה";
     tapBtn.classList.add("pulsing");
@@ -585,6 +522,7 @@ function setupStudio() {
     studioVerses.forEach(v => {
       v.start_time = null;
       v.end_time = null;
+      delete v.lines;
     });
     nextUntimedVerseIndex = 0;
     renderVersesList();
@@ -725,7 +663,7 @@ function syncVersesFromLyrics() {
 
   // A verse whose next verse changed no longer ends where it used to: let it end when the next starts
   verses.forEach((v, k) => {
-    if (oldNext.has(v) && oldNext.get(v) !== verses[k + 1]) v.end_time = null;
+    if (oldNext.has(v) && oldNext.get(v) !== verses[k + 1]) { v.end_time = null; delete v.lines; }
   });
 
   studioVerses = verses;
@@ -776,102 +714,19 @@ function formatIsoDateHe(iso) {
   return `${Number(d)}.${Number(m)}.${y}`;
 }
 
-const AI_PROGRESS_YOUTUBE = "מוריד את הסרטון, מעלה אותו ל-Google ומבקש מ-Gemini לתזמן את הבתים...";
-const AI_PROGRESS_SINGER = "מוריד את גרסת הזמר, מעלה את שני קבצי השמע ל-Google ומבקש מ-Gemini לתזמן את גרסת הקריוקי...";
-
-// The song's own audio (an imported file/video, or the audio of a saved song)
-function studioHasAudio() {
-  return !!selectedAudioFile || !!(currentEditingSong && currentEditingSong.has_audio);
-}
-
-function setupAiTiming() {
-  const btn = document.getElementById("btn-ai-timing");
-  const menu = document.getElementById("ai-timing-menu");
-  const youtubeOption = document.getElementById("ai-opt-youtube");
-  const singerOption = document.getElementById("ai-opt-singer");
-  const singerUrlInput = document.getElementById("ai-singer-url");
-  const modal = document.getElementById("ai-timing-modal");
-
-  const closeMenu = () => {
-    menu.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
-  };
-  const openMenu = () => {
-    // "By YouTube video" needs the song's audio to have come from a YouTube link
-    const youtubeAvailable = !!studioYoutubeUrl;
-    youtubeOption.disabled = !youtubeAvailable;
-    document.getElementById("ai-opt-youtube-hint").innerText = youtubeAvailable ? "" : "זמין רק לשירים שיובאו מקישור יוטיוב";
-    // "By singer version" needs any audio for the song: that is the karaoke version
-    const hasAudio = studioHasAudio();
-    singerOption.disabled = !hasAudio;
-    document.getElementById("ai-opt-singer-hint").innerText = hasAudio
-      ? "לשירים בלי סרטון קריוקי: צרף קישור לגרסה עם זמר"
-      : "דורש קובץ שמע לשיר (גרסת הקריוקי)";
-    menu.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-  };
-
-  btn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (menu.hidden) openMenu(); else closeMenu();
-  });
-  document.addEventListener("click", (e) => {
-    if (!menu.hidden && !menu.contains(e.target)) closeMenu();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
-  });
-  youtubeOption.addEventListener("click", () => {
-    closeMenu();
-    timeLyricsFromYoutube();
-  });
-  singerOption.addEventListener("click", () => {
-    closeMenu();
-    showAiSingerInput();
-  });
-
-  const startSingerTiming = () => {
-    const url = singerUrlInput.value.trim();
-    if (!url) {
-      showToast("נא להדביק קישור ליוטיוב של גרסה עם זמר", "error");
-      return;
-    }
-    timeLyricsWithSingerVersion(url);
-  };
-  document.getElementById("ai-singer-start").addEventListener("click", startSingerTiming);
-  singerUrlInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      startSingerTiming();
-    }
-  });
-  document.getElementById("ai-singer-cancel").addEventListener("click", () => modal.classList.remove("active"));
-  document.getElementById("ai-modal-close").addEventListener("click", () => modal.classList.remove("active"));
-}
-
 // The shared AI dialog's heading and the "usually takes" line, which differ per operation
-const AI_DIALOG_TIMING = { title: "תזמון אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד שתיים." };
+const AI_DIALOG_TIMING = { title: "תזמון מילים אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד דקה." };
 const AI_DIALOG_LYRICS = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
 const AI_DIALOG_BACKGROUND = { title: "יצירת רקע", usual: "זה לוקח בדרך כלל חצי דקה." };
 const AI_DIALOG_KARAOKE = { title: "חיפוש גרסת קריוקי", usual: "זה לוקח בדרך כלל כמה שניות." };
+const AI_DIALOG_SINGER = { title: "חיפוש הקליפ המקורי", usual: "זה לוקח בדרך כלל כמה שניות." };
 
 function setAiDialogText({ title, usual }) {
   document.getElementById("ai-modal-title").innerText = title;
   document.getElementById("ai-modal-usual").innerText = usual;
 }
 
-function showAiSingerInput() {
-  setAiDialogText(AI_DIALOG_TIMING);
-  document.getElementById("ai-modal-progress").hidden = true;
-  document.getElementById("ai-modal-result").hidden = true;
-  document.getElementById("ai-modal-close").hidden = true;
-  document.getElementById("ai-modal-input").hidden = false;
-  document.getElementById("ai-timing-modal").classList.add("active");
-  document.getElementById("ai-singer-url").focus();
-}
-
 function showAiProgress(message) {
-  document.getElementById("ai-modal-input").hidden = true;
   document.getElementById("ai-modal-progress-text").innerText = message;
   document.getElementById("ai-modal-progress").hidden = false;
   document.getElementById("ai-modal-result").hidden = true;
@@ -888,7 +743,6 @@ function showAiProgress(message) {
 
 function showAiResult(html) {
   clearInterval(aiTimerInterval);
-  document.getElementById("ai-modal-input").hidden = true;
   document.getElementById("ai-modal-progress").hidden = true;
   const result = document.getElementById("ai-modal-result");
   result.innerHTML = html;
@@ -960,6 +814,8 @@ async function runAiTiming(progressMessage, sendRequest) {
       if (!verse || verse.text !== sentTexts[i]) return;
       verse.start_time = timing.start_time;
       verse.end_time = timing.end_time;
+      delete verse.lines;
+      if (data.lines && data.lines[i]) verse.lines = data.lines[i];
       if (timing.start_time !== null) timed++;
     });
     if (studioVerses.length !== sentTexts.length || studioVerses.some((v, i) => v.text !== sentTexts[i])) {
@@ -972,50 +828,336 @@ async function runAiTiming(progressMessage, sendRequest) {
     showAiResult(`
       <p style="font-weight: 700;">✅ תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${notes.length ? `<div class="ai-warnings">${notes.map(n => `<div>⚠️ ${escapeHtml(n)}</div>`).join("")}</div>` : ""}
-      <p class="ai-note" style="margin-top: 0.4rem;">זו הערכה של בינה מלאכותית. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך.</p>
-      ${renderAiCost(data.cost)}
+      <p class="ai-note" style="margin-top: 0.4rem;">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
     showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);
   }
 }
 
-// Option 1: the song's audio came from a YouTube video that shows/sings the lyrics
-function timeLyricsFromYoutube() {
-  if (!studioYoutubeUrl) {
-    showToast("התזמון לפי יוטיוב זמין רק לשיר שיובא מקישור יוטיוב", "error");
-    return;
-  }
-  return runAiTiming(AI_PROGRESS_YOUTUBE, (verseTexts) => fetch("/api/ai/time-verses", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      youtube_url: studioYoutubeUrl,
-      verses: verseTexts,
-      title: document.getElementById("song-title").value.trim(),
-      artist: document.getElementById("song-artist").value.trim()
-    })
-  }));
+// ---------- The song's audio: karaoke + singer versions, or a singer version alone ----------
+// Words are timed from the version with the singer (a transcript says when every word is sung). The karaoke version is
+// either its own recording, which the server lines up with the singer version by their music, or is made from the
+// singer version by removing the voice, so both share one timeline and nothing needs lining up.
+const WORD_LEAD_SECONDS = 0.2;  // words light up this long before the singer starts them (LEAD_SECONDS in word_timing.rs)
+
+function studioHasKaraoke() {
+  return !!selectedAudioFile || !!(currentEditingSong && currentEditingSong.has_audio);
 }
 
-// Option 2: the song's audio is a karaoke version; a YouTube version with a singer guides the timing
-function timeLyricsWithSingerVersion(singerUrl) {
-  if (!studioHasAudio()) {
-    showToast("לשיר אין קובץ שמע (גרסת קריוקי)", "error");
+function studioHasSinger() {
+  return !!selectedSingerFile || !!(currentEditingSong && currentEditingSong.has_singer);
+}
+
+// A saved song whose karaoke audio was made from its singer version (the singer version itself is not kept)
+function savedKaraokeFromSinger() {
+  return !!(currentEditingSong && currentEditingSong.has_audio && currentEditingSong.karaoke_from_singer && !selectedAudioFile);
+}
+
+function setSourceStatus(el, text, kind) {
+  el.textContent = text;
+  el.className = `source-status ${kind || ""}`.trim();
+}
+
+// Brings everything the audio choices control in line with the current state
+function updateAudioUi() {
+  const singerOnly = audioMode === "singer_only";
+  for (const r of document.querySelectorAll('input[name="audio-mode"]')) r.checked = r.value === audioMode;
+  document.getElementById("source-karaoke").hidden = singerOnly;
+  document.getElementById("derive-box").hidden = !singerOnly;
+  document.getElementById("singer-subtitle").textContent = singerOnly
+    ? "(ממנה ייווצר הקריוקי, והיא משמשת גם לתזמון המילים)"
+    : "(משמשת לתזמון המילים)";
+
+  const saved = currentEditingSong || {};
+  const convertedBefore = savedKaraokeFromSinger();
+  setSourceStatus(document.getElementById("karaoke-status"),
+    selectedAudioFile ? (karaokeDerived ? "✔ נוצר מגרסת הזמר" : `✔ ${selectedAudioFile.name}`) : convertedBefore ? "✔ נוצר מגרסת הזמר ונשמר בספרייה" : saved.has_audio ? "✔ שמור בספרייה" : "טרם נבחרה",
+    studioHasKaraoke() ? "ok" : "missing");
+  setSourceStatus(document.getElementById("singer-status"),
+    selectedSingerFile ? `✔ ${selectedSingerFile.name}` : saved.has_singer ? "✔ שמור בספרייה" : convertedBefore ? "לא נשמרה, הקריוקי כבר נוצר ממנה" : "טרם נבחרה",
+    studioHasSinger() || convertedBefore ? "ok" : "missing");
+
+  // Singer-only: the button that makes the karaoke version, and what it says about the current one
+  const button = document.getElementById("btn-derive-karaoke");
+  const status = document.getElementById("derive-status");
+  if (!deriveBusy) {
+    button.disabled = !studioHasSinger();
+    button.innerText = studioHasKaraoke() ? "✂️ הסר שירה מחדש" : "✂️ הסר שירה";
+    status.className = "derive-status";
+    if (karaokeStale) status.textContent = "⚠️ גרסת הקריוקי נוצרה מהקלטה קודמת. הסר שירה מחדש כדי שתתאים להקלטה החדשה.";
+    else if (!studioHasSinger() && convertedBefore) status.textContent = "✔ גרסת הקריוקי כבר נוצרה מגרסת הזמר ושמורה בספרייה (גרסת הזמר עצמה לא נשמרת). כדי לתזמן את המילים מחדש או ליצור קריוקי חדש, בחר שוב את גרסת הזמר.";
+    else if (!studioHasSinger()) status.textContent = "בחר קודם גרסה עם זמר.";
+    else if (studioHasKaraoke() && karaokeDerived) status.textContent = "✔ גרסת הקריוקי מוכנה. אפשר להשמיע אותה בנגן שבצד.";
+    else if (studioHasKaraoke()) status.textContent = "יש כבר גרסת קריוקי שנבחרה בנפרד. יצירה מחדש תחליף אותה.";
+    else status.textContent = "";
+  }
+  updateTimingHint();
+}
+
+// The line under the automatic-timing button: what it still needs, or that it is ready
+function updateTimingHint() {
+  const hint = document.getElementById("ai-timing-hint");
+  let text, kind;
+  if (!document.getElementById("song-raw-lyrics").value.trim()) { text = "הוסף מילים כדי לתזמן"; kind = "missing"; }
+  else if (!studioHasSinger() && savedKaraokeFromSinger()) { text = "לתזמון בחר שוב את גרסת הזמר (היא לא נשמרת עם השיר)"; kind = "missing"; }
+  else if (!studioHasSinger()) { text = "חסרה גרסה עם זמר"; kind = "missing"; }
+  else if (audioMode === "two_versions" && !studioHasKaraoke()) { text = "חסרה גרסת קריוקי"; kind = "missing"; }
+  else {
+    text = audioMode === "singer_only" ? "מוכן: תמלול גרסת הזמר ותזמון כל מילה" : "מוכן: תמלול גרסת הזמר, התאמה לגרסת הקריוקי ותזמון כל מילה";
+    kind = "ready";
+  }
+  hint.textContent = text;
+  hint.className = `ai-timing-hint ${kind}`;
+}
+
+function setKaraoke(file, url, derived = false) {
+  selectedAudioFile = file;
+  studioYoutubeUrl = url;
+  karaokeDerived = derived;
+  karaokeStale = false;
+  const audio = document.getElementById("studio-audio");
+  audio.src = URL.createObjectURL(file);
+  audio.load();
+  updateAudioUi();
+}
+
+function setSinger(file, url) {
+  selectedSingerFile = file;
+  studioSingerUrl = url;
+  // A karaoke version made in this session came from the recording this replaces. One loaded from the library was made
+  // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
+  if (karaokeDerived && selectedAudioFile) karaokeStale = true;
+  updateAudioUi();
+}
+
+// Downloads the audio of a YouTube (or other video) link as MP3: { file, title, artist }
+async function downloadAudioFromUrl(url, button) {
+  const label = button.innerText;
+  button.disabled = true;
+  button.innerText = "⏳ מוריד ומשנה לפורמט MP3...";
+  try {
+    const res = await fetch("/api/audio/from-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "ההורדה נכשלה");
+    }
+    const title = decodeURIComponent(res.headers.get("X-Audio-Title") || "");
+    const artist = decodeURIComponent(res.headers.get("X-Audio-Artist") || "");
+    const blob = await res.blob();
+    return { file: new File([blob], `${title || "audio"}.mp3`, { type: "audio/mpeg" }), title, artist };
+  } finally {
+    button.disabled = false;
+    button.innerText = label;
+  }
+}
+
+// Fill in the details only if the user hasn't typed their own
+function fillDetailsIfEmpty(title, artist) {
+  const titleInput = document.getElementById("song-title");
+  const artistInput = document.getElementById("song-artist");
+  if (title && !titleInput.value.trim()) titleInput.value = title;
+  if (artist && !artistInput.value.trim()) artistInput.value = artist;
+  updateAiLyricsButton();  // setting a value from code fires no input event
+}
+
+function showSourceTab(boxId, pane) {
+  const box = document.getElementById(boxId);
+  box.querySelectorAll(".source-tab").forEach(t => t.classList.toggle("active", t.dataset.pane === pane));
+  box.querySelectorAll(".source-pane").forEach(p => { p.hidden = p.dataset.pane !== pane; });
+}
+
+function wireLinkDownload(inputId, buttonId, onDownloaded) {
+  const input = document.getElementById(inputId);
+  const button = document.getElementById(buttonId);
+  const run = async () => {
+    const url = input.value.trim();
+    if (!url) {
+      showToast("נא להדביק קישור", "error");
+      return;
+    }
+    try {
+      const { file, title, artist } = await downloadAudioFromUrl(url, button);
+      onDownloaded(file, url);
+      fillDetailsIfEmpty(title, artist);
+      showToast(`השמע הורד והומר בהצלחה${title ? `: ${title}` : ""}`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  button.addEventListener("click", run);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      run();
+    }
+  });
+}
+
+function setupAudioSources() {
+  for (const radio of document.querySelectorAll('input[name="audio-mode"]')) {
+    radio.addEventListener("change", () => {
+      audioMode = radio.value;
+      updateAudioUi();
+    });
+  }
+  for (const box of document.querySelectorAll(".source-box")) {
+    box.querySelectorAll(".source-tab").forEach(tab => tab.addEventListener("click", () => showSourceTab(box.id, tab.dataset.pane)));
+  }
+  document.getElementById("karaoke-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setKaraoke(file, null);
+      showToast(`גרסת הקריוקי נטענה: ${file.name}`, "info");
+    }
+  });
+  document.getElementById("singer-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setSinger(file, null);
+      showToast(`גרסת הזמר נטענה: ${file.name}`, "info");
+    }
+  });
+  wireLinkDownload("karaoke-url", "btn-karaoke-url", (file, url) => setKaraoke(file, url));
+  wireLinkDownload("singer-url", "btn-singer-url", (file, url) => setSinger(file, url));
+  document.getElementById("btn-derive-karaoke").addEventListener("click", deriveKaraoke);
+}
+
+// The recording with the singer: the one in memory, else the one saved with the song
+async function singerBlob() {
+  if (selectedSingerFile) return selectedSingerFile;
+  if (currentEditingSong && currentEditingSong.has_singer) {
+    const res = await fetch(`/api/songs/${encodeURIComponent(currentEditingSong.id)}/singer`);
+    if (res.ok) return await res.blob();
+  }
+  return null;
+}
+
+
+// Removes the singer's voice from the singer version, in a background job the page follows
+async function deriveKaraoke() {
+  if (deriveBusy) return;
+  if (!studioHasSinger()) {
+    showToast("חסרה גרסה עם זמר", "error");
     return;
   }
-  return runAiTiming(AI_PROGRESS_SINGER, (verseTexts) => {
+  if (studioHasKaraoke() && !karaokeDerived && !confirm("גרסת הקריוקי הקיימת תוחלף בגרסה שתיווצר מגרסת הזמר. להמשיך?")) return;
+
+  const button = document.getElementById("btn-derive-karaoke");
+  const bar = document.getElementById("derive-progress-bar");
+  const status = document.getElementById("derive-status");
+  deriveBusy = true;
+  button.disabled = true;
+  document.getElementById("derive-progress").hidden = false;
+  status.className = "derive-status";
+  status.textContent = "מתחיל...";
+  bar.className = "progress-bar indeterminate";
+  try {
+    const singer = await singerBlob();
+    if (!singer) throw new Error("לא ניתן לקרוא את גרסת הזמר");
     const form = new FormData();
-    form.append("singer_url", singerUrl);
-    form.append("verses", JSON.stringify(verseTexts));
-    form.append("title", document.getElementById("song-title").value.trim());
-    form.append("artist", document.getElementById("song-artist").value.trim());
-    if (selectedAudioFile) {
-      form.append("karaoke_audio", selectedAudioFile, selectedAudioFile.name || "karaoke.mp3");
-    } else if (currentEditingSong && currentEditingSong.id) {
-      form.append("song_id", currentEditingSong.id);  // the server reads the saved audio itself
+    form.append("audio", singer, singer.name || "singer.mp3");
+    const start = await fetch("/api/audio/remove-vocals", { method: "POST", body: form });
+    const started = await start.json().catch(() => ({}));
+    if (!start.ok) throw new Error(started.detail || "הסרת השירה נכשלה");
+
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const res = await fetch(`/api/jobs/${started.job_id}`);
+      if (!res.ok) throw new Error("המשימה אבדה (ייתכן שהשרת הופעל מחדש). נסה שוב.");
+      const job = await res.json();
+      if (job.state === "failed") throw new Error(job.error || "הסרת השירה נכשלה");
+      const percent = job.progress === null ? "" : ` ${Math.round(job.progress * 100)}%`;
+      status.textContent = `${job.stage}${percent} · ${job.elapsed_seconds} שניות`;
+      if (job.progress === null) {
+        bar.className = "progress-bar indeterminate";
+      } else {
+        bar.className = "progress-bar";
+        bar.style.width = `${Math.round(job.progress * 100)}%`;
+      }
+      if (job.state === "done") break;
     }
-    return fetch("/api/ai/time-verses-singer", { method: "POST", body: form });
+    const result = await fetch(`/api/jobs/${started.job_id}/result`);
+    if (!result.ok) throw new Error("לא ניתן להוריד את גרסת הקריוקי שנוצרה");
+    const title = document.getElementById("song-title").value.trim();
+    setKaraoke(new File([await result.blob()], `${title || "karaoke"}.mp3`, { type: "audio/mpeg" }), null, true);
+    showToast("גרסת הקריוקי נוצרה. אפשר להשמיע אותה בנגן", "success");
+  } catch (err) {
+    status.textContent = `❌ ${err.message}`;
+    status.className = "derive-status error";
+    showToast(err.message, "error");
+  } finally {
+    deriveBusy = false;
+    document.getElementById("derive-progress").hidden = true;
+    const failed = status.classList.contains("error");
+    const message = status.textContent;
+    updateAudioUi();
+    if (failed) {
+      status.textContent = message;
+      status.className = "derive-status error";
+    }
+  }
+}
+
+// ---------- Automatic timing of the words ----------
+function renderTranscriptionUsage(usage) {
+  if (!usage) return "";
+  const minutes = (usage.audio_seconds / 60).toFixed(1);
+  return `
+    <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
+    <table class="ai-cost-table">
+      <tr>
+        <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
+            <small style="color: var(--text-muted);">$${usage.price_per_hour} לשעת שמע</small></td>
+        <td>${formatUsd(usage.cost_usd)}</td>
+      </tr>
+    </table>
+    <p class="ai-note">
+      זה המחיר לפי התעריף בתשלום.
+      הסכום בשקלים לפי $1 = ₪${usdToIls.toFixed(2)}${usdToIlsLive ? "" : " (שער קבוע, השער העדכני לא זמין)"}; התעריף ליחידה מוצג בדולרים.
+      בתוכנית החינמית של ElevenLabs הדקות נספרות מול המכסה בלבד.
+    </p>`;
+}
+
+function setupAutoTiming() {
+  document.getElementById("btn-ai-timing").addEventListener("click", autoTimeWords);
+  document.getElementById("song-raw-lyrics").addEventListener("input", updateTimingHint);
+  // The dialog shared by every AI feature
+  document.getElementById("ai-modal-close").addEventListener("click", () => document.getElementById("ai-timing-modal").classList.remove("active"));
+  updateAudioUi();
+}
+
+function autoTimeWords() {
+  syncVersesFromLyrics();  // apply any edit still waiting for the delay
+  if (studioVerses.length === 0) {
+    showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
+    return;
+  }
+  if (!studioHasSinger()) {
+    showToast("חסרה גרסה עם זמר. הוסף אותה בחלק של השמע.", "error");
+    return;
+  }
+  if (audioMode === "two_versions" && !studioHasKaraoke()) {
+    showToast("חסרה גרסת קריוקי. הוסף אותה, או עבור ל\"גרסת זמר בלבד\".", "error");
+    return;
+  }
+  return runAiTiming("מתמלל את גרסת הזמר ומתזמן כל מילה...", (verseTexts) => {
+    const form = new FormData();
+    form.append("verses", JSON.stringify(verseTexts));
+    if (selectedSingerFile) form.append("singer_audio", selectedSingerFile, selectedSingerFile.name || "singer.mp3");
+    // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
+    if (audioMode === "singer_only" && (karaokeDerived || !studioHasKaraoke())) {
+      form.append("karaoke_from_singer", "1");
+    } else if (selectedAudioFile) {
+      form.append("karaoke_audio", selectedAudioFile, selectedAudioFile.name || "karaoke.mp3");
+    }
+    if (currentEditingSong && currentEditingSong.id) form.append("song_id", currentEditingSong.id);  // the saved recordings
+    return fetch("/api/ai/time-words", { method: "POST", body: form });
   });
 }
 
@@ -1026,6 +1168,8 @@ function updateAiLyricsButton() {
   document.getElementById("ai-lyrics-hint").hidden = ready;
   document.getElementById("btn-ai-karaoke").disabled = !ready;
   document.getElementById("ai-karaoke-hint").hidden = ready;
+  document.getElementById("btn-ai-singer").disabled = !ready;
+  document.getElementById("ai-singer-hint").hidden = ready;
 }
 
 function setupAiLyrics() {
@@ -1033,20 +1177,24 @@ function setupAiLyrics() {
     document.getElementById(id).addEventListener("input", updateAiLyricsButton);
   }
   document.getElementById("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
-  document.getElementById("btn-ai-karaoke").addEventListener("click", findKaraokeWithAi);
-  document.getElementById("karaoke-request").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (!document.getElementById("btn-ai-karaoke").disabled) findKaraokeWithAi();
-    }
-  });
-  // Choosing a found video puts its link in the link box and downloads it
+  for (const target of ["karaoke", "singer"]) {
+    document.getElementById(`btn-ai-${target}`).addEventListener("click", () => findVersionWithAi(target));
+    document.getElementById(`${target}-request`).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (!document.getElementById(`btn-ai-${target}`).disabled) findVersionWithAi(target);
+      }
+    });
+  }
+  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it
   document.getElementById("ai-modal-result").addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-karaoke-url]");
+    const btn = e.target.closest("[data-source-url]");
     if (!btn) return;
-    document.getElementById("song-audio-url").value = btn.dataset.karaokeUrl;
+    const target = btn.dataset.sourceTarget;
+    document.getElementById(`${target}-url`).value = btn.dataset.sourceUrl;
     document.getElementById("ai-timing-modal").classList.remove("active");
-    document.getElementById("btn-download-audio-url").click();
+    showSourceTab(`source-${target}`, "link");
+    document.getElementById(`btn-${target}-url`).click();
   });
   updateAiLyricsButton();
 }
@@ -1201,7 +1349,8 @@ function formatVideoLength(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function renderKaraokeChoice(video, primary) {
+// `target` is the audio box the download button feeds: "karaoke" or "singer"
+function renderKaraokeChoice(video, primary, target) {
   const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
     .filter(Boolean).map(escapeHtml).join(" · ");
   return `
@@ -1210,20 +1359,22 @@ function renderKaraokeChoice(video, primary) {
         <a href="${escapeHtml(video.url)}" target="_blank" rel="noopener" dir="auto">${escapeHtml(video.title)}</a>
         <small dir="auto">${details}</small>
       </div>
-      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-karaoke-url="${escapeHtml(video.url)}">⬇️ הורד</button>
+      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-source-url="${escapeHtml(video.url)}" data-source-target="${target}">⬇️ הורד</button>
     </div>`;
 }
 
-async function findKaraokeWithAi() {
+// Searches YouTube for the karaoke version ("karaoke") or the original recording with the singer ("singer")
+async function findVersionWithAi(target) {
   const title = document.getElementById("song-title").value.trim();
   const artist = document.getElementById("song-artist").value.trim();
   if (!title || !artist) return;
-  const request = document.getElementById("karaoke-request").value.trim();
+  const singer = target === "singer";
+  const request = document.getElementById(singer ? "singer-request" : "karaoke-request").value.trim();
 
-  setAiDialogText(AI_DIALOG_KARAOKE);
-  showAiProgress(`מחפש ביוטיוב גרסת קריוקי של "${title}" של ${artist}...`);
+  setAiDialogText(singer ? AI_DIALOG_SINGER : AI_DIALOG_KARAOKE);
+  showAiProgress(`מחפש ביוטיוב ${singer ? "את הקליפ של הזמר המקורי" : "גרסת קריוקי"} של "${title}" של ${artist}...`);
   try {
-    const res = await fetch("/api/ai/find-karaoke", {
+    const res = await fetch(singer ? "/api/ai/find-singer" : "/api/ai/find-karaoke", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, artist, request })
@@ -1232,11 +1383,11 @@ async function findKaraokeWithAi() {
     if (!res.ok) throw new Error(data.detail || "החיפוש נכשל");
 
     const others = data.alternatives.length
-      ? `<p class="ai-note" style="margin-top: 0.9rem;">גרסאות נוספות שמתאימות:</p>${data.alternatives.map(v => renderKaraokeChoice(v, false)).join("")}`
+      ? `<p class="ai-note" style="margin-top: 0.9rem;">גרסאות נוספות שמתאימות:</p>${data.alternatives.map(v => renderKaraokeChoice(v, false, target)).join("")}`
       : "";
     showAiResult(`
-      <p style="font-weight: 700;">✅ נמצאה גרסת קריוקי</p>
-      ${renderKaraokeChoice(data.video, true)}
+      <p style="font-weight: 700;">✅ ${singer ? "נמצא הקליפ של הזמר המקורי" : "נמצאה גרסת קריוקי"}</p>
+      ${renderKaraokeChoice(data.video, true, target)}
       ${data.reason ? `<p class="ai-note" style="margin-top: 0.5rem;">${escapeHtml(data.reason)}</p>` : ""}
       ${others}
       <p class="ai-note" style="margin-top: 0.9rem;">Gemini בחר מתוך ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש ביוטיוב עצמו לא עולה כסף.</p>
@@ -1293,13 +1444,14 @@ function recordTapTimestamp() {
 
   const curTime = Number(audio.currentTime.toFixed(1));
   const verse = studioVerses[nextUntimedVerseIndex];
-  verse.start_time = curTime;
+  moveVerseStart(verse, curTime);
 
   // Set previous verse end time
   if (nextUntimedVerseIndex > 0) {
     const prev = studioVerses[nextUntimedVerseIndex - 1];
     if (!prev.end_time || prev.end_time < prev.start_time) {
       prev.end_time = Math.max(prev.start_time + 1.0, curTime - 0.2);
+      delete prev.lines;
     }
   }
 
@@ -1314,8 +1466,204 @@ function recordTapTimestamp() {
   }
 }
 
+// ---------- Word timing editor ----------
+// A verse with word timing keeps `lines: [{text, start_time, end_time, words: [{text, start_time, end_time}]}]`.
+// Only the word starts are edited; every end is derived (a word lasts until the next one starts).
+const WORD_STEP = 0.05;  // seconds per nudge
+const WORD_GAP = 0.01;   // words keep at least this much between their starts
+let expandedVerseId = null;  // the verse whose words are open for editing (one at a time)
+let selectedWord = null;     // { verseId, li, wi }
+
+const round2 = (x) => Math.round(x * 100) / 100;
+
+function verseTextLines(verse) {
+  return verse.text.split("\n").map(l => l.trim()).filter(Boolean);
+}
+
+// The words can be edited only while they still match the verse's text (editing the lyrics makes them stale)
+function verseHasWords(verse) {
+  if (!isVerseTimed(verse) || !Array.isArray(verse.lines) || verse.lines.length === 0) return false;
+  const shown = verseTextLines(verse);
+  if (shown.length !== verse.lines.length) return false;
+  const tokens = (s) => s.split(/\s+/).filter(Boolean).join(" ");
+  return verse.lines.every((line, i) =>
+    Array.isArray(line.words) && line.words.length > 0 &&
+    line.words.every(w => typeof w.start_time === "number") &&
+    tokens(line.words.map(w => w.text).join(" ")) === tokens(shown[i]));
+}
+
+// All words of a verse in singing order
+function verseWords(verse) {
+  return verse.lines.flatMap((line, li) => line.words.map((word, wi) => ({ li, wi, word })));
+}
+
+// Recompute every derived time after a word start changed: word ends, line times, and the verse's own start and end
+function refreshWordTimes(verse) {
+  const all = verseWords(verse);
+  all.forEach(({ word }, i) => {
+    const next = all[i + 1];
+    if (next) {
+      word.end_time = round2(next.word.start_time);
+    } else {
+      const cap = typeof verse.end_time === "number" ? verse.end_time : Infinity;
+      word.end_time = round2(Math.max(word.start_time + 0.1, Math.min(word.end_time ?? Infinity, cap)));
+    }
+  });
+  verse.lines.forEach(line => {
+    line.start_time = line.words[0].start_time;
+    line.end_time = line.words[line.words.length - 1].end_time;
+  });
+  const last = all[all.length - 1].word;
+  verse.start_time = all[0].word.start_time;
+  if (!(typeof verse.end_time === "number" && verse.end_time >= last.start_time + 0.1)) {
+    verse.end_time = round2(last.start_time + 0.8);
+  }
+}
+
+// Move a verse to a new start. A verse with word timing moves with all its words; otherwise it just starts there.
+function moveVerseStart(verse, newStart) {
+  newStart = Math.max(0, newStart);
+  if (!verseHasWords(verse)) {
+    verse.start_time = newStart;
+    delete verse.lines;
+    return;
+  }
+  const delta = round2(newStart - verse.start_time);
+  verseWords(verse).forEach(({ word }) => {
+    word.start_time = round2(word.start_time + delta);
+    word.end_time = round2(word.end_time + delta);
+  });
+  if (typeof verse.end_time === "number") verse.end_time = round2(verse.end_time + delta);
+  refreshWordTimes(verse);
+}
+
+// Set one word's start, kept between its neighbours (and clear of the neighbouring verses)
+function setWordStart(verse, ref, time) {
+  const all = verseWords(verse);
+  const i = all.findIndex(r => r.li === ref.li && r.wi === ref.wi);
+  const idx = studioVerses.indexOf(verse);
+  const prevVerse = studioVerses.slice(0, idx).reverse().find(isVerseTimed);
+  const nextVerse = studioVerses.slice(idx + 1).find(isVerseTimed);
+  let lo = i > 0 ? all[i - 1].word.start_time + WORD_GAP : (prevVerse ? prevVerse.start_time + 0.1 : 0);
+  let hi = i + 1 < all.length ? all[i + 1].word.start_time - WORD_GAP : (nextVerse ? nextVerse.start_time - 0.05 : Infinity);
+  hi = Math.max(lo, hi);
+  all[i].word.start_time = round2(Math.min(Math.max(time, lo), hi));
+  refreshWordTimes(verse);
+  // The first word is where the verse starts: the verse before it must end earlier than that
+  if (i === 0 && prevVerse && typeof prevVerse.end_time === "number" && prevVerse.end_time > verse.start_time - 0.05) {
+    prevVerse.end_time = round2(Math.max(prevVerse.start_time + 0.1, verse.start_time - 0.1));
+    if (verseHasWords(prevVerse)) refreshWordTimes(prevVerse);
+  }
+}
+
+function selectedWordContext() {
+  if (!selectedWord) return null;
+  const verse = studioVerses.find(v => v.id === selectedWord.verseId);
+  if (!verse || !verseHasWords(verse)) return null;
+  const ref = verseWords(verse).find(r => r.li === selectedWord.li && r.wi === selectedWord.wi);
+  return ref ? { verse, ref } : null;
+}
+
+function afterWordEdit(seekToWord) {
+  const audio = document.getElementById("studio-audio");
+  renderVersesList();
+  // When paused, jump to the word so the preview shows the verse exactly as it is at that moment
+  const ctx = selectedWordContext();
+  if (seekToWord && ctx && audio.paused) audio.currentTime = ctx.ref.word.start_time;
+  updateLivePreview(audio.currentTime);
+}
+
+function selectWord(verse, li, wi) {
+  selectedWord = { verseId: verse.id, li, wi };
+  afterWordEdit(true);
+}
+
+function nudgeSelectedWord(delta) {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  setWordStart(ctx.verse, ctx.ref, ctx.ref.word.start_time + delta);
+  afterWordEdit(true);
+}
+
+// Stamp the selected word at the playback position and move on to the next word
+function stampSelectedWord() {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const audio = document.getElementById("studio-audio");
+  setWordStart(ctx.verse, ctx.ref, audio.currentTime);
+  const all = verseWords(ctx.verse);
+  const i = all.findIndex(r => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
+  if (all[i + 1]) selectedWord = { verseId: ctx.verse.id, li: all[i + 1].li, wi: all[i + 1].wi };
+  afterWordEdit(false);
+}
+
+function moveWordSelection(step) {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const all = verseWords(ctx.verse);
+  const i = all.findIndex(r => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
+  const next = all[Math.min(Math.max(i + step, 0), all.length - 1)];
+  selectedWord = { verseId: ctx.verse.id, li: next.li, wi: next.wi };
+  afterWordEdit(true);
+}
+
+function playFromSelectedWord() {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const audio = document.getElementById("studio-audio");
+  audio.currentTime = Math.max(0, ctx.ref.word.start_time - 1);
+  audio.play();
+}
+
+// Keys while a word is selected (returns true when the key was used): arrows pick the neighbouring word (in reading
+// direction), , and . nudge it, Enter stamps it at the playback position and moves on, Space plays or pauses.
+function handleWordKey(e) {
+  const ctx = selectedWordContext();
+  if (!ctx) return false;
+  // A focused button elsewhere on the page keeps its own Enter/Space behavior
+  if (e.target.closest && e.target.closest("button") && !e.target.closest("#verses-list")) return false;
+  const audio = document.getElementById("studio-audio");
+  const rtl = isHebrew(ctx.verse.text);
+  let handled = true;
+  if (e.code === "ArrowRight") moveWordSelection(rtl ? -1 : 1);
+  else if (e.code === "ArrowLeft") moveWordSelection(rtl ? 1 : -1);
+  else if (e.code === "Comma") nudgeSelectedWord(-WORD_STEP);
+  else if (e.code === "Period") nudgeSelectedWord(WORD_STEP);
+  else if (e.code === "Enter") stampSelectedWord();
+  else if (e.code === "Space") { if (audio.paused) audio.play(); else audio.pause(); }
+  else if (e.code === "Escape") { selectedWord = null; afterWordEdit(false); }
+  else handled = false;
+  if (handled) e.preventDefault();
+  return handled;
+}
+
+function wordEditorHtml(verse) {
+  const ctx = selectedWordContext();
+  const sel = ctx && ctx.verse === verse ? ctx : null;
+  const dir = isHebrew(verse.text) ? "rtl" : "ltr";
+  const lines = verse.lines.map((line, li) => `
+    <div class="word-line" dir="${dir}">${line.words.map((w, wi) => `
+      <button type="button" class="word-chip${sel && sel.ref.li === li && sel.ref.wi === wi ? " selected" : ""}" data-li="${li}" data-wi="${wi}" data-start="${w.start_time}">
+        <span>${escapeHtml(w.text)}</span><small>${w.start_time.toFixed(2)}</small>
+      </button>`).join("")}
+    </div>`).join("");
+  const toolbar = sel ? `
+    <div class="word-toolbar">
+      <strong dir="auto">${escapeHtml(sel.ref.word.text)}</strong>
+      <span class="verse-time-badge">${sel.ref.word.start_time.toFixed(2)}</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${-WORD_STEP}">-0.05</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="nudge" data-delta="${WORD_STEP}">+0.05</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">⏱️ כעת</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-word-act="play" title="נגן מהמילה הזו">▶️ מכאן</button>
+    </div>
+    <small class="word-hint">מקשים: חצים בוחרים מילה · , ו-. מזיזים ב-0.05 שנ' · Enter קובע לזמן הנוכחי · רווח מנגן ועוצר</small>`
+    : `<small class="word-hint">בחר מילה כדי לכוון את התזמון שלה. כל מילה נצבעת כשהיא מתחילה להישמע.</small>`;
+  return `<div class="word-editor">${lines}${toolbar}</div>`;
+}
+
 function renderVersesList() {
   const container = document.getElementById("verses-list");
+  const scrollTop = container.scrollTop;  // rebuilding the list must not throw the reader back to the top
   container.innerHTML = "";
 
   if (studioVerses.length === 0) {
@@ -1336,6 +1684,8 @@ function renderVersesList() {
 
     const isTimed = verse.start_time !== null && verse.start_time !== undefined && verse.start_time >= 0;
     const timeStr = isTimed ? formatTime(verse.start_time) : "--:--.-";
+    const hasWords = verseHasWords(verse);
+    const open = hasWords && expandedVerseId === verse.id;
 
     row.innerHTML = `
       <div class="verse-meta">
@@ -1346,53 +1696,132 @@ function renderVersesList() {
           <button class="btn btn-secondary btn-sm btn-nudge-plus" title="אחר 0.5 שנ'">+0.5s</button>
           <button class="btn btn-secondary btn-sm btn-set-now" title="קבע לזמן הנוכחי">⏱️ כעת</button>
           <button class="btn btn-secondary btn-sm btn-seek" title="קפוץ לבית זה">▶️</button>
+          ${hasWords ? `<button class="btn btn-secondary btn-sm btn-words" title="כוון את התזמון של כל מילה">${open ? "⏶" : "⏷"} מילים</button>` : ""}
         </div>
       </div>
-      <div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${verse.text}</div>
+      ${open
+        ? wordEditorHtml(verse)
+        : `<div class="verse-text-content" dir="${isHebrew(verse.text) ? 'rtl' : 'ltr'}">${verse.text}</div>`}
     `;
 
-    // Nudge and Time Set Handlers
-    row.querySelector(".btn-nudge-minus").onclick = () => {
-      if (verse.start_time !== null) {
-        verse.start_time = Math.max(0, Number((verse.start_time - 0.5).toFixed(1)));
-        renderVersesList();
-        updateLivePreview(audio.currentTime);
-      }
-    };
-    row.querySelector(".btn-nudge-plus").onclick = () => {
-      if (verse.start_time !== null) {
-        verse.start_time = Number((verse.start_time + 0.5).toFixed(1));
-        renderVersesList();
-        updateLivePreview(audio.currentTime);
-      }
-    };
-    row.querySelector(".btn-set-now").onclick = () => {
-      verse.start_time = Number(audio.currentTime.toFixed(1));
+    // Nudge and Time Set Handlers (a verse with word timing moves with all its words)
+    const moveVerse = (newStart) => {
+      moveVerseStart(verse, newStart);
       renderVersesList();
       updateLivePreview(audio.currentTime);
     };
+    row.querySelector(".btn-nudge-minus").onclick = () => {
+      if (verse.start_time !== null) moveVerse(Number((verse.start_time - 0.5).toFixed(2)));
+    };
+    row.querySelector(".btn-nudge-plus").onclick = () => {
+      if (verse.start_time !== null) moveVerse(Number((verse.start_time + 0.5).toFixed(2)));
+    };
+    row.querySelector(".btn-set-now").onclick = () => moveVerse(Number(audio.currentTime.toFixed(2)));
     row.querySelector(".btn-seek").onclick = () => {
       if (verse.start_time !== null) {
         audio.currentTime = verse.start_time;
         audio.play();
       }
     };
+    if (hasWords) {
+      row.querySelector(".btn-words").onclick = () => {
+        expandedVerseId = open ? null : verse.id;
+        if (selectedWord && selectedWord.verseId !== expandedVerseId) selectedWord = null;
+        renderVersesList();
+        updateLivePreview(audio.currentTime);
+      };
+    }
+    if (open) {
+      row.querySelectorAll(".word-chip").forEach(chip => {
+        chip.onclick = () => selectWord(verse, Number(chip.dataset.li), Number(chip.dataset.wi));
+      });
+      row.querySelectorAll("[data-word-act]").forEach(btn => {
+        btn.onclick = () => {
+          const act = btn.dataset.wordAct;
+          if (act === "nudge") nudgeSelectedWord(Number(btn.dataset.delta));
+          else if (act === "stamp") stampSelectedWord();
+          else if (act === "play") playFromSelectedWord();
+        };
+      });
+    }
 
     container.appendChild(row);
   });
+  container.scrollTop = scrollTop;
+}
+
+// Set a preview element's text only when it changed (the preview is redrawn every animation frame during playback)
+function setPreviewText(el, text, dir) {
+  if (dir) el.setAttribute("dir", dir);
+  if (el._previewText === text) return;
+  el.innerText = text;
+  el._previewText = text;
+}
+
+// The karaoke highlight color the video will use: the song's own, else gold on light text and crimson on dark text
+function previewHighlightColor() {
+  const own = currentEditingSong && currentEditingSong.highlight_color;
+  if (typeof own === "string" && /^#[0-9a-fA-F]{6}$/.test(own)) return own;
+  return colorLuminance(effectiveTextColor()) * 255 >= 128 ? "#FFD84D" : "#D81B60";
+}
+
+// A verse with word timing: every word that has started is colored, like the exported video
+let previewWords = { key: null, els: [] };
+function renderPreviewWords(box, verse, curTime) {
+  const key = `${verse.id}|${verse.lines.map(l => l.words.map(w => w.text).join(" ")).join("\n")}`;
+  if (previewWords.key !== key || !previewWords.els.length || !box.contains(previewWords.els[0])) {
+    box.innerHTML = verse.lines
+      .map(line => line.words.map(w => `<span class="pw">${escapeHtml(w.text)}</span>`).join(" "))
+      .join("\n");
+    box._previewText = null;
+    previewWords = { key, els: Array.from(box.querySelectorAll(".pw")) };
+  }
+  const words = verseWords(verse);
+  const sel = selectedWordContext();
+  previewWords.els.forEach((el, i) => {
+    el.classList.toggle("sung", curTime >= words[i].word.start_time);
+    el.classList.toggle("editing", !!sel && sel.verse === verse && sel.ref.li === words[i].li && sel.ref.wi === words[i].wi);
+  });
+}
+
+// Mark the words of the open verse editor that have started (and the one being sung now)
+function updateWordChips(curTime) {
+  if (expandedVerseId === null) return;
+  const verse = studioVerses.find(v => v.id === expandedVerseId);
+  if (!verse || !verseHasWords(verse)) return;
+  const chips = document.querySelectorAll(`#verse-row-${verse.id} .word-chip`);
+  let current = -1;
+  chips.forEach((chip, i) => { if (curTime >= Number(chip.dataset.start)) current = i; });
+  chips.forEach((chip, i) => {
+    chip.classList.toggle("sung", i <= current);
+    chip.classList.toggle("now", i === current);
+  });
+}
+
+let previewFrame = null;
+function startPreviewLoop() {
+  const audio = document.getElementById("studio-audio");
+  if (previewFrame !== null) return;
+  const tick = () => {
+    updateLivePreview(audio.currentTime);
+    previewFrame = audio.paused ? null : requestAnimationFrame(tick);
+  };
+  previewFrame = requestAnimationFrame(tick);
 }
 
 function updateLivePreview(curTime) {
   const title = document.getElementById("song-title").value || "שם השיר";
   const artist = document.getElementById("song-artist").value;
-  document.getElementById("stage-preview-title").innerText = artist ? `${title} • ${artist}` : title;
+  setPreviewText(document.getElementById("stage-preview-title"), artist ? `${title} • ${artist}` : title);
 
   const previewLyrics = document.getElementById("stage-preview-text");
   const previewNext = document.getElementById("stage-preview-next");
+  document.getElementById("stage-preview-box").style.setProperty("--prev-highlight", previewHighlightColor());
+  updateWordChips(curTime);
 
   if (!studioVerses || studioVerses.length === 0) {
-    previewLyrics.innerText = "המילים יופיעו כאן בזמן אמת...";
-    previewNext.innerText = "";
+    setPreviewText(previewLyrics, "המילים יופיעו כאן בזמן אמת...");
+    setPreviewText(previewNext, "");
     return;
   }
 
@@ -1404,18 +1833,16 @@ function updateLivePreview(curTime) {
   // If no verses are timed yet, show the first verse as waiting to start!
   if (timedVerses.length === 0) {
     const firstV = studioVerses[0];
-    previewLyrics.innerText = firstV.text;
-    previewLyrics.setAttribute("dir", isHebrew(firstV.text) ? "rtl" : "ltr");
-    previewNext.innerText = "הקש [רווח] כדי לסמן את תחילת הבית הראשון";
+    setPreviewText(previewLyrics, firstV.text, isHebrew(firstV.text) ? "rtl" : "ltr");
+    setPreviewText(previewNext, "הקש [רווח] כדי לסמן את תחילת הבית הראשון");
     return;
   }
 
   // If the audio is currently playing before the first timed verse starts
   if (curTime < timedVerses[0].start_time) {
-    previewLyrics.innerText = "מוזיקת פתיחה...";
-    previewLyrics.setAttribute("dir", "rtl");
+    setPreviewText(previewLyrics, "מוזיקת פתיחה...", "rtl");
     const firstLine = timedVerses[0].text.split("\n")[0];
-    previewNext.innerText = `בית ראשון מתחיל ב: ${formatTime(timedVerses[0].start_time)} ("${firstLine}")`;
+    setPreviewText(previewNext, `בית ראשון מתחיל ב: ${formatTime(timedVerses[0].start_time)} ("${firstLine}")`);
     return;
   }
 
@@ -1441,8 +1868,14 @@ function updateLivePreview(curTime) {
   }
 
   if (activeVerse) {
-    previewLyrics.innerText = activeVerse.text;
-    previewLyrics.setAttribute("dir", isHebrew(activeVerse.text) ? "rtl" : "ltr");
+    const verse = studioVerses[activeOriginalIndex];
+    const dir = isHebrew(verse.text) ? "rtl" : "ltr";
+    if (verseHasWords(verse)) {
+      previewLyrics.setAttribute("dir", dir);
+      renderPreviewWords(previewLyrics, verse, curTime);
+    } else {
+      setPreviewText(previewLyrics, verse.text, dir);
+    }
 
     // Preview subsequent verse
     if (activeOriginalIndex + 1 < studioVerses.length) {
@@ -1450,13 +1883,13 @@ function updateLivePreview(curTime) {
       const firstLine = nextV.text.split("\n")[0];
       const isNextTimed = nextV.start_time !== null && nextV.start_time !== undefined;
       const timeTag = isNextTimed ? `[${formatTime(nextV.start_time)}]` : "(הבא לתזמון - הקש רווח)";
-      previewNext.innerText = `הבא ${timeTag}: ${firstLine}`;
+      setPreviewText(previewNext, `הבא ${timeTag}: ${firstLine}`);
     } else {
-      previewNext.innerText = "סוף השיר";
+      setPreviewText(previewNext, "סוף השיר");
     }
   } else {
-    previewLyrics.innerText = "סוף השיר 🎵";
-    previewNext.innerText = "";
+    setPreviewText(previewLyrics, "סוף השיר 🎵");
+    setPreviewText(previewNext, "");
   }
 }
 
@@ -1479,6 +1912,14 @@ async function saveCurrentSong(redirect = true) {
     showToast("בחרת רקע AI. צור רקע, או בחר עיצוב אחר.", "error");
     return null;
   }
+  if (audioMode === "singer_only" && studioHasSinger() && !studioHasKaraoke()) {
+    showToast("יש לך גרסת זמר אבל עוד לא נוצרה גרסת קריוקי. לחץ \"הסר שירה\" בחלק של השמע.", "error");
+    return null;
+  }
+  if (audioMode === "singer_only" && karaokeStale) {
+    showToast("גרסת הקריוקי נוצרה מהקלטה קודמת. לחץ \"הסר שירה מחדש\" לפני השמירה.", "error");
+    return null;
+  }
 
   const songData = {
     id: currentEditingSong ? currentEditingSong.id : undefined,
@@ -1494,6 +1935,10 @@ async function saveCurrentSong(redirect = true) {
     background_text_color: studioTheme === "ai" && studioBackground && studioBackground.textColor ? studioBackground.textColor : undefined,
     theme_prompt: document.getElementById("theme-prompt").value.trim() || undefined,
     youtube_url: studioYoutubeUrl || undefined,
+    singer_youtube_url: studioSingerUrl || undefined,
+    audio_mode: audioMode,
+    karaoke_from_singer: karaokeDerived || undefined,
+    drop_singer: audioMode === "singer_only" && karaokeDerived && !!selectedAudioFile ? true : undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
   };
@@ -1502,6 +1947,10 @@ async function saveCurrentSong(redirect = true) {
   formData.append("song_json", JSON.stringify(songData));
   if (selectedAudioFile) {
     formData.append("audio_file", selectedAudioFile);
+  }
+  // With a karaoke version made from the singer version only the karaoke one is kept; with two separate versions both are
+  if (selectedSingerFile && audioMode !== "singer_only") {
+    formData.append("singer_file", selectedSingerFile);
   }
   if (studioTheme === "ai" && studioBackground && studioBackground.base64) {
     formData.append("background_png", studioBackground.base64);
@@ -1515,6 +1964,7 @@ async function saveCurrentSong(redirect = true) {
     });
     const saved = await res.json();
     currentEditingSong = saved;
+    updateAudioUi();
     // The picture is on the server now
     studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null } : null;
     updateSongThemeUi();
@@ -1535,6 +1985,11 @@ function loadSongIntoStudio(song) {
   resetStudio();
   currentEditingSong = song;
   studioYoutubeUrl = song.youtube_url || null;
+  studioSingerUrl = song.singer_youtube_url || null;
+  audioMode = song.audio_mode === "singer_only" ? "singer_only" : "two_versions";
+  karaokeDerived = !!song.karaoke_from_singer;
+  document.getElementById("karaoke-url").value = studioYoutubeUrl || "";
+  document.getElementById("singer-url").value = studioSingerUrl || "";
   document.getElementById("song-title").value = song.title || "";
   document.getElementById("song-artist").value = song.artist || "";
   studioTheme = ["aurora", "spotlight", "ai"].includes(song.theme) ? song.theme : "blank";
@@ -1558,6 +2013,7 @@ function loadSongIntoStudio(song) {
   const audio = document.getElementById("studio-audio");
   audio.src = `/api/songs/${song.id}/audio`;
   audio.load();
+  updateAudioUi();
 
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
@@ -1566,7 +2022,12 @@ function loadSongIntoStudio(song) {
 function resetStudio() {
   currentEditingSong = null;
   selectedAudioFile = null;
+  selectedSingerFile = null;
   studioYoutubeUrl = null;
+  studioSingerUrl = null;
+  audioMode = "singer_only";
+  karaokeDerived = false;
+  karaokeStale = false;
   studioVerses = [];
   removedTimedVerses = [];
   nextUntimedVerseIndex = 0;
@@ -1574,9 +2035,9 @@ function resetStudio() {
   document.getElementById("song-artist").value = "";
   updateAiLyricsButton();
   document.getElementById("song-raw-lyrics").value = "";
-  document.getElementById("song-audio-file").value = "";
-  document.getElementById("song-audio-url").value = "";
-  document.getElementById("karaoke-request").value = "";
+  for (const id of ["karaoke-file", "singer-file", "karaoke-url", "singer-url", "karaoke-request", "singer-request"]) document.getElementById(id).value = "";
+  showSourceTab("source-karaoke", "file");
+  showSourceTab("source-singer", "file");
   studioTheme = "blank";
   studioColors = noColors();
   studioBrightness = null;
@@ -1588,6 +2049,7 @@ function resetStudio() {
   audio.pause();
   audio.src = "";
   renderVersesList();
+  updateAudioUi();
 }
 
 // ==================== SETLIST BUILDER ====================
