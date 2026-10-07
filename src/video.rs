@@ -629,8 +629,61 @@ fn sung_letters(text: &str) -> f64 {
     text.strip_prefix("{\\hl").and_then(|rest| rest.split('}').next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0.0)
 }
 
-/// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text.
-fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String> {
+/// The text of an event without its leading `{\hl N}` override.
+fn without_hl(text: &str) -> &str {
+    match text.strip_prefix("{\\hl") {
+        Some(rest) => rest.split_once('}').map_or(text, |(_, plain)| plain),
+        None => text,
+    }
+}
+
+/// One glyph of a karaoke event with its coverage mask, ready to be drawn in the sung color.
+struct SungGlyph {
+    /// Which letter of the event (spaces not counted) this glyph belongs to
+    index: usize,
+    left: i64,
+    top: i64,
+    w: usize,
+    h: usize,
+    mask: Vec<u8>,
+    /// Pen position of this glyph and of the next one, in pixels
+    x: f32,
+    next_x: f32,
+}
+
+/// The glyphs of a karaoke event (one with a `{\hl N}` override). The event is drawn plain once; each screen then only
+/// colors the sung glyphs on top, which is much cheaper than laying the text out and stroking its outline again.
+#[derive(Default)]
+struct KaraokeGlyphs {
+    glyphs: Vec<SungGlyph>,
+}
+
+/// Color the first `sung` letters of a karaoke event (see `sung_letters`) over its plainly drawn text.
+fn draw_sung(frame: &mut Frame, style: &Style, karaoke: &KaraokeGlyphs, sung: f64) {
+    let (whole, part) = (sung.floor() as usize, sung.fract());
+    for g in &karaoke.glyphs {
+        if g.index < whole {
+            frame.blend(&g.mask, g.w, g.h, g.left, g.top, style.secondary);
+        } else if g.index == whole && part > 0.0 {
+            // The letter being sung now is colored only up to the sung part of its width
+            let clip = g.x + (g.next_x - g.x) * part as f32;
+            let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
+            if cut == 0 {
+                continue;
+            }
+            let mut mask = g.mask.clone();
+            for row in mask.chunks_mut(g.w) {
+                row[cut..].fill(0);
+            }
+            frame.blend(&mask, g.w, g.h, g.left, g.top, style.secondary);
+        }
+    }
+}
+
+/// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text. A karaoke event is drawn
+/// without any sung part; its glyphs come back for `draw_sung`.
+fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<KaraokeGlyphs>, String> {
+    let collect = text.starts_with("{\\hl");
     let font = font(style.bold)?;
     let scale = OUTPUT_H as f64 / VIDEO_H; // ScaledBorderAndShadow: borders scale with the canvas too
     let font_px = style.size * scale; // libass: Fontsize is the line height (win ascent + descent)
@@ -645,12 +698,10 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
         lines.extend(wrap_line(font, &l, max_width_px / units_to_px));
     }
     if lines.iter().all(|l| l.trim().is_empty()) {
-        return Ok(());
+        return Ok(collect.then(KaraokeGlyphs::default));
     }
     let shaped: Vec<ShapedLine> = lines.iter().map(|l| shape_line(font, l)).collect();
-    // Karaoke: the first `sung` letters (not counting spaces) are drawn in the style's secondary color
-    let sung = sung_letters(text);
-    let (whole, part) = (sung.floor() as usize, sung.fract());
+    let mut sung_glyphs: Vec<SungGlyph> = Vec::new();
     let mut sung_before_line = 0usize;
     let text_h = line_h * lines.len() as f64;
     let first_baseline = match (style.alignment.max(1) - 1) / 3 {
@@ -665,10 +716,6 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
     // All glyph outlines of the event, positioned
     let face = ttf_parser::Face::parse(font.data, 0).map_err(|e| e.to_string())?;
     let mut pb = tiny_skia::PathBuilder::new();
-    let mut sung_pb = tiny_skia::PathBuilder::new();
-    // The letter being sung now: drawn in the sung color only up to `clip_x`
-    let mut part_pb = tiny_skia::PathBuilder::new();
-    let mut clip_x = f32::MIN;
     for (i, line) in shaped.iter().enumerate() {
         let letters_before = sung_before_line;
         sung_before_line += lines[i].chars().filter(|c| !c.is_whitespace()).count();
@@ -688,22 +735,37 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
                 scale: units_to_px as f32,
             };
             face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
-            if sung > 0.0 {
-                let index = letters_before + lines[i].get(..g.cluster).map_or(0, |head| head.chars().filter(|c| !c.is_whitespace()).count());
-                let x = (x0 + (g.x + g.dx) * units_to_px) as f32;
-                if index < whole {
-                    let mut sink = PathSink { pb: &mut sung_pb, x, y: (baseline - g.dy * units_to_px) as f32, scale: units_to_px as f32 };
-                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
-                } else if index == whole && part > 0.0 {
+            if collect {
+                let mut glyph_pb = tiny_skia::PathBuilder::new();
+                let mut sink = PathSink {
+                    pb: &mut glyph_pb,
+                    x: (x0 + (g.x + g.dx) * units_to_px) as f32,
+                    y: (baseline - g.dy * units_to_px) as f32,
+                    scale: units_to_px as f32,
+                };
+                face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                if let Some(glyph_path) = glyph_pb.finish() {
+                    let b = glyph_path.bounds();
+                    let (gl, gt) = ((b.left() as f64).floor() as i64 - 1, (b.top() as f64).floor() as i64 - 1);
+                    let gw = ((b.right() as f64).ceil() as i64 - gl + 1).max(1) as usize;
+                    let gh = ((b.bottom() as f64).ceil() as i64 - gt + 1).max(1) as usize;
                     let next = line.glyphs.iter().find(|n| n.x > g.x).map_or(line.width, |n| n.x);
-                    clip_x = (x0 + (g.x + (next - g.x) * part) * units_to_px) as f32;
-                    let mut sink = PathSink { pb: &mut part_pb, x, y: (baseline - g.dy * units_to_px) as f32, scale: units_to_px as f32 };
-                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                    sung_glyphs.push(SungGlyph {
+                        index: letters_before + lines[i].get(..g.cluster).map_or(0, |head| head.chars().filter(|c| !c.is_whitespace()).count()),
+                        left: gl,
+                        top: gt,
+                        w: gw,
+                        h: gh,
+                        mask: coverage(&glyph_path, None, gw, gh, -gl as f32, -gt as f32),
+                        x: (x0 + g.x * units_to_px) as f32,
+                        next_x: (x0 + next * units_to_px) as f32,
+                    });
                 }
             }
         }
     }
-    let Some(path) = pb.finish() else { return Ok(()) };
+    let karaoke = collect.then(|| KaraokeGlyphs { glyphs: sung_glyphs });
+    let Some(path) = pb.finish() else { return Ok(karaoke) };
 
     let border = style.outline * scale;
     let shadow = style.shadow * scale;
@@ -743,19 +805,7 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<(), String
         frame.blend(&outline_mask, w, h, left, top, style.outline_color);
     }
     frame.blend(&glyph_mask, w, h, left, top, style.primary);
-    if let Some(sung_path) = sung_pb.finish() {
-        let sung_mask = coverage(&sung_path, None, w, h, dx, dy);
-        frame.blend(&sung_mask, w, h, left, top, style.secondary);
-    }
-    if let Some(part_path) = part_pb.finish() {
-        let mut part_mask = coverage(&part_path, None, w, h, dx, dy);
-        let cut = ((clip_x + dx).round().max(0.0) as usize).min(w);
-        for row in part_mask.chunks_mut(w) {
-            row[cut..].fill(0);
-        }
-        frame.blend(&part_mask, w, h, left, top, style.secondary);
-    }
-    Ok(())
+    Ok(karaoke)
 }
 
 /// The background every screen is drawn on: the background color (or the song's background picture) with the music
@@ -825,17 +875,45 @@ impl ScreenPlan {
         self.times.len().saturating_sub(1)
     }
 
-    /// Draw screen i (shown from times[i] to times[i + 1]) over the backdrop.
-    pub fn render(&self, i: usize, backdrop: &Frame) -> Result<Frame, String> {
-        let mut frame = backdrop.clone();
+    /// Draw screen i (shown from times[i] to times[i + 1]) over the backdrop. Screens that differ only in how much of a
+    /// karaoke verse is sung share one plainly drawn picture (kept in `cache`, so a caller should render consecutive
+    /// screens with the same cache and always over the same backdrop); the sung part is added on top of it.
+    pub fn render(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Frame, String> {
         let t = self.times[i];
-        for e in &self.events {
-            if e.start <= t && t < e.end {
-                draw_event(&mut frame, &self.styles[e.style], &e.text)?;
+        let active: Vec<&Event> = self.events.iter().filter(|e| e.start <= t && t < e.end).collect();
+        let key: Vec<(usize, &str)> = active.iter().map(|e| (e.style, without_hl(&e.text))).collect();
+        let cached = cache.base.is_some() && cache.key.len() == key.len() && cache.key.iter().zip(&key).all(|(a, b)| a.0 == b.0 && a.1 == b.1);
+        if !cached {
+            let mut base = backdrop.clone();
+            let mut karaoke = Vec::new();
+            for e in &active {
+                if let Some(glyphs) = draw_event(&mut base, &self.styles[e.style], &e.text)? {
+                    karaoke.push(glyphs);
+                }
+            }
+            cache.key = key.iter().map(|&(s, text)| (s, text.to_string())).collect();
+            cache.base = Some(base);
+            cache.karaoke = karaoke;
+        }
+        let mut frame = cache.base.clone().expect("base was just drawn");
+        // Sung parts go over everything else; the only karaoke events are on the topmost layer
+        let mut next = 0;
+        for e in &active {
+            if e.text.starts_with("{\\hl") {
+                draw_sung(&mut frame, &self.styles[e.style], &cache.karaoke[next], sung_letters(&e.text));
+                next += 1;
             }
         }
         Ok(frame)
     }
+}
+
+/// What `ScreenPlan::render` keeps from the previous screen.
+#[derive(Default)]
+pub struct ScreenCache {
+    key: Vec<(usize, String)>,
+    base: Option<Frame>,
+    karaoke: Vec<KaraokeGlyphs>,
 }
 
 // ---------------------------------------------------------------- encoding
@@ -1056,18 +1134,67 @@ impl Movie {
         // Each change moves to the first frame at or after it, so every screen lasts whole frames
         let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
         let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
-        let mut current: Option<(usize, std::sync::Arc<Vec<u8>>)> = None;
+        // Runs of frames showing the same screen: (screen, frames)
+        let valid: Vec<usize> = (0..count).filter(|&i| first_frame[i + 1] > first_frame[i]).collect();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        let mut at = 0;
         for n in 0..frames {
-            if n % 25 == 0 {
-                self.report_song(n as f64 / frames as f64, length);
+            while at + 1 < valid.len() && first_frame[valid[at + 1]] <= n {
+                at += 1;
             }
-            let screen = (0..count).rev().find(|&i| first_frame[i] <= n && first_frame[i + 1] > first_frame[i]).unwrap_or(0);
-            let screen = if count == 0 { usize::MAX } else { screen };
-            if current.as_ref().map(|c| c.0) != Some(screen) {
-                let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop)? };
-                current = Some((screen, std::sync::Arc::new(to_yuv420(&frame))));
+            let screen = match valid.get(at) {
+                _ if count == 0 => usize::MAX,
+                Some(&i) if first_frame[i] <= n => i,
+                _ => 0,
+            };
+            match runs.last_mut() {
+                Some(last) if last.0 == screen => last.1 += 1,
+                _ => runs.push((screen, 1)),
             }
-            self.push_frame(&current.as_ref().unwrap().1, 1000)?;
+        }
+        // Draw the screens on all cores. A worker takes a block of consecutive runs at a time, so the plain picture of a
+        // karaoke verse is drawn once per block and not once per screen.
+        const BLOCK: usize = 48;
+        let blocks = runs.len().div_ceil(BLOCK);
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(blocks).max(1);
+        let next_block = std::sync::atomic::AtomicUsize::new(0);
+        let frames_done = std::sync::atomic::AtomicUsize::new(0);
+        let (progress, done_secs, total_secs) = (self.progress.clone(), self.done_secs, self.total_secs);
+        type Drawn = (usize, Vec<std::sync::Arc<Vec<u8>>>);
+        let results: Vec<Result<Vec<Drawn>, String>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| -> Result<Vec<Drawn>, String> {
+                        let mut cache = ScreenCache::default();
+                        let mut drawn = Vec::new();
+                        loop {
+                            let b = next_block.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if b >= blocks {
+                                return Ok(drawn);
+                            }
+                            let mut pictures = Vec::new();
+                            for &(screen, length_frames) in &runs[b * BLOCK..((b + 1) * BLOCK).min(runs.len())] {
+                                let frame = if screen == usize::MAX { backdrop.clone() } else { plan.render(screen, backdrop, &mut cache)? };
+                                pictures.push(std::sync::Arc::new(to_yuv420(&frame)));
+                                let finished = frames_done.fetch_add(length_frames, std::sync::atomic::Ordering::Relaxed) + length_frames;
+                                report_at_least(&progress, (done_secs + finished as f64 / frames as f64 * length) / total_secs * DRAW_SHARE);
+                            }
+                            drawn.push((b, pictures));
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("video drawing thread failed".into()))).collect()
+        });
+        let mut drawn: Vec<Drawn> = Vec::new();
+        for r in results {
+            drawn.extend(r?);
+        }
+        drawn.sort_by_key(|d| d.0);
+        for (&(_, length_frames), picture) in runs.iter().zip(drawn.iter().flat_map(|d| d.1.iter())) {
+            for _ in 0..length_frames {
+                self.push_frame(picture, 1000)?;
+            }
         }
         // Audio covers the same span as this song's video
         let video_secs = (self.video_time - segment_start) as f64 / self.video_timescale as f64;
@@ -1283,6 +1410,34 @@ mod tests {
         assert_eq!(karaoke_steps(&edited), None);
         assert_eq!(sung_letters("{\\hl 7.5}Listen, baby"), 7.5);
         assert_eq!(sung_letters("Listen"), 0.0);
+    }
+
+    #[test]
+    fn sung_part_over_a_cached_plain_screen_matches_a_fresh_draw() {
+        if font(true).is_err() {
+            return; // no Arial / Liberation Sans on this machine
+        }
+        let script = "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: ActiveVerse,Arial,60,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,50,50,0,1\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{\\hl 0.000}Hello there world\n\
+            Dialogue: 1,0:00:01.00,0:00:02.00,ActiveVerse,,0,0,0,,{\\hl 7.500}Hello there world\n\
+            Dialogue: 1,0:00:02.00,0:00:03.00,ActiveVerse,,0,0,0,,{\\hl 14.000}Hello there world\n";
+        let plan = ScreenPlan::new(script);
+        let backdrop = Frame::new((10, 20, 30));
+        let mut shared = ScreenCache::default();
+        let mut frames = Vec::new();
+        for i in 0..plan.count() {
+            let cached = plan.render(i, &backdrop, &mut shared).unwrap();
+            let fresh = plan.render(i, &backdrop, &mut ScreenCache::default()).unwrap();
+            assert!(cached.rgb == fresh.rgb, "screen {i} differs when the plain picture is reused");
+            frames.push(cached);
+        }
+        // More of the text is colored on every screen: the green sung color shows up and grows
+        let green = |f: &Frame| f.rgb.chunks_exact(3).filter(|p| p[1] > 200 && p[0] < 100).count();
+        assert_eq!(green(&frames[0]), 0);
+        assert!(green(&frames[1]) > 0 && green(&frames[2]) > green(&frames[1]));
     }
 
     #[test]
