@@ -40,7 +40,7 @@ pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String])
     let timed = word_timing::time_words(verses, &transcript.words, shift)?;
 
     let mut extra = Map::new();
-    extra.insert("usage".into(), json!({"provider": "elevenlabs", "audio_seconds": transcript.audio_seconds}));
+    extra.insert("usage".into(), json!({"provider": "elevenlabs", "audio_seconds": transcript.audio_seconds, "price_per_hour": scribe::PRICE_PER_HOUR_USD, "cost_usd": scribe::cost_usd(transcript.audio_seconds)}));
     extra.insert("offset_seconds".into(), json!(shift));
     let mut out = word_timing::to_json(timed, extra);
     if let Some(Value::Array(list)) = out.get_mut("warnings") {

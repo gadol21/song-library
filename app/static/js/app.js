@@ -1103,7 +1103,17 @@ async function deriveKaraoke() {
 // ---------- Automatic timing of the words ----------
 function renderTranscriptionUsage(usage) {
   if (!usage) return "";
-  return `<p class="ai-note">תומללו ${(usage.audio_seconds / 60).toFixed(1)} דקות שמע ב-ElevenLabs (Scribe v2). זה נספר מול המכסה של החשבון.</p>`;
+  const minutes = (usage.audio_seconds / 60).toFixed(1);
+  return `
+    <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
+    <table class="ai-cost-table">
+      <tr>
+        <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
+            <small style="color: var(--text-muted);">$${usage.price_per_hour} לשעת שמע</small></td>
+        <td>${formatUsd(usage.cost_usd)}</td>
+      </tr>
+    </table>
+    <p class="ai-note">זה המחיר לפי התעריף בתשלום. בתוכנית החינמית של ElevenLabs הדקות נספרות מול המכסה בלבד.</p>`;
 }
 
 function setupAutoTiming() {

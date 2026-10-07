@@ -16,6 +16,14 @@ use crate::config;
 /// Env var holding the key (the first one set wins)
 pub const API_KEY_VARS: [&str; 2] = ["ELEVENLABS_API_KEY", "XI_API_KEY"];
 
+/// Scribe v2 list price on the paid API plan (USD per hour of audio), given by the owner in Oct 2026
+pub const PRICE_PER_HOUR_USD: f64 = 0.22;
+
+/// What transcribing `audio_seconds` of audio costs
+pub fn cost_usd(audio_seconds: f64) -> f64 {
+    audio_seconds / 3600.0 * PRICE_PER_HOUR_USD
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
     pub text: String,
@@ -127,6 +135,12 @@ mod tests {
         assert_eq!(t.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["Listen,", "baby."]);
         assert_eq!(t.audio_seconds, 151.56);
         assert!(parse_response(&serde_json::json!({"nope": 1})).is_err());
+    }
+
+    #[test]
+    fn cost_is_per_hour_of_audio() {
+        assert!((cost_usd(3600.0) - 0.22).abs() < 1e-12);
+        assert!((cost_usd(151.56) - 0.009262).abs() < 1e-5);
     }
 
     #[test]
