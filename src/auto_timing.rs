@@ -67,6 +67,10 @@ pub async fn time_song(singer: &Path, karaoke: Option<&Path>, verses: &[String],
     let mut extra = Map::new();
     extra.insert("usage".into(), json!({"provider": "elevenlabs", "audio_seconds": transcript.audio_seconds, "price_per_hour": scribe::PRICE_PER_HOUR_USD, "cost_usd": scribe::cost_usd(transcript.audio_seconds)}));
     extra.insert("offset_seconds".into(), json!(shift));
+    // The untouched response, for the studio to save with the song (a single verse's clip is only a piece of the song)
+    if window.is_none() {
+        extra.insert("transcript".into(), json!({"provider": "elevenlabs", "model_id": "scribe_v2", "language_code": language, "offset_seconds": shift, "response": transcript.raw}));
+    }
     let mut out = word_timing::to_json(timed, extra);
     if let Some(Value::Array(list)) = out.get_mut("warnings") {
         list.splice(0..0, warnings.into_iter().map(Value::from));

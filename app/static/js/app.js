@@ -48,6 +48,7 @@ let studioTheme = "blank";     // the song's background: blank, aurora, spotligh
 const noColors = () => ({ bg_color: null, text_color: null, title_color: null, glow_color: null, light_color: null });
 let studioBrightness = null;   // Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default
 let studioColors = noColors();  // the song's own colors (#rrggbb); null = the default
+let studioTranscript = null;  // the raw speech-to-text response of the last automatic timing, sent with the next save
 let studioBackground = null;   // the AI picture: { url, base64, textColor }; base64 is set only for a picture not yet saved
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
 
@@ -806,6 +807,7 @@ async function runAiTiming(progressMessage, sendRequest) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
 
+    if (data.transcript) studioTranscript = data.transcript;
     // Apply to the verses that still have the text that was sent (the lyrics may have been edited meanwhile)
     const notes = [...data.warnings];
     let timed = 0;
@@ -2057,6 +2059,9 @@ async function saveCurrentSong(redirect = true) {
   if (studioTheme === "ai" && studioBackground && studioBackground.base64) {
     formData.append("background_png", studioBackground.base64);
   }
+  if (studioTranscript) {
+    formData.append("transcript_json", JSON.stringify(studioTranscript));
+  }
 
   showToast("שומר שיר במאגר הקבצים...", "info");
   try {
@@ -2066,6 +2071,7 @@ async function saveCurrentSong(redirect = true) {
     });
     const saved = await res.json();
     currentEditingSong = saved;
+    studioTranscript = null;  // stored on the server now
     updateAudioUi();
     // The picture is on the server now
     studioBackground = saved.has_background ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null } : null;
@@ -2144,6 +2150,7 @@ function resetStudio() {
   studioColors = noColors();
   studioBrightness = null;
   studioBackground = null;
+  studioTranscript = null;
   document.getElementById("theme-prompt").value = "";
   updateSongThemeUi();
   document.getElementById("verse-count-badge").innerText = "זוהו 0 בתים";
