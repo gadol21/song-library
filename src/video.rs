@@ -1084,7 +1084,14 @@ impl VideoEncoder {
             .adaptive_quantization(false)
             .background_detection(false)
             .vui(VuiConfig::bt601());
-        let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        let mut encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        // OpenH264 logs "bEnableFrameSkip = 0, bitrate can't be controlled..." while initializing (on the first
+        // frame), before the crate applies its own quiet level. Frame skipping must stay off (every screen has to
+        // appear on time), so silence the log first. 25 = ENCODER_OPTION_TRACE_LEVEL, 0 = WELS_LOG_QUIET.
+        unsafe {
+            let mut level: i32 = 0;
+            encoder.raw_api().set_option(25, std::ptr::addr_of_mut!(level).cast());
+        }
         Ok(VideoEncoder { encoder, sps: Vec::new(), pps: Vec::new() })
     }
 
