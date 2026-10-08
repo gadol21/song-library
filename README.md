@@ -33,7 +33,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Generates intro title slides and slide-per-verse with song progress indicators.
    - **Background theme per song** (chosen in the studio, used by both the deck and the video): a plain background, *Aurora Glow* (soft colored glows in the corners), *Spotlight Stage* (a cone of light on a dark stage), or an *AI-generated picture* made by Gemini from the song's title, artist and lyrics (optionally with your own extra instructions). Each song also has its own background, text and title colors (set in the studio; the glows follow them, and an AI picture is generated for the chosen text color).
    - Embeds the song's audio and, for timed songs, advances the slides by themselves in sync with it (start the slide show and it plays).
-   - For songs with word timing, each word is colored in (PowerPoint animations) at the moment it is sung, like the karaoke video (an option in the export dialog, on by default).
+   - For songs with word timing, each word fills in gradually (PowerPoint animations) from its start to its end as it is sung, like the karaoke video (an option in the export dialog, on by default).
 
 5. **🎬 1-Click Full Movie (.mp4) Generator**:
    - **Performance Movies**: Export the entire setlist into a single, seamless 720p HD MP4 video with intro cards, audio tracks, and synchronized lyrics!
