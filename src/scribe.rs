@@ -35,6 +35,8 @@ pub struct Word {
 pub struct Transcript {
     pub words: Vec<Word>,
     pub audio_seconds: f64,
+    /// The response body as ElevenLabs sent it (every field), kept with the song
+    pub raw: Value,
 }
 
 #[derive(Debug)]
@@ -63,7 +65,7 @@ pub fn parse_response(v: &Value) -> Result<Transcript, ScribeError> {
         }
     }
     let audio_seconds = v.get("audio_duration_secs").and_then(Value::as_f64).unwrap_or_else(|| out.last().map_or(0.0, |w| w.end));
-    Ok(Transcript { words: out, audio_seconds })
+    Ok(Transcript { words: out, audio_seconds, raw: v.clone() })
 }
 
 fn friendly_error(status: u16, body: &str) -> ScribeError {
@@ -134,6 +136,7 @@ mod tests {
         let t = parse_response(&v).unwrap();
         assert_eq!(t.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), vec!["Listen,", "baby."]);
         assert_eq!(t.audio_seconds, 151.56);
+        assert_eq!(t.raw, v); // the spacing and audio events stay in the stored copy
         assert!(parse_response(&serde_json::json!({"nope": 1})).is_err());
     }
 

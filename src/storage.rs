@@ -113,6 +113,19 @@ pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
     std::fs::write(folder.join(BACKGROUND_FILE), png)
 }
 
+/// The song's raw speech-to-text response (with the shift that was used to move it onto the karaoke timeline)
+pub const TRANSCRIPT_FILE: &str = "transcript.json";
+
+pub fn save_transcript(song_id: &str, json: &Value) -> std::io::Result<()> {
+    let folder = paths().songs.join(song_id);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join(TRANSCRIPT_FILE), serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?)
+}
+
+pub fn transcript_path(song_id: &str) -> PathBuf {
+    paths().songs.join(song_id).join(TRANSCRIPT_FILE)
+}
+
 pub fn background_path(song_id: &str) -> PathBuf {
     paths().songs.join(song_id).join(BACKGROUND_FILE)
 }
@@ -170,6 +183,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
         data.insert("has_audio".into(), json!(!audio.is_empty()));
         data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
         data.insert("has_singer".into(), json!(!singer_files(&folder).is_empty()));
+        data.insert("has_transcript".into(), json!(folder.join(TRANSCRIPT_FILE).exists()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
         }
@@ -201,6 +215,7 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
             data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
             let singer = singer_files(&folder);
             data.insert("has_singer".into(), json!(!singer.is_empty()));
+            data.insert("has_transcript".into(), json!(folder.join(TRANSCRIPT_FILE).exists()));
             if let Some(first) = singer.first() {
                 data.insert("singer_path".into(), json!(first.to_string_lossy()));
             }

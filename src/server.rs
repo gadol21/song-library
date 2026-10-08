@@ -149,6 +149,11 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         None => None,
     };
+    // The raw transcript of the last automatic timing (JSON text), stored beside the song
+    let transcript = match form.fields.get("transcript_json").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        Some(text) => Some(serde_json::from_str::<Value>(text).map_err(|e| bad_request(format!("Invalid transcript: {}", e)))?),
+        None => None,
+    };
     let audio = form.audio("audio_file");
     let singer = form.audio("singer_file");
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Dict> {
@@ -156,9 +161,13 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         if let Some(png) = &background_png {
             storage::save_background(py::get_str(&saved, "id", ""), png)?;
         }
+        if let Some(t) = &transcript {
+            storage::save_transcript(py::get_str(&saved, "id", ""), t)?;
+        }
         if storage::background_path(py::get_str(&saved, "id", "")).exists() {
             saved.insert("has_background".into(), json!(true));
         }
+        saved.insert("has_transcript".into(), json!(storage::transcript_path(py::get_str(&saved, "id", "")).exists()));
         Ok(saved)
     })
     .await
@@ -246,6 +255,14 @@ async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
         return Err(not_found("Background not found"));
     }
     file_response(&path, "image/png", None, &headers).await
+}
+
+async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let path = storage::transcript_path(&id);
+    if !path.exists() {
+        return Err(not_found("Transcript not found"));
+    }
+    file_response(&path, "application/json", None, &headers).await
 }
 
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -654,6 +671,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/bpm", get(song_bpm))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
+        .route("/api/songs/{id}/transcript", get(song_transcript))
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
