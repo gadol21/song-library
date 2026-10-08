@@ -221,6 +221,33 @@ fn lcs(a: &[String], b: &[String]) -> usize {
     row[b.len()]
 }
 
+/// Cuts `run` into consecutive stretches that each repeat `words` (the stretch ends are free to differ from the verse's
+/// length by 2 words, since the recognizer adds and drops words). None unless there are at least two and all of the run
+/// is covered.
+fn tile_repeats(run: &[String], words: &[String]) -> Option<Vec<(usize, usize)>> {
+    let l = words.len();
+    if l < 3 || run.len() < l + l / 2 {
+        return None;
+    }
+    let (mut at, mut parts) = (0, Vec::new());
+    while at < run.len() {
+        let mut best: Option<(f64, usize)> = None;
+        for end in (at + l.saturating_sub(2)).max(at + 1)..=(at + l + 2).min(run.len()) {
+            let similarity = lcs(&run[at..end], words) as f64 / (end - at).max(l) as f64;
+            if best.map_or(true, |(b, _)| similarity > b + 1e-9) {
+                best = Some((similarity, end));
+            }
+        }
+        let (similarity, end) = best?;
+        if similarity < MIN_REPEAT_SIMILARITY {
+            return None;
+        }
+        parts.push((at, end - 1));
+        at = end;
+    }
+    (parts.len() >= 2).then_some(parts)
+}
+
 /// The stretches of heard words between matched lyrics words (or before the first / after the last) that no lyrics word
 /// was matched to, with what each one is. `heard` and `lyrics` are normalized words, `verse_of` the verse of each lyrics
 /// word, `matched` as `align_verses` returns it and `starts` the times the heard words start.
@@ -283,7 +310,27 @@ fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched:
                 best = Some((similarity, v));
             }
         }
+        // Several repeats of one lyrics verse in a row (the chorus sung four times, written once)
+        {
+            let tiles = verse_words.iter().enumerate().find_map(|(v, words)| tile_repeats(run, words).map(|t| (v, t)));
+            if let Some((v, parts)) = tiles {
+                for (a, b) in parts {
+                    out.push(Extra { first: from + a, last: from + b, after_verse, before_verse, kind: ExtraKind::Repeat(v) });
+                }
+                continue;
+            }
+        }
+        // The verse before is only the start of the verse this sounds like, and this is the rest of it (lyrics that write
+        // "Hey Jude..." for the whole chorus)
+        let continues = |source: usize| {
+            let Some(a) = after_verse.filter(|&a| a != source) else { return false };
+            let (start, whole) = (&verse_words[a], &verse_words[source]);
+            start.len() < whole.len()
+                && lcs(start, &whole[..start.len()]) as f64 >= MIN_REPEAT_SIMILARITY * start.len() as f64
+                && lcs(run, &whole[start.len()..]) as f64 >= MIN_REPEAT_SIMILARITY * r as f64
+        };
         let kind = match best {
+            Some((similarity, verse)) if similarity >= MIN_REPEAT_SIMILARITY && continues(verse) => ExtraKind::Tail,
             Some((similarity, verse)) if similarity >= MIN_REPEAT_SIMILARITY => ExtraKind::Repeat(verse),
             _ if left.is_some_and(|(_, s)| starts[from] - starts[s] <= TAIL_GAP_SECONDS) => ExtraKind::Tail,
             _ => ExtraKind::Other,
@@ -368,7 +415,7 @@ pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_sin
             augmented.push(verses[i].clone());
             add_repeats_after(Some(i), &mut texts, &mut augmented);
         }
-        let (more, _) = time_verses(&augmented, transcript, &kept, karaoke_minus_singer, false);
+        let (more, _) = time_verses(&augmented, transcript, &kept, karaoke_minus_singer, true);
         timed.with_repeats = Some(json!({"verses": texts, "timings": more.timings, "lines": more.lines, "inserted": inserted}));
     }
     Ok(timed)
@@ -619,5 +666,24 @@ mod tests {
         let t = sing("one two three four five six and then seven more words follow here", 0.0);
         assert!(time_words(&verses, &t, 0.0, false).unwrap().extras.is_empty());
         assert_eq!(time_words(&verses, &t, 0.0, true).unwrap().extras.len(), 1);
+    }
+
+    #[test]
+    fn a_chorus_sung_many_times_and_a_chorus_written_as_its_start() {
+        let chorus = "you are the best there is no one like you";
+        let mut t = sing("a b c d e f g h", 0.0);
+        for k in 0..4 {
+            t.extend(sing(chorus, 10.0 + 10.0 * k as f64));
+        }
+        // Written once, the last time only as its first words
+        let verses = vec!["a b c d e f g h".to_string(), chorus.to_string(), "you are".to_string()];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        let kinds: Vec<_> = timed.extras.iter().map(|e| e["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, vec!["repeat", "repeat", "tail"], "{:?}", timed.extras);
+        // The verse of the last chorus' start is on screen through the rest of it
+        assert!(timed.timings[2]["end_time"].as_f64().unwrap() > 43.5);
+        let more = timed.with_repeats.unwrap();
+        assert_eq!(more["verses"].as_array().unwrap().len(), 5);
+        assert!(more["timings"].as_array().unwrap().iter().all(|t| !t["start_time"].is_null()));
     }
 }
