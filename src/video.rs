@@ -153,6 +153,38 @@ fn sung_at(steps: &[(f64, f64, usize, usize)], t: f64) -> f64 {
 /// Seconds between the screens of a word being colored in (one video frame at the karaoke frame rate).
 const KARAOKE_STEP: f64 = 1.0 / KARAOKE_FRAME_RATE;
 
+/// How long before its first word a verse's slide appears, at most.
+pub const SLIDE_LEAD_SECONDS: f64 = 3.0;
+/// Silence kept between the last word of a verse and the next verse's slide appearing.
+const SLIDE_LEAD_MARGIN: f64 = 0.15;
+
+/// When the voice is done with a verse: the end of its last timed word (or line), else its `end_time`.
+fn sung_until(v: &Value) -> Option<f64> {
+    let start = start_of(v);
+    let from_words = karaoke_steps(v).and_then(|_| {
+        let line = v.get("lines")?.as_array()?.last()?;
+        let word = line.get("words").and_then(Value::as_array).and_then(|w| w.last()).and_then(|w| w.get("end_time"));
+        word.or_else(|| line.get("end_time")).and_then(py::float)
+    });
+    from_words.or_else(|| v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float)).filter(|&e| e > start)
+}
+
+/// When each slide appears, for verses sorted by start: up to `SLIDE_LEAD_SECONDS` before the verse's first word, but never
+/// before the previous verse has been sung out (plus a small margin). A verse that follows one whose end is unknown
+/// appears exactly at its start.
+pub fn slide_starts(verses: &[Value]) -> Vec<f64> {
+    let mut shown: Vec<f64> = Vec::with_capacity(verses.len());
+    for (i, v) in verses.iter().enumerate() {
+        let start = start_of(v).max(0.0);
+        let earliest = match i {
+            0 => 0.0,
+            _ => sung_until(&verses[i - 1]).map_or(start, |e| e + SLIDE_LEAD_MARGIN).max(shown[i - 1]),
+        };
+        shown.push((start - SLIDE_LEAD_SECONDS).max(earliest).min(start));
+    }
+    shown
+}
+
 /// The Advanced SubStation Alpha script describing the whole song.
 pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -> String {
     let title = py::get_str(song, "title", "");
@@ -207,8 +239,10 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         format!("Dialogue: 0,0:00:00.00,{},Header,,0,0,0,,{}", format_ass_time(total_duration), header_text),
     ];
 
+    let shown = slide_starts(&verses);
     for (idx, v) in verses.iter().enumerate() {
         let start = start_of(v).max(0.0);
+        let show = shown[idx];
         // End: until the next verse starts, or end_time, or start + 6s
         let end_time = v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float);
         let end = match end_time {
@@ -222,14 +256,16 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
             }
             _ => total_duration.min(start + 6.0),
         };
+        // The next slide may appear before this verse's end: make room for it
+        let end = shown.get(idx + 1).map_or(end, |&next| end.min(next)).max(show);
         let formatted = verse_lines(v).join("\\N");
-        let (start_s, end_s) = (format_ass_time(start), format_ass_time(end));
+        let (start_s, end_s) = (format_ass_time(show), format_ass_time(end));
         match karaoke_steps(v) {
             // Karaoke: the verse is shown in steps of one frame, the sung part growing letter by letter inside each word
             Some(steps) => {
-                let mut at = start;
+                let mut at = show;
                 let mut current = 0.0;
-                let mut t = start;
+                let mut t = show;
                 while t < end - 0.005 {
                     let next = (t + KARAOKE_STEP).min(end);
                     let value = sung_at(&steps, (t + next) / 2.0);
@@ -1625,6 +1661,25 @@ mod tests {
         }
         println!("per screen render_yuv (whole path, incl. the first): {:?}", t.elapsed() / plan.count() as u32);
         std::hint::black_box(first);
+    }
+
+    #[test]
+    fn slides_appear_up_to_three_seconds_early_but_not_before_the_previous_verse_is_sung() {
+        let verse = |text: &str, start: f64, end: Value| serde_json::json!({"text": text, "start_time": start, "end_time": end});
+        let words = |a: f64, b: f64| {
+            serde_json::json!({"text": "ab cd", "start_time": a, "end_time": b + 0.8, "lines": [
+                {"text": "ab cd", "start_time": a, "end_time": b, "words": [
+                    {"text": "ab", "start_time": a, "end_time": b - 0.5}, {"text": "cd", "start_time": b - 0.5, "end_time": b}]}]})
+        };
+        // Big silence: the full 3 s. Smaller silence: right after the last word (ends 32.0) + margin. No silence: at its start.
+        let verses = vec![words(10.0, 12.0), words(30.0, 32.0), words(33.0, 35.0), words(35.1, 36.0)];
+        let rounded: Vec<f64> = slide_starts(&verses).iter().map(|t| (t * 100.0).round() / 100.0).collect();
+        assert_eq!(rounded, vec![7.0, 27.0, 32.15, 35.1]);
+        // Verse ending unknown: no lead, since we can't tell when the voice is done
+        let verses = vec![verse("a", 10.0, Value::Null), verse("b", 20.0, Value::Null)];
+        assert_eq!(slide_starts(&verses), vec![7.0, 20.0]);
+        // Near the song's start the slide cannot appear before 0
+        assert_eq!(slide_starts(&[verse("a", 1.0, serde_json::json!(5.0))]), vec![0.0]);
     }
 
     #[test]
