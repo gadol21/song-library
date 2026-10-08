@@ -424,10 +424,11 @@ pub struct SlidePlan {
 
 /// Seconds each of the song's slides is shown so the deck follows the audio, or None if the verses have no timings.
 ///
-/// A verse slide lasts from its start to the next verse's start (so gaps stay on screen and the slides never drift
-/// from the audio); the last one lasts until the end of the audio, else its end_time. The audio starts on the title
-/// slide, which then lasts until the first verse starts; if that is (almost) at 0 the title slide is a short lead-in
-/// and the audio starts on the first verse slide.
+/// A verse slide lasts from its appearing (up to 3 s before its first word, never before the previous verse is sung out,
+/// see `video::slide_starts`) to the next slide's appearing, so the slides never drift from the audio; the last one lasts
+/// until the end of the audio, else its end_time. The audio starts on the title slide, which then lasts until the first
+/// verse appears (at least `MIN_TITLE_SECONDS`); if the first verse starts (almost) at 0 the title slide is a short
+/// lead-in and the audio starts on the first verse slide.
 pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
     let verses = verses_of(song);
     if verses.is_empty() {
@@ -450,12 +451,17 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
         Some(e) if e > last_start => e,
         _ => last_start + LAST_VERSE_FALLBACK_SECONDS,
     };
-    let mut durations: Vec<f64> = starts.iter().zip(starts.iter().skip(1).chain(std::iter::once(&end))).map(|(a, b)| b - a).collect();
+    // Slides change a little before their verse is sung (see `slide_starts`); the last verse still ends at `end`
+    let mut shown = crate::video::slide_starts(&verses);
     if starts[0] >= MIN_TITLE_SECONDS {
-        return Some(SlidePlan { title: starts[0], verses: durations, audio_on_title: true });
+        shown[0] = shown[0].max(MIN_TITLE_SECONDS);
+    }
+    let mut durations: Vec<f64> = shown.iter().zip(shown.iter().skip(1).chain(std::iter::once(&end))).map(|(a, b)| (b - a).max(0.0)).collect();
+    if starts[0] >= MIN_TITLE_SECONDS {
+        return Some(SlidePlan { title: shown[0], verses: durations, audio_on_title: true });
     }
     // The first verse slide carries the audio, which starts at 0 of the song, so it also covers the time before its start
-    durations[0] += starts[0];
+    durations[0] += shown[0];
     Some(SlidePlan { title: LEAD_IN_SECONDS, verses: durations, audio_on_title: false })
 }
 
