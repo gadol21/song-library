@@ -108,7 +108,7 @@ fn is_timed(v: &Value) -> bool {
 /// words are not timed) (start, end, letters before it, its letters). The word is colored letter by letter from its start
 /// to its end. None when the verse has no usable line timing: it must match the verse's current text line by line, so a
 /// verse whose text was edited afterwards is shown plainly.
-fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize)>> {
+pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize)>> {
     let timed = verse.get("lines")?.as_array()?;
     let shown = verse_lines(verse);
     if timed.len() != shown.len() || timed.is_empty() {
