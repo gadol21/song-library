@@ -164,10 +164,15 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
     verses.sort_by(|a, b| start_of(a).partial_cmp(&start_of(b)).unwrap_or(std::cmp::Ordering::Equal));
     let header_text = if artist.is_empty() { title.to_string() } else { format!("{} - {}", title, artist) };
 
-    // One font size for the whole song: the largest at which its longest verse still fits
+    // The header has one size for the whole song; each verse gets the largest size at which that verse fits
     let header_size = fit_ass_font_size(&[vec![header_text.clone()]], VIDEO_W - 2.0 * HEADER_MARGIN_X as f64, HEADER_HEIGHT, MAX_HEADER_SIZE);
-    let blocks: Vec<Vec<String>> = verses.iter().map(verse_lines).collect();
-    let verse_size = MIN_VERSE_SIZE.max(fit_ass_font_size(&blocks, VIDEO_W - 2.0 * VERSE_MARGIN_X as f64, VERSE_HEIGHT, MAX_VERSE_SIZE));
+    let verse_sizes: Vec<i64> = verses
+        .iter()
+        .map(|v| MIN_VERSE_SIZE.max(fit_ass_font_size(&[verse_lines(v)], VIDEO_W - 2.0 * VERSE_MARGIN_X as f64, VERSE_HEIGHT, MAX_VERSE_SIZE)))
+        .collect();
+    let mut distinct_sizes = verse_sizes.clone();
+    distinct_sizes.sort_unstable();
+    distinct_sizes.dedup();
 
     let title_col = ass_color(&theme.title_color, 0);
     let highlight_col = ass_color(&crate::theme::highlight_color(song, &theme.text_color), 0);
@@ -196,8 +201,6 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".into(),
         // Title at the top center
         format!("Style: Header,Arial,{},{},&H00000000,{},&H80000000,1,0,0,0,100,100,0,0,1,{},{},8,{},{},{},1", header_size, title_col, header_outline, header_border, header_shadow, HEADER_MARGIN_X, HEADER_MARGIN_X, HEADER_MARGIN_TOP),
-        // Active verse: centered, as large as fits, with a dark outline
-        format!("Style: ActiveVerse,Arial,{},{},{},{},&HA0000000,1,0,0,0,100,100,0,0,1,{},{},5,{},{},0,1", verse_size, text_col, highlight_col, verse_outline, verse_border, verse_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X),
         // Next verse preview: bottom, smaller, faded text color
         format!("Style: NextVerse,Arial,{},{},&H00000000,{},&HA0000000,0,0,0,0,100,100,0,0,1,{},{},2,{},{},{},1", NEXT_FONT_SIZE, next_col, next_outline, next_border, next_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X, NEXT_MARGIN_BOTTOM),
         String::new(),
@@ -206,8 +209,17 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         // Persistent title at top for the whole song
         format!("Dialogue: 0,0:00:00.00,{},Header,,0,0,0,,{}", format_ass_time(total_duration), header_text),
     ];
+    // Active verse styles, one per distinct size: centered, as large as the verse fits, with a dark outline
+    let styles_end = lines.iter().position(|l| l == "[Events]").map_or(lines.len(), |i| i - 1);
+    for (n, size) in distinct_sizes.iter().enumerate() {
+        lines.insert(
+            styles_end + n,
+            format!("Style: ActiveVerse{},Arial,{},{},{},{},&HA0000000,1,0,0,0,100,100,0,0,1,{},{},5,{},{},0,1", size, size, text_col, highlight_col, verse_outline, verse_border, verse_shadow, VERSE_MARGIN_X, VERSE_MARGIN_X),
+        );
+    }
 
     for (idx, v) in verses.iter().enumerate() {
+        let style = format!("ActiveVerse{}", verse_sizes[idx]);
         let start = start_of(v).max(0.0);
         // End: until the next verse starts, or end_time, or start + 6s
         let end_time = v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float);
@@ -236,16 +248,16 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
                     // Frames showing the same thing are one event
                     if (value - current).abs() > 1e-9 {
                         if t > at + 0.005 {
-                            lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(t), current, formatted));
+                            lines.push(format!("Dialogue: 1,{},{},{},,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(t), style, current, formatted));
                             at = t;
                         }
                         current = value;
                     }
                     t = next;
                 }
-                lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(end), current, formatted));
+                lines.push(format!("Dialogue: 1,{},{},{},,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(end), style, current, formatted));
             }
-            None => lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{}", start_s, end_s, formatted)),
+            None => lines.push(format!("Dialogue: 1,{},{},{},,0,0,0,,{}", start_s, end_s, style, formatted)),
         }
         if idx + 1 < verses.len() {
             let next_lines = verse_lines(&verses[idx + 1]);
