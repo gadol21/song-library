@@ -688,6 +688,8 @@ struct SungGlyph {
     /// Pen position of this glyph and of the next one, in pixels
     x: f32,
     next_x: f32,
+    /// Sung in the right-to-left direction (Hebrew, Arabic): the color fills the glyph from its right edge
+    rtl: bool,
 }
 
 /// The glyphs of a karaoke event (one with a `{\hl N}` override). The event is drawn plain once; each screen then only
@@ -709,20 +711,32 @@ fn draw_sung(frame: &mut Frame, style: &Style, karaoke: &KaraokeGlyphs, sung: f6
     }
 }
 
-/// Color a glyph, its left `part` (0..1] of the way along its width only when the letter is being sung right now.
+/// Color a glyph, its first `part` (0..1] of the way along its width (from the left, or from the right in a right-to-left
+/// glyph) only when the letter is being sung right now.
 fn draw_glyph(frame: &mut Frame, style: &Style, g: &SungGlyph, part: f64) {
     if part >= 1.0 {
         frame.blend(&g.mask, g.w, g.h, g.left, g.top, style.secondary);
         return;
     }
-    let clip = g.x + (g.next_x - g.x) * part as f32;
-    let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
-    if cut == 0 {
-        return;
-    }
     let mut mask = g.mask.clone();
-    for row in mask.chunks_mut(g.w) {
-        row[cut..].fill(0);
+    if g.rtl {
+        let clip = g.next_x - (g.next_x - g.x) * part as f32;
+        let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
+        if cut == g.w {
+            return;
+        }
+        for row in mask.chunks_mut(g.w) {
+            row[..cut].fill(0);
+        }
+    } else {
+        let clip = g.x + (g.next_x - g.x) * part as f32;
+        let cut = ((clip - g.left as f32).round().max(0.0) as usize).min(g.w);
+        if cut == 0 {
+            return;
+        }
+        for row in mask.chunks_mut(g.w) {
+            row[cut..].fill(0);
+        }
     }
     frame.blend(&mask, g.w, g.h, g.left, g.top, style.secondary);
 }
@@ -738,6 +752,20 @@ fn glyph_rect(g: &SungGlyph) -> Option<Rect> {
 
 fn union(a: Option<Rect>, b: Rect) -> Rect {
     a.map_or(b, |a| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Whether glyph `i` of a shaped line sits in a right-to-left stretch: the glyphs go left to right on screen, so there the
+/// text positions (clusters) run backwards. Judged from the nearest glyph of another cluster, the right one first; a lone
+/// glyph is judged by its character.
+fn glyph_is_rtl(glyphs: &[Placed], i: usize, text: &str) -> bool {
+    let cluster = glyphs[i].cluster;
+    if let Some(n) = glyphs[i + 1..].iter().find(|n| n.cluster != cluster) {
+        return n.cluster < cluster;
+    }
+    if let Some(p) = glyphs[..i].iter().rev().find(|p| p.cluster != cluster) {
+        return p.cluster > cluster;
+    }
+    text.get(cluster..).and_then(|t| t.chars().next()).is_some_and(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'))
 }
 
 /// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text. A karaoke event is drawn
@@ -787,7 +815,7 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
             _ => margin_l + (max_width_px - width_px) / 2.0,
         };
         let baseline = first_baseline + i as f64 * line_h;
-        for g in &line.glyphs {
+        for (gi, g) in line.glyphs.iter().enumerate() {
             let mut sink = PathSink {
                 pb: &mut pb,
                 x: (x0 + (g.x + g.dx) * units_to_px) as f32,
@@ -810,6 +838,7 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
                     let gw = ((b.right() as f64).ceil() as i64 - gl + 1).max(1) as usize;
                     let gh = ((b.bottom() as f64).ceil() as i64 - gt + 1).max(1) as usize;
                     let next = line.glyphs.iter().find(|n| n.x > g.x).map_or(line.width, |n| n.x);
+                    let rtl = glyph_is_rtl(&line.glyphs, gi, &lines[i]);
                     sung_glyphs.push(SungGlyph {
                         index: letters_before + lines[i].get(..g.cluster).map_or(0, |head| head.chars().filter(|c| !c.is_whitespace()).count()),
                         left: gl,
@@ -819,6 +848,7 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
                         mask: coverage(&glyph_path, None, gw, gh, -gl as f32, -gt as f32),
                         x: (x0 + g.x * units_to_px) as f32,
                         next_x: (x0 + next * units_to_px) as f32,
+                        rtl,
                     });
                 }
             }
@@ -1734,6 +1764,34 @@ mod tests {
             let yuv = plan.render_yuv(i, &backdrop, &mut yuv_cache).unwrap();
             assert!(yuv == to_yuv420(&frames[i]), "yuv of screen {i} differs from a full conversion");
         }
+    }
+
+    #[test]
+    fn hebrew_letters_fill_from_the_right() {
+        if font(true).is_err() {
+            return;
+        }
+        let script = |text: &str| format!("[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: ActiveVerse,Arial,200,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,0,0,5,50,50,0,1\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{{\\hl 0.500}}{text}\n");
+        // The x range of the colored and of the uncolored part of a lone letter sung to its middle
+        let ranges = |text: &str| {
+            let plan = ScreenPlan::new(&script(text));
+            let frame = plan.render(0, &Frame::new((0, 0, 0)), &mut ScreenCache::default()).unwrap();
+            let (mut green, mut white) = ((usize::MAX, 0), (usize::MAX, 0));
+            for (i, p) in frame.rgb.chunks_exact(3).enumerate() {
+                let x = i % OUTPUT_W;
+                let range = if p[1] > 200 && p[0] < 100 { &mut green } else if p[0] > 200 && p[2] > 200 { &mut white } else { continue };
+                *range = (range.0.min(x), range.1.max(x));
+            }
+            (green, white)
+        };
+        let (green, white) = ranges("a");
+        assert!(green.1 <= white.0 + 6, "Latin letter: sung part on the left, got {green:?} {white:?}");
+        let (green, white) = ranges("ש");
+        assert!(white.1 <= green.0 + 6, "Hebrew letter: sung part on the right, got {green:?} {white:?}");
     }
 
     #[test]
