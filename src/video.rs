@@ -18,10 +18,11 @@ use serde_json::Value;
 use crate::audio::{self, AacEncoder};
 use crate::background;
 use crate::config::paths;
+use crate::h264;
 use crate::mp4::{self, OutSample, OutTrack};
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
-use crate::storage::detect_language;
+use crate::storage::{self, detect_language};
 use crate::text_fit::{fit_font_size, line_height_em};
 use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
@@ -1100,20 +1101,22 @@ fn convert_region(rgb: &[u8], out: &mut [u8], (x0, y0, x1, y1): Rect) {
     }
 }
 
-struct VideoEncoder {
+pub(crate) struct VideoEncoder {
     encoder: openh264::encoder::Encoder,
-    sps: Vec<u8>,
-    pps: Vec<u8>,
+    pub(crate) sps: Vec<u8>,
+    pub(crate) pps: Vec<u8>,
 }
 
 impl VideoEncoder {
-    fn new(keyframe_interval: u32) -> Result<VideoEncoder, String> {
+    /// `imported`: pictures of a video that was already compressed, which come out about as large as it was (and a
+    /// hair below its quality) at the looser quantizers; the sharp edges of drawn lyrics get the finer ones.
+    pub(crate) fn new(keyframe_interval: u32, imported: bool) -> Result<VideoEncoder, String> {
         use openh264::encoder::*;
         let config = EncoderConfig::new()
             .skip_frames(false)
             .rate_control_mode(RateControlMode::Quality)
             .bitrate(BitRate::from_bps(8_000_000))
-            .qp(QpRange::new(18, 26))
+            .qp(if imported { QpRange::new(28, 36) } else { QpRange::new(18, 26) })
             .usage_type(UsageType::CameraVideoRealTime) // ScreenContentRealTime gave the same picture and size, 3x slower
             .intra_frame_period(IntraFramePeriod::from_num_frames(keyframe_interval))
             .scene_change_detect(true)
@@ -1132,7 +1135,7 @@ impl VideoEncoder {
     }
 
     /// Encode one frame; returns (length-prefixed NAL units, is keyframe).
-    fn encode(&mut self, yuv: &[u8]) -> Result<(Vec<u8>, bool), String> {
+    pub(crate) fn encode(&mut self, yuv: &[u8]) -> Result<(Vec<u8>, bool), String> {
         let src = openh264::formats::YUVSlices::new(
             (&yuv[..OUTPUT_W * OUTPUT_H], &yuv[OUTPUT_W * OUTPUT_H..OUTPUT_W * OUTPUT_H * 5 / 4], &yuv[OUTPUT_W * OUTPUT_H * 5 / 4..]),
             (OUTPUT_W, OUTPUT_H),
@@ -1183,25 +1186,107 @@ fn report(progress: &Option<Progress>, fraction: f64) {
     }
 }
 
-/// One song's part of the movie: how to draw its screens and which screen each of its frames shows. The pictures
-/// themselves are not kept (a 1080p picture is 3 MB, and a word-timed song has a new one almost every frame):
-/// `Movie::encode_video` draws each one right before encoding it and drops it.
-struct Segment {
+/// A song's lyrics screens: how to draw them and which screen each of the song's frames shows. The pictures themselves
+/// are never kept (a 1080p picture is 3 MB, and a word-timed song has a new one almost every frame): each worker of
+/// `Movie::encode_video` draws a picture right before encoding it and drops it.
+struct LyricsSong {
     plan: ScreenPlan,
     backdrop: Frame,
     /// Runs of frames showing the same screen: (screen, frames); `usize::MAX` is the bare backdrop
     runs: Vec<(usize, usize)>,
-    /// Index of the segment's first frame in the whole movie, and its number of frames
-    first_frame: usize,
     frames: usize,
+}
+
+/// A stretch of the movie
+enum Segment {
+    /// A song's lyrics screens, drawn while the movie is encoded
+    Lyrics(LyricsSong),
+    /// A karaoke video imported as it is: its pictures are decoded and fitted while the movie is encoded, so that a
+    /// whole song of different pictures never has to be held in memory at once. `frames` pictures at the movie's rate.
+    Imported { path: PathBuf, frames: usize },
+}
+
+/// What a group of pictures is made of
+enum Work<'a> {
+    /// Frames `start..end` of a song's lyrics screens, drawn right before they are encoded
+    Lyrics { song: &'a LyricsSong, start: usize, end: usize },
+    /// Pictures of an imported video, still to be fitted onto the canvas
+    Video(Vec<std::sync::Arc<h264::SourceFrame>>),
+}
+
+/// Pictures encoded together: they start with a keyframe and need nothing from other groups
+struct Group<'a> {
+    work: Work<'a>,
+    keyframe_interval: u32,
+    /// Pictures of an imported video (see `VideoEncoder::new`)
+    imported: bool,
+}
+
+/// Pictures per group of an imported video (a keyframe every two seconds at 25 pictures per second)
+const IMPORT_GROUP: usize = 50;
+
+/// Every frame lasts one tick of this many per frame (one tick per thousandth of a frame keeps every frame the same length)
+const FRAME_TICKS: u64 = 1000;
+
+/// Encode one group of pictures (the first of them a keyframe). The pictures are made one at a time and let go as soon as
+/// they are encoded, so the memory use does not depend on how long the movie is.
+fn encode_group(group: &Group, frames_done: &std::sync::atomic::AtomicUsize, total_frames: usize, progress: &Option<Progress>) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+    let mut encoder = VideoEncoder::new(group.keyframe_interval, group.imported)?;
+    let mut samples: Vec<OutSample> = Vec::new();
+    let mut encode_frame = |encoder: &mut VideoEncoder, yuv: &[u8]| -> Result<(), String> {
+        let (data, sync) = encoder.encode(yuv)?;
+        match samples.last_mut() {
+            // A skipped frame: the previous picture just lasts longer
+            Some(last) if data.is_empty() => last.duration += FRAME_TICKS as u32,
+            _ => samples.push(OutSample { data, duration: FRAME_TICKS as u32, cts: 0, sync }),
+        }
+        // Every frame counts, so the bar moves smoothly instead of once per group of pictures
+        let finished = frames_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        report_at_least(progress, PICTURE_SHARE * finished as f64 / total_frames as f64);
+        Ok(())
+    };
+    match &group.work {
+        Work::Lyrics { song, start, end } => {
+            let mut cache = ScreenCache::default();
+            let mut n = *start;
+            while n < *end {
+                // The run of frames with the same screen that frame n is in (cut at the end of the group)
+                let (mut run_start, mut ri) = (0, 0);
+                while run_start + song.runs[ri].1 <= n {
+                    run_start += song.runs[ri].1;
+                    ri += 1;
+                }
+                let (screen, run_len) = song.runs[ri];
+                let take = (run_start + run_len - n).min(end - n);
+                let yuv = if screen == usize::MAX { to_yuv420(&song.backdrop) } else { song.plan.render_yuv(screen, &song.backdrop, &mut cache)? };
+                for _ in 0..take {
+                    encode_frame(&mut encoder, &yuv)?;
+                }
+                n += take;
+            }
+        }
+        Work::Video(frames) => {
+            // Pictures of an imported video repeat when the movie runs at a higher rate: fit each one only once
+            let mut fitted: Option<(*const h264::SourceFrame, Vec<u8>)> = None;
+            for frame in frames {
+                if !matches!(&fitted, Some((seen, _)) if std::ptr::eq(*seen, std::sync::Arc::as_ptr(frame))) {
+                    fitted = Some((std::sync::Arc::as_ptr(frame), h264::fit_to_canvas(frame, OUTPUT_W, OUTPUT_H)));
+                }
+                if let Some((_, yuv)) = &fitted {
+                    encode_frame(&mut encoder, yuv)?;
+                }
+            }
+        }
+    }
+    Ok((samples, encoder.sps, encoder.pps))
 }
 
 /// Encoded tracks being assembled (a song, or a whole performance one song after another).
 struct Movie {
     progress: Option<Progress>,
     fps: f64,
+    /// What to encode, in order (encoded in finish, a group of pictures per thread)
     segments: Vec<Segment>,
-    total_frames: usize,
     keyframe_interval: usize,
     video_timescale: u32,
     /// Video time of the frames added so far, in the video timescale
@@ -1211,9 +1296,6 @@ struct Movie {
     audio_channels: usize,
 }
 
-/// Every frame lasts one tick of this many per frame (one tick per thousandth of a frame keeps every frame the same length)
-const FRAME_TICKS: u64 = 1000;
-
 impl Movie {
     fn new(fps: f64, audio_rate: u32, audio_channels: usize, progress: Option<Progress>) -> Result<Movie, String> {
         // x264's default keyframe interval
@@ -1222,7 +1304,6 @@ impl Movie {
             progress,
             fps,
             segments: Vec::new(),
-            total_frames: 0,
             keyframe_interval: 250,
             video_timescale: timescale,
             video_time: 0,
@@ -1232,77 +1313,66 @@ impl Movie {
         })
     }
 
-    /// Draw and encode the movie. Every group of `keyframe_interval` frames starts with a keyframe and is independent
-    /// of the others, so a worker takes a whole group at a time: it draws each picture, encodes it and lets it go, which
-    /// keeps the memory use the same however long the movie is (keeping all pictures took several GB for a long
-    /// performance and the system ended the app when it ran out).
-    fn encode_video(&mut self) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+    /// Draw and encode everything collected. Every group of pictures starts with a keyframe and is independent of the
+    /// others, so the groups are encoded on all cores at once; one thread feeds them (an imported video is decoded there,
+    /// one group at a time, so only a few groups are ever in memory; a song's lyrics are drawn by the encoding threads,
+    /// each picture right before it is encoded). Keeping all drawn pictures took several GB for a long performance, and
+    /// the system ended the app when it ran out.
+    fn encode_video(&self) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let keyint = self.keyframe_interval.max(1);
-        let total_frames = self.total_frames;
-        let groups = total_frames.div_ceil(keyint);
-        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(groups).max(1);
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let frames_done = std::sync::atomic::AtomicUsize::new(0);
-        let segments = &self.segments;
-        let progress = &self.progress;
+        let total_frames: usize = self
+            .segments
+            .iter()
+            .map(|s| match s {
+                Segment::Lyrics(song) => song.frames,
+                Segment::Imported { frames, .. } => *frames,
+            })
+            .sum::<usize>()
+            .max(1);
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, Group)>(workers);
+        let receiver = std::sync::Mutex::new(receiver);
+        let failed = AtomicBool::new(false);
+        let frames_done = AtomicUsize::new(0);
         type Done = (usize, Vec<OutSample>, Vec<u8>, Vec<u8>);
-        let results: Vec<Result<Vec<Done>, String>> = std::thread::scope(|scope| {
+        let (produced, results): (Result<(), String>, Vec<Result<Vec<Done>, String>>) = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     scope.spawn(|| -> Result<Vec<Done>, String> {
                         let mut done = Vec::new();
+                        let mut error: Option<String> = None;
                         loop {
-                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if i >= groups {
-                                return Ok(done);
+                            let next = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                            let Ok((i, group)) = next else { break };
+                            if error.is_some() {
+                                continue; // keep emptying the channel so the feeding thread never blocks
                             }
-                            let (start, end) = (i * keyint, ((i + 1) * keyint).min(total_frames));
-                            let mut encoder = VideoEncoder::new(keyint as u32)?;
-                            let mut samples: Vec<OutSample> = Vec::new();
-                            let mut cache = ScreenCache::default();
-                            let mut cached_segment = usize::MAX;
-                            let mut n = start;
-                            while n < end {
-                                // The run of frames with the same screen that frame n is in (cut at the end of the group)
-                                let si = segments.partition_point(|s| s.first_frame + s.frames <= n);
-                                let seg = &segments[si];
-                                if si != cached_segment {
-                                    cache = ScreenCache::default();
-                                    cached_segment = si;
+                            match encode_group(&group, &frames_done, total_frames, &self.progress) {
+                                Ok((samples, sps, pps)) => done.push((i, samples, sps, pps)),
+                                Err(e) => {
+                                    failed.store(true, Ordering::Relaxed);
+                                    error = Some(e);
                                 }
-                                let local = n - seg.first_frame;
-                                let (mut run_start, mut ri) = (0, 0);
-                                while run_start + seg.runs[ri].1 <= local {
-                                    run_start += seg.runs[ri].1;
-                                    ri += 1;
-                                }
-                                let (screen, run_len) = seg.runs[ri];
-                                let take = (run_start + run_len - local).min(end - n);
-                                let yuv = if screen == usize::MAX { to_yuv420(&seg.backdrop) } else { seg.plan.render_yuv(screen, &seg.backdrop, &mut cache)? };
-                                for _ in 0..take {
-                                    let (data, sync) = encoder.encode(&yuv)?;
-                                    match samples.last_mut() {
-                                        // A skipped frame: the previous picture just lasts longer
-                                        Some(last) if data.is_empty() => last.duration += FRAME_TICKS as u32,
-                                        _ => samples.push(OutSample { data, duration: FRAME_TICKS as u32, cts: 0, sync }),
-                                    }
-                                    // Every frame counts, so the bar moves smoothly instead of once per group of pictures
-                                    let finished = frames_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                                    report_at_least(progress, PICTURE_SHARE * finished as f64 / total_frames as f64);
-                                }
-                                n += take;
                             }
-                            done.push((i, samples, encoder.sps, encoder.pps));
+                        }
+                        match error {
+                            Some(e) => Err(e),
+                            None => Ok(done),
                         }
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("video encoder thread failed".into()))).collect()
+            let produced = self.feed_groups(keyint, &sender, &failed);
+            drop(sender);
+            let results = handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("video encoder thread failed".into()))).collect();
+            (produced, results)
         });
         let mut all: Vec<Done> = Vec::new();
         for r in results {
             all.extend(r?);
         }
+        produced?;
         all.sort_by_key(|d| d.0);
         let (mut samples, mut sps, mut pps) = (Vec::new(), Vec::new(), Vec::new());
         for (i, s, a, b) in all {
@@ -1315,10 +1385,56 @@ impl Movie {
         Ok((samples, sps, pps))
     }
 
+    /// Hand the groups of pictures to the encoding threads, in order.
+    fn feed_groups<'a>(&'a self, keyint: usize, sender: &std::sync::mpsc::SyncSender<(usize, Group<'a>)>, failed: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        let mut index = 0;
+        let mut send = |group: Group<'a>| -> bool {
+            let sent = sender.send((index, group)).is_ok();
+            index += 1;
+            sent && !failed.load(Ordering::Relaxed)
+        };
+        for segment in &self.segments {
+            match segment {
+                Segment::Lyrics(song) => {
+                    for start in (0..song.frames).step_by(keyint) {
+                        let work = Work::Lyrics { song, start, end: (start + keyint).min(song.frames) };
+                        if !send(Group { work, keyframe_interval: keyint as u32, imported: false }) {
+                            return Ok(());
+                        }
+                    }
+                }
+                Segment::Imported { path, frames } => {
+                    let mut reader = h264::FrameReader::open(path)?;
+                    let mut current: Option<std::sync::Arc<h264::SourceFrame>> = None;
+                    let mut upcoming = reader.next_frame()?;
+                    let mut pictures: Vec<std::sync::Arc<h264::SourceFrame>> = Vec::new();
+                    for n in 0..*frames {
+                        // The picture shown at this moment of the video: the last one that has started
+                        let at = n as f64 / self.fps + 0.001;
+                        while upcoming.as_ref().is_some_and(|f| f.time <= at || current.is_none()) {
+                            current = upcoming.take().map(std::sync::Arc::new);
+                            upcoming = reader.next_frame()?;
+                        }
+                        pictures.push(current.clone().ok_or("בסרטון אין תמונות")?);
+                        if pictures.len() >= IMPORT_GROUP && !send(Group { work: Work::Video(std::mem::take(&mut pictures)), keyframe_interval: IMPORT_GROUP as u32, imported: true }) {
+                            return Ok(());
+                        }
+                    }
+                    if !pictures.is_empty() && !send(Group { work: Work::Video(pictures), keyframe_interval: IMPORT_GROUP as u32, imported: true }) {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Add one song: its screens for `length` seconds and its audio (padded or cut to the same length). Nothing is
     /// drawn yet; that happens in `encode_video`.
     fn add_song(&mut self, plan: ScreenPlan, backdrop: Frame, length: f64, pcm: Option<&audio::Pcm>) -> Result<(), String> {
         let count = plan.count();
+        let segment_start = self.video_time;
         let fps = self.fps;
         // Each change moves to the first frame at or after it, so every screen lasts whole frames
         let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
@@ -1342,11 +1458,25 @@ impl Movie {
             }
         }
         let frames = frames as usize;
-        self.segments.push(Segment { plan, backdrop, runs, first_frame: self.total_frames, frames });
-        self.total_frames += frames;
-        let video_secs = (frames as u64 * FRAME_TICKS) as f64 / self.video_timescale as f64;
+        self.segments.push(Segment::Lyrics(LyricsSong { plan, backdrop, runs, frames }));
         self.video_time += frames as u64 * FRAME_TICKS;
-        // Audio covers the same span as this song's video
+        self.add_audio(segment_start, pcm);
+        Ok(())
+    }
+
+    /// Add a karaoke video as it is, for `length` seconds, with its own sound (padded or cut to the same length).
+    fn add_imported(&mut self, path: &Path, length: f64, pcm: Option<&audio::Pcm>) -> Result<(), String> {
+        let segment_start = self.video_time;
+        let frames = ((length * self.fps) - 1e-9).ceil().max(1.0) as usize;
+        self.segments.push(Segment::Imported { path: path.to_path_buf(), frames });
+        self.video_time += frames as u64 * FRAME_TICKS;
+        self.add_audio(segment_start, pcm);
+        Ok(())
+    }
+
+    /// Audio covering the same span as the video added since `segment_start`
+    fn add_audio(&mut self, segment_start: u64, pcm: Option<&audio::Pcm>) {
+        let video_secs = (self.video_time - segment_start) as f64 / self.video_timescale as f64;
         let want = (video_secs * self.audio_rate as f64).round() as usize * self.audio_channels;
         let start = self.pcm.len();
         if let Some(p) = pcm {
@@ -1354,10 +1484,9 @@ impl Movie {
             self.pcm.extend_from_slice(&converted[..converted.len().min(want)]);
         }
         self.pcm.resize(start + want, 0.0);
-        Ok(())
     }
 
-    fn finish(mut self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
+    fn finish(self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
         let (video_samples, sps, pps) = self.encode_video()?;
         report(&self.progress, PICTURE_SHARE);
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
@@ -1426,7 +1555,9 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
 /// A song's audio (decoded) and length: the audio file's length as ffprobe reported it, else the song's stored
 /// duration, else derived from the verses.
 fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
-    let audio_path = song.get("audio_path").and_then(Value::as_str).map(PathBuf::from).filter(|p| p.exists());
+    // An imported karaoke video brings its own sound
+    let source = if storage::is_video_song(song) { "video_path" } else { "audio_path" };
+    let audio_path = song.get(source).and_then(Value::as_str).map(PathBuf::from).filter(|p| p.exists());
     let mut duration = song.get("duration").and_then(py::float).unwrap_or(0.0);
     let mut pcm = None;
     if let Some(path) = &audio_path {
@@ -1471,9 +1602,24 @@ fn has_word_timing(song: &Dict) -> bool {
     matches!(song.get("verses"), Some(Value::Array(vs)) if vs.iter().any(|v| karaoke_steps(v).is_some()))
 }
 
+fn imported_video(song: &Dict) -> Option<PathBuf> {
+    storage::imported_video_path(song)
+}
+
 /// Render several songs one after another into one MP4.
 fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: f64, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
     let frame_rate = if songs.iter().any(has_word_timing) { frame_rate.max(KARAOKE_FRAME_RATE) } else { frame_rate };
+    // An imported video keeps its own smoothness: the movie runs at least at its rate (the whole movie has one rate)
+    let mut frame_rate = frame_rate;
+    for song in songs {
+        if storage::is_video_song(song) && imported_video(song).is_none() {
+            return Err(format!("קובץ הסרטון של השיר \"{}\" חסר", py::get_str(song, "title", "")));
+        }
+        if let Some(path) = imported_video(song) {
+            let info = h264::probe(&path).map_err(|e| format!("{}: {}", py::get_str(song, "title", ""), e))?;
+            frame_rate = frame_rate.max(info.fps.round().min(MAX_FRAME_RATE));
+        }
+    }
     let prepared: Vec<(Option<audio::Pcm>, f64)> = songs.iter().map(song_audio).collect();
     // One audio format for the whole file: the first song's, else 44.1 kHz stereo (as the silent track was)
     let (rate, channels, bitrate) = match prepared.iter().find_map(|(p, _)| p.as_ref()) {
@@ -1482,6 +1628,10 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: f64, out_path: &Path,
     };
     let mut movie = Movie::new(frame_rate, rate, channels, progress)?;
     for (song, (pcm, duration)) in songs.iter().zip(&prepared) {
+        if let Some(path) = imported_video(song) {
+            movie.add_imported(&path, *duration, pcm.as_ref())?;
+            continue;
+        }
         let theme = &theme.for_song(song);
         let backdrop = backdrop(theme, background::render(song, theme));
         let script = generate_ass_subtitles(song, *duration, theme);

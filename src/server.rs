@@ -184,10 +184,39 @@ async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     }
 }
 
-/// A file response with Range support (the audio player seeks), as Starlette's FileResponse.
+/// Chunks of a file part, read off the async threads, for a body too big to hold in memory
+fn file_chunks(file: std::fs::File, length: u64) -> impl futures_util::Stream<Item = std::io::Result<Vec<u8>>> {
+    use std::io::Read;
+    futures_util::stream::unfold(Some((file, length)), |state| async move {
+        let (mut file, remaining) = state?;
+        if remaining == 0 {
+            return None;
+        }
+        let n = remaining.min(1 << 20) as usize;
+        let read = tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; n];
+            file.read_exact(&mut buf).map(|_| (file, buf))
+        })
+        .await;
+        match read {
+            Ok(Ok((file, buf))) => Some((Ok(buf), Some((file, remaining - n as u64)))),
+            Ok(Err(e)) => Some((Err(e), None)),
+            Err(e) => Some((Err(std::io::Error::other(e.to_string())), None)),
+        }
+    })
+}
+
+/// A file response with Range support (the audio and video players seek), as Starlette's FileResponse. Only the asked
+/// part is read from the disk, and a big one is streamed.
 async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, request_headers: &HeaderMap) -> ApiResult<Response> {
-    let data = tokio::fs::read(path).await.map_err(|_| not_found("File not found"))?;
-    let total = data.len();
+    use std::io::{Seek, SeekFrom};
+    let (mut file, total) = {
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.len() as usize))))
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .map_err(|_| not_found("File not found"))?
+    };
     let mut builder = Response::builder().header(header::CONTENT_TYPE, media_type).header(header::ACCEPT_RANGES, "bytes");
     if let Some(name) = filename {
         let disposition = if name.is_ascii() {
@@ -203,25 +232,44 @@ async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, re
         let end: usize = if a.is_empty() || b.is_empty() { total.saturating_sub(1) } else { b.parse::<usize>().ok()?.min(total.saturating_sub(1)) };
         (start <= end && start < total).then_some((start, end))
     });
+    let (start, length) = match range {
+        Some((start, end)) => (start, end - start + 1),
+        None => (0, total),
+    };
+    file.seek(SeekFrom::Start(start as u64)).map_err(|e| internal(e.to_string()))?;
+    let body = if length <= 8 << 20 {
+        let bytes = tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut buf = vec![0u8; length];
+            file.read_exact(&mut buf).map(|_| buf)
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| internal(e.to_string()))?;
+        Body::from(bytes)
+    } else {
+        Body::from_stream(file_chunks(file, length as u64))
+    };
     let response = match range {
         Some((start, end)) => builder
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, end, total))
             .header(header::CONTENT_LENGTH, end - start + 1)
-            .body(Body::from(data[start..=end].to_vec())),
-        None => builder.header(header::CONTENT_LENGTH, total).body(Body::from(data)),
+            .body(body),
+        None => builder.header(header::CONTENT_LENGTH, total).body(body),
     };
     response.map_err(|e| internal(e.to_string()))
 }
 
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, "audio_path", &headers).await
+    song_recording(&id, "audio_path", "audio/mpeg", true, &headers).await
 }
 
 /// Estimated tempo of the song's audio (`bpm` is null when it has no audio or no clear beat)
 async fn song_bpm(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     let song = storage::get_song(&id);
-    let path = song.as_ref().and_then(|s| s.get("audio_path")).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
+    // An imported karaoke video has no audio file of its own; its sound is read from the video
+    let path = song.as_ref().and_then(|s| s.get("audio_path").or_else(|| s.get("video_path"))).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
     let Some(path) = path.filter(|p| p.exists()) else {
         return Ok(Json(json!({ "bpm": null })));
     };
@@ -233,10 +281,25 @@ async fn song_bpm(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
 
 /// The saved recording with the singer's voice
 async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, "singer_path", &headers).await
+    song_recording(&id, "singer_path", "audio/mpeg", true, &headers).await
 }
 
-async fn song_recording(id: &str, path_key: &str, headers: &HeaderMap) -> ApiResult<Response> {
+/// The imported karaoke video of a song (played in the page, so not offered as a download)
+async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    song_recording(&id, "video_path", "video/mp4", false, &headers).await
+}
+
+/// The sound of an imported video as an MP3: the karaoke version when the song is turned into a regular one
+async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
+    let path = storage::get_song(&id).and_then(|s| s.get("video_path").and_then(Value::as_str).map(PathBuf::from)).filter(|p| p.exists()).ok_or_else(|| not_found("Video not found"))?;
+    let mp3 = tokio::task::spawn_blocking(move || audio::convert_to_mp3(&path, 192))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|e| bad_request(format!("לא ניתן לקרוא את השמע של הסרטון: {}", e)))?;
+    Response::builder().header(header::CONTENT_TYPE, "audio/mpeg").body(Body::from(mp3)).map_err(|e| internal(e.to_string()))
+}
+
+async fn song_recording(id: &str, path_key: &str, media_type: &str, as_download: bool, headers: &HeaderMap) -> ApiResult<Response> {
     let song = storage::get_song(id);
     let Some(audio_path) = song.as_ref().and_then(|s| s.get(path_key)).and_then(Value::as_str).filter(|p| !p.is_empty()) else {
         return Err(not_found("Audio file not found"));
@@ -245,8 +308,8 @@ async fn song_recording(id: &str, path_key: &str, headers: &HeaderMap) -> ApiRes
     if !path.exists() {
         return Err(not_found("Audio file missing on disk"));
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    file_response(&path, "audio/mpeg", name.as_deref(), headers).await
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|_| as_download);
+    file_response(&path, media_type, name.as_deref(), headers).await
 }
 
 async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -324,6 +387,76 @@ async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
+/// Import a karaoke video as a song of its own, as it is: a background job (the page polls `job_status`, and the finished
+/// song is the job's JSON result). Form fields: `title`, `artist`, and the video as the file `video_file` or the link `url`
+/// (a YouTube link). A blank title is taken from the link or the file name.
+async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["video_file"]).await?;
+    let (title, artist, url) = (form.text("title").trim().to_string(), form.text("artist").trim().to_string(), form.text("url").trim().to_string());
+    let upload = form.files.remove("video_file");
+    if upload.is_none() && url.is_empty() {
+        return Err(bad_request("בחר קובץ וידאו או הדבק קישור"));
+    }
+    if !title.is_empty() && storage::get_song(&storage::slugify(&title)).is_some() {
+        return Err(bad_request(format!("כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.", title)));
+    }
+    let work = tempfile::Builder::new().prefix("singalong-import-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let mut file_stem = String::new();
+    let input = match upload {
+        Some((name, bytes)) => {
+            file_stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let path = work.path().join("input.mp4");
+            std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
+            Some(path)
+        }
+        None => None,
+    };
+
+    let id = jobs::create("מתחיל");
+    let job = id.clone();
+    tokio::spawn(async move {
+        match import_video_job(&job, work.path(), title, artist, url, input, file_stem).await {
+            Ok(song) => jobs::finish_with_type(&job, serde_json::to_vec(&song).unwrap_or_default(), "application/json"),
+            Err(e) => {
+                log::warn(&format!("importing a video failed: {}", e));
+                jobs::fail(&job, &e)
+            }
+        }
+    });
+    Ok(Json(json!({"job_id": id})))
+}
+
+async fn import_video_job(job: &str, work: &Path, mut title: String, mut artist: String, url: String, input: Option<PathBuf>, file_stem: String) -> Result<Value, String> {
+    let report = |text: &str| jobs::update(job, text, None);
+    let video = match input {
+        Some(path) => path,
+        None => {
+            report("מוריד את הסרטון מיוטיוב (זה יכול לקחת כמה דקות)");
+            let (path, info) = youtube::download_video(&url, work).await.map_err(|e| e.0)?;
+            if title.is_empty() {
+                title = info.title;
+            }
+            if artist.is_empty() {
+                artist = info.artist;
+            }
+            path
+        }
+    };
+    if title.is_empty() {
+        title = file_stem.replace(['_', '.'], " ").trim().to_string();
+    }
+    if title.is_empty() {
+        return Err("חסר שם לשיר".into());
+    }
+    report("בודק את הסרטון");
+    let probe_path = video.clone();
+    let info = tokio::task::spawn_blocking(move || crate::h264::probe(&probe_path)).await.map_err(|e| e.to_string())??;
+    report("שומר בספרייה");
+    let (link, duration) = (url.clone(), info.duration);
+    let song = tokio::task::spawn_blocking(move || storage::import_video_song(&title, &artist, &link, duration, &video)).await.map_err(|e| e.to_string())??;
+    Ok(Value::Object(song))
+}
+
 /// Start removing the voice from a recording (form file `audio`): a background job, see `job_status` / `job_result`.
 async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["audio"]).await?;
@@ -372,8 +505,8 @@ async fn job_status(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
 }
 
 async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
-    let bytes = jobs::result(&id).ok_or_else(|| not_found("Job not finished"))?;
-    Response::builder().header(header::CONTENT_TYPE, "audio/mpeg").body(Body::from(bytes)).map_err(|e| internal(e.to_string()))
+    let (bytes, content_type) = jobs::result_with_type(&id).ok_or_else(|| not_found("Job not finished"))?;
+    Response::builder().header(header::CONTENT_TYPE, content_type).body(Body::from(bytes)).map_err(|e| internal(e.to_string()))
 }
 
 /// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
@@ -670,9 +803,12 @@ async fn cors(request: Request, next: Next) -> Response {
 pub fn router(extra: Option<Router>) -> Router {
     let mut app = Router::new()
         .route("/api/songs", get(list_songs).post(save_song))
+        .route("/api/songs/import-video", post(import_video_start))
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
         .route("/api/songs/{id}/singer", get(song_singer))
+        .route("/api/songs/{id}/video", get(song_video))
+        .route("/api/songs/{id}/video-audio", get(song_video_audio))
         .route("/api/songs/{id}/bpm", get(song_bpm))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))

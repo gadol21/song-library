@@ -48,6 +48,7 @@ const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/ma
 const XML_DECL: &str = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n";
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const RT_LAYOUT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+const RT_VIDEO: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/video";
 const RT_AUDIO: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio";
 const RT_MEDIA: &str = "http://schemas.microsoft.com/office/2007/relationships/media";
 const RT_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -221,6 +222,7 @@ struct SlideXml {
     next_id: u32,
     transition: Option<String>,
     audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
+    video: Option<(u32, f64)>,   // (shape id of the video object, its length in seconds): plays by itself when the slide appears
     words: Option<WordAnim>,
     background: Option<String>, // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>, // (type, target); rId1 is the layout
@@ -228,7 +230,7 @@ struct SlideXml {
 
 impl SlideXml {
     fn new() -> SlideXml {
-        SlideXml { shapes: String::new(), next_id: 2, transition: None, audio: None, words: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
+        SlideXml { shapes: String::new(), next_id: 2, transition: None, audio: None, video: None, words: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
     }
 
     /// Fill the slide with a picture from /ppt/media (a real slide background, so it is not a shape to click on).
@@ -319,7 +321,10 @@ impl SlideXml {
             )),
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
-            tm = slide_timing(self.audio, self.words.as_ref()).unwrap_or_default()
+            tm = match self.video {
+                Some((shape, seconds)) => video_timing(shape, seconds),
+                None => slide_timing(self.audio, self.words.as_ref()).unwrap_or_default(),
+            }
         )
     }
 
@@ -620,9 +625,28 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
         let each: String = w.boxes.iter().map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape)).collect();
         format!("<p:bldLst>{}</p:bldLst>", each)
     });
-    Some(format!(
+    Some(timing_xml(&effects, &media, &builds))
+}
+
+/// The timing tree around a slide's effects: they start by themselves when the slide appears.
+fn timing_xml(effects: &str, media: &str, builds: &str) -> String {
+    format!(
         r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{effects}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>{media}</p:childTnLst></p:cTn></p:par></p:tnLst>{builds}</p:timing>"#
-    ))
+    )
+}
+
+/// Timing of a slide holding a video that plays from its start as soon as the slide appears.
+fn video_timing(shape: u32, seconds: f64) -> String {
+    let effects = format!(
+        r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="{ms}" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
+        ms = py::round_int(seconds * 1000.0).max(1),
+        shape = shape
+    );
+    let media = format!(
+        r#"<p:video><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:video>"#,
+        shape = shape
+    );
+    timing_xml(&effects, &media, "")
 }
 
 /// The media file parts of the package: partname -> bytes and content type
@@ -647,6 +671,59 @@ fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
         i = image_rid
     ));
     slide.audio = Some((id, across_slides));
+}
+
+/// Put the video on the slide, as large as fits, set to play by itself when the slide appears.
+fn embed_video(slide: &mut SlideXml, video_name: &str, poster_name: &str, (width, height): (u32, u32), seconds: f64) {
+    let video_rid = slide.rel(RT_VIDEO, &format!("../media/{}", video_name));
+    let media_rid = slide.rel(RT_MEDIA, &format!("../media/{}", video_name));
+    let image_rid = slide.rel(RT_IMAGE, &format!("../media/{}", poster_name));
+    // Fit the slide, centred (an HD video fills it)
+    let scale = (SLIDE_WIDTH as f64 / width.max(1) as f64).min(SLIDE_HEIGHT as f64 / height.max(1) as f64);
+    let (cx, cy) = ((width as f64 * scale) as i64, (height as f64 * scale) as i64);
+    let (x, y) = ((SLIDE_WIDTH - cx) / 2, (SLIDE_HEIGHT - cy) / 2);
+    let id = slide.next_id;
+    slide.next_id += 1;
+    slide.shapes.push_str(&format!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Karaoke video" descr="poster.png"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:videoFile r:link="{v}"/><p:extLst><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{m}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="{i}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+        id = id,
+        v = video_rid,
+        m = media_rid,
+        i = image_rid,
+        x = x,
+        y = y,
+        cx = cx,
+        cy = cy
+    ));
+    slide.video = Some((id, seconds));
+}
+
+/// An imported karaoke video as it is: its title slide, then a slide with the video, which starts by itself and moves on to
+/// the next song when it ends. Returns the slides.
+fn video_song_slides(song: &Dict, video: &Path, theme: &Theme, title: &str, wait_for_click: bool, media: &mut Vec<Media>) -> Result<Vec<SlideXml>, String> {
+    let info = crate::h264::probe(video).map_err(|e| format!("{}: {}", song_title(song), e))?;
+    let data = std::fs::read(video).map_err(|e| e.to_string())?;
+    let poster = crate::h264::poster_png(video, (info.duration * 0.1).min(10.0))?;
+    let next = |prefix: &str, ext: &str, media: &[Media]| -> String {
+        (1..).map(|n| format!("{}{}{}", prefix, n, ext)).find(|c| !media.iter().any(|m| &m.name == c)).unwrap_or_default()
+    };
+    let video_name = next("video", ".mp4", media);
+    media.push(Media { name: video_name.clone(), content_type: Some("video/mp4"), data });
+    let poster_name = next("poster", ".png", media);
+    media.push(Media { name: poster_name.clone(), content_type: Some("image/png"), data: poster });
+
+    let sizes = song_font_sizes(song);
+    let mut intro = title_slide(song, theme, &sizes, title, None)?;
+    // Waits for a click, or moves on by itself after a few seconds
+    if !wait_for_click {
+        intro.transition = Some(auto_advance(LEAD_IN_SECONDS));
+    }
+    let mut show = SlideXml::new();
+    show.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, "#000000");
+    embed_video(&mut show, &video_name, &poster_name, (info.width, info.height), info.duration);
+    // The next song follows by itself a moment after the video ends
+    show.transition = Some(auto_advance(info.duration + 1.0));
+    Ok(vec![intro, show])
 }
 
 fn content_type_for(ext: &str) -> Option<&'static str> {
@@ -707,6 +784,10 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
 
     for song in songs {
         let theme = base_theme.for_song(song);
+        if let Some(video) = crate::storage::imported_video_path(song) {
+            slides.extend(video_song_slides(song, &video, &theme, title, wait_for_click, &mut media)?);
+            continue;
+        }
         let verses = verses_of(song);
         let sizes = song_font_sizes(song);
         let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;
@@ -821,8 +902,11 @@ fn write_package(out_path: &Path, slides: &[SlideXml], media: &[Media], icon_use
     let file = std::fs::File::create(out_path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    // Videos and sound are compressed already: storing them saves minutes on a big deck and costs nothing in size
+    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut put = |name: &str, data: &[u8]| -> Result<(), String> {
-        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        let compressed = !(name.ends_with(".mp4") || name.ends_with(".mp3") || name.ends_with(".m4a"));
+        zip.start_file(name, if compressed { options } else { stored }).map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
     };
 

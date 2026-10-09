@@ -13,7 +13,8 @@ const KEEP: Duration = Duration::from_secs(2 * 60 * 60);
 
 enum State {
     Running,
-    Done(Vec<u8>),
+    /// The result and its content type
+    Done(Vec<u8>, &'static str),
     Failed(String),
 }
 
@@ -52,10 +53,15 @@ pub fn update(id: &str, stage: &str, progress: Option<f64>) {
     });
 }
 
+/// Finish with an MP3 as the result
 pub fn finish(id: &str, result: Vec<u8>) {
+    finish_with_type(id, result, "audio/mpeg");
+}
+
+pub fn finish_with_type(id: &str, result: Vec<u8>, content_type: &'static str) {
     with_jobs(|jobs| {
         if let Some(job) = jobs.get_mut(id) {
-            job.state = State::Done(result);
+            job.state = State::Done(result, content_type);
             job.progress = Some(1.0);
         }
     });
@@ -75,7 +81,7 @@ pub fn status(id: &str) -> Option<Value> {
         jobs.get(id).map(|job| {
             let (state, error) = match &job.state {
                 State::Running => ("running", Value::Null),
-                State::Done(_) => ("done", Value::Null),
+                State::Done(..) => ("done", Value::Null),
                 State::Failed(e) => ("failed", json!(e)),
             };
             json!({"state": state, "stage": job.stage, "progress": job.progress, "elapsed_seconds": job.started.elapsed().as_secs(), "error": error})
@@ -85,8 +91,13 @@ pub fn status(id: &str) -> Option<Value> {
 
 /// The finished job's result (it stays available until the job expires).
 pub fn result(id: &str) -> Option<Vec<u8>> {
+    result_with_type(id).map(|(bytes, _)| bytes)
+}
+
+/// The finished job's result and its content type
+pub fn result_with_type(id: &str) -> Option<(Vec<u8>, &'static str)> {
     with_jobs(|jobs| match jobs.get(id).map(|j| &j.state) {
-        Some(State::Done(bytes)) => Some(bytes.clone()),
+        Some(State::Done(bytes, content_type)) => Some((bytes.clone(), *content_type)),
         _ => None,
     })
 }

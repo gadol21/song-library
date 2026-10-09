@@ -146,6 +146,31 @@ fn singer_files(folder: &Path) -> Vec<PathBuf> {
     entries.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("singer.")).map(|e| e.path()).collect()
 }
 
+/// The song folder's video.* files: a karaoke video imported as it is (the first one is the song's)
+fn video_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    entries.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("video.")).map(|e| e.path()).collect()
+}
+
+/// The song's imported video, if it has one
+pub fn video_path(song_id: &str) -> Option<PathBuf> {
+    video_files(&paths().songs.join(song_id)).into_iter().next()
+}
+
+/// A song that is just an imported karaoke video (`source` "video"): shown and exported as it is, with no lyrics or timing.
+/// Converting it to a regular song removes the mark and the video.
+pub fn is_video_song(song: &Dict) -> bool {
+    py::get_str(song, "source", "") == "video" && song.get("video_path").and_then(Value::as_str).is_some_and(|p| !p.is_empty())
+}
+
+/// The file of an imported karaoke video, when the song is one and the file is there
+pub fn imported_video_path(song: &Dict) -> Option<PathBuf> {
+    if !is_video_song(song) {
+        return None;
+    }
+    song.get("video_path").and_then(Value::as_str).map(PathBuf::from).filter(|p| p.exists())
+}
+
 fn read_json(path: &Path) -> Result<Dict, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
@@ -184,6 +209,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
         data.insert("has_background".into(), json!(folder.join(BACKGROUND_FILE).exists()));
         data.insert("has_singer".into(), json!(!singer_files(&folder).is_empty()));
         data.insert("has_transcript".into(), json!(folder.join(TRANSCRIPT_FILE).exists()));
+        data.insert("has_video".into(), json!(!video_files(&folder).is_empty()));
         if let Some(first) = audio.first() {
             data.insert("audio_filename".into(), json!(file_name(first)));
         }
@@ -216,6 +242,11 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
             let singer = singer_files(&folder);
             data.insert("has_singer".into(), json!(!singer.is_empty()));
             data.insert("has_transcript".into(), json!(folder.join(TRANSCRIPT_FILE).exists()));
+            let video = video_files(&folder);
+            data.insert("has_video".into(), json!(!video.is_empty()));
+            if let Some(first) = video.first() {
+                data.insert("video_path".into(), json!(first.to_string_lossy()));
+            }
             if let Some(first) = singer.first() {
                 data.insert("singer_path".into(), json!(first.to_string_lossy()));
             }
@@ -259,6 +290,14 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&
     let folder = paths().songs.join(&song_id);
     std::fs::create_dir_all(&folder)?;
 
+    // An imported karaoke video turned into a regular song: the video and its mark go
+    if song.remove("convert_from_video").is_some_and(|v| py::truthy(Some(&v))) {
+        song.remove("source");
+        for old in video_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+
     if let Some((bytes, ext)) = audio.filter(|(b, _)| !b.is_empty()) {
         for old in audio_files(&folder) {
             let _ = std::fs::remove_file(old);
@@ -282,9 +321,44 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&
 
     song.insert("updated_at".into(), json!(py::time_now()));
     write_text(&folder.join("song.json"), &py::json_pretty(&Value::Object(song.clone())))?;
-    let lrc = generate_lrc(&verses, py::get_str(&song, "title", ""), py::get_str(&song, "artist", ""));
-    write_text(&folder.join("lyrics.lrc"), &lrc)?;
+    if py::get_str(&song, "source", "") == "video" {
+        // A video shown as it is has no lyrics of its own
+        let _ = std::fs::remove_file(folder.join("lyrics.lrc"));
+    } else {
+        let lrc = generate_lrc(&verses, py::get_str(&song, "title", ""), py::get_str(&song, "artist", ""));
+        write_text(&folder.join("lyrics.lrc"), &lrc)?;
+    }
     Ok(song)
+}
+
+/// Add a karaoke video as a song of its own: the file is stored as it is. Fails if a song with the title's id exists.
+pub fn import_video_song(title: &str, artist: &str, youtube_url: &str, duration: f64, video: &Path) -> Result<Dict, String> {
+    ensure_dirs();
+    let id = slugify(title);
+    let folder = paths().songs.join(&id);
+    if folder.join("song.json").exists() {
+        return Err(format!("כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.", title));
+    }
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let ext = video.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_else(|| ".mp4".into());
+    let target = folder.join(format!("video{}", ext));
+    if std::fs::rename(video, &target).is_err() {
+        // Another disk (the download folder is a temporary one)
+        std::fs::copy(video, &target).map_err(|e| e.to_string())?;
+    }
+    let mut song = Dict::new();
+    song.insert("id".into(), json!(id));
+    song.insert("title".into(), json!(title));
+    song.insert("artist".into(), json!(artist));
+    song.insert("source".into(), json!("video"));
+    song.insert("duration".into(), json!(py::round_to(duration, 1)));
+    if !youtube_url.is_empty() {
+        song.insert("youtube_url".into(), json!(youtube_url));
+    }
+    song.insert("verses".into(), json!([]));
+    song.insert("updated_at".into(), json!(py::time_now()));
+    write_text(&folder.join("song.json"), &py::json_pretty(&Value::Object(song))).map_err(|e| e.to_string())?;
+    get_song(&id).ok_or_else(|| "השמירה נכשלה".to_string())
 }
 
 pub fn delete_song(song_id: &str) -> bool {

@@ -23,11 +23,17 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - **Word-level fine tuning**: a verse with word timing has a `⏷ Words` button that opens its words as chips (each with its start time). Click a word, then nudge it by 0.05 s, stamp it at the playback position, or play from it. Keys: arrows pick the neighbouring word, `,` / `.` nudge, `Enter` stamps the word at the playback position and moves on, `Space` plays/pauses. The live preview colors every word as it starts, like the exported video. Moving a verse with `-0.5s`/`+0.5s` moves its words with it.
    - Real-time stage preview lets you verify the visual flow before saving.
 
-3. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
+3. **🎞️ Import a ready-made karaoke video, as it is** (library → **ייבוא סרטון קריוקי**):
+   - For songs you don't want to build, time and design yourself: add a karaoke video from an **MP4 file**, a **YouTube link** (downloaded up to 1080p) or the **search** (the same karaoke finder as in the studio). The video is stored untouched and shown exactly as it is: no lyrics, timing or background of ours.
+   - Such a song sits in the library with a 🎞️ badge and can be added to a performance like any other: the **live stage** plays the video full screen, the **PowerPoint** gets a title slide and a slide with the embedded video (it starts by itself and moves on when it ends), and the **MP4 export** joins it into the movie between the other songs (re-encoded at 1080p, kept in its original frame rate up to 30 fps, black bars if it isn't 16:9).
+   - **🔄 Convert (המר)** (on the song's card) is optional and can be done any time: the studio opens with the video's sound as the karaoke version; add a version with the singer and the lyrics, time the words, and save. The original video is deleted only when that save happens.
+   - Supported files: MP4 with H.264 video (AAC or MP3 sound), which is what YouTube serves and nearly every karaoke video file is. Other containers or codecs (WebM, MKV, HEVC) are refused with an explanation.
+
+4. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
    - Automatic text direction: every verse, slide and video line is laid out right-to-left if it has Hebrew, otherwise left-to-right (no language setting).
    - Full bidirectional text support for PowerPoint and Video subtitles (proper placement of punctuation and parentheses).
 
-4. **📊 1-Click PowerPoint (.pptx) Generator**:
+5. **📊 1-Click PowerPoint (.pptx) Generator**:
    - 16:9 widescreen layout designed for stage projectors and venue TVs.
    - High-contrast stage theme (midnight slate background, crisp large text, golden accents).
    - Generates intro title slides and slide-per-verse with song progress indicators.
@@ -35,12 +41,12 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Embeds the song's audio and, for timed songs, advances the slides by themselves in sync with it (start the slide show and it plays).
    - For songs with word timing, each word fills in letter by letter (PowerPoint animations) from its start to its end as it is sung, like the karaoke video (an option in the export dialog, on by default).
 
-5. **🎬 1-Click Full Movie (.mp4) Generator**:
+6. **🎬 1-Click Full Movie (.mp4) Generator**:
    - **Performance Movies**: Export the entire setlist into a single, seamless 720p HD MP4 video with intro cards, audio tracks, and synchronized lyrics!
    - **Song Movies**: Export individual karaoke video clips directly from the Song Library, Setlist Builder, or Studio.
    - Highlights the current verse in bold with outline, with upcoming verse preview.
 
-6. **📋 Performance Setlist Builder & 🎤 Live Audio-Synced Stage**:
+7. **📋 Performance Setlist Builder & 🎤 Live Audio-Synced Stage**:
    - Select songs for an upcoming gig, reorder with `↑` / `↓`.
    - Export the entire show as a PowerPoint presentation or unified MP4 movie.
    - **Live Audio-Synced Stage View**: Runs directly in fullscreen in your browser! Plays the backing tracks automatically, synchronizes verse slides in real time with the music, and auto-transitions between songs in your setlist. Includes full manual override (Spacebar to pause, Arrow keys to jump).
@@ -96,6 +102,7 @@ Nurit/
 │   ├── pptx.rs               # 16:9 PowerPoint generator (RTL Hebrew enabled)
 │   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
+│   ├── h264.rs               # Imported karaoke videos: H.264 decoding, fitting onto the 1080p canvas
 │   ├── audio.rs              # Decoding, MP3/AAC encoding, durations
 │   ├── gemini*.rs            # Gemini REST client, AI lyrics search, backgrounds
 │   ├── scribe.rs             # ElevenLabs Scribe v2 transcription (word times)
