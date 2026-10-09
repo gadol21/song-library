@@ -21,9 +21,6 @@ pub const MAX_DURATION_SECONDS: u64 = 20 * 60;
 /// own choice).
 const PLAYER_CLIENT_ATTEMPTS: [Option<&str>; 3] = [None, Some("default,-android_vr"), Some("mweb")];
 
-/// Tries for one yt-dlp search (waiting 4 s, then 8 s, between them)
-const SEARCH_ATTEMPTS: u32 = 3;
-
 /// Errors worth retrying with another client; anything else (private/removed video...) fails right away
 const RETRYABLE: [&str; 4] = ["403", "forbidden", "requested format is not available", "page needs to be reloaded"];
 
@@ -313,33 +310,6 @@ fn downloaded(dir: &Path, basename: &str) -> Vec<PathBuf> {
     });
     files.sort();
     files
-}
-
-/// Search YouTube through yt-dlp, which needs no API key and uses none of the API's daily quota. Returns up to `count` results
-/// as yt-dlp describes them (id, title, channel, duration, view_count, live_status...).
-pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownloadError> {
-    let tools = ensure_tools().await?;
-    let mut last_error = String::new();
-    // YouTube now and then refuses a search for a moment (HTTP 403), and gives it right after
-    for attempt in 0..SEARCH_ATTEMPTS {
-        if attempt > 0 {
-            tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
-        }
-        let out = command(&tools.ytdlp)
-            .args(["--no-warnings", "--no-progress", "--color", "never", "--flat-playlist", "--dump-json"])
-            .arg("--")
-            .arg(format!("ytsearch{}:{}", count, query))
-            .output()
-            .await
-            .map_err(|e| AudioDownloadError(e.to_string()))?;
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            return Ok(stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object)).collect());
-        }
-        last_error = clean_message(&String::from_utf8_lossy(&out.stderr));
-        log::warn(&format!("yt-dlp search {:?} failed (attempt {}): {}", query, attempt + 1, last_error));
-    }
-    Err(AudioDownloadError(format!("החיפוש ביוטיוב נכשל: {}", last_error)))
 }
 
 /// Download the audio of a video link and convert it to MP3 (192 kbps). Returns (mp3 bytes, info).
