@@ -343,6 +343,96 @@ pub fn read_sample(file: &mut File, s: &Sample) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
+/// The H.264 parameters a video track's sample entry (an `avc1`/`avc3` box) carries in its `avcC` box.
+pub struct AvcConfig {
+    /// Bytes of the length that precedes each NAL unit in a sample (1-4)
+    pub nal_length_size: usize,
+    /// SPS and PPS NAL units, without start codes
+    pub sps: Vec<Vec<u8>>,
+    pub pps: Vec<Vec<u8>>,
+}
+
+impl Track {
+    /// The sample entry's four-character code ("avc1", "mp4a", "hvc1"...)
+    pub fn codec(&self) -> [u8; 4] {
+        self.sample_entry.get(4..8).and_then(|c| c.try_into().ok()).unwrap_or([0; 4])
+    }
+
+    /// The `avcC` of an H.264 track, or None for any other kind of track.
+    pub fn avc_config(&self) -> Option<AvcConfig> {
+        if !matches!(&self.codec(), b"avc1" | b"avc3") {
+            return None;
+        }
+        // 8 bytes of box header + the fixed part of a visual sample entry (78 bytes), then the child boxes
+        let body = self.sample_entry.get(8 + 78..)?;
+        let avcc = find(body, b"avcC")?;
+        if avcc.len() < 7 {
+            return None;
+        }
+        let nal_length_size = (avcc[4] & 3) as usize + 1;
+        let mut at = 6;
+        let read_sets = |count: usize, at: &mut usize| -> Option<Vec<Vec<u8>>> {
+            let mut sets = Vec::new();
+            for _ in 0..count {
+                let len = u16::from_be_bytes(avcc.get(*at..*at + 2)?.try_into().ok()?) as usize;
+                sets.push(avcc.get(*at + 2..*at + 2 + len)?.to_vec());
+                *at += 2 + len;
+            }
+            Some(sets)
+        };
+        let sps = read_sets((avcc[5] & 0x1F) as usize, &mut at)?;
+        let pps_count = *avcc.get(at)? as usize;
+        at += 1;
+        let pps = read_sets(pps_count, &mut at)?;
+        Some(AvcConfig { nal_length_size, sps, pps })
+    }
+}
+
+/// Copy a track's samples (and its sample description and edit list) for writing into another file.
+fn copy_track(path: &Path, movie: &Movie, track: &Track) -> Result<OutTrack, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut samples = Vec::with_capacity(track.samples.len());
+    for s in &track.samples {
+        samples.push(OutSample { data: read_sample(&mut file, s).map_err(|e| e.to_string())?, duration: s.duration, cts: s.cts, sync: s.sync });
+    }
+    let edits = track
+        .edits
+        .iter()
+        .map(|(dur, media_time)| (if movie.timescale > 0 { rescale(*dur, movie.timescale, MOVIE_TIMESCALE) } else { *dur }, *media_time))
+        .collect();
+    Ok(OutTrack {
+        handler: track.handler,
+        timescale: track.timescale,
+        sample_entry: track.sample_entry.clone(),
+        width: track.width,
+        height: track.height,
+        edits,
+        samples,
+    })
+}
+
+/// Join separately downloaded streams (e.g. YouTube's video-only and audio-only files) into one MP4 without
+/// re-encoding: the first video track found and the first audio track found, like FFmpeg's `-c copy` merge.
+pub fn merge_streams(files: &[std::path::PathBuf], target: &Path) -> Result<(), String> {
+    let mut video: Option<OutTrack> = None;
+    let mut audio: Option<OutTrack> = None;
+    for path in files {
+        let movie = read_movie(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+        for track in &movie.tracks {
+            if track.is_video() && video.is_none() {
+                video = Some(copy_track(path, &movie, track)?);
+            } else if track.is_audio() && audio.is_none() {
+                audio = Some(copy_track(path, &movie, track)?);
+            }
+        }
+    }
+    let tracks: Vec<OutTrack> = video.into_iter().chain(audio).collect();
+    if tracks.is_empty() {
+        return Err("no video or audio tracks to join".into());
+    }
+    write_movie(target, &tracks)
+}
+
 // ---------------------------------------------------------------- writing
 
 pub struct OutTrack {
@@ -703,4 +793,44 @@ pub fn mp4a_entry(channels: u16, sample_rate: u32, asc: &[u8], avg_bitrate: u32)
     e.u32(sample_rate << 16);
     e.extend(esds);
     bx(b"mp4a", &e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_avc_config_of_a_sample_entry_is_read_back() {
+        let sps = vec![0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9];
+        let pps = vec![0x68, 0xEE, 0x3C, 0x80];
+        let track = Track {
+            id: 1,
+            handler: *b"vide",
+            timescale: 1000,
+            sample_entry: avc1_entry(1920, 1080, &sps, &pps),
+            width: 1920,
+            height: 1080,
+            edits: Vec::new(),
+            mdhd_duration: 0,
+            samples: Vec::new(),
+        };
+        assert_eq!(&track.codec(), b"avc1");
+        let config = track.avc_config().unwrap();
+        assert_eq!((config.nal_length_size, config.sps, config.pps), (4, vec![sps], vec![pps]));
+        // other codecs are not H.264
+        let audio = Track { sample_entry: mp4a_entry(2, 44100, &[0x12, 0x10], 128_000), handler: *b"soun", ..track };
+        assert!(audio.avc_config().is_none());
+    }
+
+    /// Joins the video-only and audio-only fragmented MP4 files named in MERGE_VIDEO and MERGE_AUDIO (as YouTube serves
+    /// them; `ffmpeg -movflags frag_keyframe+empty_moov+default_base_moof`) into MERGE_OUT. Run with `--ignored`.
+    #[test]
+    #[ignore]
+    fn merge_streams_joins_fragmented_files() {
+        let (Ok(video), Ok(audio), Ok(out)) = (std::env::var("MERGE_VIDEO"), std::env::var("MERGE_AUDIO"), std::env::var("MERGE_OUT")) else { return };
+        merge_streams(&[video.into(), audio.into()], Path::new(&out)).unwrap();
+        let movie = read_movie(Path::new(&out)).unwrap();
+        assert!(movie.tracks.iter().any(|t| t.is_video() && !t.samples.is_empty()));
+        assert!(movie.tracks.iter().any(|t| t.is_audio() && !t.samples.is_empty()));
+    }
 }
