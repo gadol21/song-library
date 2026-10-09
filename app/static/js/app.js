@@ -51,6 +51,7 @@ let studioColors = noColors();  // the song's own colors (#rrggbb); null = the d
 let studioTranscript = null;  // the raw speech-to-text response of the last automatic timing, sent with the next save
 let studioBackground = null;   // the AI picture: { url, base64, textColor }; base64 is set only for a picture not yet saved
 let studioYoutubeUrl = null;  // set when the song's audio came from a YouTube link (enables AI timing)
+let convertingVideoSong = false;  // the studio is turning an imported karaoke video into a song of this app
 
 // Fullscreen Stage State
 let stageSlides = [];
@@ -83,11 +84,11 @@ function isHebrew(text) {
 }
 
 // Only one player at a time: the studio, library preview and live stage each have their own
-// <audio>, and starting one must silence the rest (otherwise two songs play mixed together).
+// <audio> or <video>, and starting one must silence the rest (otherwise two songs play mixed together).
 function setupSingleAudioPlayback() {
   // "play" doesn't bubble, so listen in the capture phase
   document.addEventListener("play", (e) => {
-    document.querySelectorAll("audio").forEach(other => {
+    document.querySelectorAll("audio, video").forEach(other => {
       if (other !== e.target && !other.paused) other.pause();
     });
   }, true);
@@ -98,6 +99,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupSingleAudioPlayback();
   setupNavigation();
   setupLibrary();
+  setupVideoImport();
   setupStudio();
   setupAutoTiming();
   setupAiLyrics();
@@ -164,6 +166,10 @@ function setupLibrary() {
     const audio = document.getElementById("modal-audio");
     audio.pause();
     audio.src = "";
+    const video = document.getElementById("modal-video");
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
   });
 }
 
@@ -186,19 +192,21 @@ function renderSongCards(songs) {
     card.className = "card";
     const verseCount = song.verses ? song.verses.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
+    const videoSong = isVideoSong(song);
 
     card.innerHTML = `
       <div class="card-header">
         <div>
-          <div class="card-title">${song.title}</div>
-          <div class="card-artist">${song.artist || "אמן לא צוין"}</div>
+          <div class="card-title">${escapeHtml(song.title)}</div>
+          <div class="card-artist">${escapeHtml(song.artist || "אמן לא צוין")}</div>
         </div>
+        ${videoSong ? '<span class="card-badge" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון קריוקי</span>' : ""}
       </div>
 
       <div class="card-meta">
-        <span>📖 ${verseCount} בתים</span>
-        <span>⏱️ ${durationStr}</span>
-        <span>${song.has_audio ? '🎵 שמע קיים' : '🔇 ללא שמע'}</span>
+        ${videoSong
+          ? `<span>🎞️ מוצג כמו שהוא</span><span>⏱️ ${durationStr}</span>`
+          : `<span>📖 ${verseCount} בתים</span><span>⏱️ ${durationStr}</span><span>${song.has_audio ? '🎵 שמע קיים' : '🔇 ללא שמע'}</span>`}
       </div>
 
       <div class="card-actions">
@@ -211,9 +219,16 @@ function renderSongCards(songs) {
         <button class="btn btn-primary btn-sm btn-video" title="צור סרטון קריוקי MP4">
           <span>🎬</span> וידאו
         </button>
-        <button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
-          <span>✏️</span> ערוך
-        </button>
+        ${videoSong
+          ? `<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
+              <span>🔄</span> המר לגרסה שלנו
+            </button>
+            <button class="btn btn-secondary btn-sm btn-rename" title="ערוך שם שיר ואמן">
+              <span>✏️</span>
+            </button>`
+          : `<button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
+              <span>✏️</span> ערוך
+            </button>`}
         <button class="btn btn-danger btn-sm btn-delete" title="מחק מהמאגר">
           <span>🗑️</span>
         </button>
@@ -224,7 +239,12 @@ function renderSongCards(songs) {
     card.querySelector(".btn-preview").addEventListener("click", () => openPreviewModal(song));
     card.querySelector(".btn-pptx").addEventListener("click", () => exportSongPptx(song.id));
     card.querySelector(".btn-video").addEventListener("click", () => exportSongVideo(song.id));
-    card.querySelector(".btn-edit").addEventListener("click", () => loadSongIntoStudio(song));
+    if (videoSong) {
+      card.querySelector(".btn-convert").addEventListener("click", () => convertVideoSong(song));
+      card.querySelector(".btn-rename").addEventListener("click", () => editVideoSongDetails(song));
+    } else {
+      card.querySelector(".btn-edit").addEventListener("click", () => loadSongIntoStudio(song));
+    }
     card.querySelector(".btn-delete").addEventListener("click", () => deleteSong(song.id, song.title));
 
     container.appendChild(card);
@@ -417,8 +437,25 @@ function openPreviewModal(song) {
   document.getElementById("modal-song-title").innerText = song.title;
   document.getElementById("modal-song-artist").innerText = song.artist || "";
   const audio = document.getElementById("modal-audio");
+  const video = document.getElementById("modal-video");
   const lyricsBox = document.getElementById("modal-preview-lyrics");
   lyricsBox.innerText = song.verses && song.verses.length > 0 ? song.verses[0].text : "(אין מילים שמורות)";
+
+  // An imported karaoke video is played as the video it is; our songs show their lyrics with the audio
+  const videoSong = isVideoSong(song);
+  lyricsBox.parentElement.style.display = videoSong ? "none" : "";
+  audio.style.display = videoSong ? "none" : "";
+  video.hidden = !videoSong;
+  document.getElementById("modal-export-pptx").onclick = () => exportSongPptx(song.id);
+  document.getElementById("modal-export-video").onclick = () => exportSongVideo(song.id);
+  if (videoSong) {
+    audio.pause();
+    audio.removeAttribute("src");
+    video.src = `/api/songs/${encodeURIComponent(song.id)}/video`;
+    modal.classList.add("active");
+    video.play().catch(() => {});
+    return;
+  }
 
   audio.src = `/api/songs/${song.id}/audio`;
   audio.ontimeupdate = () => {
@@ -1303,6 +1340,13 @@ function setupAiLyrics() {
     const btn = e.target.closest("[data-source-url]");
     if (!btn) return;
     const target = btn.dataset.sourceTarget;
+    if (target === "import") {
+      document.getElementById("ai-timing-modal").classList.remove("active");
+      document.getElementById("import-url").value = btn.dataset.sourceUrl;
+      showSourceTab("source-import", "link");
+      importVideo({ url: btn.dataset.sourceUrl });
+      return;
+    }
     document.getElementById(`${target}-url`).value = btn.dataset.sourceUrl;
     document.getElementById("ai-timing-modal").classList.remove("active");
     showSourceTab(`source-${target}`, "link");
@@ -1461,8 +1505,9 @@ function formatVideoLength(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-// `target` is the audio box the download button feeds: "karaoke" or "singer"
+// `target` is what the download button feeds: the audio box "karaoke" or "singer", or "import" (a whole video, in the import dialog)
 function renderKaraokeChoice(video, primary, target) {
+  const label = target === "import" ? "⬇️ ייבא" : "⬇️ הורד";
   const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
     .filter(Boolean).map(escapeHtml).join(" · ");
   return `
@@ -1471,17 +1516,18 @@ function renderKaraokeChoice(video, primary, target) {
         <a href="${escapeHtml(video.url)}" target="_blank" rel="noopener" dir="auto">${escapeHtml(video.title)}</a>
         <small dir="auto">${details}</small>
       </div>
-      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-source-url="${escapeHtml(video.url)}" data-source-target="${target}">⬇️ הורד</button>
+      <button type="button" class="btn btn-sm ${primary ? "btn-ai" : "btn-secondary"}" data-source-url="${escapeHtml(video.url)}" data-source-target="${target}">${label}</button>
     </div>`;
 }
 
 // Searches YouTube (no AI, by name and views) for the karaoke version ("karaoke") or the original recording with the singer ("singer")
 async function findVersion(target) {
-  const title = document.getElementById("song-title").value.trim();
-  const artist = document.getElementById("song-artist").value.trim();
+  const importing = target === "import";
+  const title = document.getElementById(importing ? "import-title" : "song-title").value.trim();
+  const artist = document.getElementById(importing ? "import-artist" : "song-artist").value.trim();
   if (!title || !artist) return;
   const singer = target === "singer";
-  const request = document.getElementById(singer ? "singer-request" : "karaoke-request").value.trim();
+  const request = document.getElementById(importing ? "import-request" : singer ? "singer-request" : "karaoke-request").value.trim();
 
   setAiDialogText(singer ? AI_DIALOG_SINGER : AI_DIALOG_KARAOKE);
   showAiProgress(`מחפש ביוטיוב ${singer ? "את הקליפ של הזמר המקורי" : "גרסת קריוקי"} של "${title}" של ${artist}...`);
@@ -2056,6 +2102,7 @@ async function saveCurrentSong(redirect = true) {
     singer_youtube_url: studioSingerUrl || undefined,
     audio_mode: audioMode,
     karaoke_from_singer: karaokeDerived || undefined,
+    convert_from_video: convertingVideoSong || undefined,
     duration: audio.duration || (studioVerses[studioVerses.length - 1].start_time + 6.0),
     verses: studioVerses
   };
@@ -2084,6 +2131,10 @@ async function saveCurrentSong(redirect = true) {
     });
     const saved = await res.json();
     currentEditingSong = saved;
+    if (convertingVideoSong) {
+      convertingVideoSong = false;  // the video was replaced by this song
+      updateConvertBanner();
+    }
     studioTranscript = null;  // stored on the server now
     updateAudioUi();
     // The picture is on the server now
@@ -2142,6 +2193,8 @@ function loadSongIntoStudio(song) {
 
 function resetStudio() {
   currentEditingSong = null;
+  convertingVideoSong = false;
+  updateConvertBanner();
   selectedAudioFile = null;
   selectedSingerFile = null;
   studioYoutubeUrl = null;
@@ -2172,6 +2225,211 @@ function resetStudio() {
   audio.src = "";
   renderVersesList();
   updateAudioUi();
+}
+
+// ==================== KARAOKE VIDEOS IMPORTED AS THEY ARE ====================
+// A song that is just a ready-made karaoke video: no lyrics, timing or background of ours. It is played, put in decks and
+// exported as the video it is, and can be turned into a song of this app later (convertVideoSong).
+function isVideoSong(song) {
+  return !!song && song.source === "video" && !!song.has_video;
+}
+
+let importBusy = false;
+let importTimer = null;
+
+function updateImportSearchButton() {
+  const ready = !!(document.getElementById("import-title").value.trim() && document.getElementById("import-artist").value.trim());
+  document.getElementById("btn-import-search").disabled = !ready;
+  document.getElementById("import-search-hint").hidden = ready;
+}
+
+function openVideoImport() {
+  if (!importBusy) {
+    for (const id of ["import-title", "import-artist", "import-url", "import-request", "import-file"]) document.getElementById(id).value = "";
+    showSourceTab("source-import", "file");
+    showImportError("");
+    updateImportSearchButton();
+  }
+  document.getElementById("video-import-modal").classList.add("active");
+}
+
+function closeVideoImport() {
+  if (importBusy) {
+    showToast("הייבוא עדיין רץ. אפשר לסגור כשהוא יסתיים.", "info");
+    return;
+  }
+  document.getElementById("video-import-modal").classList.remove("active");
+}
+
+function showImportError(message) {
+  const el = document.getElementById("import-error");
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+function setImportBusy(busy, text = "") {
+  importBusy = busy;
+  clearInterval(importTimer);
+  document.getElementById("import-progress").hidden = !busy;
+  document.getElementById("import-progress-text").textContent = text;
+  for (const id of ["btn-import-file", "btn-import-url", "import-close"]) document.getElementById(id).disabled = busy;
+  if (busy) {
+    showImportError("");
+    const started = Date.now();
+    const elapsed = document.getElementById("import-elapsed");
+    elapsed.textContent = "0";
+    importTimer = setInterval(() => { elapsed.textContent = Math.floor((Date.now() - started) / 1000); }, 1000);
+  } else {
+    updateImportSearchButton();
+  }
+}
+
+// Follows a background job until it is done; resolves to the job's JSON result
+async function followImportJob(jobId) {
+  for (;;) {
+    await new Promise(r => setTimeout(r, 1000));
+    const res = await fetch(`/api/jobs/${jobId}`);
+    if (!res.ok) throw new Error("הייבוא נכשל");
+    const status = await res.json();
+    if (status.state === "failed") throw new Error(status.error || "הייבוא נכשל");
+    document.getElementById("import-progress-text").textContent = status.stage || "";
+    if (status.state === "done") {
+      const result = await fetch(`/api/jobs/${jobId}/result`);
+      if (!result.ok) throw new Error("הייבוא נכשל");
+      return await result.json();
+    }
+  }
+}
+
+// Imports a video from a file (`file`) or a YouTube link (`url`) and adds it to the library as it is
+async function importVideo({ file = null, url = "" }) {
+  if (importBusy) return;
+  const form = new FormData();
+  form.append("title", document.getElementById("import-title").value.trim());
+  form.append("artist", document.getElementById("import-artist").value.trim());
+  if (file) form.append("video_file", file);
+  else form.append("url", url);
+  document.getElementById("video-import-modal").classList.add("active");
+  setImportBusy(true, file ? "מעלה את הסרטון" : "מתחיל");
+  try {
+    const res = await fetch("/api/songs/import-video", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "הייבוא נכשל");
+    const song = await followImportJob(data.job_id);
+    setImportBusy(false);
+    document.getElementById("video-import-modal").classList.remove("active");
+    showToast(`הסרטון "${song.title}" נוסף לספרייה`, "success");
+    loadSongs();
+  } catch (err) {
+    setImportBusy(false);
+    showImportError(err.message);
+  }
+}
+
+function setupVideoImport() {
+  document.getElementById("btn-import-video").addEventListener("click", openVideoImport);
+  document.getElementById("import-close").addEventListener("click", closeVideoImport);
+  const modal = document.getElementById("video-import-modal");
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeVideoImport(); });
+  document.getElementById("source-import").querySelectorAll(".source-tab").forEach(tab => {
+    tab.addEventListener("click", () => showSourceTab("source-import", tab.dataset.pane));
+  });
+  for (const id of ["import-title", "import-artist"]) document.getElementById(id).addEventListener("input", updateImportSearchButton);
+
+  document.getElementById("btn-import-file").addEventListener("click", () => {
+    const file = document.getElementById("import-file").files[0];
+    if (!file) {
+      showToast("נא לבחור קובץ וידאו", "error");
+      return;
+    }
+    importVideo({ file });
+  });
+  const runLink = () => {
+    const url = document.getElementById("import-url").value.trim();
+    if (!url) {
+      showToast("נא להדביק קישור", "error");
+      return;
+    }
+    importVideo({ url });
+  };
+  document.getElementById("btn-import-url").addEventListener("click", runLink);
+  document.getElementById("import-url").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); runLink(); }
+  });
+  document.getElementById("btn-import-search").addEventListener("click", () => findVersion("import"));
+  document.getElementById("import-request").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!document.getElementById("btn-import-search").disabled) findVersion("import");
+    }
+  });
+  document.getElementById("btn-cancel-convert").addEventListener("click", () => {
+    resetStudio();
+    switchTab("library");
+  });
+}
+
+// Title and artist of an imported video, changed in place (the video itself stays as it is)
+async function editVideoSongDetails(song) {
+  const title = prompt("שם השיר:", song.title);
+  if (title === null) return;
+  const artist = prompt("שם האמן:", song.artist || "");
+  if (artist === null) return;
+  if (!title.trim()) {
+    showToast("נא להזין שם שיר", "error");
+    return;
+  }
+  const form = new FormData();
+  form.append("song_json", JSON.stringify({
+    id: song.id,
+    title: title.trim(),
+    artist: artist.trim(),
+    source: "video",
+    duration: song.duration,
+    youtube_url: song.youtube_url || undefined,
+    verses: []
+  }));
+  try {
+    const res = await fetch("/api/songs", { method: "POST", body: form });
+    if (!res.ok) throw new Error();
+    showToast("הפרטים עודכנו", "success");
+    loadSongs();
+  } catch (err) {
+    showToast("שגיאה בשמירת הפרטים", "error");
+  }
+}
+
+function updateConvertBanner() {
+  document.getElementById("convert-banner").hidden = !convertingVideoSong;
+}
+
+// Opens an imported video in the studio to become a song of this app: the video's sound is the karaoke version, and the
+// song is saved under the same name once it has lyrics (the studio asks for the singer version and the lyrics as usual).
+// The video is deleted only when that song is saved; until then it stays in the library as it is.
+async function convertVideoSong(song) {
+  if (!confirm(`להמיר את "${song.title}" לגרסה של האפליקציה?\n\nהשמע של הסרטון ישמש כגרסת הקריוקי. בסטודיו תוסיף גרסה עם זמר ומילים ותתזמן אותם. אחרי השמירה הסרטון המקורי יימחק, ובמקומו תהיה הגרסה שלנו (בלי הסרטון). עד השמירה הסרטון נשאר כמו שהוא.`)) return;
+  showToast("מכין את השמע של הסרטון...", "info");
+  let file;
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(song.id)}/video-audio`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "קריאת השמע של הסרטון נכשלה");
+    file = new File([await res.blob()], `${song.title}.mp3`, { type: "audio/mpeg" });
+  } catch (err) {
+    showToast(err.message, "error");
+    return;
+  }
+  resetStudio();
+  currentEditingSong = song;  // the same name: the song saved from the studio takes the video's place
+  convertingVideoSong = true;
+  audioMode = "two_versions";
+  document.getElementById("song-title").value = song.title || "";
+  document.getElementById("song-artist").value = song.artist || "";
+  document.getElementById("karaoke-url").value = song.youtube_url || "";
+  setKaraoke(file, song.youtube_url || null);
+  updateAiLyricsButton();
+  updateConvertBanner();
+  switchTab("studio");
+  showToast("השמע של הסרטון נטען כגרסת הקריוקי. הוסף גרסה עם זמר ומילים.", "info");
 }
 
 // ==================== SETLIST BUILDER ====================
@@ -2353,8 +2611,8 @@ function renderSetlistAvailableSongs() {
 
     item.innerHTML = `
       <div>
-        <strong style="color: var(--text-primary);">${song.title}</strong>
-        <div style="font-size: 0.85rem; color: var(--accent-gold);">${song.artist || ""}</div>
+        <strong style="color: var(--text-primary);">${escapeHtml(song.title)}</strong>${isVideoSong(song) ? '<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון</span>' : ""}
+        <div style="font-size: 0.85rem; color: var(--accent-gold);">${escapeHtml(song.artist || "")}</div>
       </div>
       <div style="display: flex; gap: 0.5rem; align-items: center;">
         ${isAdded ? `<span style="font-size: 0.8rem; color: var(--accent-cyan); font-weight: 700;">✓ ברשימה (${addedCount})</span>` : ''}
@@ -2409,8 +2667,8 @@ function renderSetlistQueue() {
       <div style="display: flex; gap: 0.75rem; align-items: center;">
         <span style="font-size: 1.1rem; font-weight: 800; color: var(--accent-cyan); width: 24px;">${idx + 1}.</span>
         <div>
-          <strong style="font-size: 1.05rem;">${song.title}</strong>
-          <div style="font-size: 0.85rem; color: var(--accent-gold);">${song.artist || ""}</div>
+          <strong style="font-size: 1.05rem;">${escapeHtml(song.title)}</strong>${isVideoSong(song) ? '<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">🎞️ סרטון</span>' : ""}
+          <div style="font-size: 0.85rem; color: var(--accent-gold);">${escapeHtml(song.artist || "")}</div>
         </div>
       </div>
 
@@ -2668,6 +2926,7 @@ function setupFullscreenStage() {
         loadLiveStageSong(fsCurrentSongIndex + 1);
       }, 1000);
     } else {
+      stage.classList.remove("fs-video");
       document.getElementById("fs-lyrics-text").innerText = "סיום ההופעה! 🎵\nתודה רבה לכולם!";
       document.getElementById("fs-lyrics-text").style.color = "var(--stage-title-color)";
       document.getElementById("fs-next-preview").innerText = "";
@@ -2746,13 +3005,17 @@ function loadLiveStageSong(index) {
   document.getElementById("fs-dock-title").innerText = `${index + 1}. ${song.title}`;
   document.getElementById("fs-dock-artist").innerText = song.artist || "";
 
-  // Set audio source
-  audio.src = `/api/songs/${song.id}/audio`;
+  // An imported karaoke video fills the stage as it is; our songs show their title slide and then the lyrics
+  const videoSong = isVideoSong(song);
+  document.getElementById("fullscreen-stage").classList.toggle("fs-video", videoSong);
+  audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${song.id}/audio`;
   audio.load();
-
-  // Show intro slide
-  computeStageSizes(song);
-  showStageTitleSlide(song);
+  if (videoSong) {
+    fsCurrentVerseIndex = -1;
+  } else {
+    computeStageSizes(song);
+    showStageTitleSlide(song);
+  }
 
   // Auto-play audio
   audio.play().catch(e => {
@@ -2859,7 +3122,7 @@ function advanceLiveStageVerse(direction) {
 
 function closeFullscreenStage() {
   const stage = document.getElementById("fullscreen-stage");
-  stage.classList.remove("active");
+  stage.classList.remove("active", "fs-video");
   const audio = document.getElementById("fs-audio");
   audio.pause();
   audio.src = "";
