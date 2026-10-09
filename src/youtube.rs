@@ -21,6 +21,9 @@ pub const MAX_DURATION_SECONDS: u64 = 20 * 60;
 /// own choice).
 const PLAYER_CLIENT_ATTEMPTS: [Option<&str>; 3] = [None, Some("default,-android_vr"), Some("mweb")];
 
+/// Tries for one yt-dlp search (waiting 4 s, then 8 s, between them)
+const SEARCH_ATTEMPTS: u32 = 3;
+
 /// Errors worth retrying with another client; anything else (private/removed video...) fails right away
 const RETRYABLE: [&str; 4] = ["403", "forbidden", "requested format is not available", "page needs to be reloaded"];
 
@@ -221,9 +224,178 @@ fn clean_message(stderr: &str) -> String {
     chosen.replace("ERROR: ", "").trim().to_string()
 }
 
+// ---------------------------------------------------------------- cookies, for YouTube's "sign in to confirm you're not a bot"
+
+/// Where yt-dlp gets the user's YouTube cookies from when YouTube asks it to sign in. Cookies are never used unless
+/// YouTube asks (they are the user's own account: yt-dlp warns that using it can get an account flagged).
+#[derive(Clone, Debug, PartialEq)]
+enum CookieSource {
+    /// A cookies.txt (Netscape format) exported from a browser, kept in the settings folder
+    File(PathBuf),
+    /// A browser yt-dlp reads the cookies from by itself ("chrome", "firefox", "edge"...)
+    Browser(String),
+}
+
+impl CookieSource {
+    fn args(&self) -> Vec<String> {
+        match self {
+            CookieSource::File(path) => vec!["--cookies".into(), path.display().to_string()],
+            CookieSource::Browser(name) => vec!["--cookies-from-browser".into(), name.clone()],
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            CookieSource::File(path) => format!("קובץ {}", path.display()),
+            CookieSource::Browser(name) => name.clone(),
+        }
+    }
+}
+
+/// The source that worked last, tried first next time
+static COOKIE_SOURCE: std::sync::Mutex<Option<CookieSource>> = std::sync::Mutex::new(None);
+
+/// The browsers tried, in order, when `YTDLP_COOKIES_BROWSER` (a comma separated list) is not set. Chrome and Edge on
+/// Windows keep their cookies in a form yt-dlp can't open since Chrome 127 ("app-bound encryption"), so they usually fail
+/// and Firefox is what works, but they cost nothing to try.
+const DEFAULT_COOKIE_BROWSERS: [&str; 3] = ["chrome", "firefox", "edge"];
+
+/// The file the user can put in the settings folder
+const COOKIES_FILE: &str = "cookies.txt";
+
+fn cookie_sources() -> Vec<CookieSource> {
+    let mut sources = Vec::new();
+    let file = paths().home.join(COOKIES_FILE);
+    if file.is_file() {
+        sources.push(CookieSource::File(file));
+    }
+    let browsers = std::env::var("YTDLP_COOKIES_BROWSER").ok().filter(|v| !v.trim().is_empty());
+    let names: Vec<String> = match browsers {
+        Some(list) => list.split(',').map(|b| b.trim().to_lowercase()).filter(|b| !b.is_empty()).collect(),
+        None => DEFAULT_COOKIE_BROWSERS.iter().map(|b| b.to_string()).collect(),
+    };
+    sources.extend(names.into_iter().map(CookieSource::Browser));
+    sources
+}
+
+/// yt-dlp's answer when YouTube takes it for a bot
+fn is_bot_check(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("not a bot") || m.contains("sign in to confirm")
+}
+
+/// yt-dlp could not read the browser's cookies (browser missing, database locked, Chrome's encryption)
+fn is_cookie_error(message: &str) -> bool {
+    let m = message.to_lowercase();
+    !is_bot_check(message) && (m.contains("cookie") || m.contains("dpapi") || m.contains("decrypt") || m.contains("keyring"))
+}
+
+/// Why `try_sources` gave up
+#[derive(Debug, PartialEq)]
+enum CookieFailure {
+    /// A problem that has nothing to do with signing in: the answer as it is
+    Other(String),
+    /// YouTube wants a sign-in and none of the sources helped (what each one said)
+    SignIn(Vec<String>),
+}
+
+/// The core of `with_cookies`: runs `attempt` (one yt-dlp run, given extra arguments) with the `remembered` source or none,
+/// and when YouTube asks for a sign-in, with the other `sources` in turn. Returns the result with the source that made it
+/// work, if one had to.
+async fn try_sources<T, F, Fut>(remembered: Option<CookieSource>, sources: Vec<CookieSource>, attempt: F) -> Result<(T, Option<CookieSource>), CookieFailure>
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    match attempt(remembered.as_ref().map(CookieSource::args).unwrap_or_default()).await {
+        Ok(value) => return Ok((value, None)),
+        Err(e) if is_bot_check(&e) => log::warn(&format!("YouTube asked yt-dlp to sign in; trying cookies ({})", e.lines().next().unwrap_or(""))),
+        Err(e) => return Err(CookieFailure::Other(e)),
+    }
+    let mut notes = Vec::new();
+    for source in sources.into_iter().filter(|s| Some(s) != remembered.as_ref()) {
+        match attempt(source.args()).await {
+            Ok(value) => return Ok((value, Some(source))),
+            Err(e) if is_bot_check(&e) => notes.push(format!("{}: יוטיוב ביקש התחברות גם עם העוגיות האלה (אולי אינך מחובר ליוטיוב שם)", source.describe())),
+            Err(e) if is_cookie_error(&e) => {
+                let first_line: String = e.lines().next().unwrap_or("").chars().take(120).collect();
+                log::warn(&format!("yt-dlp could not use the cookies from {}: {}", source.describe(), first_line));
+                notes.push(format!("{}: לא ניתן לקרוא את העוגיות ({})", source.describe(), first_line));
+            }
+            // Another problem (the video is gone...): that is the answer
+            Err(e) => return Err(CookieFailure::Other(e)),
+        }
+    }
+    Err(CookieFailure::SignIn(notes))
+}
+
+/// Runs a yt-dlp attempt without cookies, or with the source that worked before. If YouTube asks for a sign-in, the cookie
+/// sources are tried one after the other and the one that works is remembered.
+async fn with_cookies<T, F, Fut>(attempt: F) -> Result<T, String>
+where
+    F: Fn(Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let remembered = COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match try_sources(remembered, cookie_sources(), &attempt).await {
+        Ok((value, worked)) => {
+            if let Some(source) = worked {
+                log::info(&format!("yt-dlp works with the cookies from {}", source.describe()));
+                *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+            }
+            Ok(value)
+        }
+        Err(CookieFailure::Other(e)) => Err(e),
+        // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives
+        Err(CookieFailure::SignIn(mut notes)) => {
+            let file = paths().home.join(COOKIES_FILE);
+            match crate::chrome_login::capture_cookies(&file).await {
+                Ok(file) => {
+                    let source = CookieSource::File(file);
+                    match attempt(source.args()).await {
+                        Ok(value) => {
+                            *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+                            Ok(value)
+                        }
+                        Err(e) if is_bot_check(&e) => {
+                            notes.push("יוטיוב ביקש התחברות גם אחרי ההתחברות בחלון Chrome".into());
+                            Err(sign_in_message(&notes))
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Err(e) => {
+                    notes.push(format!("התחברות בחלון Chrome: {}", e));
+                    Err(sign_in_message(&notes))
+                }
+            }
+        }
+    }
+}
+
+fn is_sign_in_message(message: &str) -> bool {
+    message.starts_with("יוטיוב דורש התחברות")
+}
+
+/// What to tell the user when YouTube wants a sign-in and no cookies could be found. The first line says it all (the CSV
+/// import's list shows only that); the rest are the details.
+fn sign_in_message(notes: &[String]) -> String {
+    let mut message = format!(
+        "יוטיוב דורש התחברות (בדיקת בוט). האפליקציה פותחת חלון Chrome להתחברות ליוטיוב (התחבר וסגור את החלון); אפשר גם להיכנס ליוטיוב ב-Firefox, או לשים קובץ {} בתיקייה {}.",
+        COOKIES_FILE,
+        paths().home.display()
+    );
+    for note in notes {
+        message.push_str(&format!("\n• {}", note));
+    }
+    message.push_str("\nChrome ו-Edge בווינדוס חוסמים קריאה של העוגיות שלהם, ולכן Firefox הוא הדרך הפשוטה: האפליקציה תשתמש בעוגיות שלו אוטומטית. אפשר גם לייצא עוגיות מ-Chrome לקובץ cookies.txt (בתוסף כמו \"Get cookies.txt LOCALLY\", מחלון גלישה בסתר). שם הדפדפן אפשר לקבוע ב-YTDLP_COOKIES_BROWSER בקובץ .env.");
+    message
+}
+
 /// One yt-dlp attempt writing out_dir/<basename>.<ext>; returns yt-dlp's info, or None if the video was filtered out.
-async fn run_ytdlp(tools: &Tools, url: &str, out_dir: &Path, basename: &str, clients: Option<&str>, format: &str) -> Result<Option<Value>, String> {
+async fn run_ytdlp(tools: &Tools, url: &str, out_dir: &Path, basename: &str, clients: Option<&str>, format: &str, extra: &[String]) -> Result<Option<Value>, String> {
     let mut cmd = command(&tools.ytdlp);
+    cmd.args(extra);
     cmd.arg("--no-js-runtimes")
         .arg("--js-runtimes")
         .arg(format!("quickjs:{}", tools.qjs.display()))
@@ -265,11 +437,15 @@ async fn download_with_retries(url: &str, work_dir: &Path, basename: &str, forma
         let out_dir = work_dir.join(format!("attempt{}", attempt));
         attempt += 1;
         std::fs::create_dir_all(&out_dir).map_err(|e| AudioDownloadError(e.to_string()))?;
-        match run_ytdlp(&tools, url, &out_dir, basename, PLAYER_CLIENT_ATTEMPTS[clients_index], format).await {
+        let (tools_ref, out_ref, clients) = (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
+        match with_cookies(|extra| async move { run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await }).await {
             Ok(Some(info)) => return Ok((out_dir, info)),
             Ok(None) => return Err(too_long_error()),
             Err(message) => {
                 last_error = message;
+                if is_sign_in_message(&last_error) {
+                    return Err(AudioDownloadError(last_error));
+                }
                 if !RETRYABLE.iter().any(|m| last_error.to_lowercase().contains(m)) {
                     return Err(AudioDownloadError(format!("ההורדה נכשלה: {}", last_error)));
                 }
@@ -310,6 +486,46 @@ fn downloaded(dir: &Path, basename: &str) -> Vec<PathBuf> {
     });
     files.sort();
     files
+}
+
+/// Search YouTube through yt-dlp, which needs no API key and uses none of the API's daily quota. Returns up to `count` results
+/// as yt-dlp describes them (id, title, channel, duration, view_count, live_status...).
+pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownloadError> {
+    let tools = ensure_tools().await?;
+    let mut last_error = String::new();
+    // YouTube now and then refuses a search for a moment (HTTP 403), and gives it right after
+    for attempt in 0..SEARCH_ATTEMPTS {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+        }
+        let tools_ref = &tools;
+        match with_cookies(|extra| async move { run_search(tools_ref, query, count, &extra).await }).await {
+            Ok(results) => return Ok(results),
+            // Needs a sign-in and no cookies are to be had: trying again won't help
+            Err(e) if is_sign_in_message(&e) => return Err(AudioDownloadError(e)),
+            Err(e) => {
+                log::warn(&format!("yt-dlp search {:?} failed (attempt {}): {}", query, attempt + 1, e));
+                last_error = e;
+            }
+        }
+    }
+    Err(AudioDownloadError(format!("החיפוש ביוטיוב נכשל: {}", last_error)))
+}
+
+async fn run_search(tools: &Tools, query: &str, count: usize, extra: &[String]) -> Result<Vec<Value>, String> {
+    let out = command(&tools.ytdlp)
+        .args(extra)
+        .args(["--no-warnings", "--no-progress", "--color", "never", "--flat-playlist", "--dump-json"])
+        .arg("--")
+        .arg(format!("ytsearch{}:{}", count, query))
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(clean_message(&String::from_utf8_lossy(&out.stderr)));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object)).collect())
 }
 
 /// Download the audio of a video link and convert it to MP3 (192 kbps). Returns (mp3 bytes, info).
@@ -358,6 +574,80 @@ mod tests {
         assert!(normalize_url("ftp://x.com/a").is_err());
         assert!(normalize_url("https://localhost/a").is_err());
         assert!(normalize_url("https://x.com/a b").is_err());
+    }
+
+    fn bot() -> String {
+        "[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies".into()
+    }
+
+    /// An attempt that is refused as a bot unless it is given the cookies of `good` (a browser name), and records its calls
+    fn attempt_with(good: &'static str, calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) -> impl Fn(Vec<String>) -> std::future::Ready<Result<&'static str, String>> {
+        move |extra: Vec<String>| {
+            calls.lock().unwrap().push(extra.clone());
+            std::future::ready(match extra.as_slice() {
+                [flag, name] if flag == "--cookies-from-browser" && name == good => Ok("done"),
+                [flag, name] if flag == "--cookies-from-browser" && name == "chrome" => Err("ERROR: Failed to decrypt with DPAPI".to_string()),
+                [flag, name] if flag == "--cookies-from-browser" && name == "edge" => Err("could not find edge cookies database".to_string()),
+                _ => Err(bot()),
+            })
+        }
+    }
+
+    fn browsers() -> Vec<CookieSource> {
+        ["chrome", "firefox", "edge"].iter().map(|b| CookieSource::Browser(b.to_string())).collect()
+    }
+
+    #[tokio::test]
+    async fn no_cookies_unless_youtube_asks() {
+        let ok = |_: Vec<String>| std::future::ready(Ok::<_, String>(1));
+        assert_eq!(try_sources(None, browsers(), ok).await, Ok((1, None)));
+        // Another kind of failure is the answer, with no cookies tried
+        let gone = |extra: Vec<String>| { assert!(extra.is_empty()); std::future::ready(Err::<u8, _>("Video unavailable".to_string())) };
+        assert_eq!(try_sources(None, browsers(), gone).await, Err(CookieFailure::Other("Video unavailable".into())));
+    }
+
+    #[tokio::test]
+    async fn the_next_browser_is_tried_when_one_cannot_be_read() {
+        let calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
+        let result = try_sources(None, browsers(), attempt_with("firefox", calls.clone())).await;
+        assert_eq!(result, Ok(("done", Some(CookieSource::Browser("firefox".into())))));
+        // Without cookies, then chrome (could not decrypt), then firefox
+        let names: Vec<String> = calls.lock().unwrap().iter().map(|c| c.last().cloned().unwrap_or_default()).collect();
+        assert_eq!(names, vec!["", "chrome", "firefox"]);
+
+        // The source that worked is used right away next time, and the others are not tried
+        let calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
+        let result = try_sources(Some(CookieSource::Browser("firefox".into())), browsers(), attempt_with("firefox", calls.clone())).await;
+        assert_eq!(result, Ok(("done", None)));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_cookie_file_goes_through_dash_dash_cookies() {
+        let file = CookieSource::File(PathBuf::from("/x/cookies.txt"));
+        assert_eq!(file.args(), vec!["--cookies", "/x/cookies.txt"]);
+        let attempt = |extra: Vec<String>| std::future::ready(if extra.first().map(String::as_str) == Some("--cookies") { Ok(7) } else { Err(bot()) });
+        assert_eq!(try_sources(None, vec![file.clone()], attempt).await, Ok((7, Some(file))));
+    }
+
+    #[tokio::test]
+    async fn nothing_works_is_a_sign_in_failure_with_a_note_per_source() {
+        let calls = Default::default();
+        let result = try_sources(None, browsers(), attempt_with("opera", calls)).await;
+        let Err(CookieFailure::SignIn(notes)) = result else { panic!("{:?}", result) };
+        assert_eq!(notes.len(), 3);
+        assert!(notes[0].starts_with("chrome:") && notes[2].starts_with("edge:"));
+    }
+
+    #[test]
+    fn recognising_yt_dlps_complaints() {
+        assert!(is_bot_check(&bot()));
+        // The bot check mentions cookies; it is not a cookie problem
+        assert!(!is_cookie_error(&bot()));
+        assert!(is_cookie_error("ERROR: Failed to decrypt with DPAPI"));
+        assert!(is_cookie_error("could not find chrome cookies database in \"/x\""));
+        assert!(!is_bot_check("Video unavailable"));
+        assert!(is_sign_in_message("יוטיוב דורש התחברות (בדיקת בוט). ..."));
     }
 
     #[test]

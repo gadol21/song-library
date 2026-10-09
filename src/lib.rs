@@ -4,6 +4,7 @@ pub mod audio;
 pub mod auto_timing;
 pub mod background;
 pub mod config;
+pub mod chrome_login;
 pub mod csv_import;
 #[cfg(windows)]
 pub mod desktop;
