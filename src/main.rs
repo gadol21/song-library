@@ -62,6 +62,13 @@ fn run_server(host: String, port: u16) {
 }
 
 fn main() {
+    // Release builds abort on a panic (in any thread) and the desktop app has no console, so without this the app would
+    // just vanish: leave the reason in the log (<home>/logs/app.log in the desktop app, stderr otherwise).
+    std::panic::set_hook(Box::new(|info| {
+        let message = info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned());
+        let place = info.location().map(|l| format!(" at {}:{}", l.file(), l.line())).unwrap_or_default();
+        singalong::log::error(&format!("The app crashed: {}{}", message.unwrap_or_else(|| "panic".into()), place));
+    }));
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--server") {
         #[cfg(windows)]
