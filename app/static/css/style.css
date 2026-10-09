@@ -1314,6 +1314,23 @@ main {
 }
 .modal-video[hidden] { display: none; }
 
+/* The library player filling the screen: the lyrics take all the room that the title bar and the controls leave */
+.modal-header-actions { display: flex; gap: 0.5rem; }
+.modal-content.pm-full {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  width: 100%;
+  max-height: none;
+  border-radius: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+}
+.modal-content.pm-full .stage-preview { flex: 1; height: auto !important; min-height: 0; }
+.modal-content.pm-full .stage-preview-lyrics { max-width: 90%; }
+.modal-content.pm-full .modal-export-row { display: none; }
+
 .import-progress { margin-top: 1rem; }
 .import-progress[hidden], .import-error[hidden] { display: none; }
 .import-error { margin-top: 0.8rem; color: var(--accent-red); font-weight: 700; }
