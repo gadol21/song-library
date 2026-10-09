@@ -221,7 +221,7 @@ function renderSongCards(songs) {
         </button>
         ${videoSong
           ? `<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
-              <span>🔄</span> המר לגרסה שלנו
+              <span>🔄</span> המר
             </button>
             <button class="btn btn-secondary btn-sm btn-rename" title="ערוך שם שיר ואמן">
               <span>✏️</span>

@@ -26,7 +26,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
 3. **🎞️ Import a ready-made karaoke video, as it is** (library → **ייבוא סרטון קריוקי**):
    - For songs you don't want to build, time and design yourself: add a karaoke video from an **MP4 file**, a **YouTube link** (downloaded up to 1080p) or the **search** (the same karaoke finder as in the studio). The video is stored untouched and shown exactly as it is: no lyrics, timing or background of ours.
    - Such a song sits in the library with a 🎞️ badge and can be added to a performance like any other: the **live stage** plays the video full screen, the **PowerPoint** gets a title slide and a slide with the embedded video (it starts by itself and moves on when it ends), and the **MP4 export** joins it into the movie between the other songs (re-encoded at 1080p, kept in its original frame rate up to 30 fps, black bars if it isn't 16:9).
-   - **🔄 Convert to our version** (on the song's card) is optional and can be done any time: the studio opens with the video's sound as the karaoke version; add a version with the singer and the lyrics, time the words, and save. The original video is deleted only when that save happens.
+   - **🔄 Convert (המר)** (on the song's card) is optional and can be done any time: the studio opens with the video's sound as the karaoke version; add a version with the singer and the lyrics, time the words, and save. The original video is deleted only when that save happens.
    - Supported files: MP4 with H.264 video (AAC or MP3 sound), which is what YouTube serves and nearly every karaoke video file is. Other containers or codecs (WebM, MKV, HEVC) are refused with an explanation.
 
 4. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
