@@ -220,14 +220,15 @@ struct SlideXml {
     shapes: String,
     next_id: u32,
     transition: Option<String>,
-    timing: Option<String>,
+    audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
+    words: Option<WordAnim>,
     background: Option<String>, // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>, // (type, target); rId1 is the layout
 }
 
 impl SlideXml {
     fn new() -> SlideXml {
-        SlideXml { shapes: String::new(), next_id: 2, transition: None, timing: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
+        SlideXml { shapes: String::new(), next_id: 2, transition: None, audio: None, words: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
     }
 
     /// Fill the slide with a picture from /ppt/media (a real slide background, so it is not a shape to click on).
@@ -286,7 +287,7 @@ impl SlideXml {
         }
     }
 
-    fn textbox(&mut self, b: (f64, f64, f64, f64), paragraphs: &[String]) {
+    fn textbox(&mut self, b: (f64, f64, f64, f64), paragraphs: &[String]) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
         self.shapes.push_str(&format!(
@@ -299,6 +300,7 @@ impl SlideXml {
             cy = inches(b.3),
             p = paragraphs.concat()
         ));
+        id
     }
 
     fn rel(&mut self, kind: &str, target: &str) -> String {
@@ -317,7 +319,7 @@ impl SlideXml {
             )),
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
-            tm = self.timing.as_deref().unwrap_or("")
+            tm = slide_timing(self.audio, self.words.as_ref()).unwrap_or_default()
         )
     }
 
@@ -341,8 +343,8 @@ struct Para<'a> {
     line_spacing: Option<f64>,
 }
 
-/// A paragraph: right-aligned right-to-left if it has Hebrew, otherwise centered.
-fn paragraph(p: &Para) -> Result<String, String> {
+/// A paragraph's properties: right-aligned right-to-left if it has Hebrew, otherwise centered.
+fn paragraph_props(p: &Para) -> Result<String, String> {
     let align = if detect_language(p.text) == "he" { r#"algn="r" rtl="1""# } else { r#"algn="ctr""# };
     let mut ppr = String::new();
     if let Some(ls) = p.line_spacing {
@@ -357,6 +359,10 @@ fn paragraph(p: &Para) -> Result<String, String> {
         if p.bold { r#" b="1""# } else { "" },
         hex(p.color)
     ));
+    Ok(format!("<a:pPr {}>{}</a:pPr>", align, ppr))
+}
+
+fn paragraph(p: &Para) -> Result<String, String> {
     // Runs split at line breaks; empty runs are left out
     let mut runs = String::new();
     for (i, piece) in p.text.split(['\n', '\u{0b}']).enumerate() {
@@ -367,7 +373,44 @@ fn paragraph(p: &Para) -> Result<String, String> {
             runs.push_str(&format!("<a:r><a:t>{}</a:t></a:r>", xml_text(piece)));
         }
     }
-    Ok(format!("<a:p><a:pPr {}>{}</a:pPr>{}</a:p>", align, ppr, runs))
+    Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
+}
+
+/// A lyrics line in which only the letters numbered `from..to` (counting non-whitespace characters from `first_letter`
+/// at the line's start) are shown; the rest keeps its place but has no fill. Laid out exactly like `paragraph`.
+fn reveal_paragraph(p: &Para, first_letter: usize, from: usize, to: usize) -> Result<String, String> {
+    let hidden = format!(r#"<a:rPr sz="{}"{}><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#, font_sz(p.size_pt)?, if p.bold { r#" b="1""# } else { "" });
+    let flush = |runs: &mut String, text: &mut String, shown: bool| {
+        if !text.is_empty() {
+            runs.push_str(&format!("<a:r>{}<a:t>{}</a:t></a:r>", if shown { "" } else { hidden.as_str() }, xml_text(text)));
+            text.clear();
+        }
+    };
+    let mut runs = String::new();
+    let mut text = String::new();
+    let mut shown = false;
+    let mut letter = first_letter;
+    for c in p.text.chars() {
+        if c == '\n' || c == '\u{0b}' {
+            flush(&mut runs, &mut text, shown);
+            runs.push_str("<a:br/>");
+            continue;
+        }
+        // Whitespace has no ink: it takes the state of the letter before it
+        let now = if c.is_whitespace() {
+            shown
+        } else {
+            letter += 1;
+            (from..to).contains(&(letter - 1))
+        };
+        if now != shown {
+            flush(&mut runs, &mut text, shown);
+            shown = now;
+        }
+        text.push(c);
+    }
+    flush(&mut runs, &mut text, shown);
+    Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
 }
 
 /// A stylish title slide introducing the song.
@@ -392,6 +435,19 @@ fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str, bg: 
     Ok(s)
 }
 
+/// The paragraphs of a verse's lyrics box, one per line, in the given color.
+fn verse_paragraphs(verse: &Value, sizes: &Sizes, color: &str) -> Result<Vec<String>, String> {
+    let mut paras = Vec::new();
+    for line in verse_lines(verse) {
+        paras.push(paragraph(&Para { text: &line, size_pt: sizes.verse, bold: true, color, space_before_pt: None, line_spacing: Some(VERSE_LINE_SPACING) })?);
+    }
+    if paras.is_empty() {
+        // python-pptx's new text box starts with one empty paragraph
+        paras.push("<a:p/>".into());
+    }
+    Ok(paras)
+}
+
 /// A verse slide with the song header and progress indicator.
 fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &Theme, sizes: &Sizes, bg: Option<&str>) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
@@ -404,14 +460,7 @@ fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &T
     let p = paragraph(&Para { text: &header, size_pt: sizes.header, bold: true, color: &theme.title_color, space_before_pt: None, line_spacing: None })?;
     s.textbox(HEADER_BOX, &[p]);
     s.rect(inches(1.0), inches(1.3), inches(11.333), inches(0.02), &theme.title_color);
-    let mut paras = Vec::new();
-    for line in verse_lines(verse) {
-        paras.push(paragraph(&Para { text: &line, size_pt: sizes.verse, bold: true, color: &theme.text_color, space_before_pt: None, line_spacing: Some(VERSE_LINE_SPACING) })?);
-    }
-    if paras.is_empty() {
-        // python-pptx's new text box starts with one empty paragraph
-        paras.push("<a:p/>".into());
-    }
+    let paras = verse_paragraphs(verse, sizes, &theme.text_color)?;
     s.textbox(VERSE_BOX, &paras);
     Ok(s)
 }
@@ -420,6 +469,8 @@ pub struct SlidePlan {
     pub title: f64,
     pub verses: Vec<f64>,
     pub audio_on_title: bool,
+    /// Song time (seconds into the audio) at which each verse's slide appears
+    pub verse_appears: Vec<f64>,
 }
 
 /// Seconds each of the song's slides is shown so the deck follows the audio, or None if the verses have no timings.
@@ -458,24 +509,120 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
     }
     let mut durations: Vec<f64> = shown.iter().zip(shown.iter().skip(1).chain(std::iter::once(&end))).map(|(a, b)| (b - a).max(0.0)).collect();
     if starts[0] >= MIN_TITLE_SECONDS {
-        return Some(SlidePlan { title: shown[0], verses: durations, audio_on_title: true });
+        return Some(SlidePlan { title: shown[0], verses: durations, audio_on_title: true, verse_appears: shown });
     }
     // The first verse slide carries the audio, which starts at 0 of the song, so it also covers the time before its start
     durations[0] += shown[0];
-    Some(SlidePlan { title: LEAD_IN_SECONDS, verses: durations, audio_on_title: false })
+    // ...so that slide appears at second 0 of the audio
+    let mut appears = shown;
+    appears[0] = 0.0;
+    Some(SlidePlan { title: LEAD_IN_SECONDS, verses: durations, audio_on_title: false, verse_appears: appears })
 }
 
 fn auto_advance(seconds: f64) -> String {
     format!(r#"<p:transition advTm="{}"/>"#, 1.max(py::round_int(seconds * 1000.0)))
 }
 
-/// Timing tree: play from the start as soon as the slide appears; the media node spans `across_slides` slides.
-fn audio_timing(shape_id: u32, across_slides: usize) -> String {
-    format!(
-        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq><p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{id}"/></p:tgtEl></p:cMediaNode></p:audio></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#,
-        id = shape_id,
-        n = across_slides
-    )
+/// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
+/// range of characters ends up coloring the whole line at once), so the fill is built from whole shapes: over the plain
+/// lyrics lie boxes with the same text in the highlight color, each showing just the next few letters of a word, and
+/// each appearing at its time. The finished boxes stay, so the word fills in letter by letter.
+struct WordAnim {
+    boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
+}
+
+/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) appear
+/// `delay_ms` after the slide does.
+#[derive(Debug, PartialEq)]
+struct Reveal {
+    delay_ms: i64,
+    from: usize,
+    to: usize,
+}
+
+/// Longest time a word's letters wait for the next to be shown: a word is shown in pieces about this long (at most
+/// one letter each), which keeps the number of boxes in check.
+const REVEAL_STEP_SECONDS: f64 = 0.12;
+
+/// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
+/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown in equal pieces
+/// from its start to its end; `appears` is the song time at which the verse's slide appears.
+fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
+    let steps = crate::video::karaoke_steps(verse)?;
+    let mut reveals = Vec::new();
+    for (start, end, before, n) in steps {
+        if n == 0 {
+            continue;
+        }
+        let pieces = (((end - start) / REVEAL_STEP_SECONDS).round() as usize).clamp(1, n);
+        let mut shown = before;
+        for j in 1..=pieces {
+            let to = before + (n * j).div_ceil(pieces);
+            let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
+            reveals.push(Reveal { delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)), from: shown, to });
+            shown = to;
+        }
+    }
+    (!reveals.is_empty()).then_some(reveals)
+}
+
+/// The paragraphs of a lyrics box that shows only the letters `from..to` of the verse, in the given color.
+fn reveal_paragraphs(verse: &Value, sizes: &Sizes, color: &str, from: usize, to: usize) -> Result<Vec<String>, String> {
+    let mut paras = Vec::new();
+    let mut first_letter = 0;
+    for line in verse_lines(verse) {
+        let para = Para { text: &line, size_pt: sizes.verse, bold: true, color, space_before_pt: None, line_spacing: Some(VERSE_LINE_SPACING) };
+        paras.push(reveal_paragraph(&para, first_letter, from, to)?);
+        first_letter += line.chars().filter(|c| !c.is_whitespace()).count();
+    }
+    Ok(paras)
+}
+
+/// Timing tree of a slide, or None if it has neither audio nor word animation. Everything starts by itself when the
+/// slide appears: the audio plays from its start (the media node spans `across_slides` slides) and each reveal's
+/// box appears after its own delay.
+fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option<String> {
+    if audio.is_none() && words.is_none() {
+        return None;
+    }
+    let mut id = 4; // ids 1-4 are the fixed containers below
+    let mut next = || {
+        id += 1;
+        id
+    };
+    let mut effects = String::new();
+    if let Some((shape, _)) = audio {
+        effects.push_str(&format!(
+            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
+            a = next(),
+            b = next(),
+            shape = shape
+        ));
+    }
+    if let Some(w) = words {
+        for &(shape, delay) in &w.boxes {
+            effects.push_str(&format!(
+                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+                a = next(),
+                b = next(),
+            ));
+        }
+    }
+    let media = audio.map_or(String::new(), |(shape, n)| {
+        format!(
+            r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="{id}" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
+            id = next(),
+            shape = shape,
+            n = n
+        )
+    });
+    let builds = words.map_or(String::new(), |w| {
+        let each: String = w.boxes.iter().map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape)).collect();
+        format!("<p:bldLst>{}</p:bldLst>", each)
+    });
+    Some(format!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{effects}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>{media}</p:childTnLst></p:cTn></p:par></p:tnLst>{builds}</p:timing>"#
+    ))
 }
 
 /// The media file parts of the package: partname -> bytes and content type
@@ -499,7 +646,7 @@ fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
         m = media_rid,
         i = image_rid
     ));
-    slide.timing = Some(audio_timing(id, across_slides));
+    slide.audio = Some((id, across_slides));
 }
 
 fn content_type_for(ext: &str) -> Option<&'static str> {
@@ -546,7 +693,9 @@ fn song_background(song: &Dict, theme: &Theme, known: &mut Vec<(String, String)>
 /// Generate a 16:9 widescreen deck for a setlist or song; returns its path.
 /// With `wait_for_click`, each song with audio stays on its title slide until the presenter clicks; the audio and the
 /// timed slides then start from that click.
-pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str, theme: Option<&Dict>, wait_for_click: bool) -> Result<PathBuf, String> {
+/// With `word_animation`, the verses of a timed song with audio color their words in as they are sung (only verses with
+/// word timing, like the video).
+pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str, theme: Option<&Dict>, wait_for_click: bool, word_animation: bool) -> Result<PathBuf, String> {
     let base_theme = resolve_theme(theme);
     let dir = &paths().presentations;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -600,6 +749,21 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
             for (slide, secs) in slides[first..].iter_mut().zip(durations) {
                 if let Some(secs) = secs {
                     slide.transition = Some(auto_advance(*secs));
+                }
+            }
+        }
+        if let (true, Some(plan)) = (word_animation, &plan) {
+            let color = crate::theme::highlight_color(song, &theme.text_color);
+            let verse_slides = first + count - verses.len();
+            for (i, verse) in verses.iter().enumerate() {
+                let slide = &mut slides[verse_slides + i];
+                // Highlighted copies of the lyrics go over the plain ones only if the words are animated
+                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i]) {
+                    let mut boxes = Vec::with_capacity(reveals.len());
+                    for r in &reveals {
+                        boxes.push((slide.textbox(VERSE_BOX, &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?), r.delay_ms));
+                    }
+                    slide.words = Some(WordAnim { boxes });
                 }
             }
         }
@@ -706,4 +870,93 @@ fn write_package(out_path: &Path, slides: &[SlideXml], media: &[Media], icon_use
     put(THUMBNAIL.0, THUMBNAIL.1)?;
     zip.finish().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verse() -> Value {
+        serde_json::json!({
+            "text": "Listen, baby\nNo way",
+            "start_time": 10.0, "end_time": 15.0,
+            "lines": [
+                {"text": "Listen, baby", "start_time": 10.0, "end_time": 12.0, "words": [
+                    {"text": "Listen,", "start_time": 10.0, "end_time": 11.0}, {"text": "baby", "start_time": 11.5, "end_time": 12.0}]},
+                {"text": "No way", "start_time": 13.0, "end_time": 14.0, "words": [
+                    {"text": "No", "start_time": 13.0, "end_time": 13.4}, {"text": "way", "start_time": 13.6, "end_time": 14.0}]}]
+        })
+    }
+
+    fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
+        word_reveals(v, appears).unwrap().iter().map(|r| (r.delay_ms, r.from, r.to)).collect()
+    }
+
+    #[test]
+    fn words_are_shown_in_pieces_from_their_start_to_their_end() {
+        // "Listen," (7 letters, 1 s) in pieces of about 0.12 s, at most a letter each: 7 pieces of one letter; "baby"
+        // (4 letters, 0.5 s) in 4; "No" (2 letters, 0.4 s) in 2; "way" (3 letters, 0.4 s) in 3
+        let r = reveals(&verse(), 8.0);
+        assert_eq!(r.len(), 7 + 4 + 2 + 3);
+        // Letters are shown in order, with no gaps or overlaps, and the first piece of a word comes at its start
+        assert!(r.windows(2).all(|w| w[0].2 == w[1].1 && w[0].0 <= w[1].0));
+        assert_eq!((r[0], r[6]), ((2000, 0, 1), (2000 + 857, 6, 7)));
+        assert_eq!(r[7], (3500, 7, 8));
+        assert_eq!(r.last().unwrap().2, 16); // "Listen," "baby" "No" "way" = 7 + 4 + 2 + 3 letters
+        // A word timed as instant is shown at once
+        let instant = serde_json::json!({
+            "text": "שלום עולם", "start_time": 1.0,
+            "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "שלום", "start_time": 1.0, "end_time": 1.0}, {"text": "עולם", "start_time": 1.5, "end_time": 1.5}]}]
+        });
+        assert_eq!(reveals(&instant, 0.0), vec![(1000, 0, 4), (1500, 4, 8)]);
+        // A word that starts before its slide appears is shown right away
+        assert_eq!(reveals(&instant, 1.5)[0].0, 0);
+        // A verse whose text was edited after timing, or one without lines, gets no animation
+        let mut edited = instant.clone();
+        edited["text"] = serde_json::json!("שלום עולם יפה");
+        assert!(word_reveals(&edited, 0.0).is_none());
+        assert!(word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0).is_none());
+    }
+
+    #[test]
+    fn a_reveal_box_keeps_the_layout_and_shows_only_its_letters() {
+        let para = Para { text: "Hi, you", size_pt: 40.0, bold: true, color: "#FFD84D", space_before_pt: None, line_spacing: Some(1.25) };
+        let plain = paragraph(&para).unwrap();
+        // Letters 2..5 of the verse are "H i , y o u" = 0 1 2 3 4 5: ",", "y", "o" (the line starts at letter 0)
+        let part = reveal_paragraph(&para, 0, 2, 5).unwrap();
+        let props = &plain[..plain.find("</a:pPr>").unwrap()];
+        assert!(part.starts_with(props), "same paragraph properties as the plain line");
+        let hidden = r#"<a:rPr sz="4000" b="1"><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#;
+        assert!(part.ends_with(&format!(r#"<a:r>{h}<a:t>Hi</a:t></a:r><a:r><a:t>, yo</a:t></a:r><a:r>{h}<a:t>u</a:t></a:r></a:p>"#, h = hidden)));
+        // The text of all the runs is the line's text, so PowerPoint lays it out the same way
+        let text: String = part.split("<a:t>").skip(1).map(|r| r.split("</a:t>").next().unwrap()).collect();
+        assert_eq!(text, "Hi, you");
+        // A line that starts at letter 6 of the verse is cut at its own letters
+        assert!(reveal_paragraph(&para, 6, 0, 6).unwrap().contains(&format!("{}<a:t>Hi, you</a:t>", hidden)));
+        assert!(reveal_paragraph(&para, 0, 0, 99).unwrap().contains("<a:r><a:t>Hi, you</a:t></a:r>"));
+    }
+
+    #[test]
+    fn timing_tree_holds_the_audio_and_the_word_effects() {
+        let anim = WordAnim { boxes: vec![(7, 0), (8, 3500)] };
+        let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
+        assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
+        assert_eq!(both.matches(r#"presetID="1" presetClass="entr""#).count(), 2);
+        assert!(both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#));
+        assert!(!both.contains("charRg"));
+        assert!(both.contains(r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#));
+        // Every timing node has its own id
+        let ids: Vec<&str> = both.split(r#"<p:cTn id=""#).skip(1).map(|r| r.split('"').next().unwrap()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_by_key(|i| i.parse::<u32>().unwrap());
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len());
+        // Without words the tree is the audio-only one; without audio there is no media node
+        let audio = slide_timing(Some((5, 4)), None).unwrap();
+        assert!(audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#) && !audio.contains("entr") && !audio.contains("bldLst"));
+        let words = slide_timing(None, Some(&anim)).unwrap();
+        assert!(!words.contains("<p:audio>") && words.contains("entr"));
+        assert!(slide_timing(None, None).is_none());
+    }
 }

@@ -245,12 +245,15 @@ async function deliverDownload(data, successMessage) {
   if (saved) showToast(`${successMessage} נשמר ב: ${saved}`, "success");
 }
 
-// Ask how the PowerPoint should behave. Resolves to { wait_for_click }, or to null if the user cancels.
-// "Wait for click" is selected every time the dialog opens.
+// Ask how the PowerPoint should behave. Resolves to { wait_for_click, word_animation }, or to null if the user cancels.
+// Both options are selected every time the dialog opens.
 function askPptxOptions() {
   const modal = document.getElementById("pptx-options-modal");
   const waitBox = document.getElementById("pptx-wait-click");
+  const wordBox = document.getElementById("pptx-word-anim");
   waitBox.checked = true;
+  wordBox.checked = true;
+  const chosen = () => ({ wait_for_click: waitBox.checked, word_animation: wordBox.checked });
   return new Promise(resolve => {
     const finish = (value) => {
       modal.classList.remove("active");
@@ -260,11 +263,11 @@ function askPptxOptions() {
     };
     const onKey = (e) => {
       if (e.key === "Escape") finish(null);
-      else if (e.key === "Enter") { e.preventDefault(); finish({ wait_for_click: waitBox.checked }); }
+      else if (e.key === "Enter") { e.preventDefault(); finish(chosen()); }
     };
     document.addEventListener("keydown", onKey);
     modal.onclick = (e) => { if (e.target === modal) finish(null); };
-    document.getElementById("pptx-options-confirm").onclick = () => finish({ wait_for_click: waitBox.checked });
+    document.getElementById("pptx-options-confirm").onclick = () => finish(chosen());
     document.getElementById("pptx-options-cancel").onclick = () => finish(null);
     modal.classList.add("active");
     document.getElementById("pptx-options-confirm").focus();

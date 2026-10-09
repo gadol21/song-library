@@ -476,6 +476,11 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         None => true,
         Some(v) => py_bool(v).ok_or_else(|| unprocessable("Input should be a valid boolean: wait_for_click"))?,
     };
+    // Words of timed verses are colored in as they are sung (on unless turned off)
+    let word_animation = match body.get("word_animation") {
+        None => true,
+        Some(v) => py_bool(v).ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
+    };
     let (songs, title, prefix, theme): (Vec<Dict>, String, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf = storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
@@ -496,7 +501,7 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         return Err(bad_request("No songs to export"));
     }
     let count = songs.len();
-    let path = tokio::task::spawn_blocking(move || pptx::generate_presentation(&songs, &title, &prefix, theme.as_ref(), wait_for_click))
+    let path = tokio::task::spawn_blocking(move || pptx::generate_presentation(&songs, &title, &prefix, theme.as_ref(), wait_for_click, word_animation))
         .await
         .map_err(|e| internal(e.to_string()))?
         .map_err(internal)?;
