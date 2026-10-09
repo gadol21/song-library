@@ -26,9 +26,17 @@ const TIMEOUT_SECONDS: u64 = 20;
 /// Other suitable results shown to the user besides the pick
 const MAX_ALTERNATIVES: usize = 3;
 
+const QUOTA_MESSAGE: &str = "נגמרה המכסה היומית של YouTube Data API. נסה שוב מחר.";
+const BAD_KEY_MESSAGE: &str = "מפתח ה-API של YouTube לא תקין. בדוק את הערך ב-.env.";
+
 pub fn api_key() -> Result<String, GeminiError> {
     crate::config::api_key(&API_KEY_VARS)
         .ok_or_else(|| GeminiError(format!("לא נמצא מפתח API של YouTube Data API. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0])))
+}
+
+/// Is this search error one that every other search would hit too (no quota left, a bad key), so a batch should stop?
+pub fn is_fatal(error: &GeminiError) -> bool {
+    error.0 == QUOTA_MESSAGE || error.0 == BAD_KEY_MESSAGE
 }
 
 #[derive(Debug, Clone)]
@@ -154,9 +162,9 @@ impl YouTube {
         let reason = error.and_then(|e| e.get("errors")).and_then(|e| e.get(0)).and_then(|e| e.get("reason")).and_then(Value::as_str).unwrap_or("");
         log::warn(&format!("karaoke search: YouTube API {} answered {} {}: {}", endpoint, code, reason, message));
         Err(GeminiError(match (code, reason) {
-            (_, "quotaExceeded" | "dailyLimitExceeded") => "נגמרה המכסה היומית של YouTube Data API. נסה שוב מחר.".into(),
+            (_, "quotaExceeded" | "dailyLimitExceeded") => QUOTA_MESSAGE.into(),
             (_, "accessNotConfigured") => "YouTube Data API לא מופעל בפרויקט של המפתח. הפעל אותו ב-Google Cloud Console.".into(),
-            (400 | 401 | 403, _) if message.to_lowercase().contains("api key") => "מפתח ה-API של YouTube לא תקין. בדוק את הערך ב-.env.".into(),
+            (400 | 401 | 403, _) if message.to_lowercase().contains("api key") => BAD_KEY_MESSAGE.into(),
             _ => format!("שגיאה מ-YouTube ({}): {}", code, message),
         }))
     }
@@ -233,7 +241,7 @@ fn is_niqqud(c: char) -> bool {
 }
 
 /// A name in lowercase letters and digits only (no spaces, punctuation or Hebrew niqqud), for "contains" checks.
-fn compact(s: &str) -> String {
+pub(crate) fn compact(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() && !is_niqqud(*c)).flat_map(char::to_lowercase).collect()
 }
 

@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::config::paths;
 use crate::log;
 use crate::py::{self, Dict};
-use crate::{audio, auto_timing, background, gemini_background, gemini_lyrics, jobs, karaoke_search, pptx, sample, storage, video, vocals, youtube};
+use crate::{audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs, karaoke_search, pptx, sample, storage, video, vocals, youtube};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -415,7 +415,8 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let id = jobs::create("מתחיל");
     let job = id.clone();
     tokio::spawn(async move {
-        match import_video_job(&job, work.path(), title, artist, url, input, file_stem).await {
+        let report = |text: &str| jobs::update(&job, text, None);
+        match import_video_job(&report, work.path(), title, artist, url, input, file_stem).await {
             Ok(song) => jobs::finish_with_type(&job, serde_json::to_vec(&song).unwrap_or_default(), "application/json"),
             Err(e) => {
                 log::warn(&format!("importing a video failed: {}", e));
@@ -426,8 +427,7 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"job_id": id})))
 }
 
-async fn import_video_job(job: &str, work: &Path, mut title: String, mut artist: String, url: String, input: Option<PathBuf>, file_stem: String) -> Result<Value, String> {
-    let report = |text: &str| jobs::update(job, text, None);
+async fn import_video_job(report: &(dyn Fn(&str) + Sync), work: &Path, mut title: String, mut artist: String, url: String, input: Option<PathBuf>, file_stem: String) -> Result<Value, String> {
     let video = match input {
         Some(path) => path,
         None => {
@@ -455,6 +455,176 @@ async fn import_video_job(job: &str, work: &Path, mut title: String, mut artist:
     let (link, duration) = (url.clone(), info.duration);
     let song = tokio::task::spawn_blocking(move || storage::import_video_song(&title, &artist, &link, duration, &video)).await.map_err(|e| e.to_string())??;
     Ok(Value::Object(song))
+}
+
+// ---------------------------------------------------------------- importing a list of songs from a CSV file
+
+/// The running CSV import's job id and number of songs (one at a time: they would compete for the same list)
+static CSV_IMPORT: std::sync::Mutex<Option<(String, usize)>> = std::sync::Mutex::new(None);
+
+/// Stop the batch after this many songs in a row that were found but could not be downloaded or saved (YouTube
+/// refusing downloads, say): going on would only use up the day's search quota.
+const MAX_FAILED_IN_A_ROW: usize = 5;
+
+/// Import every song of a CSV file (form file `csv_file`; columns for the song's name and the artist, optionally a YouTube
+/// link, see `csv_import`) as a karaoke video, a song after the other, with no questions: a song without a link is
+/// searched on YouTube and the best result is taken. A background job: `job_status` shows how far it is (its `detail` has
+/// the counts), the result is the summary, and `POST /api/jobs/{id}/cancel` stops it after the current song.
+async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["csv_file"]).await?;
+    let (_, bytes) = form.files.remove("csv_file").ok_or_else(|| bad_request("בחר קובץ CSV"))?;
+    let rows = csv_import::parse(&bytes).map_err(bad_request)?;
+    if rows.is_empty() {
+        return Err(bad_request("בקובץ אין שירים (יש רק שורת כותרת)"));
+    }
+    if rows.iter().any(|r| r.url.is_empty()) {
+        karaoke_search::api_key().map_err(|e| bad_request(e.0))?;
+    }
+    let mut running = CSV_IMPORT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((id, _)) = running.as_ref() {
+        if jobs::status(id).is_some_and(|s| s["state"] == "running") {
+            return Err(bad_request("ייבוא מקובץ כבר רץ. אפשר לחכות לו או לעצור אותו."));
+        }
+    }
+    let count = rows.len();
+    let id = jobs::create("מתחיל");
+    *running = Some((id.clone(), count));
+    let job = id.clone();
+    tokio::spawn(async move {
+        let summary = import_csv_job(&job, rows).await;
+        jobs::finish_with_type(&job, serde_json::to_vec(&summary).unwrap_or_default(), "application/json");
+    });
+    Ok(Json(json!({"job_id": id, "count": count})))
+}
+
+/// The CSV import that is running, if any, so a page that was reloaded can follow it again: {job_id, count} or {job_id: null}
+async fn import_csv_active() -> Json<Value> {
+    let running = CSV_IMPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match running {
+        Some((id, count)) if jobs::status(&id).is_some_and(|s| s["state"] == "running") => Json(json!({"job_id": id, "count": count})),
+        _ => Json(json!({"job_id": null})),
+    }
+}
+
+async fn job_cancel(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    if jobs::request_cancel(&id) {
+        Ok(Json(json!({"ok": true})))
+    } else {
+        Err(not_found("No running job"))
+    }
+}
+
+/// What happened to one song of the list
+enum RowOutcome {
+    Imported { title: String, url: String },
+    /// Nothing to do: the song is in the library already
+    Skipped(String),
+    /// This song could not be imported (the second is whether it was found: the video itself is what failed)
+    Failed(String, bool),
+    /// Nothing else can be imported now (no search quota left, a bad key)
+    Stop(String),
+}
+
+fn row_json(row: &csv_import::Row, reason: &str) -> Value {
+    // yt-dlp's complaints can run to several lines
+    let reason: String = reason.lines().next().unwrap_or("").chars().take(200).collect();
+    json!({"line": row.line, "title": row.title, "artist": row.artist, "reason": reason})
+}
+
+/// What the page shows while the import runs: where it is, the counts so far and the latest failures
+fn batch_detail(index: usize, total: usize, current: &str, imported: &[Value], skipped: &[Value], failed: &[Value]) -> Value {
+    json!({
+        "index": index + 1, "total": total, "current": current,
+        "imported": imported.len(), "skipped": skipped.len(), "failed": failed.len(),
+        "recent_failures": failed.iter().rev().take(5).rev().collect::<Vec<_>>(),
+    })
+}
+
+async fn import_csv_job(job: &str, rows: Vec<csv_import::Row>) -> Value {
+    let total = rows.len();
+    let (mut imported, mut skipped, mut failed): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut in_a_row, mut stopped, mut cancelled, mut processed) = (0, None::<String>, false, 0);
+    for (index, row) in rows.iter().enumerate() {
+        if jobs::cancel_requested(job) {
+            cancelled = true;
+            break;
+        }
+        let name = if row.artist.is_empty() { row.title.clone() } else { format!("{} – {}", row.title, row.artist) };
+        let progress = index as f64 / total as f64;
+        let step = |text: &str| {
+            jobs::update(job, &format!("{} מתוך {}: {} · {}", index + 1, total, name, text), Some(progress));
+        };
+        jobs::set_detail(job, batch_detail(index, total, &name, &imported, &skipped, &failed));
+        let outcome = import_csv_row(&step, row).await;
+        processed = index + 1;
+        match outcome {
+            RowOutcome::Imported { title, url } => {
+                in_a_row = 0;
+                imported.push(json!({"line": row.line, "title": title, "artist": row.artist, "url": url}));
+            }
+            RowOutcome::Skipped(reason) => skipped.push(row_json(row, &reason)),
+            RowOutcome::Failed(reason, found) => {
+                log::warn(&format!("csv import: row {} ({}) failed: {}", row.line, name, reason));
+                in_a_row = if found { in_a_row + 1 } else { 0 };
+                failed.push(row_json(row, &reason));
+                if in_a_row >= MAX_FAILED_IN_A_ROW {
+                    stopped = Some(format!("{} שירים ברצף נמצאו אבל לא ירדו. הייבוא נעצר כדי לא לבזבז את מכסת החיפוש. אפשר לנסות שוב מאוחר יותר: שירים שכבר יובאו ידולגו.", MAX_FAILED_IN_A_ROW));
+                }
+            }
+            RowOutcome::Stop(reason) => {
+                failed.push(row_json(row, &reason));
+                stopped = Some(format!("{} שאר השירים לא נבדקו. אפשר להעלות את אותו הקובץ שוב: שירים שכבר יובאו ידולגו.", reason));
+            }
+        }
+        jobs::set_detail(job, batch_detail(index, total, &name, &imported, &skipped, &failed));
+        if stopped.is_some() {
+            break;
+        }
+    }
+    json!({
+        "total": total,
+        "imported": imported,
+        "skipped": skipped,
+        "failed": failed,
+        "not_processed": total - processed,
+        "cancelled": cancelled,
+        "stopped": stopped,
+    })
+}
+
+async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> RowOutcome {
+    if row.title.is_empty() {
+        return RowOutcome::Failed("חסר שם שיר".into(), false);
+    }
+    let library = tokio::task::spawn_blocking(|| storage::list_songs(None)).await.unwrap_or_default();
+    let have = |key: &str, song: &Dict| py::get_str(song, key, "").to_string();
+    if library.iter().any(|s| csv_import::is_same_song(&row.title, &row.artist, &have("title", s), &have("artist", s))) {
+        return RowOutcome::Skipped("כבר בספרייה".into());
+    }
+    let mut url = row.url.clone();
+    if url.is_empty() {
+        if row.artist.is_empty() {
+            return RowOutcome::Failed("חסר שם אמן, ואין קישור: אי אפשר לחפש".into(), false);
+        }
+        step("מחפש ביוטיוב");
+        match karaoke_search::find_karaoke(&row.title, &row.artist, "").await {
+            Ok(found) => url = found.get("video").and_then(|v| v.get("url")).and_then(Value::as_str).unwrap_or("").to_string(),
+            Err(e) if karaoke_search::is_fatal(&e) => return RowOutcome::Stop(e.0),
+            Err(e) => return RowOutcome::Failed(e.0, false),
+        }
+    }
+    if library.iter().any(|s| !url.is_empty() && have("youtube_url", s) == url) {
+        return RowOutcome::Skipped("הסרטון כבר בספרייה".into());
+    }
+    let title = csv_import::library_title(&row.title, &row.artist, |t| storage::get_song(&storage::slugify(t)).is_some());
+    let work = match tempfile::Builder::new().prefix("singalong-import-").tempdir() {
+        Ok(work) => work,
+        Err(e) => return RowOutcome::Failed(e.to_string(), true),
+    };
+    match import_video_job(step, work.path(), title, row.artist.clone(), url.clone(), None, String::new()).await {
+        Ok(song) => RowOutcome::Imported { title: song.get("title").and_then(Value::as_str).unwrap_or("").to_string(), url },
+        Err(e) => RowOutcome::Failed(e, true),
+    }
 }
 
 /// Start removing the voice from a recording (form file `audio`): a background job, see `job_status` / `job_result`.
@@ -804,6 +974,8 @@ pub fn router(extra: Option<Router>) -> Router {
     let mut app = Router::new()
         .route("/api/songs", get(list_songs).post(save_song))
         .route("/api/songs/import-video", post(import_video_start))
+        .route("/api/songs/import-csv", post(import_csv_start))
+        .route("/api/songs/import-csv/active", get(import_csv_active))
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
         .route("/api/songs/{id}/singer", get(song_singer))
@@ -822,6 +994,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/audio/remove-vocals", post(remove_vocals_start))
         .route("/api/jobs/{id}", get(job_status))
         .route("/api/jobs/{id}/result", get(job_result))
+        .route("/api/jobs/{id}/cancel", post(job_cancel))
         .route("/api/performances", get(list_performances).post(save_performance))
         .route("/api/performances/{id}", get(get_performance).delete(delete_performance))
         .route("/api/export/pptx", post(export_pptx))
