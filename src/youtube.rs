@@ -312,6 +312,24 @@ fn downloaded(dir: &Path, basename: &str) -> Vec<PathBuf> {
     files
 }
 
+/// Search YouTube through yt-dlp, which needs no API key and uses none of the API's daily quota. Returns up to `count` results
+/// as yt-dlp describes them (id, title, channel, duration, view_count, live_status...).
+pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownloadError> {
+    let tools = ensure_tools().await?;
+    let out = command(&tools.ytdlp)
+        .args(["--no-warnings", "--no-progress", "--color", "never", "--flat-playlist", "--dump-json"])
+        .arg("--")
+        .arg(format!("ytsearch{}:{}", count, query))
+        .output()
+        .await
+        .map_err(|e| AudioDownloadError(e.to_string()))?;
+    if !out.status.success() {
+        return Err(AudioDownloadError(format!("החיפוש ביוטיוב נכשל: {}", clean_message(&String::from_utf8_lossy(&out.stderr)))));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    Ok(stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object)).collect())
+}
+
 /// Download the audio of a video link and convert it to MP3 (192 kbps). Returns (mp3 bytes, info).
 pub async fn download_audio_mp3(url: &str) -> Result<(Vec<u8>, MediaInfo), AudioDownloadError> {
     let url = normalize_url(url)?;
