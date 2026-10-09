@@ -28,6 +28,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Such a song sits in the library with a 🎞️ badge and can be added to a performance like any other: the **live stage** plays the video full screen, the **PowerPoint** gets a title slide and a slide with the embedded video (it starts by itself and moves on when it ends), and the **MP4 export** joins it into the movie between the other songs (re-encoded at 1080p, kept in its original frame rate up to 30 fps, black bars if it isn't 16:9).
    - **🔄 Convert (המר)** (on the song's card) is optional and can be done any time: the studio opens with the video's sound as the karaoke version; add a version with the singer and the lyrics, time the words, and save. The original video is deleted only when that save happens.
    - Supported files: MP4 with H.264 video (AAC or MP3 sound), which is what YouTube serves and nearly every karaoke video file is. Other containers or codecs (WebM, MKV, HEVC) are refused with an explanation.
+   - **📄 Import a whole list from a CSV file** (library → **ייבוא רשימה מ-CSV**): one row per song with the columns **שיר** and **אמן** (or `song` / `artist`; any order) and optionally a YouTube link column (`youtube`, `link`, **קישור**...). A row without a link is searched on YouTube and the best karaoke result is taken, with no questions asked. Songs already in the library are skipped (so the same file can be uploaded again to continue), and a song whose name another artist's song already has is saved as `Name (Artist)`. The import runs in the background with live progress (song n of N, the current song, counts, an estimate, the latest failures) and can be stopped; the dialog can be closed and reopened. Each YouTube Data API search uses 100 of its 10,000 free daily quota units (about 99 searches a day, about 49 Hebrew songs, which are searched twice): when the quota runs out the search goes on through yt-dlp's own search, which has no quota, so a long list keeps going.
 
 4. **🇮🇱 Seamless Hebrew (RTL) & English Support**:
    - Automatic text direction: every verse, slide and video line is laid out right-to-left if it has Hebrew, otherwise left-to-right (no language setting).
@@ -102,6 +103,7 @@ Nurit/
 │   ├── pptx.rs               # 16:9 PowerPoint generator (RTL Hebrew enabled)
 │   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
+│   ├── csv_import.rs         # Reading the CSV list of songs to import
 │   ├── h264.rs               # Imported karaoke videos: H.264 decoding, fitting onto the 1080p canvas
 │   ├── audio.rs              # Decoding, MP3/AAC encoding, durations
 │   ├── gemini*.rs            # Gemini REST client, AI lyrics search, backgrounds

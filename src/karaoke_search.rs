@@ -4,7 +4,8 @@
 //! the studio times the words from, and can remove the voice from).
 //!
 //!   1. search.list (100 quota units each, of 10,000 a day free) with "karaoke" (plus "קריוקי" for Hebrew songs), or
-//!      with the artist and title for the singer's version.
+//!      with the artist and title for the singer's version. When the day's quota is used up the same queries go through
+//!      yt-dlp's own search (no quota, no key) with the same details and the same rules after it.
 //!   2. videos.list (1 unit) adds each result's length and view count.
 //!   3. `rank` keeps the results whose name fits the kind (see there) and orders them by views.
 
@@ -26,9 +27,32 @@ const TIMEOUT_SECONDS: u64 = 20;
 /// Other suitable results shown to the user besides the pick
 const MAX_ALTERNATIVES: usize = 3;
 
+const QUOTA_MESSAGE: &str = "נגמרה המכסה היומית של YouTube Data API. נסה שוב מחר.";
+const BAD_KEY_MESSAGE: &str = "מפתח ה-API של YouTube לא תקין. בדוק את הערך ב-.env.";
+
 pub fn api_key() -> Result<String, GeminiError> {
     crate::config::api_key(&API_KEY_VARS)
         .ok_or_else(|| GeminiError(format!("לא נמצא מפתח API של YouTube Data API. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0])))
+}
+
+/// Is this search error one that every other search would hit too (a bad key), so a batch should stop? (No quota left is
+/// not one: the search goes on through yt-dlp, see `gather`.)
+pub fn is_fatal(error: &GeminiError) -> bool {
+    error.0 == BAD_KEY_MESSAGE
+}
+
+/// When (Unix seconds) the API last said its daily quota was used up; 0 = not seen. While it is recent, searches go
+/// straight to yt-dlp instead of asking the API again (the quota comes back at midnight Pacific time).
+static QUOTA_OUT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const QUOTA_RETRY_SECONDS: u64 = 3600;
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn quota_recently_out() -> bool {
+    let at = QUOTA_OUT_AT.load(std::sync::atomic::Ordering::Relaxed);
+    at != 0 && unix_now().saturating_sub(at) < QUOTA_RETRY_SECONDS
 }
 
 #[derive(Debug, Clone)]
@@ -154,9 +178,9 @@ impl YouTube {
         let reason = error.and_then(|e| e.get("errors")).and_then(|e| e.get(0)).and_then(|e| e.get("reason")).and_then(Value::as_str).unwrap_or("");
         log::warn(&format!("karaoke search: YouTube API {} answered {} {}: {}", endpoint, code, reason, message));
         Err(GeminiError(match (code, reason) {
-            (_, "quotaExceeded" | "dailyLimitExceeded") => "נגמרה המכסה היומית של YouTube Data API. נסה שוב מחר.".into(),
+            (_, "quotaExceeded" | "dailyLimitExceeded") => QUOTA_MESSAGE.into(),
             (_, "accessNotConfigured") => "YouTube Data API לא מופעל בפרויקט של המפתח. הפעל אותו ב-Google Cloud Console.".into(),
-            (400 | 401 | 403, _) if message.to_lowercase().contains("api key") => "מפתח ה-API של YouTube לא תקין. בדוק את הערך ב-.env.".into(),
+            (400 | 401 | 403, _) if message.to_lowercase().contains("api key") => BAD_KEY_MESSAGE.into(),
             _ => format!("שגיאה מ-YouTube ({}): {}", code, message),
         }))
     }
@@ -225,6 +249,48 @@ async fn search_candidates(youtube: &YouTube, queries: &[String]) -> Result<Vec<
     Ok(candidates)
 }
 
+/// The same results through yt-dlp's search, which costs no quota: less tidy than the API's, but the length, views and
+/// channel are all there.
+async fn search_candidates_ytdlp(queries: &[String]) -> Result<Vec<Candidate>, GeminiError> {
+    let results = futures_util::future::join_all(queries.iter().map(|q| crate::youtube::search(q, RESULTS_PER_QUERY as usize))).await;
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for result in results {
+        for item in result.map_err(|e| GeminiError(e.0))? {
+            let text = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let id = text("id");
+            // Live and upcoming broadcasts can't be downloaded as a song
+            if id.is_empty() || matches!(text("live_status").as_str(), "is_live" | "is_upcoming") || candidates.iter().any(|o| o.video_id == id) {
+                continue;
+            }
+            candidates.push(Candidate {
+                video_id: id,
+                title: text("title"),
+                channel: text("channel"),
+                duration: item.get("duration").and_then(Value::as_f64).map(|d| d as u64),
+                views: item.get("view_count").and_then(Value::as_u64),
+            });
+        }
+    }
+    candidates.retain(|c| c.duration.is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS));
+    Ok(candidates)
+}
+
+/// The search results for the queries: from the YouTube Data API, or through yt-dlp when the API's daily quota is used up.
+/// Returns them with whether yt-dlp was used.
+async fn gather(queries: &[String]) -> Result<(Vec<Candidate>, bool), GeminiError> {
+    if !quota_recently_out() {
+        let youtube = YouTube::new(api_key()?);
+        match search_candidates(&youtube, queries).await {
+            Err(e) if e.0 == QUOTA_MESSAGE => {
+                log::warn("karaoke search: the YouTube API quota is used up, searching through yt-dlp");
+                QUOTA_OUT_AT.store(unix_now(), std::sync::atomic::Ordering::Relaxed);
+            }
+            other => return other.map(|c| (c, false)),
+        }
+    }
+    search_candidates_ytdlp(queries).await.map(|c| (c, true))
+}
+
 // ---------------------------------------------------------------- step 3: the rules
 
 /// Hebrew cantillation marks and vowel points (niqqud); Rust counts them as letters
@@ -233,7 +299,7 @@ fn is_niqqud(c: char) -> bool {
 }
 
 /// A name in lowercase letters and digits only (no spaces, punctuation or Hebrew niqqud), for "contains" checks.
-fn compact(s: &str) -> String {
+pub(crate) fn compact(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() && !is_niqqud(*c)).flat_map(char::to_lowercase).collect()
 }
 
@@ -320,8 +386,6 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
     if title.is_empty() || artist.is_empty() {
         return Err(GeminiError(format!("יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.", what)));
     }
-    let youtube = YouTube::new(api_key()?);
-
     let mut queries = match kind {
         Kind::Karaoke => search_queries(title, artist),
         Kind::Singer => singer_queries(title, artist),
@@ -333,7 +397,7 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
             Kind::Singer => format!("{} {} {}", artist, title, request),
         });
     }
-    let candidates = search_candidates(&youtube, &queries).await?;
+    let (candidates, by_ytdlp) = gather(&queries).await?;
     log::info(&format!("find {:?}: {:?} by {:?}: {} results for {:?}", kind, title, artist, candidates.len(), queries));
     if candidates.is_empty() {
         return Err(GeminiError("החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".into()));
@@ -345,10 +409,13 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
     };
     log::info(&format!("find {:?}: picked {} {:?} ({} fitting)", kind, chosen.video_id, chosen.title, ranked.len()));
 
-    let reason = match kind {
+    let mut reason = match kind {
         Kind::Karaoke => format!("מבין {} תוצאות שמופיע בשמן \"קריוקי\", נבחרה זו עם הכי הרבה צפיות.", ranked.len()),
         Kind::Singer => format!("מבין {} תוצאות מתאימות, נבחרה זו עם הכי הרבה צפיות (קודם כל של האמן עצמו).", ranked.len()),
     };
+    if by_ytdlp {
+        reason.push_str(" (מכסת ה-API של YouTube נגמרה להיום, אז החיפוש נעשה דרך yt-dlp.)");
+    }
     let mut out = Map::new();
     out.insert("video".into(), chosen.to_json());
     out.insert("alternatives".into(), Value::Array(ranked.iter().skip(1).take(MAX_ALTERNATIVES).map(Candidate::to_json).collect()));

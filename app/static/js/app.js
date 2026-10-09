@@ -100,6 +100,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupNavigation();
   setupLibrary();
   setupVideoImport();
+  setupCsvImport();
   setupStudio();
   setupAutoTiming();
   setupAiLyrics();
@@ -2366,6 +2367,171 @@ function setupVideoImport() {
   document.getElementById("btn-cancel-convert").addEventListener("click", () => {
     resetStudio();
     switchTab("library");
+  });
+}
+
+// ==================== IMPORTING A LIST OF SONGS FROM A CSV FILE ====================
+// The server imports the whole list in a background job (a karaoke video per song, found by search when the row has no link);
+// this dialog starts it and shows how far it is. The job keeps running when the dialog is closed or the page is reloaded.
+let csvFollowing = false;
+let csvStartedAt = 0;
+let csvJobId = null;
+let csvLastImported = 0;
+
+function formatClock(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function showCsvPane(pane) {
+  document.getElementById("csv-start").hidden = pane !== "start";
+  document.getElementById("csv-progress").hidden = pane !== "progress";
+  document.getElementById("csv-result").hidden = pane !== "result";
+}
+
+function showCsvError(message) {
+  const el = document.getElementById("csv-error");
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+async function openCsvImport() {
+  document.getElementById("csv-import-modal").classList.add("active");
+  if (csvFollowing) return;
+  showCsvError("");
+  // The last import's summary stays until another one is started
+  if (!document.getElementById("csv-result").innerHTML) showCsvPane("start");
+  // An import that is already running (the page was reloaded) is followed again
+  try {
+    const active = await (await fetch("/api/songs/import-csv/active")).json();
+    if (active.job_id) followCsvJob(active.job_id, active.count);
+  } catch (err) { /* the start pane is shown */ }
+}
+
+// The job's stage reads "3 מתוך 10: <song> · <what it is doing>"
+function csvStepText(stage) {
+  const at = (stage || "").lastIndexOf(" · ");
+  return at >= 0 ? stage.slice(at + 3) : "";
+}
+
+function renderCsvStatus(status) {
+  const d = status.detail || {};
+  const total = d.total || 0, index = d.index || 0;
+  document.getElementById("csv-position").textContent = total ? `שיר ${index} מתוך ${total}` : "מתחיל...";
+  // The bar counts the songs finished before the current one
+  const done = Math.max(0, index - 1);
+  document.getElementById("csv-bar").style.width = total ? `${Math.round((done / total) * 100)}%` : "0";
+  document.getElementById("csv-current").textContent = d.current || "";
+  document.getElementById("csv-step").textContent = status.cancelling ? "עוצר אחרי השיר הנוכחי..." : csvStepText(status.stage);
+  document.getElementById("csv-imported").textContent = d.imported || 0;
+  document.getElementById("csv-skipped").textContent = d.skipped || 0;
+  document.getElementById("csv-failed").textContent = d.failed || 0;
+  const elapsed = (Date.now() - csvStartedAt) / 1000;
+  document.getElementById("csv-elapsed").textContent = formatClock(elapsed);
+  // An estimate once a few songs are done (skipped ones are quick, so it is rough)
+  document.getElementById("csv-eta").textContent = done >= 3 ? `נשארו בערך ${formatClock((elapsed / done) * (total - done))}` : "";
+  document.getElementById("csv-recent").innerHTML = (d.recent_failures || [])
+    .map(f => `<li dir="auto"><b>❌</b> ${escapeHtml(f.title)}${f.artist ? ` – ${escapeHtml(f.artist)}` : ""}: ${escapeHtml(f.reason)}</li>`).join("");
+  document.getElementById("btn-csv-cancel").disabled = !!status.cancelling;
+  // The library fills up as songs arrive
+  if ((d.imported || 0) !== csvLastImported) {
+    csvLastImported = d.imported || 0;
+    loadSongs();
+  }
+}
+
+function renderCsvResult(r) {
+  const list = (title, items, withUrl) => items.length ? `
+    <details class="csv-result-list"${items === r.failed ? " open" : ""}>
+      <summary>${title} (${items.length})</summary>
+      <ul>${items.map(i => `<li dir="auto">${escapeHtml(i.title)}${i.artist ? ` – ${escapeHtml(i.artist)}` : ""}${i.reason ? ` <span>(שורה ${i.line}: ${escapeHtml(i.reason)})</span>` : ""}</li>`).join("")}</ul>
+    </details>` : "";
+  const headline = r.cancelled ? "⏹️ הייבוא נעצר" : r.stopped ? "⚠️ הייבוא נעצר באמצע" : "✅ הייבוא הסתיים";
+  document.getElementById("csv-result").innerHTML = `
+    <p class="csv-summary">${headline}</p>
+    <p>${r.imported.length} שירים יובאו, ${r.skipped.length} דולגו (כבר בספרייה), ${r.failed.length} נכשלו${r.not_processed ? `, ${r.not_processed} לא נבדקו` : ""}.</p>
+    ${r.stopped ? `<p class="import-error">${escapeHtml(r.stopped)}</p>` : ""}
+    ${r.cancelled && r.not_processed ? `<p class="ai-note">אפשר להעלות את אותו הקובץ שוב כדי להמשיך: שירים שכבר יובאו ידולגו.</p>` : ""}
+    ${list("נכשלו", r.failed)}
+    ${list("דולגו", r.skipped)}
+    ${list("יובאו", r.imported)}
+    <div style="display: flex; justify-content: flex-end; margin-top: 0.75rem;"><button type="button" class="btn btn-secondary btn-sm" id="csv-again">ייבוא קובץ נוסף</button></div>`;
+  document.getElementById("csv-again").addEventListener("click", () => showCsvPane("start"));
+  showCsvPane("result");
+}
+
+// Follows the import job until it ends, whether or not the dialog is open
+async function followCsvJob(jobId, count) {
+  csvFollowing = true;
+  csvJobId = jobId;
+  csvStartedAt = Date.now();
+  csvLastImported = 0;
+  showCsvError("");
+  showCsvPane("progress");
+  renderCsvStatus({ detail: { total: count, index: 0 } });
+  document.getElementById("btn-csv-cancel").disabled = false;
+  try {
+    for (;;) {
+      const res = await fetch(`/api/jobs/${jobId}`);
+      if (!res.ok) throw new Error("הייבוא נכשל");
+      const status = await res.json();
+      if (status.state === "failed") throw new Error(status.error || "הייבוא נכשל");
+      // The elapsed time is the job's own, so a reopened dialog shows the right one
+      csvStartedAt = Date.now() - status.elapsed_seconds * 1000;
+      renderCsvStatus(status);
+      if (status.state === "done") {
+        const result = await (await fetch(`/api/jobs/${jobId}/result`)).json();
+        renderCsvResult(result);
+        loadSongs();
+        showToast(`ייבוא הרשימה הסתיים: ${result.imported.length} שירים יובאו`, "success");
+        return;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  } catch (err) {
+    showCsvPane("start");
+    showCsvError(err.message);
+  } finally {
+    csvFollowing = false;
+    csvJobId = null;
+  }
+}
+
+async function startCsvImport() {
+  const file = document.getElementById("csv-file").files[0];
+  if (!file) {
+    showToast("נא לבחור קובץ CSV", "error");
+    return;
+  }
+  showCsvError("");
+  const form = new FormData();
+  form.append("csv_file", file);
+  const button = document.getElementById("btn-csv-start");
+  button.disabled = true;
+  try {
+    const res = await fetch("/api/songs/import-csv", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "הייבוא נכשל");
+    followCsvJob(data.job_id, data.count);
+  } catch (err) {
+    showCsvError(err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function setupCsvImport() {
+  document.getElementById("btn-import-csv").addEventListener("click", openCsvImport);
+  const modal = document.getElementById("csv-import-modal");
+  const close = () => modal.classList.remove("active");
+  document.getElementById("csv-close").addEventListener("click", close);
+  modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
+  document.getElementById("btn-csv-start").addEventListener("click", startCsvImport);
+  document.getElementById("btn-csv-cancel").addEventListener("click", async () => {
+    if (!csvJobId) return;
+    document.getElementById("btn-csv-cancel").disabled = true;
+    await fetch(`/api/jobs/${csvJobId}/cancel`, { method: "POST" }).catch(() => {});
   });
 }
 

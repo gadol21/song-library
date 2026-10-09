@@ -1,5 +1,5 @@
 //! Long tasks (removing a singer's voice takes minutes, the first time it also downloads ~330 MB) run in the background
-//! while the page asks how far along they are.
+//! while the page asks how far along they are. A job can also report details (counts, for a batch) and be cancelled.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +22,11 @@ struct Job {
     state: State,
     stage: String,
     progress: Option<f64>,
+    /// Anything else the page shows while the job runs (a batch's counts)
+    detail: Value,
+    cancel: bool,
     started: Instant,
+    finished: Option<Instant>,
 }
 
 static JOBS: Mutex<Option<HashMap<String, Job>>> = Mutex::new(None);
@@ -38,8 +42,12 @@ pub fn create(stage: &str) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let id = format!("{:x}{:x}", nanos, COUNTER.fetch_add(1, Ordering::Relaxed));
     with_jobs(|jobs| {
-        jobs.retain(|_, j| j.started.elapsed() < KEEP);
-        jobs.insert(id.clone(), Job { state: State::Running, stage: stage.to_string(), progress: None, started: Instant::now() });
+        // A running job stays however long it takes; a finished one is kept for a while
+        jobs.retain(|_, j| j.finished.is_none_or(|f| f.elapsed() < KEEP));
+        jobs.insert(
+            id.clone(),
+            Job { state: State::Running, stage: stage.to_string(), progress: None, detail: Value::Null, cancel: false, started: Instant::now(), finished: None },
+        );
     });
     id
 }
@@ -53,6 +61,30 @@ pub fn update(id: &str, stage: &str, progress: Option<f64>) {
     });
 }
 
+/// Set the job's details (shown with its status)
+pub fn set_detail(id: &str, detail: Value) {
+    with_jobs(|jobs| {
+        if let Some(job) = jobs.get_mut(id) {
+            job.detail = detail;
+        }
+    });
+}
+
+/// Ask a running job to stop; false when there is no such running job. The job looks at `cancel_requested` between its steps.
+pub fn request_cancel(id: &str) -> bool {
+    with_jobs(|jobs| match jobs.get_mut(id) {
+        Some(job) if matches!(job.state, State::Running) => {
+            job.cancel = true;
+            true
+        }
+        _ => false,
+    })
+}
+
+pub fn cancel_requested(id: &str) -> bool {
+    with_jobs(|jobs| jobs.get(id).is_some_and(|j| j.cancel))
+}
+
 /// Finish with an MP3 as the result
 pub fn finish(id: &str, result: Vec<u8>) {
     finish_with_type(id, result, "audio/mpeg");
@@ -63,6 +95,7 @@ pub fn finish_with_type(id: &str, result: Vec<u8>, content_type: &'static str) {
         if let Some(job) = jobs.get_mut(id) {
             job.state = State::Done(result, content_type);
             job.progress = Some(1.0);
+            job.finished = Some(Instant::now());
         }
     });
 }
@@ -71,11 +104,12 @@ pub fn fail(id: &str, message: &str) {
     with_jobs(|jobs| {
         if let Some(job) = jobs.get_mut(id) {
             job.state = State::Failed(message.to_string());
+            job.finished = Some(Instant::now());
         }
     });
 }
 
-/// {state: running|done|failed, stage, progress (0-1 or null), elapsed_seconds, error}
+/// {state: running|done|failed, stage, progress (0-1 or null), detail, cancelling, elapsed_seconds, error}
 pub fn status(id: &str) -> Option<Value> {
     with_jobs(|jobs| {
         jobs.get(id).map(|job| {
@@ -84,7 +118,7 @@ pub fn status(id: &str) -> Option<Value> {
                 State::Done(..) => ("done", Value::Null),
                 State::Failed(e) => ("failed", json!(e)),
             };
-            json!({"state": state, "stage": job.stage, "progress": job.progress, "elapsed_seconds": job.started.elapsed().as_secs(), "error": error})
+            json!({"state": state, "stage": job.stage, "progress": job.progress, "detail": job.detail, "cancelling": job.cancel, "elapsed_seconds": job.started.elapsed().as_secs(), "error": error})
         })
     })
 }
@@ -120,5 +154,13 @@ mod tests {
         fail(&bad, "boom");
         assert_eq!(status(&bad).unwrap()["error"], "boom");
         assert!(status("nope").is_none());
+        let long = create("x");
+        set_detail(&long, json!({"done": 2}));
+        assert_eq!(status(&long).unwrap()["detail"]["done"], 2);
+        assert!(!cancel_requested(&long));
+        assert!(request_cancel(&long));
+        assert!(cancel_requested(&long));
+        finish(&long, vec![]);
+        assert!(!request_cancel(&long));
     }
 }

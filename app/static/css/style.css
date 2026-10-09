@@ -1347,3 +1347,23 @@ main {
 #fullscreen-stage.fs-video .fs-lyrics,
 #fullscreen-stage.fs-video .fs-footer { display: none; }
 #fullscreen-stage.fs-video .fs-close-btn { z-index: 10001; }
+
+/* ---------- Importing a list of songs from a CSV file ---------- */
+.csv-help { margin: 0 1.2rem 0.9rem; padding: 0; color: var(--text-secondary); font-size: 0.85rem; line-height: 1.6; }
+.csv-counter { display: flex; justify-content: space-between; align-items: baseline; margin-top: 1rem; font-weight: 700; }
+.csv-counter #csv-eta { color: var(--text-muted); font-size: 0.85rem; font-weight: 400; }
+.csv-current { margin-top: 0.7rem; font-weight: 700; overflow-wrap: anywhere; }
+.csv-step { margin-top: 0.25rem; color: var(--text-muted); font-size: 0.85rem; }
+.csv-counts { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin-top: 0.8rem; font-size: 0.95rem; }
+.csv-count.ok b { color: #4ade80; }
+.csv-count.bad b { color: var(--accent-red); }
+.csv-recent { list-style: none; margin: 0.6rem 0 0; padding: 0; font-size: 0.8rem; color: var(--text-muted); }
+.csv-recent:empty { display: none; }
+.csv-recent li { overflow-wrap: anywhere; }
+.csv-recent li b { color: var(--accent-red); font-weight: 600; }
+.csv-summary { font-weight: 700; margin-bottom: 0.6rem; }
+.csv-result-list { margin-top: 0.6rem; font-size: 0.85rem; }
+.csv-result-list summary { cursor: pointer; font-weight: 700; }
+.csv-result-list ul { margin: 0.4rem 1.2rem 0; padding: 0; max-height: 14rem; overflow-y: auto; color: var(--text-secondary); line-height: 1.55; }
+.csv-result-list li span { color: var(--text-muted); }
+#csv-start[hidden], #csv-progress[hidden], #csv-result[hidden], #csv-error[hidden] { display: none; }
