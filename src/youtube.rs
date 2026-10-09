@@ -337,7 +337,7 @@ where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
     let remembered = COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match try_sources(remembered, cookie_sources(), attempt).await {
+    match try_sources(remembered, cookie_sources(), &attempt).await {
         Ok((value, worked)) => {
             if let Some(source) = worked {
                 log::info(&format!("yt-dlp works with the cookies from {}", source.describe()));
@@ -346,7 +346,30 @@ where
             Ok(value)
         }
         Err(CookieFailure::Other(e)) => Err(e),
-        Err(CookieFailure::SignIn(notes)) => Err(sign_in_message(&notes)),
+        // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives
+        Err(CookieFailure::SignIn(mut notes)) => {
+            let file = paths().home.join(COOKIES_FILE);
+            match crate::chrome_login::capture_cookies(&file).await {
+                Ok(file) => {
+                    let source = CookieSource::File(file);
+                    match attempt(source.args()).await {
+                        Ok(value) => {
+                            *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+                            Ok(value)
+                        }
+                        Err(e) if is_bot_check(&e) => {
+                            notes.push("יוטיוב ביקש התחברות גם אחרי ההתחברות בחלון Chrome".into());
+                            Err(sign_in_message(&notes))
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                Err(e) => {
+                    notes.push(format!("התחברות בחלון Chrome: {}", e));
+                    Err(sign_in_message(&notes))
+                }
+            }
+        }
     }
 }
 
@@ -358,7 +381,7 @@ fn is_sign_in_message(message: &str) -> bool {
 /// import's list shows only that); the rest are the details.
 fn sign_in_message(notes: &[String]) -> String {
     let mut message = format!(
-        "יוטיוב דורש התחברות (בדיקת בוט). היכנס ליוטיוב ב-Firefox, או שים קובץ {} בתיקייה {} (ראה הסבר בהמשך).",
+        "יוטיוב דורש התחברות (בדיקת בוט). האפליקציה פותחת חלון Chrome להתחברות ליוטיוב (התחבר וסגור את החלון); אפשר גם להיכנס ליוטיוב ב-Firefox, או לשים קובץ {} בתיקייה {}.",
         COOKIES_FILE,
         paths().home.display()
     );
