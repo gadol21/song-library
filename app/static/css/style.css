@@ -601,6 +601,9 @@ main {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+  /* a text-shadow would show through the transparent fill, so the shadow is drawn around the clipped text instead */
+  text-shadow: none;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.8));
 }
 
 .stage-preview-lyrics .pw.editing {
@@ -1329,7 +1332,7 @@ main {
 }
 .modal-content.pm-full .stage-preview { flex: 1; height: auto !important; min-height: 0; }
 .modal-content.pm-full .stage-preview-lyrics { max-width: 90%; }
-.modal-content.pm-full .modal-export-row { display: none; }
+.modal-content.pm-full .modal-export-row { display: none !important; }
 
 .import-progress { margin-top: 1rem; }
 .import-progress[hidden], .import-error[hidden] { display: none; }
