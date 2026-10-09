@@ -546,7 +546,10 @@
           <h3 id="modal-song-title" style="font-size: 1.3rem; font-weight: 700;"></h3>
           <div id="modal-song-artist" style="color: var(--accent-gold); font-size: 0.95rem;"></div>
         </div>
-        <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕ סגור</button>
+        <div class="modal-header-actions">
+          <button class="btn btn-secondary btn-sm" id="modal-fullscreen-btn">⛶ מסך מלא</button>
+          <button class="btn btn-secondary btn-sm" id="modal-close-btn">✕ סגור</button>
+        </div>
       </div>
 
       <div class="stage-preview" style="height: 200px; margin-bottom: 1rem;">
@@ -556,7 +559,7 @@
       <audio id="modal-audio" controls style="width: 100%; margin-bottom: 1rem;"></audio>
       <video id="modal-video" class="modal-video" controls playsinline hidden></video>
 
-      <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+      <div class="modal-export-row" style="display: flex; gap: 0.5rem; justify-content: flex-end;">
         <button class="btn btn-secondary btn-sm" id="modal-export-pptx">📊 הורד PowerPoint</button>
         <button class="btn btn-primary btn-sm" id="modal-export-video">🎬 צור וידאו MP4</button>
       </div>

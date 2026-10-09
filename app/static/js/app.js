@@ -99,6 +99,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupSingleAudioPlayback();
   setupNavigation();
   setupLibrary();
+  setupModalFullscreen();
   setupVideoImport();
   setupCsvImport();
   setupStudio();
@@ -163,6 +164,8 @@ function setupLibrary() {
   // Modal Close
   document.getElementById("modal-close-btn").addEventListener("click", () => {
     const modal = document.getElementById("preview-modal");
+    setModalFullscreen(false);
+    modalPlayer = null;
     modal.classList.remove("active");
     const audio = document.getElementById("modal-audio");
     audio.pause();
@@ -441,6 +444,9 @@ function openPreviewModal(song) {
   const video = document.getElementById("modal-video");
   const lyricsBox = document.getElementById("modal-preview-lyrics");
   lyricsBox.innerText = song.verses && song.verses.length > 0 ? song.verses[0].text : "(אין מילים שמורות)";
+  lyricsBox._previewText = null;
+  lyricsBox.setAttribute("dir", song.verses && song.verses.length > 0 && isHebrew(song.verses[0].text) ? "rtl" : "ltr");
+  document.getElementById("modal-fullscreen-btn").innerText = "⛶ מסך מלא";
 
   // An imported karaoke video is played as the video it is; our songs show their lyrics with the audio
   const videoSong = isVideoSong(song);
@@ -459,24 +465,116 @@ function openPreviewModal(song) {
   }
 
   audio.src = `/api/songs/${song.id}/audio`;
-  audio.ontimeupdate = () => {
-    if (!song.verses) return;
-    const curTime = audio.currentTime;
-    const currentVerse = song.verses.find((v, idx) => {
-      const nextV = song.verses[idx + 1];
-      const end = nextV ? nextV.start_time : (v.end_time || curTime + 5);
-      return curTime >= v.start_time && curTime <= end;
-    });
-    if (currentVerse) {
-      lyricsBox.innerText = currentVerse.text;
-    }
+  modalPlayer = { song, cache: { key: null, els: [] }, frame: null };
+  applyModalColors(song);
+  const render = () => renderModalLyrics(audio.currentTime);
+  // timeupdate fires only ~4 times a second, so a word's fill is driven by animation frames while playing
+  const tick = () => {
+    render();
+    modalPlayer.frame = audio.paused ? null : requestAnimationFrame(tick);
   };
+  audio.onplay = () => { if (modalPlayer.frame === null) modalPlayer.frame = requestAnimationFrame(tick); };
+  audio.ontimeupdate = render;
+  audio.onseeked = render;
 
   document.getElementById("modal-export-pptx").onclick = () => exportSongPptx(song.id);
   document.getElementById("modal-export-video").onclick = () => exportSongVideo(song.id);
 
   modal.classList.add("active");
   audio.play().catch(() => {});
+}
+
+// The library player's lyrics box shows the song's own colors (as the live stage does); without them, the default panel
+let modalPlayer = null;
+function applyModalColors(song) {
+  const box = document.getElementById("modal-preview-lyrics");
+  const stage = box.parentElement;
+  const hex = (key) => (/^#[0-9a-f]{6}$/i.test(song[key] || "") ? song[key] : null);
+  stage.style.background = hex("bg_color") || "";
+  const text = hex("text_color") || "#ffffff";
+  box.style.color = hex("text_color") || "";
+  stage.style.setProperty("--prev-highlight", songHighlightColor(song, text));
+}
+
+function renderModalLyrics(curTime) {
+  if (!modalPlayer || !modalPlayer.song.verses) return;
+  const { song, cache } = modalPlayer;
+  const box = document.getElementById("modal-preview-lyrics");
+  const verse = song.verses.find((v, idx) => {
+    const nextV = song.verses[idx + 1];
+    const end = nextV ? nextV.start_time : (v.end_time || curTime + 5);
+    return curTime >= v.start_time && curTime <= end;
+  });
+  fitModalLyrics();
+  if (!verse) return;
+  box.setAttribute("dir", isHebrew(verse.text) ? "rtl" : "ltr");
+  if (verseHasWords(verse)) {
+    renderWordFill(box, verse, curTime, cache);
+  } else {
+    setPreviewText(box, verse.text);
+  }
+}
+
+// Fullscreen: the lyrics grow to the largest size at which every verse of the song fits the screen.
+// The size is measured once per screen size (`fitSize` is cleared when that changes).
+function fitModalLyrics() {
+  const box = document.getElementById("modal-preview-lyrics");
+  if (!isModalFullscreen() || !modalPlayer) {
+    box.style.fontSize = "";
+    return;
+  }
+  if (modalPlayer.fitSize === undefined) {
+    const stage = box.parentElement;
+    box.style.fontSize = "";
+    modalPlayer.fitSize = Math.max(20, fitFontPx(box, modalPlayer.song.verses.map(stageVerseLines),
+      (stage.clientWidth - 48) * 0.9, stage.clientHeight - 48, FS_LINE_HEIGHT, stage.clientHeight * 0.25));
+  }
+  box.style.fontSize = `${modalPlayer.fitSize}px`;
+}
+
+function isModalFullscreen() {
+  return document.querySelector("#preview-modal .modal-content").classList.contains("pm-full");
+}
+
+// The player fills the screen: the browser's real fullscreen where allowed, plus a full-window layout that works anyway
+function setModalFullscreen(on) {
+  const content = document.querySelector("#preview-modal .modal-content");
+  if (on === isModalFullscreen()) return;
+  content.classList.toggle("pm-full", on);
+  document.getElementById("modal-fullscreen-btn").innerText = on ? "⛶ יציאה ממסך מלא" : "⛶ מסך מלא";
+  if (on) {
+    if (content.requestFullscreen) content.requestFullscreen().catch(() => {});
+  } else if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  if (modalPlayer) {
+    modalPlayer.fitSize = undefined;
+    renderModalLyrics(document.getElementById("modal-audio").currentTime);
+  }
+}
+
+function setupModalFullscreen() {
+  document.getElementById("modal-fullscreen-btn").addEventListener("click", () => {
+    const video = document.getElementById("modal-video");
+    if (!video.hidden) {
+      // An imported karaoke video is the picture itself: the video element goes fullscreen with its own controls
+      if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+      return;
+    }
+    setModalFullscreen(!isModalFullscreen());
+  });
+  // Esc leaves the browser's fullscreen on its own: the layout follows. Without real fullscreen Esc is ours.
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && isModalFullscreen()) setModalFullscreen(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isModalFullscreen() && !document.fullscreenElement) setModalFullscreen(false);
+  });
+  window.addEventListener("resize", () => {
+    if (!isModalFullscreen() || !modalPlayer) return;
+    modalPlayer.fitSize = undefined;
+    renderModalLyrics(document.getElementById("modal-audio").currentTime);
+  });
 }
 
 // ==================== TAP-TO-SYNC STUDIO ====================
@@ -1919,34 +2017,45 @@ function setPreviewText(el, text, dir) {
 }
 
 // The karaoke highlight color the video will use: the song's own, else gold on light text and crimson on dark text
-function previewHighlightColor() {
-  const own = currentEditingSong && currentEditingSong.highlight_color;
+function songHighlightColor(song, textColor) {
+  const own = song && song.highlight_color;
   if (typeof own === "string" && /^#[0-9a-fA-F]{6}$/.test(own)) return own;
-  return colorLuminance(effectiveTextColor()) * 255 >= 128 ? "#FFD84D" : "#D81B60";
+  return colorLuminance(textColor) * 255 >= 128 ? "#FFD84D" : "#D81B60";
 }
 
-// A verse with word timing: every word that has started is colored, like the exported video
-let previewWords = { key: null, els: [] };
-function renderPreviewWords(box, verse, curTime) {
+function previewHighlightColor() {
+  return songHighlightColor(currentEditingSong, effectiveTextColor());
+}
+
+// A verse with word timing: every word that has started is colored, like the exported video.
+// `cache` ({key, els}) belongs to the caller's box; `isEditing(wordRef)` marks the word open in the word editor.
+function renderWordFill(box, verse, curTime, cache, isEditing) {
   const key = `${verse.id}|${verse.lines.map(l => l.words.map(w => w.text).join(" ")).join("\n")}`;
-  if (previewWords.key !== key || !previewWords.els.length || !box.contains(previewWords.els[0])) {
+  if (cache.key !== key || !cache.els.length || !box.contains(cache.els[0])) {
     box.innerHTML = verse.lines
       .map(line => line.words.map(w => `<span class="pw">${escapeHtml(w.text)}</span>`).join(" "))
       .join("\n");
     box._previewText = null;
-    previewWords = { key, els: Array.from(box.querySelectorAll(".pw")) };
+    cache.key = key;
+    cache.els = Array.from(box.querySelectorAll(".pw"));
   }
   const words = verseWords(verse);
-  const sel = selectedWordContext();
-  previewWords.els.forEach((el, i) => {
+  cache.els.forEach((el, i) => {
     // The word fills in gradually from its start to its end (--fill is the colored share of the word)
     const { start_time: start, end_time: end } = words[i].word;
     const fill = curTime <= start ? 0 : (end > start ? Math.min(1, (curTime - start) / (end - start)) : 1);
     el.style.setProperty("--fill", `${(fill * 100).toFixed(1)}%`);
     el.classList.toggle("sung", fill >= 1);
     el.classList.toggle("singing", fill > 0 && fill < 1);
-    el.classList.toggle("editing", !!sel && sel.verse === verse && sel.ref.li === words[i].li && sel.ref.wi === words[i].wi);
+    el.classList.toggle("editing", !!isEditing && isEditing(words[i]));
   });
+}
+
+const previewWords = { key: null, els: [] };
+function renderPreviewWords(box, verse, curTime) {
+  const sel = selectedWordContext();
+  renderWordFill(box, verse, curTime, previewWords,
+    ref => !!sel && sel.verse === verse && sel.ref.li === ref.li && sel.ref.wi === ref.wi);
 }
 
 // Mark the words of the open verse editor that have started (and the one being sung now)
