@@ -1290,11 +1290,11 @@ function setupAiLyrics() {
   }
   document.getElementById("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
   for (const target of ["karaoke", "singer"]) {
-    document.getElementById(`btn-ai-${target}`).addEventListener("click", () => findVersionWithAi(target));
+    document.getElementById(`btn-ai-${target}`).addEventListener("click", () => findVersion(target));
     document.getElementById(`${target}-request`).addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
-        if (!document.getElementById(`btn-ai-${target}`).disabled) findVersionWithAi(target);
+        if (!document.getElementById(`btn-ai-${target}`).disabled) findVersion(target);
       }
     });
   }
@@ -1475,8 +1475,8 @@ function renderKaraokeChoice(video, primary, target) {
     </div>`;
 }
 
-// Searches YouTube for the karaoke version ("karaoke") or the original recording with the singer ("singer")
-async function findVersionWithAi(target) {
+// Searches YouTube (no AI, by name and views) for the karaoke version ("karaoke") or the original recording with the singer ("singer")
+async function findVersion(target) {
   const title = document.getElementById("song-title").value.trim();
   const artist = document.getElementById("song-artist").value.trim();
   if (!title || !artist) return;
@@ -1502,8 +1502,7 @@ async function findVersionWithAi(target) {
       ${renderKaraokeChoice(data.video, true, target)}
       ${data.reason ? `<p class="ai-note" style="margin-top: 0.5rem;">${escapeHtml(data.reason)}</p>` : ""}
       ${others}
-      <p class="ai-note" style="margin-top: 0.9rem;">Gemini בחר מתוך ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש ביוטיוב עצמו לא עולה כסף.</p>
-      ${renderAiCost(data.cost)}
+      <p class="ai-note" style="margin-top: 0.9rem;">נבדקו ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש חינם.</p>
     `);
   } catch (err) {
     showAiResult(`<p style="color: var(--accent-red); font-weight: 700;">❌ ${escapeHtml(err.message)}</p>`);

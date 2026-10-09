@@ -16,7 +16,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
    - Paste lyrics and split into verses/stanzas with one click.
    - Hit Play and simply press the **Spacebar** whenever the next verse begins.
    - **🪄 Find lyrics (AI)**: with a title and artist filled in, Gemini searches Google and fills the lyrics box (the price of each request is shown). Needs a Gemini key in `.env`.
-   - **🎤 Find a karaoke version (AI)**: with a title and artist filled in, the app searches YouTube (YouTube Data API) and Gemini picks the result that is a karaoke version of that song (not a cover, live or instrumental rendition, unless you ask for one in the optional request box). One click downloads it as the song's audio. Needs `YOUTUBE_API_KEY` and a Gemini key in `.env`.
+   - **🎤 Find a karaoke version**: with a title and artist filled in, the app searches YouTube (YouTube Data API) and picks, by plain rules (no AI, free), the most viewed result that has the song's title and "karaoke" in its name (not a cover, live, piano... rendition, unless you ask for one in the optional request box). The singer's version is found the same way (the artist's own most viewed non-karaoke video). One click downloads it as the song's audio. Needs `YOUTUBE_API_KEY` in `.env`.
    - **🎹 + 🎤 The song's audio, two ways**: give the app a karaoke version and a version with the singer (each a file or a YouTube link), or just a version with the singer: the app then removes the voice itself (**✂️ Remove vocals**, an AI model that runs on your computer; the first use downloads ~330 MB, and it takes a minute or two per song). In that mode only the karaoke version is saved with the song (reopening it shows that it was already made from the singer version; choose the singer version again to re-time the words).
    - **🪄 Automatic word timing (AI)**: the version with the singer is transcribed (ElevenLabs Scribe v2) and the app times every verse, line and word, shifting the times onto the karaoke version (it lines the two recordings up by their music). The exported video then highlights each word as it is sung, starting 0.2 s before the singer. Needs `ELEVENLABS_API_KEY` in `.env`.
    - Micro-adjust timings anytime with `[-0.5s]` and `[+0.5s]` buttons.
@@ -97,7 +97,7 @@ Nurit/
 │   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
 │   ├── audio.rs              # Decoding, MP3/AAC encoding, durations
-│   ├── gemini*.rs            # Gemini REST client, AI lyrics search, karaoke search, backgrounds
+│   ├── gemini*.rs            # Gemini REST client, AI lyrics search, backgrounds
 │   ├── scribe.rs             # ElevenLabs Scribe v2 transcription (word times)
 │   ├── word_timing.rs, auto_timing.rs, sync.rs   # Transcript -> verse/line/word times; lining up two recordings
 │   ├── vocals.rs, jobs.rs    # Removing the singer's voice (htdemucs via ONNX Runtime) as a background job

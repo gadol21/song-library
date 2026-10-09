@@ -1,18 +1,18 @@
-//! Find a version of a song on YouTube: the YouTube Data API searches, and Gemini picks the result that is the right
-//! kind of recording of this very song (not a cover, a live show, a piano rendition...) from the results' details.
+//! Find a version of a song on YouTube with plain rules (no AI, so it costs nothing): the YouTube Data API searches,
+//! and the results are filtered by their names and the most viewed one wins.
 //! Two kinds: a karaoke version (the music without the lead vocals) and the original recording with the singer (which
 //! the studio times the words from, and can remove the voice from).
 //!
 //!   1. search.list (100 quota units each, of 10,000 a day free) with "karaoke" (plus "קריוקי" for Hebrew songs), or
 //!      with the artist and title for the singer's version.
 //!   2. videos.list (1 unit) adds each result's length and view count.
-//!   3. Gemini, with no tools, gets the list and answers with the number of the best one (JSON).
+//!   3. `rank` keeps the results whose name fits the kind (see there) and orders them by views.
 
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use crate::gemini::{self, Client, GeminiError};
+use crate::gemini::GeminiError;
 use crate::log;
 use crate::py;
 use crate::youtube::MAX_DURATION_SECONDS;
@@ -23,8 +23,6 @@ pub const API_KEY_VARS: [&str; 1] = ["YOUTUBE_API_KEY"];
 /// Results asked for per search query (search.list allows up to 50)
 const RESULTS_PER_QUERY: u32 = 15;
 const TIMEOUT_SECONDS: u64 = 20;
-/// Descriptions are cut to this many characters in the prompt (they are mostly links and hashtags)
-const MAX_DESCRIPTION_CHARS: usize = 300;
 /// Other suitable results shown to the user besides the pick
 const MAX_ALTERNATIVES: usize = 3;
 
@@ -38,8 +36,6 @@ pub struct Candidate {
     pub video_id: String,
     pub title: String,
     pub channel: String,
-    pub description: String,
-    pub published: String,
     pub duration: Option<u64>,
     pub views: Option<u64>,
 }
@@ -120,10 +116,6 @@ pub fn parse_duration(iso: &str) -> Option<u64> {
     Some(total)
 }
 
-fn format_duration(seconds: u64) -> String {
-    format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
 // ---------------------------------------------------------------- the YouTube Data API
 
 struct YouTube {
@@ -187,8 +179,6 @@ impl YouTube {
                     video_id: id,
                     title: html_unescape(&text("title")),
                     channel: html_unescape(&text("channelTitle")),
-                    description: html_unescape(&text("description")),
-                    published: text("publishedAt").chars().take(10).collect(),
                     duration: None,
                     views: None,
                 })
@@ -235,137 +225,83 @@ async fn search_candidates(youtube: &YouTube, queries: &[String]) -> Result<Vec<
     Ok(candidates)
 }
 
-// ---------------------------------------------------------------- step 3: Gemini picks
+// ---------------------------------------------------------------- step 3: the rules
 
-fn pick_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "choice": {"type": "integer", "description": "Number of the best matching result, or 0 if none of the results matches"},
-            "alternatives": {"type": "array", "items": {"type": "integer"}, "description": "Numbers of other suitable results, best first"},
-            "reason": {"type": "string", "description": "One short sentence in Hebrew explaining the choice"},
-        },
-        "required": ["choice", "alternatives", "reason"],
-    })
+/// Hebrew cantillation marks and vowel points (niqqud); Rust counts them as letters
+fn is_niqqud(c: char) -> bool {
+    ('\u{0591}'..='\u{05C7}').contains(&c)
 }
 
-pub fn build_pick_prompt(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[Candidate]) -> String {
-    let listing: Vec<String> = candidates
+/// A name in lowercase letters and digits only (no spaces, punctuation or Hebrew niqqud), for "contains" checks.
+fn compact(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric() && !is_niqqud(*c)).flat_map(char::to_lowercase).collect()
+}
+
+/// The words of a name, lowercase, without niqqud.
+fn words(s: &str) -> Vec<String> {
+    let s: String = s.chars().filter(|c| !is_niqqud(*c)).collect();
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+/// Spellings of "karaoke" (English, with accents, and Hebrew) in a video's name
+const KARAOKE_WORDS: &[&str] = &["karaok", "קריוקי", "קראוקי", "קריאוקי", "קריוקה"];
+
+fn mentions_karaoke(name: &str) -> bool {
+    let name = name.to_lowercase();
+    KARAOKE_WORDS.iter().any(|k| name.contains(k))
+}
+
+/// Words that make a result a different kind of recording than the one wanted (a cover, a live show, a lesson...). A
+/// word of the song's own title or artist, or of the user's request, doesn't count ("Live and Let Die").
+const UNWANTED_WORDS: &[&str] = &[
+    "cover", "live", "remix", "medley", "lesson", "tutorial", "reaction", "piano", "guitar", "acoustic", "nightcore", "sped", "slowed", "8d",
+    "קאבר", "הופעה", "רמיקס", "מחרוזת", "שיעור", "פסנתר", "גיטרה", "אקוסטי", "אקוסטית", "בהופעה", "בלייב", "ריאקשן", "מדריך", "לייב", "קאוור",
+];
+/// More unwanted words for the singer's version: it must not be a karaoke or instrumental version
+const NOT_THE_SINGER_WORDS: &[&str] = &["instrumental", "backing", "minus", "אינסטרומנטלי", "פלייבק", "מינוס"];
+
+/// The results fitting `kind`, best first: the name has the song's title in it, for a karaoke version also "karaoke"
+/// (and for the singer's version not), and no word of an unwanted kind of recording (a cover, a live show...); then
+/// the words of the user's `request` found in the name come first, for the singer's version also the artist's name
+/// in the name or the channel, and among those the most viewed.
+pub fn rank(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[Candidate]) -> Vec<Candidate> {
+    let wanted_title = compact(title);
+    let wanted_artist = compact(artist);
+    let request_words: Vec<String> = words(request);
+    // Words that appear in the song's own title or artist, or in the request, are fine in a name
+    let allowed: Vec<String> = [words(title), words(artist), request_words.clone()].concat();
+    let unwanted = |word: &String| {
+        !allowed.contains(word)
+            && (UNWANTED_WORDS.contains(&word.as_str()) || (kind == Kind::Singer && NOT_THE_SINGER_WORDS.contains(&word.as_str())))
+    };
+
+    let mut fitting: Vec<(bool, bool, u64, &Candidate)> = candidates
         .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let description: String = c.description.chars().take(MAX_DESCRIPTION_CHARS).collect();
-            format!(
-                "<result number=\"{}\">\nTitle: {}\nChannel: {}\nLength: {}\nViews: {}\nPublished: {}\nDescription: {}\n</result>",
-                i + 1,
-                c.title,
-                c.channel,
-                c.duration.map(format_duration).unwrap_or_else(|| "unknown".into()),
-                c.views.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into()),
-                c.published,
-                description
-            )
+        .filter(|c| {
+            let name = compact(&c.title);
+            (wanted_title.is_empty() || name.contains(&wanted_title))
+                && match kind {
+                    Kind::Karaoke => mentions_karaoke(&c.title),
+                    Kind::Singer => !mentions_karaoke(&c.title),
+                }
+                && !words(&c.title).iter().any(unwanted)
+        })
+        .map(|c| {
+            let name = compact(&c.title);
+            let in_request = !request_words.is_empty() && request_words.iter().all(|w| name.contains(w));
+            let by_artist = kind == Kind::Singer && !wanted_artist.is_empty() && (name.contains(&wanted_artist) || compact(&c.channel).contains(&wanted_artist));
+            (in_request, by_artist, c.views.unwrap_or(0), c)
         })
         .collect();
-    let request = if request.is_empty() { "none".to_string() } else { request.to_string() };
-    let (wanted, criteria, none_text) = match kind {
-        Kind::Karaoke => (
-            "a karaoke version",
-            format!(
-                "A good result:
-- is this very song (not another song with a similar name), in the arrangement of the original recording by {}
-- is a karaoke version: the music of the song without the lead vocals, usually with the lyrics on screen
-- is the complete song, not a short or a part of it
-- is not a cover by another singer, a version that still has the lead vocals, a live performance, a remix, a medley, \
-a lesson, or a piano, guitar, acoustic or other instrumental rendition
-Prefer versions by karaoke channels; many views can help to decide between similar results.",
-                artist
-            ),
-            "a karaoke version of this song",
-        ),
-        Kind::Singer => (
-            "the original singer's music video",
-            format!(
-                "We are looking for the original singer's music video, so that the song can be heard exactly as {} sang it. A good result:
-- is this very song (not another song with a similar name), by the original singer
-- has the lead vocals: the official music video if there is one; otherwise the official audio, a lyric video or another \
-upload of the original studio recording
-- is the complete song, not a short or a part of it
-- is not a karaoke or instrumental version, a backing track, a cover by another singer, a live performance, a remix, \
-a sped-up, slowed-down, nightcore or 8D version, a medley, a lesson or a reaction
-Prefer the artist's official channel or an auto-generated \"Topic\" channel; many views can help to decide between similar results.",
-                artist
-            ),
-            "the original singer's music video of this song",
-        ),
-    };
-    format!(
-        "Below are YouTube search results for {} of the song \"{}\" by {}. Pick the result that is the best match, for a \
-sing-along event.
-
-{}
-
-The user's special request (it overrides the rules above, e.g. if it asks for an acoustic or a cover version): {}
-
-If none of the results is {}, answer with choice 0. Also list up to {} other suitable \
-results, best first. Explain the choice in one short sentence in Hebrew, without mentioning result numbers.
-
-{}",
-        wanted,
-        title,
-        artist,
-        criteria,
-        request,
-        none_text,
-        MAX_ALTERNATIVES,
-        listing.join("\n\n")
-    )
-}
-
-struct Pick {
-    choice: usize,
-    alternatives: Vec<usize>,
-    reason: String,
-    cost: Map<String, Value>,
-}
-
-/// A result number from the answer, if it names one of the candidates.
-fn result_number(v: &Value, count: usize) -> Option<usize> {
-    let n = v.as_i64().or_else(|| v.as_f64().map(|f| f.trunc() as i64)).or_else(|| v.as_str().and_then(|s| py::strip(s).parse().ok()))?;
-    (n >= 1 && n as usize <= count).then_some(n as usize)
-}
-
-async fn pick(client: &Client, kind: Kind, title: &str, artist: &str, request: &str, candidates: &[Candidate]) -> Result<Pick, GeminiError> {
-    let body = json!({
-        "contents": [{"parts": [{"text": build_pick_prompt(kind, title, artist, request, candidates)}], "role": "user"}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseJsonSchema": pick_schema(),
-            "thinkingConfig": gemini::thinking_config(),
-        },
-    });
-    let response = client.generate_content(&body).await?;
-    let cost = gemini::compute_cost(response.get("usageMetadata").unwrap_or(&Value::Null));
-    let bad = || GeminiError("התשובה של Gemini לא הייתה בפורמט הצפוי. נסה שוב.".into());
-    let text = gemini::response_text(&response).filter(|t| !t.is_empty()).ok_or_else(bad)?;
-    let answer: Value = serde_json::from_str(&text).map_err(|_| bad())?;
-    let choice = answer.get("choice").and_then(|v| result_number(v, candidates.len())).unwrap_or(0);
-    let mut alternatives: Vec<usize> = Vec::new();
-    for v in answer.get("alternatives").and_then(Value::as_array).cloned().unwrap_or_default() {
-        if let Some(n) = result_number(&v, candidates.len()) {
-            if n != choice && !alternatives.contains(&n) && alternatives.len() < MAX_ALTERNATIVES {
-                alternatives.push(n);
-            }
-        }
-    }
-    let reason = answer.get("reason").and_then(Value::as_str).map(|s| py::strip(s).to_string()).unwrap_or_default();
-    Ok(Pick { choice, alternatives, reason, cost })
+    // The sort is stable, so equal views keep YouTube's relevance order
+    fitting.sort_by(|a, b| (b.0, b.1, b.2).cmp(&(a.0, a.1, a.2)));
+    fitting.into_iter().map(|(_, _, _, c)| c.clone()).collect()
 }
 
 // ---------------------------------------------------------------- together
 
 /// Find a karaoke version of a song on YouTube. `request` is the user's optional special request (e.g. "acoustic").
-/// Returns {"video": {...}, "alternatives": [...], "reason", "search_queries", "candidate_count", "cost"}.
+/// Returns {"video": {...}, "alternatives": [...], "reason", "search_queries", "candidate_count"}.
 pub async fn find_karaoke(title: &str, artist: &str, request: &str) -> Result<Map<String, Value>, GeminiError> {
     find(Kind::Karaoke, title, artist, request).await
 }
@@ -384,8 +320,6 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
     if title.is_empty() || artist.is_empty() {
         return Err(GeminiError(format!("יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.", what)));
     }
-    // Both keys are checked before anything is spent
-    let client = Client::new(gemini::api_key()?);
     let youtube = YouTube::new(api_key()?);
 
     let mut queries = match kind {
@@ -405,25 +339,22 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
         return Err(GeminiError("החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".into()));
     }
 
-    let picked = pick(&client, kind, title, artist, request, &candidates).await?;
-    if picked.choice == 0 {
-        return Err(GeminiError(format!(
-            "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו).{}",
-            what,
-            candidates.len(),
-            if picked.reason.is_empty() { String::new() } else { format!(" {}", picked.reason) }
-        )));
-    }
-    let chosen = &candidates[picked.choice - 1];
-    log::info(&format!("find {:?}: picked {} {:?} ({:?})", kind, chosen.video_id, chosen.title, picked.reason));
+    let ranked = rank(kind, title, artist, request, &candidates);
+    let Some(chosen) = ranked.first() else {
+        return Err(GeminiError(format!("לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.", what, candidates.len())));
+    };
+    log::info(&format!("find {:?}: picked {} {:?} ({} fitting)", kind, chosen.video_id, chosen.title, ranked.len()));
 
+    let reason = match kind {
+        Kind::Karaoke => format!("מבין {} תוצאות שמופיע בשמן \"קריוקי\", נבחרה זו עם הכי הרבה צפיות.", ranked.len()),
+        Kind::Singer => format!("מבין {} תוצאות מתאימות, נבחרה זו עם הכי הרבה צפיות (קודם כל של האמן עצמו).", ranked.len()),
+    };
     let mut out = Map::new();
     out.insert("video".into(), chosen.to_json());
-    out.insert("alternatives".into(), Value::Array(picked.alternatives.iter().map(|n| candidates[n - 1].to_json()).collect()));
-    out.insert("reason".into(), json!(picked.reason));
+    out.insert("alternatives".into(), Value::Array(ranked.iter().skip(1).take(MAX_ALTERNATIVES).map(Candidate::to_json).collect()));
+    out.insert("reason".into(), json!(reason));
     out.insert("search_queries".into(), json!(queries));
     out.insert("candidate_count".into(), json!(candidates.len()));
-    out.insert("cost".into(), Value::Object(picked.cost));
     Ok(out)
 }
 
@@ -453,19 +384,55 @@ mod tests {
         assert_eq!(singer_queries("Yesterday", "The Beatles"), vec!["The Beatles Yesterday", "The Beatles Yesterday official music video"]);
         assert!(singer_queries("Yesterday", "The Beatles").iter().all(|q| !q.to_lowercase().contains("karaoke")));
         assert_eq!(singer_queries("ארצנו הקטנטונת", "נעמי שמר")[0], "ארצנו הקטנטונת נעמי שמר");
-        let candidates = vec![Candidate { video_id: "x".into(), title: "T".into(), channel: "C".into(), description: "D".into(), published: "2020".into(), duration: Some(180), views: Some(5) }];
-        let singer = build_pick_prompt(Kind::Singer, "Yesterday", "The Beatles", "", &candidates);
-        let karaoke = build_pick_prompt(Kind::Karaoke, "Yesterday", "The Beatles", "", &candidates);
-        assert!(singer.contains("looking for the original singer's music video") && !singer.contains("is a karaoke version: the music"));
-        assert!(karaoke.contains("is a karaoke version: the music") && !karaoke.contains("original singer's music video"));
-        assert!(singer.contains("<result number=\"1\">") && karaoke.contains("Length: 3:00"));
+    }
+
+    fn video(id: &str, title: &str, channel: &str, views: u64) -> Candidate {
+        Candidate { video_id: id.into(), title: title.into(), channel: channel.into(), duration: Some(200), views: Some(views) }
+    }
+
+    fn ids(ranked: Vec<Candidate>) -> Vec<String> {
+        ranked.into_iter().map(|c| c.video_id).collect()
     }
 
     #[test]
-    fn result_numbers_must_name_a_candidate() {
-        assert_eq!(result_number(&json!(2), 3), Some(2));
-        assert_eq!(result_number(&json!("3"), 3), Some(3));
-        assert_eq!(result_number(&json!(0), 3), None);
-        assert_eq!(result_number(&json!(4), 3), None);
+    fn karaoke_is_the_most_viewed_with_karaoke_in_the_name() {
+        let candidates = vec![
+            video("official", "The Beatles - Yesterday (Official Video)", "The Beatles", 900),
+            video("small", "Yesterday - The Beatles (Karaoke Version)", "Sing King", 50),
+            video("big", "Yesterday KARAOKE with lyrics", "Karaoke Hits", 700),
+            video("other", "Hey Jude - Karaoke", "Sing King", 5000),
+            video("piano", "Yesterday piano karaoke", "Pianist", 6000),
+            video("cover", "Yesterday (cover) karaoke", "Someone", 6000),
+        ];
+        let ranked = rank(Kind::Karaoke, "Yesterday", "The Beatles", "", &candidates);
+        assert_eq!(ids(ranked), vec!["big", "small"]);
+    }
+
+    #[test]
+    fn hebrew_karaoke_names_and_niqqud() {
+        let candidates = vec![video("a", "ארצנו הקטנטונת - קריוקי", "ערוץ", 10), video("b", "ארצנו הקטנטונת קראוקי", "ערוץ", 20), video("c", "ארצנו הקטנטונת", "ערוץ", 99)];
+        assert_eq!(ids(rank(Kind::Karaoke, "אַרְצֵנוּ הַקְּטַנְטוֹנֶת", "נעמי שמר", "", &candidates)), vec!["b", "a"]);
+    }
+
+    #[test]
+    fn words_of_the_song_and_the_request_are_not_unwanted() {
+        let candidates = vec![video("a", "Live and Let Die karaoke", "K", 5), video("b", "Live and Let Die acoustic karaoke", "K", 9), video("c", "Live and Let Die karaoke", "K", 7)];
+        assert_eq!(ids(rank(Kind::Karaoke, "Live and Let Die", "Wings", "", &candidates)), vec!["c", "a"]);
+        // "acoustic" is asked for: it is allowed, and results with it come first
+        assert_eq!(ids(rank(Kind::Karaoke, "Live and Let Die", "Wings", "acoustic", &candidates)), vec!["b", "c", "a"]);
+    }
+
+    #[test]
+    fn the_singer_is_the_artists_own_most_viewed_non_karaoke_video() {
+        let candidates = vec![
+            video("karaoke", "Yesterday - The Beatles Karaoke", "Sing King", 9000),
+            video("instrumental", "Yesterday instrumental", "X", 9000),
+            video("cover", "Yesterday - Beatles cover", "Y", 9000),
+            video("copy", "Yesterday (lyrics)", "Random", 3000),
+            video("topic", "Yesterday", "The Beatles - Topic", 1000),
+            video("official", "The Beatles - Yesterday (Remastered)", "The Beatles", 2000),
+            video("live", "Yesterday (live at the Apollo)", "The Beatles", 9000),
+        ];
+        assert_eq!(ids(rank(Kind::Singer, "Yesterday", "The Beatles", "", &candidates)), vec!["official", "topic", "copy"]);
     }
 }

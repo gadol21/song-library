@@ -126,7 +126,7 @@
               <div class="source-tabs" role="tablist">
                 <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
                 <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
-                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש <span class="ai-badge">AI</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש</button>
               </div>
               <div class="source-pane" data-pane="file">
                 <input type="file" id="karaoke-file" class="form-input" accept="audio/*">
@@ -140,14 +140,13 @@
               <div class="source-pane" data-pane="search" hidden>
                 <div class="audio-url-row">
                   <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב באמצעות בינה מלאכותית">
+                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
                     <span>🎤</span>
                     <span>מצא גרסת קריוקי</span>
-                    <span class="ai-badge">AI</span>
                   </button>
                 </div>
                 <small class="audio-option-help" id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
-                <small class="audio-option-help">למשל: גרסה אקוסטית, סולם נמוך. בלי בקשה נחפשת גרסת קריוקי של הביצוע המקורי.</small>
+                <small class="audio-option-help">נבחר הסרטון עם הכי הרבה צפיות מבין אלה ש"קריוקי" בשמם. מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
               </div>
             </div>
 
@@ -160,7 +159,7 @@
               <div class="source-tabs" role="tablist">
                 <button type="button" class="source-tab active" role="tab" data-pane="file">📁 קובץ</button>
                 <button type="button" class="source-tab" role="tab" data-pane="link">🔗 קישור ליוטיוב</button>
-                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש <span class="ai-badge">AI</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="search">🔍 חיפוש</button>
               </div>
               <div class="source-pane" data-pane="file">
                 <input type="file" id="singer-file" class="form-input" accept="audio/*">
@@ -174,14 +173,13 @@
               <div class="source-pane" data-pane="search" hidden>
                 <div class="audio-url-row">
                   <input type="text" id="singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב באמצעות בינה מלאכותית">
+                  <button type="button" class="btn btn-sm btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
                     <span>🎤</span>
                     <span>מצא את הקליפ המקורי</span>
-                    <span class="ai-badge">AI</span>
                   </button>
                 </div>
                 <small class="audio-option-help" id="ai-singer-hint">יש למלא שם שיר ושם אמן</small>
-                <small class="audio-option-help">נחפש את הקליפ של הזמר המקורי (לא קריוקי, לא קאבר ולא הופעה חיה). למשל בקשה: גרסה אקוסטית.</small>
+                <small class="audio-option-help">נבחר הסרטון של האמן עם הכי הרבה צפיות (לא קריוקי, לא קאבר ולא הופעה חיה). מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
               </div>
 
               <!-- Singer-only mode: the karaoke version is made from this recording -->
