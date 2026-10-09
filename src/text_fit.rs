@@ -202,6 +202,11 @@ fn measure_font() -> Option<&'static MeasureFont> {
     .as_ref()
 }
 
+/// Whether the measuring font was found, i.e. `text_width_em` gives real widths and not estimates.
+pub fn has_measuring_font() -> bool {
+    measure_font().is_some()
+}
+
 /// Width of a line of bold Arial text, in multiples of the font's em size.
 pub fn text_width_em(line: &str) -> f64 {
     match measure_font() {

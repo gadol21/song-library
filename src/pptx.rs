@@ -525,41 +525,106 @@ fn auto_advance(seconds: f64) -> String {
 
 /// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
 /// range of characters ends up coloring the whole line at once), so the fill is built from whole shapes: over the plain
-/// lyrics lie boxes with the same text in the highlight color, each showing just the next few letters of a word, and
-/// each appearing at its time. The finished boxes stay, so the word fills in letter by letter.
+/// lyrics lie boxes with the same text in the highlight color, each showing only the letters of one word (or a few of
+/// them), appearing at their time. The finished boxes stay. A word's box is wiped in smoothly when the word's place on
+/// the line is known (`Sweep`), else its letters appear in steps.
 struct WordAnim {
-    boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
+    boxes: Vec<BoxEffect>,
 }
 
-/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) appear
-/// `delay_ms` after the slide does.
+struct BoxEffect {
+    shape: u32,
+    delay_ms: i64, // after the slide appears
+    sweep: Option<Sweep>,
+}
+
+/// A "Wipe" entrance across the whole box, from the left or (Hebrew) from the right. The box is as wide as the lyrics
+/// box and only the word's letters have any fill, so the wipe is invisible until its edge reaches the word; its speed is
+/// chosen so that the edge crosses the word exactly while the word is sung.
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Sweep {
+    dur_ms: i64,
+    rtl: bool,
+}
+
+/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) are shown
+/// `delay_ms` after the slide appears, all at once or, with a sweep, smoothly.
 #[derive(Debug, PartialEq)]
 struct Reveal {
     delay_ms: i64,
     from: usize,
     to: usize,
+    sweep: Option<Sweep>,
 }
 
-/// Longest time a word's letters wait for the next to be shown: a word is shown in pieces about this long (at most
-/// one letter each), which keeps the number of boxes in check.
+/// Longest time a word's letters wait for the next to be shown when a word is shown in steps: pieces about this long
+/// (at most one letter each), which keeps the number of boxes in check.
 const REVEAL_STEP_SECONDS: f64 = 0.12;
+/// Shortest word that is wiped in (shorter ones appear in steps; a wipe over them would be a blink).
+const MIN_SWEEP_SECONDS: f64 = 0.15;
+
+/// Width in inches of a text measured in ems, `widths` giving ems for a string, at `size_pt`.
+fn inches_of(widths: &dyn Fn(&str) -> f64, text: &[char], size_pt: f64) -> f64 {
+    widths(&text.iter().collect::<String>()) * size_pt / 72.0
+}
+
+/// The sweep that fills the characters `first..=last` of a lyrics line while they are sung (`start` to `end`, song
+/// time), as (milliseconds after the slide appears at `appears` when its box starts, the sweep). The wipe crosses the
+/// whole box at one speed, and the word is somewhere along it, so the wipe has to start before the word does; None when
+/// that would be before the slide appears, when the word is too short or its place is unknown. The place comes from
+/// measuring the line (centered, or right-aligned and right-to-left for Hebrew); lines that mix scripts are laid out
+/// in an order we do not follow, so they have none.
+fn word_sweep(line: &[char], first: usize, last: usize, size_pt: f64, widths: &dyn Fn(&str) -> f64, (start, end, appears): (f64, f64, f64)) -> Option<(i64, Sweep)> {
+    let rtl = detect_language(&line.iter().collect::<String>()) == "he";
+    let hebrew = |c: &char| ('\u{0590}'..='\u{05ff}').contains(c);
+    if line.iter().any(|c| if rtl { c.is_ascii_alphabetic() } else { hebrew(c) }) || end - start < MIN_SWEEP_SECONDS {
+        return None;
+    }
+    // Where the word is, in inches from the box's left edge (right edge for Hebrew), the line's text starting at its
+    // inset (right-aligned Hebrew) or centered (the rest)
+    let inner = VERSE_BOX.2 - 2.0 * INSET_X;
+    let line_start = if rtl { 0.0 } else { (inner - inches_of(widths, line, size_pt)) / 2.0 };
+    let left = INSET_X + line_start + inches_of(widths, &line[..first], size_pt);
+    let right = INSET_X + line_start + inches_of(widths, &line[..=last], size_pt);
+    let (from, to) = (left / VERSE_BOX.2, right / VERSE_BOX.2);
+    if from < 0.0 || to > 1.0 || to - from < 0.005 {
+        return None;
+    }
+    let dur = (end - start) / (to - from);
+    let delay = (start - from * dur - appears) * 1000.0;
+    (delay >= 0.0).then(|| (py::round_int(delay), Sweep { dur_ms: py::round_int(dur * 1000.0), rtl }))
+}
 
 /// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
-/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown in equal pieces
-/// from its start to its end; `appears` is the song time at which the verse's slide appears.
-fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
+/// same condition and steps as the video's: see `video::karaoke_steps`). Each word is wiped in smoothly when `widths`
+/// (ems of a text in the lyrics font, None if it cannot be measured) lets us place it on its line (`word_sweep`), else
+/// its letters are shown in equal pieces from its start to its end. `appears` is the song time at which the verse's
+/// slide appears and `size_pt` the lyrics' font size.
+fn word_reveals(verse: &Value, appears: f64, size_pt: f64, widths: Option<&dyn Fn(&str) -> f64>) -> Option<Vec<Reveal>> {
     let steps = crate::video::karaoke_steps(verse)?;
+    let lines: Vec<Vec<char>> = verse_lines(verse).iter().map(|l| l.chars().collect()).collect();
+    // (line, position in it) of every letter
+    let letters: Vec<(usize, usize)> =
+        lines.iter().enumerate().flat_map(|(i, l)| l.iter().enumerate().filter(|(_, c)| !c.is_whitespace()).map(move |(k, _)| (i, k))).collect();
     let mut reveals = Vec::new();
     for (start, end, before, n) in steps {
         if n == 0 {
+            continue;
+        }
+        let ms = |t: f64| py::round_int(((t - appears) * 1000.0).max(0.0));
+        let sweep = widths.and_then(|w| {
+            let ((line, first), (_, last)) = (*letters.get(before)?, *letters.get(before + n - 1)?);
+            word_sweep(&lines[line], first, last, size_pt, w, (start, end, appears))
+        });
+        if let Some((delay_ms, sweep)) = sweep {
+            reveals.push(Reveal { delay_ms, from: before, to: before + n, sweep: Some(sweep) });
             continue;
         }
         let pieces = (((end - start) / REVEAL_STEP_SECONDS).round() as usize).clamp(1, n);
         let mut shown = before;
         for j in 1..=pieces {
             let to = before + (n * j).div_ceil(pieces);
-            let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
-            reveals.push(Reveal { delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)), from: shown, to });
+            reveals.push(Reveal { delay_ms: ms(start + (end - start) * (j - 1) as f64 / pieces as f64), from: shown, to, sweep: None });
             shown = to;
         }
     }
@@ -600,11 +665,29 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
         ));
     }
     if let Some(w) = words {
-        for &(shape, delay) in &w.boxes {
+        for e in &w.boxes {
+            let target = format!(r#"<p:tgtEl><p:spTgt spid="{}"/></p:tgtEl>"#, e.shape);
+            let show = format!(
+                r#"<p:set><p:cBhvr><p:cTn id="{}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>"#,
+                next()
+            );
+            // "Appear" (preset 1), or "Wipe" (preset 22) from the left (subtype 8) or the right (2)
+            let (preset, subtype, wipe) = match e.sweep {
+                None => (1, 0, String::new()),
+                Some(sw) => {
+                    let (subtype, side) = if sw.rtl { (2, "right") } else { (8, "left") };
+                    let wipe = format!(
+                        r#"<p:animEffect transition="in" filter="wipe({side})"><p:cBhvr><p:cTn id="{}" dur="{}"/>{target}</p:cBhvr></p:animEffect>"#,
+                        next(),
+                        sw.dur_ms
+                    );
+                    (22, subtype, wipe)
+                }
+            };
             effects.push_str(&format!(
-                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
-                a = next(),
-                b = next(),
+                r#"<p:par><p:cTn id="{id}" presetID="{preset}" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{show}{wipe}</p:childTnLst></p:cTn></p:par>"#,
+                id = next(),
+                delay = e.delay_ms,
             ));
         }
     }
@@ -617,7 +700,7 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
         )
     });
     let builds = words.map_or(String::new(), |w| {
-        let each: String = w.boxes.iter().map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape)).collect();
+        let each: String = w.boxes.iter().map(|e| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, e.shape)).collect();
         format!("<p:bldLst>{}</p:bldLst>", each)
     });
     Some(format!(
@@ -758,10 +841,12 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
             for (i, verse) in verses.iter().enumerate() {
                 let slide = &mut slides[verse_slides + i];
                 // Highlighted copies of the lyrics go over the plain ones only if the words are animated
-                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i]) {
+                let widths: Option<&dyn Fn(&str) -> f64> = crate::text_fit::has_measuring_font().then_some(&crate::text_fit::text_width_em);
+                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i], sizes.verse, widths) {
                     let mut boxes = Vec::with_capacity(reveals.len());
                     for r in &reveals {
-                        boxes.push((slide.textbox(VERSE_BOX, &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?), r.delay_ms));
+                        let shape = slide.textbox(VERSE_BOX, &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?);
+                        boxes.push(BoxEffect { shape, delay_ms: r.delay_ms, sweep: r.sweep });
                     }
                     slide.words = Some(WordAnim { boxes });
                 }
@@ -888,8 +973,13 @@ mod tests {
         })
     }
 
+    /// Every character half an em wide: at 40 pt a character is 20 pt = 0.2778 in
+    fn half_em(s: &str) -> f64 {
+        s.chars().count() as f64 * 0.5
+    }
+
     fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
-        word_reveals(v, appears).unwrap().iter().map(|r| (r.delay_ms, r.from, r.to)).collect()
+        word_reveals(v, appears, 40.0, None).unwrap().iter().map(|r| (r.delay_ms, r.from, r.to)).collect()
     }
 
     #[test]
@@ -915,8 +1005,68 @@ mod tests {
         // A verse whose text was edited after timing, or one without lines, gets no animation
         let mut edited = instant.clone();
         edited["text"] = serde_json::json!("שלום עולם יפה");
-        assert!(word_reveals(&edited, 0.0).is_none());
-        assert!(word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0).is_none());
+        assert!(word_reveals(&edited, 0.0, 40.0, None).is_none());
+        assert!(word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0, 40.0, None).is_none());
+    }
+
+    /// (from, to) as fractions of the box width where a sweep's edge is at the word's start and its end
+    fn edge_at_word(r: &Reveal, appears: f64, start: f64, end: f64) -> (f64, f64) {
+        let sw = r.sweep.unwrap();
+        let begin = appears + r.delay_ms as f64 / 1000.0;
+        let edge = |t: f64| (t - begin) / (sw.dur_ms as f64 / 1000.0);
+        (edge(start), edge(end))
+    }
+
+    #[test]
+    fn a_word_is_wiped_in_at_the_speed_that_crosses_it_while_it_is_sung() {
+        // Box 11.333 in wide, text 0.1 in inside; at 40 pt a character is 0.2778 in. "No way" is 1.667 in wide, so
+        // it starts 4.733 in into the 11.133 in of text: "way" spans 5.667-6.5 in = 0.5-0.5735 of the box
+        let r = word_reveals(&verse(), 8.0, 40.0, Some(&half_em)).unwrap();
+        let way = r.iter().find(|r| r.from == 13 && r.sweep.is_some()).unwrap();
+        assert_eq!((way.from, way.to, way.sweep.unwrap().rtl), (13, 16, false));
+        let (from, to) = edge_at_word(way, 8.0, 13.6, 14.0);
+        assert!((from - 0.5).abs() < 0.002 && (to - 0.5735).abs() < 0.002, "{from} {to}");
+        // "baby" (letters 7-10) and "No" (11-12) are wiped in too, in one box each
+        assert_eq!(r.iter().filter(|r| r.sweep.is_some()).map(|r| (r.from, r.to)).collect::<Vec<_>>(), vec![(7, 11), (11, 13), (13, 16)]);
+        let baby = r.iter().find(|r| r.from == 7).unwrap();
+        let (from, to) = edge_at_word(baby, 8.0, 11.5, 12.0);
+        assert!((from - 0.549).abs() < 0.002 && (to - 0.647).abs() < 0.002, "{from} {to}");
+        // "Listen," would need its wipe to start 0.06 s before the slide appears: shown in steps instead
+        assert!(r.iter().take(7).all(|r| r.sweep.is_none() && r.to - r.from == 1));
+        // With the slide appearing earlier it fits (and the steps become one box)
+        let early = word_reveals(&verse(), 7.0, 40.0, Some(&half_em)).unwrap();
+        assert!(early[0].sweep.is_some() && (early[0].from, early[0].to) == (0, 7));
+        // Without a way to measure, everything is shown in steps
+        assert!(word_reveals(&verse(), 7.0, 40.0, None).unwrap().iter().all(|r| r.sweep.is_none()));
+    }
+
+    #[test]
+    fn hebrew_lines_are_wiped_from_the_right_and_mixed_scripts_in_steps() {
+        let hebrew = serde_json::json!({
+            "text": "שלום עולם", "start_time": 1.0,
+            "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "שלום", "start_time": 1.0, "end_time": 1.5}, {"text": "עולם", "start_time": 1.5, "end_time": 2.0}]}]
+        });
+        // The line is right-aligned, so "שלום" is the first 4 of 9 characters from the right edge: 0.1-1.211 in
+        let r = word_reveals(&hebrew, 0.0, 40.0, Some(&half_em)).unwrap();
+        assert_eq!(r.iter().map(|r| (r.from, r.to, r.sweep.map(|s| s.rtl))).collect::<Vec<_>>(), vec![(0, 4, Some(true)), (4, 8, Some(true))]);
+        let (from, to) = edge_at_word(&r[0], 0.0, 1.0, 1.5);
+        assert!((from - 0.0088).abs() < 0.002 && (to - 0.1069).abs() < 0.002, "{from} {to}");
+        // English inside a Hebrew line (and Hebrew in an English one) is not laid out in the order we measure
+        let mixed = serde_json::json!({
+            "text": "שלום Hello", "start_time": 1.0,
+            "lines": [{"text": "שלום Hello", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "שלום", "start_time": 1.0, "end_time": 1.5}, {"text": "Hello", "start_time": 1.5, "end_time": 2.0}]}]
+        });
+        assert!(word_reveals(&mixed, 0.0, 40.0, Some(&half_em)).unwrap().iter().all(|r| r.sweep.is_none()));
+        // A word shorter than a blink is not wiped
+        let quick = serde_json::json!({
+            "text": "Hello you", "start_time": 5.0,
+            "lines": [{"text": "Hello you", "start_time": 5.0, "end_time": 7.0, "words": [
+                {"text": "Hello", "start_time": 5.0, "end_time": 5.1}, {"text": "you", "start_time": 6.5, "end_time": 7.0}]}]
+        });
+        let r = word_reveals(&quick, 0.0, 40.0, Some(&half_em)).unwrap();
+        assert!(r[0].sweep.is_none() && r.last().unwrap().sweep.is_some());
     }
 
     #[test]
@@ -939,13 +1089,23 @@ mod tests {
 
     #[test]
     fn timing_tree_holds_the_audio_and_the_word_effects() {
-        let anim = WordAnim { boxes: vec![(7, 0), (8, 3500)] };
+        let anim = WordAnim {
+            boxes: vec![
+                BoxEffect { shape: 7, delay_ms: 0, sweep: None },
+                BoxEffect { shape: 8, delay_ms: 3500, sweep: Some(Sweep { dur_ms: 5440, rtl: false }) },
+                BoxEffect { shape: 9, delay_ms: 4000, sweep: Some(Sweep { dur_ms: 5000, rtl: true }) },
+            ],
+        };
         let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
         assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
-        assert_eq!(both.matches(r#"presetID="1" presetClass="entr""#).count(), 2);
+        assert_eq!(both.matches(r#"presetID="1" presetClass="entr""#).count(), 1);
+        assert_eq!(both.matches(r#"presetID="22" presetClass="entr""#).count(), 2);
+        assert!(both.contains(r#"presetSubtype="8""#) && both.contains(r#"presetSubtype="2""#));
         assert!(both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#));
+        assert!(both.contains(r#"<p:animEffect transition="in" filter="wipe(left)"><p:cBhvr><p:cTn id=""#) && both.contains(r#"dur="5440"/>"#));
+        assert!(both.contains(r#"filter="wipe(right)""#) && both.contains(r#"dur="5000"/>"#));
         assert!(!both.contains("charRg"));
-        assert!(both.contains(r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#));
+        assert!(both.contains(r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/><p:bldP spid="9" grpId="0"/></p:bldLst>"#));
         // Every timing node has its own id
         let ids: Vec<&str> = both.split(r#"<p:cTn id=""#).skip(1).map(|r| r.split('"').next().unwrap()).collect();
         let mut sorted = ids.clone();
