@@ -176,13 +176,9 @@ impl YouTube {
         let error = body.get("error");
         let message = error.and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or("").replace(&self.key, "***");
         let reason = error.and_then(|e| e.get("errors")).and_then(|e| e.get(0)).and_then(|e| e.get("reason")).and_then(Value::as_str).unwrap_or("");
-        log::warn(&format!("karaoke search: YouTube API {} answered {} {}: {}", endpoint, code, reason, message));
-        Err(GeminiError(match (code, reason) {
-            (_, "quotaExceeded" | "dailyLimitExceeded") => QUOTA_MESSAGE.into(),
-            (_, "accessNotConfigured") => "YouTube Data API לא מופעל בפרויקט של המפתח. הפעל אותו ב-Google Cloud Console.".into(),
-            (400 | 401 | 403, _) if message.to_lowercase().contains("api key") => BAD_KEY_MESSAGE.into(),
-            _ => format!("שגיאה מ-YouTube ({}): {}", code, message),
-        }))
+        let status = error.and_then(|e| e.get("status")).and_then(Value::as_str).unwrap_or("");
+        log::warn(&format!("karaoke search: YouTube API {} answered {} {} {}: {}", endpoint, code, status, reason, message));
+        Err(GeminiError(api_error_message(code, reason, status, &message)))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Candidate>, GeminiError> {
@@ -227,6 +223,24 @@ impl YouTube {
     }
 }
 
+/// The message for an error answer of the YouTube API. Everything that means "no more requests for now" (the daily quota, a
+/// rate limit, HTTP 429, Google's RESOURCE_EXHAUSTED) is the quota message, which `gather` answers by searching through yt-dlp.
+fn api_error_message(code: u16, reason: &str, status: &str, message: &str) -> String {
+    let out_of_quota = code == 429
+        || status == "RESOURCE_EXHAUSTED"
+        || matches!(reason, "quotaExceeded" | "dailyLimitExceeded" | "rateLimitExceeded" | "userRateLimitExceeded")
+        || message.to_lowercase().contains("quota");
+    if out_of_quota {
+        QUOTA_MESSAGE.into()
+    } else if reason == "accessNotConfigured" {
+        "YouTube Data API לא מופעל בפרויקט של המפתח. הפעל אותו ב-Google Cloud Console.".into()
+    } else if matches!(code, 400 | 401 | 403) && message.to_lowercase().contains("api key") {
+        BAD_KEY_MESSAGE.into()
+    } else {
+        format!("שגיאה מ-YouTube ({}): {}", code, message)
+    }
+}
+
 /// search.list titles come HTML-escaped ("Rock &amp; Roll", "&#39;")
 fn html_unescape(s: &str) -> String {
     s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
@@ -252,24 +266,32 @@ async fn search_candidates(youtube: &YouTube, queries: &[String]) -> Result<Vec<
 /// The same results through yt-dlp's search, which costs no quota: less tidy than the API's, but the length, views and
 /// channel are all there.
 async fn search_candidates_ytdlp(queries: &[String]) -> Result<Vec<Candidate>, GeminiError> {
-    let results = futures_util::future::join_all(queries.iter().map(|q| crate::youtube::search(q, RESULTS_PER_QUERY as usize))).await;
-    let mut candidates: Vec<Candidate> = Vec::new();
-    for result in results {
-        for item in result.map_err(|e| GeminiError(e.0))? {
-            let text = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            let id = text("id");
-            // Live and upcoming broadcasts can't be downloaded as a song
-            if id.is_empty() || matches!(text("live_status").as_str(), "is_live" | "is_upcoming") || candidates.iter().any(|o| o.video_id == id) {
-                continue;
-            }
-            candidates.push(Candidate {
-                video_id: id,
-                title: text("title"),
-                channel: text("channel"),
-                duration: item.get("duration").and_then(Value::as_f64).map(|d| d as u64),
-                views: item.get("view_count").and_then(Value::as_u64),
-            });
+    // One after the other (a few at once make YouTube refuse more often); a query that fails only matters when all do
+    let mut results = Vec::new();
+    for q in queries {
+        results.push(crate::youtube::search(q, RESULTS_PER_QUERY as usize).await);
+    }
+    if results.iter().all(Result::is_err) {
+        if let Some(Err(e)) = results.into_iter().next() {
+            return Err(GeminiError(e.0));
         }
+        return Ok(Vec::new());
+    }
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for item in results.into_iter().flatten().flatten() {
+        let text = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let id = text("id");
+        // Live and upcoming broadcasts can't be downloaded as a song
+        if id.is_empty() || matches!(text("live_status").as_str(), "is_live" | "is_upcoming") || candidates.iter().any(|o| o.video_id == id) {
+            continue;
+        }
+        candidates.push(Candidate {
+            video_id: id,
+            title: text("title"),
+            channel: text("channel"),
+            duration: item.get("duration").and_then(Value::as_f64).map(|d| d as u64),
+            views: item.get("view_count").and_then(Value::as_u64),
+        });
     }
     candidates.retain(|c| c.duration.is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS));
     Ok(candidates)
@@ -438,6 +460,18 @@ mod tests {
         assert_eq!(parse_duration("P1DT1S"), Some(86401));
         assert_eq!(parse_duration("3M"), None);
         assert_eq!(parse_duration("PT3X"), None);
+    }
+
+    #[test]
+    fn every_kind_of_out_of_quota_answer_is_the_quota_message() {
+        assert_eq!(api_error_message(403, "quotaExceeded", "PERMISSION_DENIED", "x"), QUOTA_MESSAGE);
+        assert_eq!(api_error_message(429, "", "RESOURCE_EXHAUSTED", "Resource has been exhausted"), QUOTA_MESSAGE);
+        assert_eq!(api_error_message(429, "", "", ""), QUOTA_MESSAGE);
+        assert_eq!(api_error_message(403, "rateLimitExceeded", "", "x"), QUOTA_MESSAGE);
+        assert_eq!(api_error_message(403, "", "", "The request cannot be completed because you have exceeded your quota."), QUOTA_MESSAGE);
+        // Not quota
+        assert_eq!(api_error_message(400, "badRequest", "", "API key not valid. Please pass a valid API key."), BAD_KEY_MESSAGE);
+        assert!(api_error_message(500, "", "", "boom").contains("500"));
     }
 
     #[test]
