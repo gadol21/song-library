@@ -490,10 +490,33 @@ function applyModalColors(song) {
   const box = document.getElementById("modal-preview-lyrics");
   const stage = box.parentElement;
   const hex = (key) => (/^#[0-9a-f]{6}$/i.test(song[key] || "") ? song[key] : null);
-  stage.style.background = hex("bg_color") || "";
-  const text = hex("text_color") || "#ffffff";
-  box.style.color = hex("text_color") || "";
+  const bg = hex("bg_color") || DEFAULT_PERF_COLORS.bg_color;
+  const text = hex("text_color") || DEFAULT_PERF_COLORS.text_color;
+  const title = hex("title_color") || DEFAULT_PERF_COLORS.title_color;
+  const lightText = colorLuminance(text) >= 0.5;
+  box.style.color = text;
+  box.style.textShadow = lightText ? "" : "0 2px 10px rgba(255, 255, 255, 0.7)";
   stage.style.setProperty("--prev-highlight", songHighlightColor(song, text));
+
+  // The song's theme, drawn as the studio's live preview and the exports do (dark text needs its light background)
+  const theme = ["aurora", "spotlight", "ai"].includes(song.theme) ? song.theme : "blank";
+  const brightness = Number.isFinite(song.stage_brightness) && song.stage_brightness >= 0 && song.stage_brightness <= 200
+    ? song.stage_brightness : (lightText ? 45 : 150);
+  stage.classList.remove("theme-aurora", "theme-spotlight", "theme-ai");
+  stage.style.backgroundImage = "";
+  stage.style.background = theme === "blank" ? bg : "";
+  stage.style.setProperty("--prev-bg", bg);
+  stage.style.setProperty("--prev-glow", hex("glow_color") || title);
+  stage.style.setProperty("--prev-light", hex("light_color") || title);
+  stage.style.setProperty("--prev-stage", spotlightStageColor(bg, brightness));
+  if (theme === "aurora" || theme === "spotlight") {
+    stage.classList.add(`theme-${theme}`);
+  } else if (theme === "ai" && song.has_background) {
+    stage.classList.add("theme-ai");
+    stage.style.backgroundImage = `url("/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}")`;
+  } else if (theme === "ai") {
+    stage.style.background = bg; // no picture yet: the exports fall back to the flat color
+  }
 }
 
 function renderModalLyrics(curTime) {
@@ -1471,8 +1494,9 @@ function effectiveBrightness() {
 }
 // The stage color the exports will draw: the background color toward black below 100%, toward white above
 function stageColor() {
-  const hex = effectiveColor("bg_color");
-  const b = effectiveBrightness();
+  return spotlightStageColor(effectiveColor("bg_color"), effectiveBrightness());
+}
+function spotlightStageColor(hex, b) {
   const [target, t] = b <= 100 ? [0, 1 - b / 100] : [255, (b - 100) / 100];
   const ch = (i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - t) + target * t);
   return `rgb(${ch(1)}, ${ch(3)}, ${ch(5)})`;
