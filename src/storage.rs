@@ -263,10 +263,46 @@ pub fn get_song(song_id: &str) -> Option<Dict> {
     }
 }
 
+/// Held while a song.json is read and written back, so the background tempo detection and a save from the studio
+/// cannot overwrite each other's change.
+static SONG_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn song_file_lock() -> std::sync::MutexGuard<'static, ()> {
+    SONG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Set the song's tempo (`None` = no tempo), replacing whatever is there: the user's correction. False when there is no
+/// such song.
+pub fn set_bpm(song_id: &str, bpm: Option<f64>) -> std::io::Result<bool> {
+    update_bpm(song_id, bpm, true)
+}
+
+/// Store a detected tempo (`None` = none could be found) only if the song has no `bpm` yet, so a correction made while the
+/// detection ran is kept. True when it was stored.
+pub fn set_bpm_if_absent(song_id: &str, bpm: Option<f64>) -> std::io::Result<bool> {
+    update_bpm(song_id, bpm, false)
+}
+
+fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Result<bool> {
+    let json_file = paths().songs.join(song_id).join("song.json");
+    let _guard = song_file_lock();
+    let Ok(mut data) = read_json(&json_file) else { return Ok(false) };
+    if !overwrite && data.contains_key("bpm") {
+        return Ok(false);
+    }
+    data.insert("bpm".into(), bpm.map_or(Value::Null, |b| json!(py::round_to(b, 1))));
+    write_text(&json_file, &py::json_pretty(&Value::Object(data)))?;
+    Ok(true)
+}
+
 /// Save or update a song; returns the stored dict (with the audio fields when audio was given). `singer` is the recording
 /// with the singer's voice, kept next to the karaoke audio so the words can be timed from it later.
+///
+/// `bpm` is not part of what the studio sends: a song saved without one keeps the tempo it has, except when new audio
+/// comes with it (the old tempo belongs to the old recording, so it is dropped and detected again).
 pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&[u8], &str)>) -> std::io::Result<Dict> {
     ensure_dirs();
+    let _guard = song_file_lock();
     let song_id = match song.get("id") {
         v if py::truthy(v) => match v.unwrap() {
             Value::String(s) => s.clone(),
@@ -289,6 +325,16 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&
 
     let folder = paths().songs.join(&song_id);
     std::fs::create_dir_all(&folder)?;
+
+    if song.get("bpm").is_some_and(|b| !b.is_number() && !b.is_null()) {
+        song.remove("bpm");
+    }
+    let new_audio = audio.is_some_and(|(b, _)| !b.is_empty());
+    if !song.contains_key("bpm") && !new_audio {
+        if let Some(bpm) = read_json(&folder.join("song.json")).ok().and_then(|old| old.get("bpm").cloned()) {
+            song.insert("bpm".into(), bpm);
+        }
+    }
 
     // An imported karaoke video turned into a regular song: the video and its mark go
     if song.remove("convert_from_video").is_some_and(|v| py::truthy(Some(&v))) {
@@ -332,8 +378,9 @@ pub fn save_song(mut song: Dict, audio: Option<(&[u8], &str)>, singer: Option<(&
 }
 
 /// Add a karaoke video as a song of its own: the file is stored as it is. Fails if a song with the title's id exists.
-pub fn import_video_song(title: &str, artist: &str, youtube_url: &str, duration: f64, video: &Path) -> Result<Dict, String> {
+pub fn import_video_song(title: &str, artist: &str, youtube_url: &str, duration: f64, bpm: Option<f64>, video: &Path) -> Result<Dict, String> {
     ensure_dirs();
+    let _guard = song_file_lock();
     let id = slugify(title);
     let folder = paths().songs.join(&id);
     if folder.join("song.json").exists() {
@@ -352,6 +399,7 @@ pub fn import_video_song(title: &str, artist: &str, youtube_url: &str, duration:
     song.insert("artist".into(), json!(artist));
     song.insert("source".into(), json!("video"));
     song.insert("duration".into(), json!(py::round_to(duration, 1)));
+    song.insert("bpm".into(), bpm.map_or(Value::Null, |b| json!(py::round_to(b, 1))));
     if !youtube_url.is_empty() {
         song.insert("youtube_url".into(), json!(youtube_url));
     }

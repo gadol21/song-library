@@ -7,7 +7,7 @@ use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, Request
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
@@ -168,6 +168,10 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
             saved.insert("has_background".into(), json!(true));
         }
         saved.insert("has_transcript".into(), json!(storage::transcript_path(py::get_str(&saved, "id", "")).exists()));
+        // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
+        if !saved.contains_key("bpm") && saved.get("has_audio").and_then(Value::as_bool).unwrap_or(false) {
+            crate::bpm::enqueue(py::get_str(&saved, "id", ""));
+        }
         Ok(saved)
     })
     .await
@@ -265,19 +269,31 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
     song_recording(&id, "audio_path", "audio/mpeg", true, &headers).await
 }
 
-/// Estimated tempo of the song's audio (`bpm` is null when it has no audio or no clear beat)
-async fn song_bpm(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    let song = storage::get_song(&id);
-    // An imported karaoke video has no audio file of its own; its sound is read from the video
-    let path = song.as_ref().and_then(|s| s.get("audio_path").or_else(|| s.get("video_path"))).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
-    let Some(path) = path.filter(|p| p.exists()) else {
-        return Ok(Json(json!({ "bpm": null })));
+/// The user's correction of a song's tempo: body `{"bpm": 120.5}`, or `{"bpm": null}` for no tempo. (The tempo itself is
+/// detected in the background and kept in the song, see `bpm`; the song list carries it.)
+async fn set_song_bpm(UrlPath(id): UrlPath<String>, body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let bpm = match body.get("bpm") {
+        Some(Value::Null) => None,
+        Some(v) => match v.as_f64().filter(|b| (MIN_BPM..=MAX_BPM).contains(b)) {
+            Some(b) => Some(b),
+            None => return Err(bad_request(format!("הקצב צריך להיות מספר בין {} ל-{}", MIN_BPM, MAX_BPM))),
+        },
+        None => return Err(unprocessable("Field required: bpm")),
     };
-    let bpm = tokio::task::spawn_blocking(move || audio::decode(&path).ok().and_then(|pcm| crate::sync::estimate_bpm(&crate::sync::mono_16k(&pcm))))
+    let found = tokio::task::spawn_blocking(move || storage::set_bpm(&id, bpm).map(|found| (found, bpm.map(|b| (b * 10.0).round() / 10.0))))
         .await
+        .map_err(|e| internal(e.to_string()))?
         .map_err(|e| internal(e.to_string()))?;
-    Ok(Json(json!({ "bpm": bpm.map(|b| (b * 10.0).round() / 10.0) })))
+    match found {
+        (true, bpm) => Ok(Json(json!({ "bpm": bpm }))),
+        (false, _) => Err(not_found("Song not found")),
+    }
 }
+
+/// The tempos the page accepts for a correction
+const MIN_BPM: f64 = 30.0;
+const MAX_BPM: f64 = 300.0;
 
 /// The saved recording with the singer's voice
 async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -451,9 +467,12 @@ async fn import_video_job(report: &(dyn Fn(&str) + Sync), work: &Path, mut title
     report("בודק את הסרטון");
     let probe_path = video.clone();
     let info = tokio::task::spawn_blocking(move || crate::h264::probe(&probe_path)).await.map_err(|e| e.to_string())??;
+    report("מחשב את הקצב (BPM)");
+    let bpm_path = video.clone();
+    let bpm = tokio::task::spawn_blocking(move || crate::bpm::detect(&bpm_path)).await.map_err(|e| e.to_string())?;
     report("שומר בספרייה");
     let (link, duration) = (url.clone(), info.duration);
-    let song = tokio::task::spawn_blocking(move || storage::import_video_song(&title, &artist, &link, duration, &video)).await.map_err(|e| e.to_string())??;
+    let song = tokio::task::spawn_blocking(move || storage::import_video_song(&title, &artist, &link, duration, bpm, &video)).await.map_err(|e| e.to_string())??;
     Ok(Value::Object(song))
 }
 
@@ -981,7 +1000,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/singer", get(song_singer))
         .route("/api/songs/{id}/video", get(song_video))
         .route("/api/songs/{id}/video-audio", get(song_video_audio))
-        .route("/api/songs/{id}/bpm", get(song_bpm))
+        .route("/api/songs/{id}/bpm", put(set_song_bpm))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route("/api/songs/{id}/transcript", get(song_transcript))
@@ -1013,6 +1032,8 @@ pub fn router(extra: Option<Router>) -> Router {
 pub fn startup() {
     crate::config::ensure_dirs();
     sample::seed_sample_data_if_empty();
+    // Songs saved before the tempo was kept get theirs in the background
+    std::thread::spawn(crate::bpm::enqueue_missing);
 }
 
 /// Serve on an address until the process ends.
