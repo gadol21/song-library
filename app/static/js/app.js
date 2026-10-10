@@ -152,10 +152,91 @@ async function loadSongs() {
     allSongs = await res.json();
     renderSongCards(allSongs);
     renderSetlistAvailableSongs();
+    scheduleBpmPoll();
   } catch (err) {
     showToast("שגיאה בטעינת ספריית השירים", "error");
     console.error(err);
   }
+}
+
+// ---- Tempo (BPM). The server keeps it in the song: it is detected in the background after a song is saved, for songs of
+// earlier versions at startup, and the user can correct it by clicking the badge. `bpm` is a number, null (no tempo) or
+// missing (not detected yet).
+function formatBpm(bpm) {
+  return Number.isInteger(bpm) ? String(bpm) : bpm.toFixed(1);
+}
+
+function songBpmPending(song) {
+  return song.bpm === undefined && !!(song.has_audio || song.has_video);
+}
+
+function bpmBadgeHtml(song) {
+  const known = typeof song.bpm === "number";
+  const pending = songBpmPending(song);
+  const text = known ? `${formatBpm(song.bpm)} BPM` : pending ? "מחשב…" : "BPM —";
+  return `<button type="button" class="bpm-badge${pending ? " pending" : ""}" title="קצב השיר (BPM). לחץ כדי לתקן">🥁 ${text}</button>`;
+}
+
+function setupBpmBadge(root, song) {
+  root.querySelector(".bpm-badge").addEventListener("click", () => editSongBpm(song));
+}
+
+function renderBpmEverywhere() {
+  renderSongCards(allSongs);
+  renderSetlistAvailableSongs();
+  renderSetlistQueue();
+}
+
+async function editSongBpm(song) {
+  const current = typeof song.bpm === "number" ? formatBpm(song.bpm) : "";
+  const answer = prompt(`קצב (BPM) של "${song.title}":\n(השאר ריק כדי למחוק את הקצב)`, current);
+  if (answer === null) return;
+  const text = answer.trim().replace(",", ".");
+  const bpm = text === "" ? null : Number(text);
+  if (bpm !== null && !(bpm >= 30 && bpm <= 300)) {
+    showToast("הקצב צריך להיות מספר בין 30 ל-300", "error");
+    return;
+  }
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(song.id)}/bpm`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bpm })
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "השמירה נכשלה");
+    song.bpm = (await res.json()).bpm;
+    renderBpmEverywhere();
+  } catch (err) {
+    showToast(`שגיאה בשמירת הקצב: ${err.message}`, "error");
+  }
+}
+
+// While songs are waiting for their tempo, look for it every few seconds (without redrawing anything else).
+let bpmPollTimer = null;
+function scheduleBpmPoll() {
+  clearTimeout(bpmPollTimer);
+  if (!allSongs.some(songBpmPending)) return;
+  bpmPollTimer = setTimeout(pollPendingBpm, 5000);
+}
+
+async function pollPendingBpm() {
+  try {
+    if (!document.hidden) {
+      const fresh = await (await fetch("/api/songs")).json();
+      let changed = false;
+      for (const s of fresh) {
+        const song = allSongs.find(o => o.id === s.id);
+        if (song && song.bpm === undefined && s.bpm !== undefined) {
+          song.bpm = s.bpm;
+          changed = true;
+        }
+      }
+      if (changed) renderBpmEverywhere();
+    }
+  } catch (err) {
+    console.error(err);
+  }
+  scheduleBpmPoll();
 }
 
 function setupLibrary() {
@@ -211,6 +292,7 @@ function renderSongCards(songs) {
         ${videoSong
           ? `<span>🎞️ מוצג כמו שהוא</span><span>⏱️ ${durationStr}</span>`
           : `<span>📖 ${verseCount} בתים</span><span>⏱️ ${durationStr}</span><span>${song.has_audio ? '🎵 שמע קיים' : '🔇 ללא שמע'}</span>`}
+        ${bpmBadgeHtml(song)}
       </div>
 
       <div class="card-actions">
@@ -240,6 +322,7 @@ function renderSongCards(songs) {
     `;
 
     // Handlers
+    setupBpmBadge(card, song);
     card.querySelector(".btn-preview").addEventListener("click", () => openPreviewModal(song));
     card.querySelector(".btn-pptx").addEventListener("click", () => exportSongPptx(song.id));
     card.querySelector(".btn-video").addEventListener("click", () => exportSongVideo(song.id));
@@ -2747,24 +2830,21 @@ function setupSetlist() {
     const ids = currentPerformance.song_ids || [];
     if (ids.length < 2) return;
     btn.disabled = true;
-    showToast("מחשב קצב (BPM) לשירים...", "info");
     try {
+      // The tempos are kept in the songs (detected in the background, or corrected by the user): read the current ones
       const bpms = {};
-      await Promise.all([...new Set(ids)].map(async (id) => {
-        try {
-          const res = await fetch(`/api/songs/${encodeURIComponent(id)}/bpm`);
-          bpms[id] = (await res.json()).bpm;
-        } catch (err) {
-          bpms[id] = null;
-        }
-      }));
-      // lowest to highest; songs without a measurable tempo go last (sort is stable)
+      try {
+        for (const s of await (await fetch("/api/songs")).json()) bpms[s.id] = s.bpm;
+      } catch (err) {
+        for (const s of allSongs) bpms[s.id] = s.bpm;
+      }
+      // lowest to highest; songs without a tempo go last (sort is stable)
       const key = (id) => (typeof bpms[id] === "number" ? bpms[id] : Infinity);
       currentPerformance.song_ids = [...ids].sort((a, b) => key(a) - key(b));
       renderSetlistQueue();
       renderSetlistAvailableSongs();
       const missing = ids.filter(id => typeof bpms[id] !== "number").length;
-      showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא שמע הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
+      showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא קצב הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
     } finally {
       btn.disabled = false;
     }
@@ -2914,6 +2994,7 @@ function renderSetlistAvailableSongs() {
         <div style="font-size: 0.85rem; color: var(--accent-gold);">${escapeHtml(song.artist || "")}</div>
       </div>
       <div style="display: flex; gap: 0.5rem; align-items: center;">
+        ${bpmBadgeHtml(song)}
         ${isAdded ? `<span style="font-size: 0.8rem; color: var(--accent-cyan); font-weight: 700;">✓ ברשימה (${addedCount})</span>` : ''}
         <button class="btn btn-secondary btn-sm btn-add-to-set">
           <span>${isAdded ? '➕ הוסף שוב' : '➕ הוסף'}</span>
@@ -2921,6 +3002,7 @@ function renderSetlistAvailableSongs() {
       </div>
     `;
 
+    setupBpmBadge(item, song);
     item.querySelector(".btn-add-to-set").onclick = () => {
       currentPerformance.song_ids.push(song.id);
       renderSetlistQueue();
@@ -2971,13 +3053,15 @@ function renderSetlistQueue() {
         </div>
       </div>
 
-      <div style="display: flex; gap: 0.35rem;">
+      <div style="display: flex; gap: 0.35rem; align-items: center;">
+        ${bpmBadgeHtml(song)}
         <button class="btn btn-secondary btn-sm btn-up" ${idx === 0 ? 'disabled' : ''} title="העבר למעלה">↑</button>
         <button class="btn btn-secondary btn-sm btn-down" ${idx === selectedSongs.length - 1 ? 'disabled' : ''} title="העבר למטה">↓</button>
         <button class="btn btn-danger btn-sm btn-remove" title="הסר מההופעה">✕</button>
       </div>
     `;
 
+    setupBpmBadge(row, song);
     row.querySelector(".btn-up").onclick = () => {
       if (idx > 0) {
         const temp = currentPerformance.song_ids[idx];
