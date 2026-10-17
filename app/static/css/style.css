@@ -26,10 +26,12 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-family);
-  min-height: 100vh;
+  /* The page always fits the window: only parts inside it scroll */
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 
 /* Header & Navbar */
@@ -104,9 +106,12 @@ nav {
 /* Main Container */
 main {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   max-width: 1280px;
   width: 100%;
-  margin: 1.5rem auto;
+  margin: 1rem auto;
   padding: 0 1.5rem;
 }
 
@@ -116,7 +121,10 @@ main {
 }
 
 .tab-pane.active {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 @keyframes fadeIn {
@@ -210,7 +218,7 @@ main {
 /* Cards & Grid */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: 1.25rem;
 }
 
@@ -1482,3 +1490,139 @@ main {
 .csv-result-list ul { margin: 0.4rem 1.2rem 0; padding: 0; max-height: 14rem; overflow-y: auto; color: var(--text-secondary); line-height: 1.55; }
 .csv-result-list li span { color: var(--text-muted); }
 #csv-start[hidden], #csv-progress[hidden], #csv-result[hidden], #csv-error[hidden] { display: none; }
+
+
+/* ---------- Pages fit the window; their inner sections scroll ---------- */
+.section-header { flex: none; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; padding-bottom: 0.75rem; }
+.filter-bar { flex: none; margin-bottom: 1rem; }
+
+/* Library: the toolbar stays, the songs scroll */
+#songs-container {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  padding: 4px 0.5rem 0.5rem 4px;
+}
+
+/* Studio and setlist: two panels filling the height left under the header */
+.studio-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.studio-layout > .panel {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.1rem 1.25rem;
+}
+.studio-right { display: flex; flex-direction: column; }
+.studio-right > * { flex: none; }
+.studio-right .sync-controller { padding: 1rem; margin-bottom: 0.9rem; }
+.studio-right .time-display { font-size: 1.8rem; margin-bottom: 0.5rem; }
+.studio-right .audio-scrubber { margin-bottom: 0.75rem; }
+.studio-right .sync-controller > div { margin-bottom: 0.75rem !important; flex-wrap: wrap; }
+.studio-right .tap-button { padding: 0.8rem 1.5rem; font-size: 1.2rem; }
+.studio-preview-wrap { margin-bottom: 0.9rem; }
+.studio-right .stage-preview { height: clamp(120px, 20vh, 260px); padding: 1rem; }
+.studio-right .studio-verses-wrap {
+  flex: 1;
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+}
+.studio-right #verses-list { flex: 1; min-height: 0; max-height: none; }
+
+/* Setlist panels: the lists take the spare height, the export buttons stay at the bottom */
+.panel-fill { display: flex; flex-direction: column; }
+.panel-fill > * { flex: none; }
+.panel-fill > .fill-list { flex: 1; min-height: 100px; max-height: none; }
+.export-actions {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.stats-bar {
+  background: var(--bg-primary);
+  padding: 0.6rem 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  display: flex;
+  justify-content: space-around;
+  margin-bottom: 1rem;
+}
+
+/* Short windows: less chrome */
+@media (max-height: 820px) {
+  header { padding: 0.55rem 2rem; }
+  main { margin: 0.6rem auto; }
+  .section-subtitle { display: none; }
+  .section-title { font-size: 1.3rem; }
+  .section-header { margin-bottom: 0.6rem; padding-bottom: 0.5rem; }
+  .filter-bar { margin-bottom: 0.6rem; }
+  .filter-bar { padding: 0.55rem; }
+  .btn { padding: 0.5rem 1rem; }
+  .btn-sm { padding: 0.3rem 0.65rem; }
+  .studio-layout > .panel { padding: 0.8rem 1rem; }
+  .studio-right .stage-preview { height: clamp(90px, 15vh, 260px); padding: 0.6rem; }
+  .studio-right .stage-preview-lyrics { font-size: 1.2rem; }
+  .studio-right .sync-controller { padding: 0.7rem; margin-bottom: 0.6rem; }
+  .studio-right .time-display { font-size: 1.4rem; margin-bottom: 0.3rem; }
+  .studio-right .audio-scrubber { margin-bottom: 0.5rem; }
+  .studio-right .sync-controller > div { margin-bottom: 0.5rem !important; }
+  .studio-right .tap-button { padding: 0.55rem 1rem; font-size: 1.05rem; }
+  .studio-preview-wrap { margin-bottom: 0.6rem; }
+  .panel-header-row { margin-bottom: 0.6rem; }
+  .stats-bar { padding: 0.4rem 0.8rem; margin-bottom: 0.6rem; }
+  .export-actions { margin-top: 0.6rem; padding-top: 0.6rem; }
+  .export-actions h3 { display: none; }
+  .export-actions .btn { padding: 0.45rem 0.6rem; font-size: 0.85rem; }
+}
+
+/* Narrow windows: tighter chrome; the two panels stay side by side down to 640px */
+@media (max-width: 900px) {
+  .studio-layout { grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  header { padding: 0.5rem 1rem; }
+  main { padding: 0 0.75rem; }
+  .header-container { gap: 0.5rem; flex-wrap: wrap; justify-content: center; }
+  .logo { font-size: 1.1rem; }
+  .logo-badge { display: none; }
+  .nav-btn { padding: 0.4rem 0.7rem; font-size: 0.85rem; }
+  .cards-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+}
+
+/* Phone-width windows: the two panels share the height one above the other */
+@media (max-width: 640px) {
+  .studio-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .section-subtitle { display: none; }
+  .section-title { font-size: 1.2rem; }
+}
+
+/* Setlist page: the performance list first, then the chosen performance's editor */
+.perf-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.perf-view[hidden] { display: none; }
+.perf-editor-head { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+.perf-picker-full {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  padding: 1rem 1.25rem;
+}
+.perf-picker-full .perf-picker-bar { flex: none; }
+.perf-picker-full .perf-list { flex: 1; min-height: 0; max-height: none; margin-top: 1rem; padding: 2px; }
+.perf-picker-full .perf-item { flex: none; padding: 0.8rem 1.1rem; font-size: 1.05rem; }
+@media (max-height: 820px) {
+  .perf-picker-full { padding: 0.7rem 1rem; }
+  .perf-picker-full .perf-list { margin-top: 0.6rem; }
+  .perf-picker-full .perf-item { padding: 0.55rem 0.9rem; }
+}
+@media (max-width: 640px) {
+  .perf-picker-bar { flex-wrap: wrap; }
+  .perf-picker-bar .search-input { flex-basis: 100%; order: 3; }
+}

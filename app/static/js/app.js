@@ -2925,7 +2925,12 @@ function setupSetlist() {
   document.getElementById("btn-new-performance").addEventListener("click", async () => {
     await flushPerformanceSave();
     resetPerformance();
+    showPerformanceEditor();
     showToast("נפתחה הופעה חדשה ונקייה. כעת הוסף שירים מהמאגר.", "info");
+  });
+  document.getElementById("btn-back-performances").addEventListener("click", async () => {
+    await flushPerformanceSave();
+    showPerformanceList();
   });
   // Leaving the page must not lose a change made in the last moment
   document.addEventListener("visibilitychange", () => {
@@ -2967,6 +2972,7 @@ function setupSetlist() {
     await flushPerformanceSave();
     if (!currentPerformance.id) {
       resetPerformance();
+      showPerformanceList();
       return;
     }
     if (!confirm(`האם אתה בטוח שברצונך למחוק את ההופעה "${currentPerformance.title}"?`)) return;
@@ -2975,6 +2981,7 @@ function setupSetlist() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       showToast("ההופעה נמחקה בהצלחה", "success");
       await loadPerformances();
+      showPerformanceList();
     } catch (err) {
       showToast("שגיאה במחיקת ההופעה", "error");
     }
@@ -3008,10 +3015,23 @@ function sortPerformances(list) {
 }
 
 async function selectPerformance(id) {
-  if (currentPerformance.id === id) return;
   await flushPerformanceSave();
   const perf = allPerformances.find(p => p.id === id);
-  if (perf) loadPerformanceIntoState(perf);
+  if (!perf) return;
+  loadPerformanceIntoState(perf);
+  showPerformanceEditor();
+}
+
+// The setlist page has two views: the list of performances, and the chosen one's editor
+function showPerformanceEditor() {
+  document.getElementById("perf-list-view").hidden = true;
+  document.getElementById("perf-editor-view").hidden = false;
+}
+
+function showPerformanceList() {
+  document.getElementById("perf-editor-view").hidden = true;
+  document.getElementById("perf-list-view").hidden = false;
+  renderPerformanceList();
 }
 
 function renderPerformanceList() {

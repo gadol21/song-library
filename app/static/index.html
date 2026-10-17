@@ -323,7 +323,7 @@
         </div>
 
         <!-- Right Panel: Tap-to-Sync & Real-time Live Preview -->
-        <div class="panel" style="display: flex; flex-direction: column;">
+        <div class="panel studio-right">
           <div class="panel-header-row">
             <h2 style="font-size: 1.15rem; margin-bottom: 0; color: var(--accent-gold);">2. תזמון בלייב ותצוגה מקדימה</h2>
 
@@ -365,7 +365,7 @@
           </div>
 
           <!-- Live Stage Mini-Preview -->
-          <div style="margin-bottom: 1rem;">
+          <div class="studio-preview-wrap">
             <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.4rem;">תצוגה מקדימה חיה (כך זה ייראה על המסך בהופעה):</div>
             <div class="stage-preview" id="stage-preview-box">
               <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
@@ -375,7 +375,7 @@
           </div>
 
           <!-- Interactive Verses Timing Table -->
-          <div style="flex: 1; display: flex; flex-direction: column;">
+          <div class="studio-verses-wrap">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
               <span style="font-size: 0.9rem; font-weight: 600;">רשימת הבתים והתזמונים:</span>
               <button class="btn btn-secondary btn-sm" id="btn-clear-timings">נקה תזמונים</button>
@@ -394,27 +394,38 @@
 
     <!-- TAB 3: SETLIST BUILDER -->
     <section id="tab-setlist" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
-          <p class="section-subtitle">בחר שירים מהספרייה, סדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת צור מצגת או סרטון קריוקי.</p>
+      <!-- Step 1: pick a saved performance or start a new one -->
+      <div id="perf-list-view" class="perf-view">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
+            <p class="section-subtitle">בחר הופעה קיימת או צור הופעה חדשה. אחר כך תבחר שירים מהספרייה, תסדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת תיצור מצגת או סרטון קריוקי.</p>
+          </div>
+        </div>
+
+        <div class="perf-picker perf-picker-full">
+          <div class="perf-picker-bar">
+            <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
+            <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
+            <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
+          </div>
+          <div id="perf-list" class="perf-list"></div>
         </div>
       </div>
 
-      <!-- Performance picker: search + list of saved performances -->
-      <div class="perf-picker">
-        <div class="perf-picker-bar">
-          <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
-          <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
-          <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
-          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק</button>
+      <!-- Step 2: the chosen performance's details and songs -->
+      <div id="perf-editor-view" class="perf-view" hidden>
+        <div class="section-header">
+          <div class="perf-editor-head">
+            <button class="btn btn-secondary" id="btn-back-performances" title="חזרה לרשימת ההופעות">→ חזרה להופעות</button>
+            <h1 class="section-title"><span>📋</span> עריכת הופעה</h1>
+          </div>
+          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק הופעה</button>
         </div>
-        <div id="perf-list" class="perf-list"></div>
-      </div>
 
       <div class="studio-layout">
         <!-- Setlist Configuration & Order -->
-        <div class="panel">
+        <div class="panel panel-fill">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
             <h2 style="font-size: 1.15rem; color: var(--accent-gold); margin-bottom: 0;">רשימת השירים להופעה <span id="perf-save-status" class="perf-save-status"></span></h2>
             <div style="display: flex; gap: 0.35rem;">
@@ -439,13 +450,13 @@
           </div>
 
           <!-- Stats Bar -->
-          <div style="background: var(--bg-primary); padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--border-color); display: flex; justify-content: space-around; margin-bottom: 1.25rem;">
+          <div class="stats-bar">
             <div>סה"כ שירים: <strong id="perf-count" style="color: var(--accent-cyan);">0</strong></div>
             <div>זמן משוער: <strong id="perf-duration" style="color: var(--accent-gold);">0 דק'</strong></div>
           </div>
 
           <!-- Performance Songs Queue -->
-          <div id="perf-songs-list" class="verses-list" style="min-height: 250px;">
+          <div id="perf-songs-list" class="verses-list fill-list">
             <!-- Populated dynamically -->
             <div style="text-align: center; color: var(--text-muted); padding: 2rem;">
               לא נבחרו שירים עדיין. הוסף שירים מהמאגר בצד שמאל ⬅️
@@ -453,7 +464,7 @@
           </div>
 
           <!-- Export Actions -->
-          <div style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 0.75rem;">
+          <div class="export-actions">
             <h3 style="font-size: 1rem; margin-bottom: 0.25rem;">ייצוא והפעלה:</h3>
             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
               <button class="btn btn-gold" id="btn-export-perf-pptx" style="flex: 1;">
@@ -473,15 +484,16 @@
         </div>
 
         <!-- Available Songs from Library -->
-        <div class="panel">
+        <div class="panel panel-fill">
           <h2 style="font-size: 1.15rem; margin-bottom: 1rem; color: var(--accent-cyan);">בחר שירים מהספרייה</h2>
           <div class="form-group">
             <input type="text" id="setlist-search" class="search-input" placeholder="🔍 סנן שירים להוספה...">
           </div>
-          <div id="setlist-available-songs" class="verses-list" style="max-height: 520px;">
+          <div id="setlist-available-songs" class="verses-list fill-list">
             <!-- Rendered dynamically -->
           </div>
         </div>
+      </div>
       </div>
     </section>
 
