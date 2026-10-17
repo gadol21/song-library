@@ -124,7 +124,8 @@ pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize
             return None;
         }
         let words = line.get("words").and_then(Value::as_array).filter(|w| !w.is_empty());
-        let words_match = words.is_some_and(|w| w.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" ").split_whitespace().eq(text.split_whitespace()));
+        // Compared without spaces: words of a language written without them (Japanese) are single characters
+        let words_match = words.is_some_and(|w| w.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).flat_map(str::chars).filter(|c| !c.is_whitespace()).eq(text.chars().filter(|c| !c.is_whitespace())));
         if let (Some(words), true) = (words, words_match) {
             for w in words {
                 let n = letters(w.get("text")?.as_str()?);
@@ -1730,6 +1731,21 @@ mod tests {
         assert_eq!(karaoke_steps(&edited), None);
         assert_eq!(sung_letters("{\\hl 7.5}Listen, baby"), 7.5);
         assert_eq!(sung_letters("Listen"), 0.0);
+    }
+
+    #[test]
+    fn karaoke_steps_accept_one_word_per_character() {
+        // Japanese is written without spaces, so its words are single characters whose join has no spaces either
+        let verse = serde_json::json!({
+            "text": "LINE だって",
+            "start_time": 1.0, "end_time": 3.0,
+            "lines": [{"text": "LINE だって", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "LINE", "start_time": 1.0, "end_time": 1.4},
+                {"text": "だ", "start_time": 1.4, "end_time": 1.6},
+                {"text": "っ", "start_time": 1.6, "end_time": 1.8},
+                {"text": "て", "start_time": 1.8, "end_time": 2.0}]}]
+        });
+        assert_eq!(karaoke_steps(&verse), Some(vec![(1.0, 1.4, 0, 4), (1.4, 1.6, 4, 1), (1.6, 1.8, 5, 1), (1.8, 2.0, 6, 1)]));
     }
 
     #[test]
