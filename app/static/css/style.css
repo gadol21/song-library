@@ -713,6 +713,8 @@ main {
 }
 
 /* Toast Notifications */
+#update-modal .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
 #toast-container {
   position: fixed;
   bottom: 1.5rem;

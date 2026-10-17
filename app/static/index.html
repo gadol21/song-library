@@ -619,6 +619,23 @@
     </div>
   </div>
 
+  <!-- A newer version of the desktop app is published (desktop app only; see setupUpdateCheck) -->
+  <div class="modal-overlay" id="update-modal">
+    <div class="modal-content">
+      <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 0.4rem;">⬆️ יש גרסה חדשה</h3>
+      <p id="update-text" style="color: var(--text-secondary); margin-bottom: 1rem;">פורסמה גרסה חדשה של האפליקציה. להוריד ולהתקין אותה עכשיו? האפליקציה תיסגר ותיפתח מחדש.</p>
+      <div id="update-progress" class="import-progress" hidden>
+        <div class="ai-spinner"></div>
+        <p id="update-progress-text" style="text-align: center; margin-top: 0.75rem;"></p>
+      </div>
+      <p id="update-error" class="import-error" hidden></p>
+      <div style="display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem;">
+        <button type="button" class="btn btn-secondary btn-sm" id="update-dismiss">לא עכשיו</button>
+        <button type="button" class="btn btn-primary btn-sm" id="update-install">הורד והתקן</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Import a karaoke video as it is: from a file, a YouTube link, or a search -->
   <div class="modal-overlay" id="video-import-modal">
     <div class="modal-content">
