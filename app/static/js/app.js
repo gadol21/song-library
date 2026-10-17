@@ -133,6 +133,8 @@ function setupUpdateCheck() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     return res.json();
   };
+  // Numbers and units keep their order inside Hebrew text (isolated left-to-right runs)
+  const ltr = (t) => "\u2066" + t + "\u2069";
   const mb = (bytes) => (bytes / 1048576).toFixed(1);
 
   function render(st) {
@@ -142,8 +144,8 @@ function setupUpdateCheck() {
     progress.hidden = !busy;
     if (st.state === "downloading") {
       progressText.textContent = st.size
-        ? `מוריד... ${mb(st.done)} / ${mb(st.size)} MB`
-        : `מוריד... ${mb(st.done)} MB`;
+        ? `מוריד... ${ltr(`${mb(st.done)} / ${mb(st.size)} MB`)}`
+        : `מוריד... ${ltr(`${mb(st.done)} MB`)}`;
     } else if (st.state === "installing") {
       progressText.textContent = "מתקין ופותח מחדש...";
     }
@@ -152,8 +154,8 @@ function setupUpdateCheck() {
     installBtn.textContent = st.error ? "נסה שוב" : "הורד והתקן";
     const when = st.published ? new Date(st.published) : null;
     const details = [];
-    if (when && !isNaN(when)) details.push("פורסמה ב-" + when.toLocaleString("he-IL"));
-    if (st.size) details.push(mb(st.size) + " MB");
+    if (when && !isNaN(when)) details.push("פורסמה ב-" + ltr(when.toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })));
+    if (st.size) details.push(ltr(mb(st.size) + " MB"));
     text.textContent = baseText + (details.length ? ` (${details.join(", ")})` : "");
   }
 
