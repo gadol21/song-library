@@ -323,7 +323,7 @@
         </div>
 
         <!-- Right Panel: Tap-to-Sync & Real-time Live Preview -->
-        <div class="panel" style="display: flex; flex-direction: column;">
+        <div class="panel studio-right">
           <div class="panel-header-row">
             <h2 style="font-size: 1.15rem; margin-bottom: 0; color: var(--accent-gold);">2. תזמון בלייב ותצוגה מקדימה</h2>
 
@@ -365,7 +365,7 @@
           </div>
 
           <!-- Live Stage Mini-Preview -->
-          <div style="margin-bottom: 1rem;">
+          <div class="studio-preview-wrap">
             <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.4rem;">תצוגה מקדימה חיה (כך זה ייראה על המסך בהופעה):</div>
             <div class="stage-preview" id="stage-preview-box">
               <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
@@ -375,7 +375,7 @@
           </div>
 
           <!-- Interactive Verses Timing Table -->
-          <div style="flex: 1; display: flex; flex-direction: column;">
+          <div class="studio-verses-wrap">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
               <span style="font-size: 0.9rem; font-weight: 600;">רשימת הבתים והתזמונים:</span>
               <button class="btn btn-secondary btn-sm" id="btn-clear-timings">נקה תזמונים</button>
@@ -414,7 +414,7 @@
 
       <div class="studio-layout">
         <!-- Setlist Configuration & Order -->
-        <div class="panel">
+        <div class="panel panel-fill">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
             <h2 style="font-size: 1.15rem; color: var(--accent-gold); margin-bottom: 0;">רשימת השירים להופעה <span id="perf-save-status" class="perf-save-status"></span></h2>
             <div style="display: flex; gap: 0.35rem;">
@@ -439,13 +439,13 @@
           </div>
 
           <!-- Stats Bar -->
-          <div style="background: var(--bg-primary); padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid var(--border-color); display: flex; justify-content: space-around; margin-bottom: 1.25rem;">
+          <div class="stats-bar">
             <div>סה"כ שירים: <strong id="perf-count" style="color: var(--accent-cyan);">0</strong></div>
             <div>זמן משוער: <strong id="perf-duration" style="color: var(--accent-gold);">0 דק'</strong></div>
           </div>
 
           <!-- Performance Songs Queue -->
-          <div id="perf-songs-list" class="verses-list" style="min-height: 250px;">
+          <div id="perf-songs-list" class="verses-list fill-list">
             <!-- Populated dynamically -->
             <div style="text-align: center; color: var(--text-muted); padding: 2rem;">
               לא נבחרו שירים עדיין. הוסף שירים מהמאגר בצד שמאל ⬅️
@@ -453,7 +453,7 @@
           </div>
 
           <!-- Export Actions -->
-          <div style="margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--border-color); display: flex; flex-direction: column; gap: 0.75rem;">
+          <div class="export-actions">
             <h3 style="font-size: 1rem; margin-bottom: 0.25rem;">ייצוא והפעלה:</h3>
             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
               <button class="btn btn-gold" id="btn-export-perf-pptx" style="flex: 1;">
@@ -473,12 +473,12 @@
         </div>
 
         <!-- Available Songs from Library -->
-        <div class="panel">
+        <div class="panel panel-fill">
           <h2 style="font-size: 1.15rem; margin-bottom: 1rem; color: var(--accent-cyan);">בחר שירים מהספרייה</h2>
           <div class="form-group">
             <input type="text" id="setlist-search" class="search-input" placeholder="🔍 סנן שירים להוספה...">
           </div>
-          <div id="setlist-available-songs" class="verses-list" style="max-height: 520px;">
+          <div id="setlist-available-songs" class="verses-list fill-list">
             <!-- Rendered dynamically -->
           </div>
         </div>
