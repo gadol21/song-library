@@ -486,7 +486,8 @@ mod tests {
 
     #[tokio::test]
     async fn download_verifies_the_checksum() {
-        const BODY: &[u8] = b"the published build";
+        // Starts with "MZ" like a real Windows program, which the download checks for on Windows
+        const BODY: &[u8] = b"MZ the published build";
         let dir = scratch("download");
         let target = dir.join("App.exe.new");
         let http = http_client();
@@ -500,6 +501,18 @@ mod tests {
         let bad = stand_in(BODY, md5_b64(b"something else")).await;
         let err = download_to(&http, &bad, &target, |_| {}).await.unwrap_err();
         assert!(err.contains("פגום"), "{}", err);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_download_that_is_not_a_program_is_refused_on_windows() {
+        const PAGE: &[u8] = b"<html>Not found</html>";
+        let dir = scratch("notexe");
+        let target = dir.join("App.exe.new");
+        let url = stand_in(PAGE, md5_b64(PAGE)).await;
+        let result = download_to(&http_client(), &url, &target, |_| {}).await;
+        // Elsewhere there is no such check (the test files are not programs)
+        assert_eq!(result.is_err(), cfg!(windows), "{:?}", result);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
