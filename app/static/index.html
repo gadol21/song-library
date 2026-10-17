@@ -399,28 +399,24 @@
           <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
           <p class="section-subtitle">בחר שירים מהספרייה, סדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת צור מצגת או סרטון קריוקי.</p>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn btn-secondary" id="btn-new-performance">הופעה חדשה</button>
-          <button class="btn btn-primary" id="btn-save-performance">
-            <span>💾</span>
-            <span>שמור רשימת שירים</span>
-          </button>
-        </div>
       </div>
 
-      <!-- Performance Selector Bar -->
-      <div style="display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1.25rem; background: var(--bg-secondary); padding: 0.85rem 1.25rem; border-radius: 10px; border: 1px solid var(--border-color);">
-        <label style="font-weight: 700; white-space: nowrap; color: var(--accent-cyan);">📁 הופעה נבחרת:</label>
-        <select id="perf-selector" class="form-select" style="flex: 1;"></select>
-        <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
-        <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק</button>
+      <!-- Performance picker: search + list of saved performances -->
+      <div class="perf-picker">
+        <div class="perf-picker-bar">
+          <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
+          <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
+          <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
+          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק</button>
+        </div>
+        <div id="perf-list" class="perf-list"></div>
       </div>
 
       <div class="studio-layout">
         <!-- Setlist Configuration & Order -->
         <div class="panel">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <h2 style="font-size: 1.15rem; color: var(--accent-gold); margin-bottom: 0;">רשימת השירים להופעה</h2>
+            <h2 style="font-size: 1.15rem; color: var(--accent-gold); margin-bottom: 0;">רשימת השירים להופעה <span id="perf-save-status" class="perf-save-status"></span></h2>
             <div style="display: flex; gap: 0.35rem;">
               <button class="btn btn-secondary btn-sm" id="btn-order-by-bpm" title="סדר את השירים לפי קצב (BPM), מהאיטי למהיר">
                 <span>🥁 סדר לפי BPM</span>
