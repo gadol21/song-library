@@ -1,0 +1,54 @@
+# Builds the Windows exe on every push to main and publishes it to the Oracle Cloud bucket the desktop app updates from
+# (see src/update.rs). Needs two repository secrets:
+#   OCI_WRITE_PAR_URL  a write pre-authenticated request URL: either the object's own URL (ends with
+#                      /o/SingAlongStudio.exe) or a bucket-wide one (ends with /o/), to which the file name is added
+#   OCI_READ_URL       the read URL the app embeds (src/update.rs UPDATE_URL), used here to check the upload arrived
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "tools/**", ".gitignore", ".gitattributes"]
+  workflow_dispatch:
+
+# A newer push replaces a run that is still waiting, so an older build never overwrites a newer one
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Only a tested build is published
+      - name: Unit tests
+        run: cargo test --profile fast --lib
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Upload to the bucket
+        shell: bash
+        env:
+          WRITE_URL: ${{ secrets.OCI_WRITE_PAR_URL }}
+          READ_URL: ${{ secrets.OCI_READ_URL }}
+        run: |
+          set -euo pipefail
+          exe=target/release/SingAlongStudio.exe
+          [ -n "$WRITE_URL" ] || { echo "::error::The OCI_WRITE_PAR_URL secret is not set"; exit 1; }
+          case "$WRITE_URL" in */o/) url="${WRITE_URL}SingAlongStudio.exe" ;; *) url="$WRITE_URL" ;; esac
+          curl --fail --silent --show-error --retry 3 --retry-all-errors \
+            -H "Content-Type: application/x-msdownload" --upload-file "$exe" "$url"
+          echo "Uploaded $(stat -c %s "$exe") bytes"
+          # The bucket reports the MD5 of what it holds: it must be the file just built
+          if [ -n "$READ_URL" ]; then
+            local_md5=$(openssl md5 -binary "$exe" | base64)
+            remote_md5=$(curl --fail --silent --show-error --head "$READ_URL" | tr -d '\r' | awk 'tolower($1)=="content-md5:" {print $2}')
+            echo "local $local_md5, bucket $remote_md5"
+            [ "$local_md5" = "$remote_md5" ] || { echo "::error::The bucket does not hold the uploaded file"; exit 1; }
+          fi

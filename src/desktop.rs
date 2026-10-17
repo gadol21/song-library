@@ -16,7 +16,7 @@ use tao::window::WindowBuilder;
 use wry::{WebContext, WebViewBuilder};
 
 use crate::config::{self, paths, APP_NAME};
-use crate::{log, server};
+use crate::{log, server, update};
 
 const SHIM: &str = r#"
 window.pywebview = { api: {
@@ -105,6 +105,8 @@ fn prepare_home(home: &Path) {
 }
 
 pub fn run() {
+    // After a self-update: let the old process end and clear its leftovers before anything else starts
+    update::finish_previous_update();
     let home = config::default_home(true);
     prepare_home(&home);
     config::init(home.clone());
@@ -117,8 +119,10 @@ pub fn run() {
         let rt = tokio::runtime::Runtime::new().expect("async runtime");
         rt.block_on(async move {
             server::startup();
+            // In the background: is a newer exe published? (the page asks for the answer)
+            tokio::spawn(update::check_at_startup());
             let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
-            let extra = Router::new().route("/__desktop/save_export", post(save_export_route));
+            let extra = Router::new().route("/__desktop/save_export", post(save_export_route)).merge(update::routes());
             let _ = server::serve(listener, Some(extra)).await;
         });
     });
