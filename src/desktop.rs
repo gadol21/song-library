@@ -105,10 +105,11 @@ fn prepare_home(home: &Path) {
 }
 
 pub fn run() {
+    let home = config::default_home(true);
+    // Sets up the log file first, so the update's lines below reach app.log
+    prepare_home(&home);
     // After a self-update: let the old process end and clear its leftovers before anything else starts
     update::finish_previous_update();
-    let home = config::default_home(true);
-    prepare_home(&home);
     config::init(home.clone());
 
     // Serve on a free local port, in a thread of its own
