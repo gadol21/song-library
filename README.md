@@ -82,7 +82,8 @@ The same app also runs in its own window, as **one portable file** (no installer
 2. Settings live in `%APPDATA%\Sing-Along Studio\.env` (paste that into Explorer's address bar). Put your Gemini key there
    for the AI features, and optionally point `SINGALONG_DATA_DIR` / `SINGALONG_EXPORTS_DIR` at other folders
    (e.g. on a backed-up drive). Restart the app after editing. The defaults are `data` and `exports` inside that same folder.
-3. Exports (PowerPoint / MP4) open a Save As dialog instead of downloading.
+3. Exports (PowerPoint / MP4) open a Save As dialog instead of downloading. The copy the app keeps in its exports folder
+   is deleted the next time the app starts.
 4. The first time you use a YouTube link, the app downloads yt-dlp and a small JavaScript runtime into
    `%APPDATA%\Sing-Along Studioin` (checked against checksums, kept up to date automatically).
    The first time you remove a singer's voice, it also downloads ONNX Runtime and the vocal-removal model (~330 MB) there.
@@ -116,7 +117,7 @@ Nurit/
 ├── app/static/               # Clean web UI (HTML, CSS, JS), embedded into the exe
 ├── assets/pptx/              # Fixed parts of the PowerPoint package
 ├── data/                     # Songs and performances (created at run time)
-├── exports/                  # Generated .pptx decks and .mp4 videos
+├── exports/                  # Generated .pptx decks and .mp4 videos (deleted at the next start)
 ├── Cargo.toml
 ├── build_desktop.bat         # Builds dist\SingAlongStudio.exe
 ├── run.bat / run.sh          # Web server mode
