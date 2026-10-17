@@ -394,23 +394,34 @@
 
     <!-- TAB 3: SETLIST BUILDER -->
     <section id="tab-setlist" class="tab-pane">
-      <div class="section-header">
-        <div>
-          <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
-          <p class="section-subtitle">בחר שירים מהספרייה, סדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת צור מצגת או סרטון קריוקי.</p>
+      <!-- Step 1: pick a saved performance or start a new one -->
+      <div id="perf-list-view" class="perf-view">
+        <div class="section-header">
+          <div>
+            <h1 class="section-title"><span>📋</span> בניית הופעה וייצוא מצגת / וידאו</h1>
+            <p class="section-subtitle">בחר הופעה קיימת או צור הופעה חדשה. אחר כך תבחר שירים מהספרייה, תסדר אותם לפי רצף ההופעה, ובלחיצת כפתור אחת תיצור מצגת או סרטון קריוקי.</p>
+          </div>
+        </div>
+
+        <div class="perf-picker perf-picker-full">
+          <div class="perf-picker-bar">
+            <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
+            <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
+            <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
+          </div>
+          <div id="perf-list" class="perf-list"></div>
         </div>
       </div>
 
-      <!-- Performance picker: search + list of saved performances -->
-      <div class="perf-picker">
-        <div class="perf-picker-bar">
-          <label class="perf-picker-label" for="perf-search">📁 הופעות:</label>
-          <input type="text" id="perf-search" class="search-input" placeholder="🔍 חפש הופעה לפי שם או תאריך..." autocomplete="off">
-          <button class="btn btn-gold btn-sm" id="btn-new-performance">➕ הופעה חדשה</button>
-          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק</button>
+      <!-- Step 2: the chosen performance's details and songs -->
+      <div id="perf-editor-view" class="perf-view" hidden>
+        <div class="section-header">
+          <div class="perf-editor-head">
+            <button class="btn btn-secondary" id="btn-back-performances" title="חזרה לרשימת ההופעות">→ חזרה להופעות</button>
+            <h1 class="section-title"><span>📋</span> עריכת הופעה</h1>
+          </div>
+          <button class="btn btn-danger btn-sm" id="btn-delete-performance" title="מחק הופעה זו">🗑️ מחק הופעה</button>
         </div>
-        <div id="perf-list" class="perf-list"></div>
-      </div>
 
       <div class="studio-layout">
         <!-- Setlist Configuration & Order -->
@@ -482,6 +493,7 @@
             <!-- Rendered dynamically -->
           </div>
         </div>
+      </div>
       </div>
     </section>
 

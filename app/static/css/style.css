@@ -1495,7 +1495,6 @@ main {
 /* ---------- Pages fit the window; their inner sections scroll ---------- */
 .section-header { flex: none; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; padding-bottom: 0.75rem; }
 .filter-bar { flex: none; margin-bottom: 1rem; }
-.perf-picker { flex: none; margin-bottom: 1rem; }
 
 /* Library: the toolbar stays, the songs scroll */
 #songs-container {
@@ -1546,7 +1545,6 @@ main {
   flex-direction: column;
   gap: 0.6rem;
 }
-.perf-list { max-height: clamp(52px, 13vh, 210px); }
 
 .stats-bar {
   background: var(--bg-primary);
@@ -1565,9 +1563,8 @@ main {
   .section-subtitle { display: none; }
   .section-title { font-size: 1.3rem; }
   .section-header { margin-bottom: 0.6rem; padding-bottom: 0.5rem; }
-  .filter-bar, .perf-picker { margin-bottom: 0.6rem; }
+  .filter-bar { margin-bottom: 0.6rem; }
   .filter-bar { padding: 0.55rem; }
-  .perf-picker { padding: 0.6rem 1rem; }
   .btn { padding: 0.5rem 1rem; }
   .btn-sm { padding: 0.3rem 0.65rem; }
   .studio-layout > .panel { padding: 0.8rem 1rem; }
@@ -1603,4 +1600,29 @@ main {
   .studio-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
   .section-subtitle { display: none; }
   .section-title { font-size: 1.2rem; }
+}
+
+/* Setlist page: the performance list first, then the chosen performance's editor */
+.perf-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.perf-view[hidden] { display: none; }
+.perf-editor-head { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+.perf-picker-full {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+  padding: 1rem 1.25rem;
+}
+.perf-picker-full .perf-picker-bar { flex: none; }
+.perf-picker-full .perf-list { flex: 1; min-height: 0; max-height: none; margin-top: 1rem; padding: 2px; }
+.perf-picker-full .perf-item { flex: none; padding: 0.8rem 1.1rem; font-size: 1.05rem; }
+@media (max-height: 820px) {
+  .perf-picker-full { padding: 0.7rem 1rem; }
+  .perf-picker-full .perf-list { margin-top: 0.6rem; }
+  .perf-picker-full .perf-item { padding: 0.55rem 0.9rem; }
+}
+@media (max-width: 640px) {
+  .perf-picker-bar { flex-wrap: wrap; }
+  .perf-picker-bar .search-input { flex-basis: 100%; order: 3; }
 }
