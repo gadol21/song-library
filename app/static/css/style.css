@@ -294,6 +294,82 @@ main {
   border-color: var(--accent-cyan);
 }
 
+/* Setlist: performance picker (search + scrollable list) */
+.perf-picker {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 0.85rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.perf-picker-bar {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+.perf-picker-label {
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--accent-cyan);
+}
+.perf-list {
+  margin-top: 0.75rem;
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.perf-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  text-align: start;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 0.5rem 0.9rem;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.perf-item:hover {
+  border-color: var(--accent-cyan);
+}
+.perf-item.selected {
+  border-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.1);
+}
+.perf-item-title {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perf-item-meta {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.perf-list-empty {
+  color: var(--text-muted);
+  text-align: center;
+  padding: 0.75rem;
+}
+.perf-save-status {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-inline-start: 0.5rem;
+  white-space: nowrap;
+}
+.perf-save-status.error {
+  color: #f87171;
+}
+
 /* Studio & Timing Styles */
 .studio-layout {
   display: grid;

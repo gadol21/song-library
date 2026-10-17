@@ -471,6 +471,16 @@ pub fn get_performance(perf_id: &str) -> Option<Dict> {
     Some(data)
 }
 
+/// A performance without an id is a new one (the page saves by itself, so it must never take over the file of
+/// an older performance with the same title): `base`, or `base-2`, `base-3`... when that file exists.
+fn unused_performance_id(base: &str) -> String {
+    let taken = |id: &str| paths().performances.join(format!("{}.json", id)).exists();
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|n| format!("{}-{}", base, n)).find(|id| !taken(id)).unwrap()
+}
+
 pub fn save_performance(mut perf: Dict) -> std::io::Result<Dict> {
     ensure_dirs();
     let perf_id = match perf.get("id") {
@@ -478,7 +488,7 @@ pub fn save_performance(mut perf: Dict) -> std::io::Result<Dict> {
             Value::String(s) => s.clone(),
             other => other.to_string(),
         },
-        _ => slugify(py::get_str(&perf, "title", "performance")),
+        _ => unused_performance_id(&slugify(py::get_str(&perf, "title", "performance"))),
     };
     perf.insert("id".into(), json!(perf_id));
     if !py::truthy(perf.get("created_at")) {
