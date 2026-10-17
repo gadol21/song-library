@@ -153,6 +153,7 @@ pub fn run() {
         })
         .build(&window)
         .expect("WebView2 (the Edge WebView2 Runtime is needed; it ships with Windows 11)");
+    log::info(&format!("[update {}] The window is created", chrono::Local::now().format("%H:%M:%S%.3f")));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

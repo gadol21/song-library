@@ -26,6 +26,12 @@ use serde_json::{json, Value};
 
 use crate::log;
 
+/// Wall-clock time with milliseconds, for the update's log lines: the old and the new process each write theirs to
+/// app.log, so the lines show where the time between "install" and the new window goes.
+fn stamp() -> String {
+    chrono::Local::now().format("%H:%M:%S%.3f").to_string()
+}
+
 /// Read-only pre-authenticated URL of the published exe. `UPDATE_URL` (environment or .env) replaces it, for tests.
 pub const UPDATE_URL: &str = "https://objectstorage.il-jerusalem-1.oraclecloud.com/p/8SjpORN4JGvUT7Po6qIJirt38qU0rz3Z8fjWBIEnMyTw_Wl-90Vj9yA7n52MjkHV/n/axowlmdiyxdv/b/sing-along-studio/o/SingAlongStudio.exe";
 
@@ -263,10 +269,12 @@ async fn install() {
     let result = async {
         let http = http_client();
         let url = update_url();
+        log::info(&format!("[update {}] Downloading", stamp()));
         download_to(&http, &url, &new, |done| state().done = done).await?;
+        log::info(&format!("[update {}] Downloaded; swapping the files", stamp()));
         state().phase = Phase::Installing;
         swap(&exe, &new)?;
-        log::info("The new version is in place; starting it");
+        log::info(&format!("[update {}] The new version is in place; starting it", stamp()));
         relaunch(&exe).inspect_err(|_| {
             // Put the old one back rather than leave an app that was replaced and does not start
             let old = sibling(&exe, "old");
@@ -278,8 +286,7 @@ async fn install() {
     .await;
     match result {
         Ok(()) => {
-            // Let the page see "installing", then make room for the new process
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            log::info(&format!("[update {}] The new process is started; this one exits", stamp()));
             std::process::exit(0);
         }
         Err(e) => {
@@ -324,14 +331,18 @@ pub fn routes() -> Router {
 /// Then remove what an update leaves behind, `<exe>.old` and a half-downloaded `<exe>.new`, in the background: the old
 /// exe can stay locked for a moment.
 pub fn finish_previous_update() {
+    log::info(&format!("[update {}] Process {} started", stamp(), std::process::id()));
     if let Some(pid) = std::env::var(PREVIOUS_PID_VAR).ok().and_then(|v| v.trim().parse::<u32>().ok()) {
         std::env::remove_var(PREVIOUS_PID_VAR);
+        log::info(&format!("[update {}] Waiting for the previous process {} to end", stamp(), pid));
         wait_for_process(pid, 15_000);
+        log::info(&format!("[update {}] The previous process has ended", stamp()));
     }
     let Some(exe) = exe_path() else { return };
     std::thread::spawn(move || {
         for attempt in 0..20 {
             if remove_leftovers(&exe) {
+                log::info(&format!("[update {}] The previous version's leftover files are removed", stamp()));
                 return;
             }
             std::thread::sleep(Duration::from_millis(if attempt < 5 { 200 } else { 1000 }));
