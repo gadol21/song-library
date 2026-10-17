@@ -45,7 +45,6 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 fn run_server(host: String, port: u16) {
     let rt = tokio::runtime::Runtime::new().expect("async runtime");
     rt.block_on(async {
-        server::startup();
         let listener = match tokio::net::TcpListener::bind((host.as_str(), port)).await {
             Ok(l) => l,
             Err(e) => {
@@ -53,6 +52,8 @@ fn run_server(host: String, port: u16) {
                 std::process::exit(1);
             }
         };
+        // After the bind: a second copy started by mistake (port taken) must not delete the running one's exports
+        server::startup();
         println!("==================================================");
         println!("  Sing-Along Studio | אולפן שירה בציבור וקריוקי");
         println!("  Starting server at http://localhost:{}", port);

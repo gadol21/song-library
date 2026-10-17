@@ -171,6 +171,23 @@ pub fn ensure_dirs() {
     }
 }
 
+/// Delete the decks and videos exported by the previous run: they are only kept until the user has saved or
+/// downloaded them, and videos are large. Only .pptx/.mp4 files directly in the two export folders are touched, since
+/// SINGALONG_EXPORTS_DIR may point at a folder the user keeps other things in.
+pub fn clear_exports() {
+    let p = paths();
+    for (dir, ext) in [(&p.presentations, "pptx"), (&p.videos, "mp4")] {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    crate::log::warn(&format!("Could not delete old export {}: {}", path.display(), e));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_env_line;

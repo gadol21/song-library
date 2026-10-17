@@ -1028,9 +1028,10 @@ pub fn router(extra: Option<Router>) -> Router {
     app.layer(DefaultBodyLimit::disable()).layer(middleware::from_fn(cors))
 }
 
-/// Create the folders and the sample songs (the Python app's startup event).
+/// Create the folders and the sample songs (the Python app's startup event), and drop the last run's exports.
 pub fn startup() {
     crate::config::ensure_dirs();
+    crate::config::clear_exports();
     sample::seed_sample_data_if_empty();
     // Songs saved before the tempo was kept get theirs in the background
     std::thread::spawn(crate::bpm::enqueue_missing);
