@@ -3873,6 +3873,39 @@ main {
   background: var(--gold-hover);
 }
 
+[data-theme="original"] .bpm-badge {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: transparent;
+  color: #fcd34d;
+}
+
+[data-theme="original"] .bpm-badge:hover {
+  background: rgba(251, 191, 36, 0.3);
+  color: #fcd34d;
+  border-color: transparent;
+}
+
+[data-theme="original"] .card-badge {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: transparent;
+  color: #a5b4fc;
+}
+
+[data-theme="original"] .convert-banner {
+  border-color: rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.1);
+}
+
+[data-theme="original"] .perf-item:hover,
+[data-theme="original"] .perf-item.selected {
+  border-color: var(--primary);
+  box-shadow: none;
+}
+
+[data-theme="original"] .perf-item.selected {
+  background: rgba(56, 189, 248, 0.1);
+}
+
 /* ==================== RESPONSIVE ==================== */
 /* Short windows: less chrome */
 @media (max-height: 820px) {
