@@ -1,0 +1,108 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Verse } from "./types.ts";
+import { moveVerseStart, refreshWordTimes, setWordStart, verseHasWords, verseWords, wordFill, WORD_GAP } from "./words.ts";
+
+function timedVerse(id = 1, start = 10): Verse {
+  return {
+    id,
+    text: "hello big world\nsecond line",
+    start_time: start,
+    end_time: start + 6,
+    lines: [
+      { text: "hello big world", start_time: start, end_time: start + 3, words: [
+        { text: "hello", start_time: start, end_time: start + 1 },
+        { text: "big", start_time: start + 1, end_time: start + 2 },
+        { text: "world", start_time: start + 2, end_time: start + 3 }] },
+      { text: "second line", start_time: start + 3, end_time: start + 6, words: [
+        { text: "second", start_time: start + 3, end_time: start + 4.5 },
+        { text: "line", start_time: start + 4.5, end_time: start + 6 }] },
+    ],
+  };
+}
+const starts = (v: Verse) => verseWords(v as never).map((r) => r.word.start_time);
+
+test("words can be edited while they match the text", () => {
+  assert.ok(verseHasWords(timedVerse()));
+  const edited = timedVerse();
+  edited.text = "hello big world\nsecond line changed";
+  assert.ok(!verseHasWords(edited));
+  const oneLine = timedVerse();
+  oneLine.text = "hello big world";
+  assert.ok(!verseHasWords(oneLine));
+  const untimed = timedVerse();
+  untimed.start_time = null;
+  assert.ok(!verseHasWords(untimed));
+  const noLines = timedVerse();
+  delete noLines.lines;
+  assert.ok(!verseHasWords(noLines));
+});
+
+test("words of a language written without spaces are single characters", () => {
+  const verse: Verse = { id: 1, text: "ありがとう 世界", start_time: 1, end_time: 5, lines: [
+    { text: "ありがとう 世界", start_time: 1, end_time: 5, words: ["あ", "り", "が", "と", "う", "世", "界"].map((t, i) => ({ text: t, start_time: 1 + i / 2, end_time: 1.5 + i / 2 })) }] };
+  assert.ok(verseHasWords(verse));
+});
+
+test("moving a verse moves its words with it", () => {
+  const verse = timedVerse(1, 10);
+  moveVerseStart(verse, 12);
+  assert.deepEqual(starts(verse), [12, 13, 14, 15, 16.5]);
+  assert.equal(verse.start_time, 12);
+  assert.equal(verse.end_time, 18);
+  assert.equal(verse.lines![0]!.start_time, 12);
+});
+
+test("a verse without words just starts there, and loses stale lines", () => {
+  const verse = timedVerse();
+  verse.text = "changed";
+  moveVerseStart(verse, 3);
+  assert.equal(verse.start_time, 3);
+  assert.equal(verse.lines, undefined);
+  moveVerseStart(verse, -4);
+  assert.equal(verse.start_time, 0);
+});
+
+test("a word stays between its neighbours", () => {
+  const verse = timedVerse(1, 10);
+  const verses = [verse];
+  setWordStart(verses, verse as never, { li: 0, wi: 1 }, 10.5);
+  assert.deepEqual(starts(verse).slice(0, 3), [10, 10.5, 12]);
+  // too early: clamped to just after the previous word
+  setWordStart(verses, verse as never, { li: 0, wi: 1 }, 5);
+  assert.equal(starts(verse)[1], 10 + WORD_GAP);
+  // too late: clamped to just before the next word
+  setWordStart(verses, verse as never, { li: 0, wi: 1 }, 99);
+  assert.equal(starts(verse)[1], 12 - WORD_GAP);
+  // ends follow the next word's start
+  assert.equal(verse.lines![0]!.words[1]!.end_time, 12);
+});
+
+test("the first word is where the verse starts, and the verse before makes room", () => {
+  const before = timedVerse(1, 2);
+  before.end_time = 9.9;
+  const verse = timedVerse(2, 10);
+  const verses = [before, verse];
+  setWordStart(verses, verse as never, { li: 0, wi: 0 }, 9.5);
+  assert.equal(verse.start_time, 9.5);
+  assert.equal(before.end_time, 9.4);
+  // the first word cannot go before the previous verse has started
+  setWordStart(verses, verse as never, { li: 0, wi: 0 }, 0);
+  assert.equal(verse.start_time, 2.1);
+});
+
+test("a verse's end is kept unless it leaves no room for the last word", () => {
+  const verse = timedVerse(1, 10);
+  verse.end_time = 12;
+  refreshWordTimes(verse as never);
+  assert.equal(verse.end_time, 15.3); // the last word starts at 14.5, and gets 0.8 s
+});
+
+test("a word fills in from its start to its end", () => {
+  assert.equal(wordFill(2, 4, 1), 0);
+  assert.equal(wordFill(2, 4, 2), 0);
+  assert.equal(wordFill(2, 4, 3), 0.5);
+  assert.equal(wordFill(2, 4, 9), 1);
+  assert.equal(wordFill(2, 2, 2.1), 1); // an instant word
+  assert.equal(wordFill(2, 2, 2), 0);
+});

@@ -1,0 +1,15 @@
+{
+  "name": "singalong-studio-ui",
+  "private": true,
+  "type": "module",
+  "description": "The web UI of Sing-Along Studio. cargo build compiles it (see build.rs); these scripts are for working on it.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --test \"app/ts/**/*.test.ts\"",
+    "gen:ids": "node scripts/gen-dom-ids.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2"
+  }
+}

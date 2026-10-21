@@ -1,0 +1,430 @@
+import { sendJson } from "./api.ts";
+import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
+import { $, $one, icon } from "./dom.ts";
+import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
+import type { ExportResult } from "./exports.ts";
+import { formatTime } from "./format.ts";
+import { html, setHtml } from "./html.ts";
+import { DEFAULT_PERF_COLORS } from "./colors.ts";
+import { moveItem, orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
+import { isVideoSong } from "./songs.ts";
+import { launchFullscreenFromSetlist } from "./stage.ts";
+import { app, perfState } from "./state.ts";
+import { showToast } from "./toast.ts";
+import type { Performance, Song } from "./types.ts";
+
+// The setlist tab: saved performances, and the editor where songs are put in order. A performance saves itself.
+
+export function setupSetlist(): void {
+  $("setlist-search").addEventListener("input", () => renderSetlistAvailableSongs());
+  $("perf-search").addEventListener("input", () => renderPerformanceList());
+  $("perf-title").addEventListener("input", (e) => {
+    perfState.current.title = (e.target as HTMLInputElement).value;
+    schedulePerformanceSave();
+  });
+  $("perf-date").addEventListener("input", (e) => {
+    perfState.current.date = (e.target as HTMLInputElement).value;
+    schedulePerformanceSave();
+  });
+  $("btn-new-performance").addEventListener("click", async () => {
+    await flushPerformanceSave();
+    resetPerformance();
+    showPerformanceEditor();
+    showToast("נפתחה הופעה חדשה ונקייה. כעת הוסף שירים מהמאגר.", "info");
+  });
+  $("btn-back-performances").addEventListener("click", async () => {
+    await flushPerformanceSave();
+    showPerformanceList();
+  });
+  // Leaving the page must not lose a change made in the last moment
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushPerformanceSave();
+  });
+  $("btn-order-by-bpm").addEventListener("click", async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const ids = perfState.current.song_ids || [];
+    if (ids.length < 2) return;
+    btn.disabled = true;
+    try {
+      // The tempos are kept in the songs (detected in the background, or corrected by the user): read the current ones
+      const bpms: Record<string, number | null | undefined> = {};
+      try {
+        for (const s of (await (await fetch("/api/songs")).json()) as Song[]) bpms[s.id] = s.bpm;
+      } catch (err) {
+        for (const s of app.songs) bpms[s.id] = s.bpm;
+      }
+      perfState.current.song_ids = orderByBpm(ids, bpms);
+      renderSetlistQueue();
+      renderSetlistAvailableSongs();
+      schedulePerformanceSave();
+      const missing = ids.filter((id) => typeof bpms[id] !== "number").length;
+      showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא קצב הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("btn-clear-setlist-queue").addEventListener("click", () => {
+    perfState.current.song_ids = [];
+    renderSetlistQueue();
+    renderSetlistAvailableSongs();
+    schedulePerformanceSave();
+    showToast("רשימת השירים בהופעה רוקנה", "info");
+  });
+  $("btn-delete-performance").addEventListener("click", async () => {
+    await flushPerformanceSave();
+    if (!perfState.current.id) {
+      resetPerformance();
+      showPerformanceList();
+      return;
+    }
+    if (!confirm(`האם אתה בטוח שברצונך למחוק את ההופעה "${perfState.current.title}"?`)) return;
+    try {
+      const res = await fetch(`/api/performances/${perfState.current.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      showToast("ההופעה נמחקה בהצלחה", "success");
+      await loadPerformances();
+      showPerformanceList();
+    } catch (err) {
+      showToast("שגיאה במחיקת ההופעה", "error");
+    }
+  });
+
+  $("btn-export-perf-pptx").addEventListener("click", () => exportPerformancePptx());
+  $("btn-export-perf-video").addEventListener("click", () => exportPerformanceVideo());
+  $("btn-launch-fullscreen").addEventListener("click", () => launchFullscreenFromSetlist());
+}
+
+export async function loadPerformances(selectedId: string | null = null): Promise<void> {
+  try {
+    const res = await fetch("/api/performances");
+    perfState.all = sortPerformances(await res.json());
+
+    const perf = selectedId && perfState.all.find((p) => p.id === selectedId);
+    if (perf) {
+      loadPerformanceIntoState(perf);
+    } else {
+      // Default to a clean new empty performance!
+      resetPerformance();
+    }
+  } catch (err) {
+    console.error("Error loading performances", err);
+  }
+}
+
+async function selectPerformance(id: string | null): Promise<void> {
+  await flushPerformanceSave();
+  const perf = perfState.all.find((p) => p.id === id);
+  if (!perf) return;
+  loadPerformanceIntoState(perf);
+  showPerformanceEditor();
+}
+
+// The setlist page has two views: the list of performances, and the chosen one's editor
+function showPerformanceEditor(): void {
+  $("perf-list-view").hidden = true;
+  $("perf-editor-view").hidden = false;
+}
+
+function showPerformanceList(): void {
+  $("perf-editor-view").hidden = true;
+  $("perf-list-view").hidden = false;
+  renderPerformanceList();
+}
+
+function renderPerformanceList(): void {
+  const container = document.getElementById("perf-list");
+  if (!container) return;
+  const found = searchPerformances(perfState.all, (document.getElementById("perf-search") as HTMLInputElement | null)?.value || "");
+
+  container.innerHTML = "";
+  if (found.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "perf-list-empty";
+    empty.textContent = perfState.all.length === 0 ? "עדיין אין הופעות שמורות." : "לא נמצאו הופעות שמתאימות לחיפוש.";
+    container.appendChild(empty);
+    return;
+  }
+  found.forEach((p) => {
+    const count = Array.isArray(p.song_ids) ? p.song_ids.length : 0;
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "perf-item" + (p.id === perfState.current.id ? " selected" : "");
+    setHtml(
+      item,
+      html`
+      <span class="perf-item-title">${p.title || "הופעה"}</span>
+      <span class="perf-item-meta">${p.date || ""} · ${count} שירים</span>
+    `,
+    );
+    item.onclick = () => selectPerformance(p.id);
+    container.appendChild(item);
+  });
+  container.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+}
+
+function loadPerformanceIntoState(perf: Performance): void {
+  perfState.current = {
+    id: perf.id,
+    title: perf.title || "הופעה",
+    date: perf.date || new Date().toISOString().split("T")[0]!,
+    song_ids: Array.isArray(perf.song_ids) ? [...perf.song_ids] : [],
+    ...performanceColors(perf),
+  };
+  $("perf-title").value = perfState.current.title;
+  $("perf-date").value = perfState.current.date;
+  renderSetlistQueue();
+  renderSetlistAvailableSongs();
+  renderPerformanceList();
+  setPerformanceSaveStatus("saved");
+}
+
+function resetPerformance(): void {
+  perfState.current = {
+    id: null,
+    title: "הופעה חדשה",
+    date: new Date().toISOString().split("T")[0]!,
+    song_ids: [],
+    ...DEFAULT_PERF_COLORS,
+  };
+  $("perf-title").value = perfState.current.title;
+  $("perf-date").value = perfState.current.date;
+  renderSetlistQueue();
+  renderSetlistAvailableSongs();
+  renderPerformanceList();
+  setPerformanceSaveStatus("new");
+}
+
+/** A video song's mark next to its title in the lists */
+const videoBadge = html`<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון</span>`;
+
+export function renderSetlistAvailableSongs(): void {
+  const container = document.getElementById("setlist-available-songs");
+  if (!container) return;
+  const filtered = searchSongs(app.songs, (document.getElementById("setlist-search") as HTMLInputElement | null)?.value || "");
+
+  container.innerHTML = "";
+  filtered.forEach((song) => {
+    const isAdded = perfState.current.song_ids && perfState.current.song_ids.includes(song.id);
+    const addedCount = perfState.current.song_ids ? perfState.current.song_ids.filter((id) => id === song.id).length : 0;
+
+    const item = document.createElement("div");
+    item.className = `row-item ${isAdded ? "is-added" : ""}`;
+
+    setHtml(
+      item,
+      html`
+      <div class="row-main">
+        <div class="row-title">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
+        <div class="row-sub">${song.artist || ""}</div>
+      </div>
+      <div class="row-actions">
+        ${bpmBadgeHtml(song)}
+        ${isAdded ? html`<span class="row-status">${icon("check")} ${addedCount > 1 ? `${addedCount} פעמים` : "ברשימה"}</span>` : ""}
+        <button class="btn btn-secondary btn-sm btn-add-to-set" title="${isAdded ? "הוסף שוב להופעה" : "הוסף להופעה"}">
+          ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
+        </button>
+      </div>
+    `,
+    );
+
+    setupBpmBadge(item, song);
+    $one(".btn-add-to-set", item).onclick = () => {
+      perfState.current.song_ids.push(song.id);
+      renderSetlistQueue();
+      renderSetlistAvailableSongs();
+      schedulePerformanceSave();
+      showToast(`נוסף להופעה: ${song.title}`, "info");
+    };
+
+    container.appendChild(item);
+  });
+}
+
+/** The songs of the performance being edited, in order (a song missing from the library is left out) */
+export function currentSetlistSongs(): Song[] {
+  return perfState.current.song_ids.map((id) => app.songs.find((s) => s.id === id)).filter((s): s is Song => !!s);
+}
+
+export function renderSetlistQueue(): void {
+  const container = $("perf-songs-list");
+  container.innerHTML = "";
+
+  if (!perfState.current.song_ids) {
+    perfState.current.song_ids = [];
+  }
+
+  const selectedSongs = currentSetlistSongs();
+
+  $("perf-count").innerText = String(selectedSongs.length);
+  $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
+
+  if (selectedSongs.length === 0) {
+    setHtml(
+      container,
+      html`
+      <div class="list-empty">
+        הרשימה ריקה. הוסף שירים מהספרייה.
+      </div>
+    `,
+    );
+    return;
+  }
+
+  const changed = () => {
+    renderSetlistQueue();
+    renderSetlistAvailableSongs();
+    schedulePerformanceSave();
+  };
+  selectedSongs.forEach((song, idx) => {
+    const row = document.createElement("div");
+    row.className = "row-item";
+
+    setHtml(
+      row,
+      html`
+      <span class="row-num">${idx + 1}</span>
+      <div class="row-main">
+        <div class="row-title">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
+        <div class="row-sub">${song.artist || ""}</div>
+      </div>
+      <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
+      <div class="row-actions">
+        ${bpmBadgeHtml(song)}
+        <button class="icon-btn icon-btn-sm btn-up" ${idx === 0 ? "disabled" : ""} title="העבר למעלה">${icon("up")}</button>
+        <button class="icon-btn icon-btn-sm btn-down" ${idx === selectedSongs.length - 1 ? "disabled" : ""} title="העבר למטה">${icon("down")}</button>
+        <button class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
+      </div>
+    `,
+    );
+
+    setupBpmBadge(row, song);
+    $one(".btn-up", row).onclick = () => {
+      if (moveItem(perfState.current.song_ids, idx, -1)) changed();
+    };
+    $one(".btn-down", row).onclick = () => {
+      if (moveItem(perfState.current.song_ids, idx, 1)) changed();
+    };
+    $one(".btn-remove", row).onclick = () => {
+      perfState.current.song_ids.splice(idx, 1);
+      changed();
+    };
+
+    container.appendChild(row);
+  });
+}
+
+// A performance saves itself: every change schedules a save a moment later, saves run one after another (so a new
+// performance gets one id, not two), and a performance that is new and empty is not stored at all
+let perfSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let perfDirty = false;
+let perfSaveChain: Promise<unknown> = Promise.resolve();
+
+type SaveStatus = "new" | "pending" | "saved" | "error";
+
+function setPerformanceSaveStatus(state: SaveStatus): void {
+  const el = document.getElementById("perf-save-status");
+  if (!el) return;
+  const texts: Record<SaveStatus, string> = {
+    new: "הופעה חדשה · תישמר אוטומטית",
+    pending: "שומר...",
+    saved: "נשמר אוטומטית",
+    error: "השמירה נכשלה, ננסה שוב בשינוי הבא",
+  };
+  el.textContent = texts[state] || "";
+  el.classList.toggle("error", state === "error");
+}
+
+function schedulePerformanceSave(): void {
+  perfDirty = true;
+  setPerformanceSaveStatus("pending");
+  clearTimeout(perfSaveTimer);
+  perfSaveTimer = setTimeout(() => flushPerformanceSave(), 600);
+}
+
+// Saves any pending change now; resolves when everything asked for so far is stored
+function flushPerformanceSave(): Promise<unknown> {
+  clearTimeout(perfSaveTimer);
+  if (perfDirty) {
+    perfDirty = false;
+    const perf = perfState.current;
+    perfSaveChain = perfSaveChain.then(() => persistPerformance(perf));
+  }
+  return perfSaveChain;
+}
+
+async function persistPerformance(perf: Performance): Promise<Performance | null> {
+  const songIds = perf.song_ids || [];
+  if (!perf.id && songIds.length === 0) {
+    if (perf === perfState.current) setPerformanceSaveStatus("new");
+    return null;
+  }
+  const perfData = {
+    id: perf.id || undefined,
+    title: (perf.title || "").trim() || "ערב שירה",
+    date: perf.date,
+    song_ids: songIds,
+  };
+  try {
+    const res = await sendJson("/api/performances", "POST", perfData);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const saved: Performance = await res.json();
+    perf.id = saved.id;
+    // The stored copy replaces the one in the list (a new performance is added to it)
+    const entry = { id: saved.id, title: saved.title, date: saved.date, song_ids: saved.song_ids };
+    const at = perfState.all.findIndex((p) => p.id === saved.id);
+    if (at >= 0) perfState.all[at] = { ...perfState.all[at]!, ...entry };
+    else perfState.all.push(entry);
+    perfState.all = sortPerformances(perfState.all);
+    renderPerformanceList();
+    if (perf === perfState.current && !perfDirty) setPerformanceSaveStatus("saved");
+    return saved;
+  } catch (err) {
+    console.error("Error saving performance", err);
+    if (perf === perfState.current) setPerformanceSaveStatus("error");
+    showToast("שגיאה בשמירת ההופעה", "error");
+    return null;
+  }
+}
+
+// The exports read the performance from disk, so the last change has to be stored first
+async function performanceSavedForExport(): Promise<boolean> {
+  await flushPerformanceSave();
+  if (!perfState.current.id) {
+    showToast("הוסף שירים להופעה לפני הייצוא", "error");
+    return false;
+  }
+  return true;
+}
+
+async function exportPerformancePptx(): Promise<void> {
+  const options = await askPptxOptions();
+  if (!options) return;
+  if (!(await performanceSavedForExport())) return;
+  showToast("מייצר מצגת PowerPoint לכל השירים בהופעה...", "info");
+  try {
+    const res = await sendJson("/api/export/pptx", "POST", { performance_id: perfState.current.id, ...options });
+    const data: ExportResult = await res.json();
+    if (data.download_url) {
+      await deliverDownload(data, `המצגת נוצרה בהצלחה (${data.song_count} שירים)!`);
+    }
+  } catch (err) {
+    showToast("שגיאה ביצירת המצגת להופעה", "error");
+  }
+}
+
+async function exportPerformanceVideo(): Promise<void> {
+  const options = await askVideoOptions();
+  if (!options) return;
+  if (!(await performanceSavedForExport())) return;
+  try {
+    const data = await postVideoExport({ performance_id: perfState.current.id, frame_rate: options.frame_rate }, "מרנדר סרטון לכל שירי ההופעה");
+    if (data.download_url) {
+      await deliverDownload(data, `סרטון הווידאו של ההופעה נוצר בהצלחה! (${data.song_count} שירים)`);
+    } else {
+      showToast("שגיאה ביצירת הווידאו: " + (data.detail || "שגיאה"), "error");
+    }
+  } catch (err) {
+    showToast("שגיאה ברינדור סרטון הווידאו של ההופעה", "error");
+    console.error(err);
+  }
+}

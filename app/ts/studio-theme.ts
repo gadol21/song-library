@@ -1,0 +1,162 @@
+import { AI_DIALOG_BACKGROUND, renderAiCost, setAiDialogText, showAiError, showAiProgress, showAiResult } from "./ai-dialog.ts";
+import { errorDetail, sendJson } from "./api.ts";
+import { backgroundIsStale, effectiveBrightness as effectiveBrightnessOf, effectiveColor as effectiveColorOf, noColors, spotlightStageColor } from "./colors.ts";
+import { $, icon } from "./dom.ts";
+import { html, setHtml } from "./html.ts";
+import { songTheme } from "./songs.ts";
+import { studio } from "./state.ts";
+import type { ColorKey, SongTheme } from "./types.ts";
+
+// The song's theme in the studio: the background of its slides and video, and its colors.
+
+// The color settings of a song (studio), with the input of each; which are shown depends on the theme
+const SONG_COLOR_INPUTS = {
+  bg_color: "song-bg-color",
+  text_color: "song-text-color",
+  title_color: "song-title-color",
+  glow_color: "song-glow-color", // Aurora Glow only; follows the title color until set
+  light_color: "song-light-color", // Spotlight Stage only; follows the title color until set
+} as const;
+
+const THEME_COLOR_HINTS: Record<SongTheme, string> = {
+  blank: "צבעי הרקע, המילים והכותרת של השקופיות והסרטון.",
+  aurora: "צבע הרקע הוא בסיס הזוהר, וצבע הזוהר קובע את גווניו. צבע הכותרת הוא צבע הטקסט של הכותרת בלבד.",
+  spotlight: "צבע הרקע הוא הבמה, ובהירות הבמה מכהה או מבהירה אותו. צבע האור קובע את גוון הזרקור. על במה בהירה מאוד מומלץ צבע מילים כהה.",
+  ai: "הרקע הוא התמונה עצמה. צבע המילים נשלח לבינה המלאכותית כדי שהתמונה תנוגד לו, ולכן בחר אותו לפני יצירת הרקע. צבע הכותרת משפיע על כותרת השיר בלבד.",
+};
+
+const COLOR_KEYS = Object.keys(SONG_COLOR_INPUTS) as ColorKey[];
+
+// A color of the song as it will be exported (the default shows while the song has none of its own)
+function effectiveColor(key: ColorKey): string {
+  return effectiveColorOf(studio.colors, key);
+}
+
+// The stage color the exports will draw: the background color toward black below 100%, toward white above
+function stageColor(): string {
+  return spotlightStageColor(effectiveColor("bg_color"), effectiveBrightnessOf(studio.colors, studio.brightness));
+}
+
+export function effectiveTextColor(): string {
+  return effectiveColor("text_color");
+}
+
+export function updateSongThemeUi(): void {
+  for (const key of COLOR_KEYS) {
+    $(SONG_COLOR_INPUTS[key]).value = effectiveColor(key);
+  }
+  // Only the colors that matter for the chosen theme are shown
+  for (const field of document.querySelectorAll<HTMLElement>("#color-settings .color-field")) {
+    field.hidden = !field.dataset.themes!.split(" ").includes(studio.theme);
+  }
+  const brightness = effectiveBrightnessOf(studio.colors, studio.brightness);
+  $("song-stage-brightness").value = String(brightness);
+  $("song-stage-brightness-value").value = `${brightness}%`;
+  $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null);
+  $("color-settings-hint").innerText = THEME_COLOR_HINTS[studio.theme];
+  $("song-bg-color-label").innerText = studio.theme === "spotlight" ? "צבע הבמה" : "צבע רקע";
+  const warning = $("ai-background-warning");
+  const stale = backgroundIsStale(studio.background?.textColor, effectiveTextColor());
+  warning.hidden = !stale;
+  if (stale) {
+    setHtml(warning, html`${icon("alert")}<span>הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${studio.background!.textColor}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.</span>`);
+  }
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
+    radio.checked = radio.value === studio.theme;
+  }
+  $("ai-background-box").hidden = studio.theme !== "ai";
+
+  const preview = $("ai-background-preview");
+  preview.hidden = !studio.background;
+  if (studio.background) preview.src = studio.background.url;
+  $("btn-ai-background-text").innerText = studio.background ? "צור רקע חדש" : "צור רקע";
+
+  const ready = !!($("song-title").value.trim() && $("song-raw-lyrics").value.trim());
+  $("btn-ai-background").disabled = !ready;
+  $("ai-background-hint").hidden = ready;
+
+  // The live preview shows the chosen look
+  const box = $("stage-preview-box");
+  box.classList.remove("theme-aurora", "theme-spotlight", "theme-ai");
+  box.style.backgroundImage = "";
+  box.style.background = studio.theme === "blank" ? effectiveColor("bg_color") : "";
+  box.style.setProperty("--prev-bg", effectiveColor("bg_color"));
+  box.style.setProperty("--prev-glow", effectiveColor("glow_color"));
+  box.style.setProperty("--prev-light", effectiveColor("light_color"));
+  box.style.setProperty("--prev-stage", stageColor());
+  $("stage-preview-title").style.color = effectiveColor("title_color");
+  $("stage-preview-text").style.color = effectiveColor("text_color");
+  if (studio.theme === "aurora" || studio.theme === "spotlight") {
+    box.classList.add(`theme-${studio.theme}`);
+  } else if (studio.theme === "ai" && studio.background) {
+    box.classList.add("theme-ai");
+    box.style.backgroundImage = `url("${studio.background.url}")`;
+  }
+}
+
+export function setupSongTheme(): void {
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
+    radio.addEventListener("change", () => {
+      studio.theme = songTheme(radio.value);
+      updateSongThemeUi();
+    });
+  }
+  for (const id of ["song-title", "song-raw-lyrics"] as const) {
+    $(id).addEventListener("input", updateSongThemeUi);
+  }
+  for (const key of COLOR_KEYS) {
+    $(SONG_COLOR_INPUTS[key]).addEventListener("input", (e) => {
+      studio.colors[key] = (e.target as HTMLInputElement).value;
+      updateSongThemeUi();
+    });
+  }
+  $("song-stage-brightness").addEventListener("input", (e) => {
+    studio.brightness = Number((e.target as HTMLInputElement).value);
+    updateSongThemeUi();
+  });
+  $("btn-reset-colors").addEventListener("click", () => {
+    studio.colors = noColors();
+    studio.brightness = null;
+    updateSongThemeUi();
+  });
+  $("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
+  $("theme-prompt").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (!$("btn-ai-background").disabled) generateBackgroundWithAi();
+    }
+  });
+  updateSongThemeUi();
+}
+
+async function generateBackgroundWithAi(): Promise<void> {
+  const title = $("song-title").value.trim();
+  const artist = $("song-artist").value.trim();
+  const lyrics = $("song-raw-lyrics").value.trim();
+  if (!title || !lyrics) return;
+
+  setAiDialogText(AI_DIALOG_BACKGROUND);
+  showAiProgress(`יוצר רקע לשיר "${title}"...`);
+  try {
+    const res = await sendJson("/api/ai/generate-background", "POST", {
+      title,
+      artist,
+      lyrics,
+      prompt: $("theme-prompt").value.trim(),
+      text_color: effectiveTextColor(),
+    });
+    if (!res.ok) throw new Error(await errorDetail(res, "יצירת הרקע נכשלה"));
+    const data = await res.json();
+
+    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
+    updateSongThemeUi();
+    showAiResult(html`
+      <p class="result-status success">${icon("check-circle")} הרקע נוצר</p>
+      <img src="${studio.background.url}" alt="" class="ai-result-image">
+      <p class="ai-note">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
+      ${renderAiCost(data.cost)}
+    `);
+  } catch (err) {
+    showAiError(err);
+  }
+}
