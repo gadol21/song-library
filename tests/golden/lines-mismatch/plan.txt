@@ -1,0 +1,4 @@
+plan 0: title 3.0 verses [5.15, 4.0, 2.8499999999999996] audio_on_title false appears [0.0, 5.15, 9.15]
+plan 5: title 3.0 verses [5.15, 4.0, 2.8499999999999996] audio_on_title false appears [0.0, 5.15, 9.15]
+plan 40: title 3.0 verses [5.15, 4.0, 30.85] audio_on_title false appears [0.0, 5.15, 9.15]
+sizes: title 78.85064846416384 header 40.0 verse 90.01148936170212

@@ -1,0 +1,60 @@
+{
+  "id": "lines-mismatch",
+  "title": "Edited after timing",
+  "artist": "A",
+  "duration": 15,
+  "verses": [
+    {
+      "id": 1,
+      "start_time": 1,
+      "end_time": 5,
+      "text": "changed text now",
+      "lines": [
+        {
+          "text": "old text",
+          "start_time": 1,
+          "end_time": 3,
+          "words": [
+            {
+              "text": "old",
+              "start_time": 1,
+              "end_time": 2
+            },
+            {
+              "text": "text",
+              "start_time": 2,
+              "end_time": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "start_time": 6,
+      "end_time": 9,
+      "text": "only line timed",
+      "lines": [
+        {
+          "text": "only line timed",
+          "start_time": 6,
+          "end_time": 9
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "start_time": 10,
+      "end_time": 12,
+      "text": "words missing",
+      "lines": [
+        {
+          "text": "words missing",
+          "start_time": 10,
+          "end_time": 12,
+          "words": []
+        }
+      ]
+    }
+  ]
+}

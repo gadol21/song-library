@@ -1,0 +1,115 @@
+{
+  "id": "words-timed",
+  "title": "Fully timed words",
+  "artist": "Tester",
+  "duration": 20.5,
+  "bpm": 96.5,
+  "theme": "aurora",
+  "bg_color": "#102030",
+  "text_color": "#fefefe",
+  "title_color": "#33ccff",
+  "glow_color": "#ff00aa",
+  "highlight_color": "#00ff00",
+  "verses": [
+    {
+      "id": 1,
+      "start_time": 4,
+      "end_time": 9,
+      "text": "hello big world\nsecond line here",
+      "lines": [
+        {
+          "text": "hello big world",
+          "start_time": 4,
+          "end_time": 6,
+          "words": [
+            {
+              "text": "hello",
+              "start_time": 4,
+              "end_time": 4.6
+            },
+            {
+              "text": "big",
+              "start_time": 4.6,
+              "end_time": 5.2
+            },
+            {
+              "text": "world",
+              "start_time": 5.2,
+              "end_time": 6
+            }
+          ]
+        },
+        {
+          "text": "second line here",
+          "start_time": 6,
+          "end_time": 9,
+          "words": [
+            {
+              "text": "second",
+              "start_time": 6,
+              "end_time": 6.6
+            },
+            {
+              "text": "line",
+              "start_time": 6.6,
+              "end_time": 7.2
+            },
+            {
+              "text": "here",
+              "start_time": 7.2,
+              "end_time": 9
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "start_time": 10,
+      "end_time": 14,
+      "text": "שלום עולם\nשיר שני",
+      "lines": [
+        {
+          "text": "שלום עולם",
+          "start_time": 10,
+          "end_time": 11.5,
+          "words": [
+            {
+              "text": "שלום",
+              "start_time": 10,
+              "end_time": 10.8
+            },
+            {
+              "text": "עולם",
+              "start_time": 10.8,
+              "end_time": 11.5
+            }
+          ]
+        },
+        {
+          "text": "שיר שני",
+          "start_time": 11.5,
+          "end_time": 14,
+          "words": [
+            {
+              "text": "שיר",
+              "start_time": 11.5,
+              "end_time": 12.2
+            },
+            {
+              "text": "שני",
+              "start_time": 12.2,
+              "end_time": 14
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "start_time": 15,
+      "end_time": 18,
+      "text": "plain verse\nwithout words"
+    }
+  ]
+}

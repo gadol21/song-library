@@ -1,0 +1,136 @@
+--- ass theme 0 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Stringy numbers - X
+Dialogue: 1,0:00:00.00,0:00:06.00,ActiveVerse,,0,0,0,,string times
+Dialogue: 0,0:00:00.00,0:00:06.00,NextVerse,,0,0,0,,Next: second
+Dialogue: 1,0:00:06.15,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.000}second
+--- ass theme 0 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Stringy numbers - X
+Dialogue: 1,0:00:00.00,0:00:06.00,ActiveVerse,,0,0,0,,string times
+Dialogue: 0,0:00:00.00,0:00:06.00,NextVerse,,0,0,0,,Next: second
+Dialogue: 1,0:00:06.15,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 0.000}second
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 0.060}second
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 0.300}second
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 0.540}second
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 0.780}second
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 1.020}second
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 1.260}second
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 1.500}second
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 1.740}second
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 1.980}second
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 2.220}second
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 2.460}second
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 2.700}second
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 2.940}second
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 3.180}second
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 3.420}second
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 3.660}second
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 3.900}second
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 4.140}second
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 4.380}second
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 4.620}second
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 4.860}second
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 5.100}second
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 5.340}second
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 5.580}second
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 5.820}second
+Dialogue: 1,0:00:08.99,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 6.000}second
+--- ass theme 1 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Stringy numbers - X
+Dialogue: 1,0:00:00.00,0:00:06.00,ActiveVerse,,0,0,0,,string times
+Dialogue: 0,0:00:00.00,0:00:06.00,NextVerse,,0,0,0,,Next: second
+Dialogue: 1,0:00:06.15,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.000}second
+--- ass theme 1 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Stringy numbers - X
+Dialogue: 1,0:00:00.00,0:00:06.00,ActiveVerse,,0,0,0,,string times
+Dialogue: 0,0:00:00.00,0:00:06.00,NextVerse,,0,0,0,,Next: second
+Dialogue: 1,0:00:06.15,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 0.000}second
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 0.060}second
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 0.300}second
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 0.540}second
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 0.780}second
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 1.020}second
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 1.260}second
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 1.500}second
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 1.740}second
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 1.980}second
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 2.220}second
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 2.460}second
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 2.700}second
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 2.940}second
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 3.180}second
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 3.420}second
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 3.660}second
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 3.900}second
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 4.140}second
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 4.380}second
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 4.620}second
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 4.860}second
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 5.100}second
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 5.340}second
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 5.580}second
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 5.820}second
+Dialogue: 1,0:00:08.99,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 6.000}second

@@ -1,0 +1,530 @@
+--- ass theme 0 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,日本語 - 歌手
+Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{\hl 0.000}ありがとう 世界
+Dialogue: 1,0:00:01.00,0:00:01.04,ActiveVerse,,0,0,0,,{\hl 0.050}ありがとう 世界
+Dialogue: 1,0:00:01.04,0:00:01.08,ActiveVerse,,0,0,0,,{\hl 0.150}ありがとう 世界
+Dialogue: 1,0:00:01.08,0:00:01.12,ActiveVerse,,0,0,0,,{\hl 0.250}ありがとう 世界
+Dialogue: 1,0:00:01.12,0:00:01.16,ActiveVerse,,0,0,0,,{\hl 0.350}ありがとう 世界
+Dialogue: 1,0:00:01.16,0:00:01.20,ActiveVerse,,0,0,0,,{\hl 0.450}ありがとう 世界
+Dialogue: 1,0:00:01.20,0:00:01.24,ActiveVerse,,0,0,0,,{\hl 0.550}ありがとう 世界
+Dialogue: 1,0:00:01.24,0:00:01.28,ActiveVerse,,0,0,0,,{\hl 0.650}ありがとう 世界
+Dialogue: 1,0:00:01.28,0:00:01.32,ActiveVerse,,0,0,0,,{\hl 0.750}ありがとう 世界
+Dialogue: 1,0:00:01.32,0:00:01.36,ActiveVerse,,0,0,0,,{\hl 0.850}ありがとう 世界
+Dialogue: 1,0:00:01.36,0:00:01.40,ActiveVerse,,0,0,0,,{\hl 0.950}ありがとう 世界
+Dialogue: 1,0:00:01.40,0:00:01.44,ActiveVerse,,0,0,0,,{\hl 1.050}ありがとう 世界
+Dialogue: 1,0:00:01.44,0:00:01.48,ActiveVerse,,0,0,0,,{\hl 1.150}ありがとう 世界
+Dialogue: 1,0:00:01.48,0:00:01.52,ActiveVerse,,0,0,0,,{\hl 1.250}ありがとう 世界
+Dialogue: 1,0:00:01.52,0:00:01.56,ActiveVerse,,0,0,0,,{\hl 1.350}ありがとう 世界
+Dialogue: 1,0:00:01.56,0:00:01.60,ActiveVerse,,0,0,0,,{\hl 1.450}ありがとう 世界
+Dialogue: 1,0:00:01.60,0:00:01.64,ActiveVerse,,0,0,0,,{\hl 1.550}ありがとう 世界
+Dialogue: 1,0:00:01.64,0:00:01.68,ActiveVerse,,0,0,0,,{\hl 1.650}ありがとう 世界
+Dialogue: 1,0:00:01.68,0:00:01.72,ActiveVerse,,0,0,0,,{\hl 1.750}ありがとう 世界
+Dialogue: 1,0:00:01.72,0:00:01.76,ActiveVerse,,0,0,0,,{\hl 1.850}ありがとう 世界
+Dialogue: 1,0:00:01.76,0:00:01.80,ActiveVerse,,0,0,0,,{\hl 1.950}ありがとう 世界
+Dialogue: 1,0:00:01.80,0:00:01.84,ActiveVerse,,0,0,0,,{\hl 2.050}ありがとう 世界
+Dialogue: 1,0:00:01.84,0:00:01.88,ActiveVerse,,0,0,0,,{\hl 2.150}ありがとう 世界
+Dialogue: 1,0:00:01.88,0:00:01.92,ActiveVerse,,0,0,0,,{\hl 2.250}ありがとう 世界
+Dialogue: 1,0:00:01.92,0:00:01.96,ActiveVerse,,0,0,0,,{\hl 2.350}ありがとう 世界
+Dialogue: 1,0:00:01.96,0:00:02.00,ActiveVerse,,0,0,0,,{\hl 2.450}ありがとう 世界
+Dialogue: 1,0:00:02.00,0:00:02.04,ActiveVerse,,0,0,0,,{\hl 2.550}ありがとう 世界
+Dialogue: 1,0:00:02.04,0:00:02.08,ActiveVerse,,0,0,0,,{\hl 2.650}ありがとう 世界
+Dialogue: 1,0:00:02.08,0:00:02.12,ActiveVerse,,0,0,0,,{\hl 2.750}ありがとう 世界
+Dialogue: 1,0:00:02.12,0:00:02.16,ActiveVerse,,0,0,0,,{\hl 2.850}ありがとう 世界
+Dialogue: 1,0:00:02.16,0:00:02.20,ActiveVerse,,0,0,0,,{\hl 2.950}ありがとう 世界
+Dialogue: 1,0:00:02.20,0:00:02.24,ActiveVerse,,0,0,0,,{\hl 3.050}ありがとう 世界
+Dialogue: 1,0:00:02.24,0:00:02.28,ActiveVerse,,0,0,0,,{\hl 3.150}ありがとう 世界
+Dialogue: 1,0:00:02.28,0:00:02.32,ActiveVerse,,0,0,0,,{\hl 3.250}ありがとう 世界
+Dialogue: 1,0:00:02.32,0:00:02.36,ActiveVerse,,0,0,0,,{\hl 3.350}ありがとう 世界
+Dialogue: 1,0:00:02.36,0:00:02.40,ActiveVerse,,0,0,0,,{\hl 3.450}ありがとう 世界
+Dialogue: 1,0:00:02.40,0:00:02.44,ActiveVerse,,0,0,0,,{\hl 3.550}ありがとう 世界
+Dialogue: 1,0:00:02.44,0:00:02.48,ActiveVerse,,0,0,0,,{\hl 3.650}ありがとう 世界
+Dialogue: 1,0:00:02.48,0:00:02.52,ActiveVerse,,0,0,0,,{\hl 3.750}ありがとう 世界
+Dialogue: 1,0:00:02.52,0:00:02.56,ActiveVerse,,0,0,0,,{\hl 3.850}ありがとう 世界
+Dialogue: 1,0:00:02.56,0:00:02.60,ActiveVerse,,0,0,0,,{\hl 3.950}ありがとう 世界
+Dialogue: 1,0:00:02.60,0:00:02.64,ActiveVerse,,0,0,0,,{\hl 4.050}ありがとう 世界
+Dialogue: 1,0:00:02.64,0:00:02.68,ActiveVerse,,0,0,0,,{\hl 4.150}ありがとう 世界
+Dialogue: 1,0:00:02.68,0:00:02.72,ActiveVerse,,0,0,0,,{\hl 4.250}ありがとう 世界
+Dialogue: 1,0:00:02.72,0:00:02.76,ActiveVerse,,0,0,0,,{\hl 4.350}ありがとう 世界
+Dialogue: 1,0:00:02.76,0:00:02.80,ActiveVerse,,0,0,0,,{\hl 4.450}ありがとう 世界
+Dialogue: 1,0:00:02.80,0:00:02.84,ActiveVerse,,0,0,0,,{\hl 4.550}ありがとう 世界
+Dialogue: 1,0:00:02.84,0:00:02.88,ActiveVerse,,0,0,0,,{\hl 4.650}ありがとう 世界
+Dialogue: 1,0:00:02.88,0:00:02.92,ActiveVerse,,0,0,0,,{\hl 4.750}ありがとう 世界
+Dialogue: 1,0:00:02.92,0:00:02.96,ActiveVerse,,0,0,0,,{\hl 4.850}ありがとう 世界
+Dialogue: 1,0:00:02.96,0:00:03.00,ActiveVerse,,0,0,0,,{\hl 4.950}ありがとう 世界
+Dialogue: 1,0:00:03.00,0:00:03.52,ActiveVerse,,0,0,0,,{\hl 5.000}ありがとう 世界
+Dialogue: 1,0:00:03.52,0:00:03.56,ActiveVerse,,0,0,0,,{\hl 5.057}ありがとう 世界
+Dialogue: 1,0:00:03.56,0:00:03.60,ActiveVerse,,0,0,0,,{\hl 5.114}ありがとう 世界
+Dialogue: 1,0:00:03.60,0:00:03.64,ActiveVerse,,0,0,0,,{\hl 5.171}ありがとう 世界
+Dialogue: 1,0:00:03.64,0:00:03.68,ActiveVerse,,0,0,0,,{\hl 5.229}ありがとう 世界
+Dialogue: 1,0:00:03.68,0:00:03.72,ActiveVerse,,0,0,0,,{\hl 5.286}ありがとう 世界
+Dialogue: 1,0:00:03.72,0:00:03.76,ActiveVerse,,0,0,0,,{\hl 5.343}ありがとう 世界
+Dialogue: 1,0:00:03.76,0:00:03.80,ActiveVerse,,0,0,0,,{\hl 5.400}ありがとう 世界
+Dialogue: 1,0:00:03.80,0:00:03.84,ActiveVerse,,0,0,0,,{\hl 5.457}ありがとう 世界
+Dialogue: 1,0:00:03.84,0:00:03.88,ActiveVerse,,0,0,0,,{\hl 5.514}ありがとう 世界
+Dialogue: 1,0:00:03.88,0:00:03.92,ActiveVerse,,0,0,0,,{\hl 5.571}ありがとう 世界
+Dialogue: 1,0:00:03.92,0:00:03.96,ActiveVerse,,0,0,0,,{\hl 5.629}ありがとう 世界
+Dialogue: 1,0:00:03.96,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 5.686}ありがとう 世界
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 5.743}ありがとう 世界
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 5.800}ありがとう 世界
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 5.857}ありがとう 世界
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 5.914}ありがとう 世界
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 5.971}ありがとう 世界
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 6.011}ありがとう 世界
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 6.033}ありがとう 世界
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 6.056}ありがとう 世界
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 6.078}ありがとう 世界
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 6.100}ありがとう 世界
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 6.122}ありがとう 世界
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 6.144}ありがとう 世界
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 6.167}ありがとう 世界
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 6.189}ありがとう 世界
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 6.211}ありがとう 世界
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 6.233}ありがとう 世界
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 6.256}ありがとう 世界
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 6.278}ありがとう 世界
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 6.300}ありがとう 世界
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 6.322}ありがとう 世界
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.344}ありがとう 世界
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.367}ありがとう 世界
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.389}ありがとう 世界
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.411}ありがとう 世界
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.433}ありがとう 世界
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 6.456}ありがとう 世界
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 6.478}ありがとう 世界
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 6.500}ありがとう 世界
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 6.522}ありがとう 世界
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 6.544}ありがとう 世界
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 6.567}ありがとう 世界
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 6.589}ありがとう 世界
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 6.611}ありがとう 世界
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 6.633}ありがとう 世界
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 6.656}ありがとう 世界
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 6.678}ありがとう 世界
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 6.700}ありがとう 世界
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 6.722}ありがとう 世界
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 6.744}ありがとう 世界
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 6.767}ありがとう 世界
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 6.789}ありがとう 世界
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 6.811}ありがとう 世界
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 6.833}ありがとう 世界
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 6.856}ありがとう 世界
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 6.878}ありがとう 世界
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 6.900}ありがとう 世界
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 6.922}ありがとう 世界
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 6.944}ありがとう 世界
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 6.967}ありがとう 世界
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 6.989}ありがとう 世界
+--- ass theme 0 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,日本語 - 歌手
+Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{\hl 0.000}ありがとう 世界
+Dialogue: 1,0:00:01.00,0:00:01.04,ActiveVerse,,0,0,0,,{\hl 0.050}ありがとう 世界
+Dialogue: 1,0:00:01.04,0:00:01.08,ActiveVerse,,0,0,0,,{\hl 0.150}ありがとう 世界
+Dialogue: 1,0:00:01.08,0:00:01.12,ActiveVerse,,0,0,0,,{\hl 0.250}ありがとう 世界
+Dialogue: 1,0:00:01.12,0:00:01.16,ActiveVerse,,0,0,0,,{\hl 0.350}ありがとう 世界
+Dialogue: 1,0:00:01.16,0:00:01.20,ActiveVerse,,0,0,0,,{\hl 0.450}ありがとう 世界
+Dialogue: 1,0:00:01.20,0:00:01.24,ActiveVerse,,0,0,0,,{\hl 0.550}ありがとう 世界
+Dialogue: 1,0:00:01.24,0:00:01.28,ActiveVerse,,0,0,0,,{\hl 0.650}ありがとう 世界
+Dialogue: 1,0:00:01.28,0:00:01.32,ActiveVerse,,0,0,0,,{\hl 0.750}ありがとう 世界
+Dialogue: 1,0:00:01.32,0:00:01.36,ActiveVerse,,0,0,0,,{\hl 0.850}ありがとう 世界
+Dialogue: 1,0:00:01.36,0:00:01.40,ActiveVerse,,0,0,0,,{\hl 0.950}ありがとう 世界
+Dialogue: 1,0:00:01.40,0:00:01.44,ActiveVerse,,0,0,0,,{\hl 1.050}ありがとう 世界
+Dialogue: 1,0:00:01.44,0:00:01.48,ActiveVerse,,0,0,0,,{\hl 1.150}ありがとう 世界
+Dialogue: 1,0:00:01.48,0:00:01.52,ActiveVerse,,0,0,0,,{\hl 1.250}ありがとう 世界
+Dialogue: 1,0:00:01.52,0:00:01.56,ActiveVerse,,0,0,0,,{\hl 1.350}ありがとう 世界
+Dialogue: 1,0:00:01.56,0:00:01.60,ActiveVerse,,0,0,0,,{\hl 1.450}ありがとう 世界
+Dialogue: 1,0:00:01.60,0:00:01.64,ActiveVerse,,0,0,0,,{\hl 1.550}ありがとう 世界
+Dialogue: 1,0:00:01.64,0:00:01.68,ActiveVerse,,0,0,0,,{\hl 1.650}ありがとう 世界
+Dialogue: 1,0:00:01.68,0:00:01.72,ActiveVerse,,0,0,0,,{\hl 1.750}ありがとう 世界
+Dialogue: 1,0:00:01.72,0:00:01.76,ActiveVerse,,0,0,0,,{\hl 1.850}ありがとう 世界
+Dialogue: 1,0:00:01.76,0:00:01.80,ActiveVerse,,0,0,0,,{\hl 1.950}ありがとう 世界
+Dialogue: 1,0:00:01.80,0:00:01.84,ActiveVerse,,0,0,0,,{\hl 2.050}ありがとう 世界
+Dialogue: 1,0:00:01.84,0:00:01.88,ActiveVerse,,0,0,0,,{\hl 2.150}ありがとう 世界
+Dialogue: 1,0:00:01.88,0:00:01.92,ActiveVerse,,0,0,0,,{\hl 2.250}ありがとう 世界
+Dialogue: 1,0:00:01.92,0:00:01.96,ActiveVerse,,0,0,0,,{\hl 2.350}ありがとう 世界
+Dialogue: 1,0:00:01.96,0:00:02.00,ActiveVerse,,0,0,0,,{\hl 2.450}ありがとう 世界
+Dialogue: 1,0:00:02.00,0:00:02.04,ActiveVerse,,0,0,0,,{\hl 2.550}ありがとう 世界
+Dialogue: 1,0:00:02.04,0:00:02.08,ActiveVerse,,0,0,0,,{\hl 2.650}ありがとう 世界
+Dialogue: 1,0:00:02.08,0:00:02.12,ActiveVerse,,0,0,0,,{\hl 2.750}ありがとう 世界
+Dialogue: 1,0:00:02.12,0:00:02.16,ActiveVerse,,0,0,0,,{\hl 2.850}ありがとう 世界
+Dialogue: 1,0:00:02.16,0:00:02.20,ActiveVerse,,0,0,0,,{\hl 2.950}ありがとう 世界
+Dialogue: 1,0:00:02.20,0:00:02.24,ActiveVerse,,0,0,0,,{\hl 3.050}ありがとう 世界
+Dialogue: 1,0:00:02.24,0:00:02.28,ActiveVerse,,0,0,0,,{\hl 3.150}ありがとう 世界
+Dialogue: 1,0:00:02.28,0:00:02.32,ActiveVerse,,0,0,0,,{\hl 3.250}ありがとう 世界
+Dialogue: 1,0:00:02.32,0:00:02.36,ActiveVerse,,0,0,0,,{\hl 3.350}ありがとう 世界
+Dialogue: 1,0:00:02.36,0:00:02.40,ActiveVerse,,0,0,0,,{\hl 3.450}ありがとう 世界
+Dialogue: 1,0:00:02.40,0:00:02.44,ActiveVerse,,0,0,0,,{\hl 3.550}ありがとう 世界
+Dialogue: 1,0:00:02.44,0:00:02.48,ActiveVerse,,0,0,0,,{\hl 3.650}ありがとう 世界
+Dialogue: 1,0:00:02.48,0:00:02.52,ActiveVerse,,0,0,0,,{\hl 3.750}ありがとう 世界
+Dialogue: 1,0:00:02.52,0:00:02.56,ActiveVerse,,0,0,0,,{\hl 3.850}ありがとう 世界
+Dialogue: 1,0:00:02.56,0:00:02.60,ActiveVerse,,0,0,0,,{\hl 3.950}ありがとう 世界
+Dialogue: 1,0:00:02.60,0:00:02.64,ActiveVerse,,0,0,0,,{\hl 4.050}ありがとう 世界
+Dialogue: 1,0:00:02.64,0:00:02.68,ActiveVerse,,0,0,0,,{\hl 4.150}ありがとう 世界
+Dialogue: 1,0:00:02.68,0:00:02.72,ActiveVerse,,0,0,0,,{\hl 4.250}ありがとう 世界
+Dialogue: 1,0:00:02.72,0:00:02.76,ActiveVerse,,0,0,0,,{\hl 4.350}ありがとう 世界
+Dialogue: 1,0:00:02.76,0:00:02.80,ActiveVerse,,0,0,0,,{\hl 4.450}ありがとう 世界
+Dialogue: 1,0:00:02.80,0:00:02.84,ActiveVerse,,0,0,0,,{\hl 4.550}ありがとう 世界
+Dialogue: 1,0:00:02.84,0:00:02.88,ActiveVerse,,0,0,0,,{\hl 4.650}ありがとう 世界
+Dialogue: 1,0:00:02.88,0:00:02.92,ActiveVerse,,0,0,0,,{\hl 4.750}ありがとう 世界
+Dialogue: 1,0:00:02.92,0:00:02.96,ActiveVerse,,0,0,0,,{\hl 4.850}ありがとう 世界
+Dialogue: 1,0:00:02.96,0:00:03.00,ActiveVerse,,0,0,0,,{\hl 4.950}ありがとう 世界
+Dialogue: 1,0:00:03.00,0:00:03.52,ActiveVerse,,0,0,0,,{\hl 5.000}ありがとう 世界
+Dialogue: 1,0:00:03.52,0:00:03.56,ActiveVerse,,0,0,0,,{\hl 5.057}ありがとう 世界
+Dialogue: 1,0:00:03.56,0:00:03.60,ActiveVerse,,0,0,0,,{\hl 5.114}ありがとう 世界
+Dialogue: 1,0:00:03.60,0:00:03.64,ActiveVerse,,0,0,0,,{\hl 5.171}ありがとう 世界
+Dialogue: 1,0:00:03.64,0:00:03.68,ActiveVerse,,0,0,0,,{\hl 5.229}ありがとう 世界
+Dialogue: 1,0:00:03.68,0:00:03.72,ActiveVerse,,0,0,0,,{\hl 5.286}ありがとう 世界
+Dialogue: 1,0:00:03.72,0:00:03.76,ActiveVerse,,0,0,0,,{\hl 5.343}ありがとう 世界
+Dialogue: 1,0:00:03.76,0:00:03.80,ActiveVerse,,0,0,0,,{\hl 5.400}ありがとう 世界
+Dialogue: 1,0:00:03.80,0:00:03.84,ActiveVerse,,0,0,0,,{\hl 5.457}ありがとう 世界
+Dialogue: 1,0:00:03.84,0:00:03.88,ActiveVerse,,0,0,0,,{\hl 5.514}ありがとう 世界
+Dialogue: 1,0:00:03.88,0:00:03.92,ActiveVerse,,0,0,0,,{\hl 5.571}ありがとう 世界
+Dialogue: 1,0:00:03.92,0:00:03.96,ActiveVerse,,0,0,0,,{\hl 5.629}ありがとう 世界
+Dialogue: 1,0:00:03.96,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 5.686}ありがとう 世界
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 5.743}ありがとう 世界
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 5.800}ありがとう 世界
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 5.857}ありがとう 世界
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 5.914}ありがとう 世界
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 5.971}ありがとう 世界
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 6.011}ありがとう 世界
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 6.033}ありがとう 世界
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 6.056}ありがとう 世界
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 6.078}ありがとう 世界
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 6.100}ありがとう 世界
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 6.122}ありがとう 世界
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 6.144}ありがとう 世界
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 6.167}ありがとう 世界
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 6.189}ありがとう 世界
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 6.211}ありがとう 世界
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 6.233}ありがとう 世界
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 6.256}ありがとう 世界
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 6.278}ありがとう 世界
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 6.300}ありがとう 世界
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 6.322}ありがとう 世界
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.344}ありがとう 世界
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.367}ありがとう 世界
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.389}ありがとう 世界
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.411}ありがとう 世界
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.433}ありがとう 世界
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 6.456}ありがとう 世界
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 6.478}ありがとう 世界
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 6.500}ありがとう 世界
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 6.522}ありがとう 世界
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 6.544}ありがとう 世界
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 6.567}ありがとう 世界
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 6.589}ありがとう 世界
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 6.611}ありがとう 世界
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 6.633}ありがとう 世界
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 6.656}ありがとう 世界
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 6.678}ありがとう 世界
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 6.700}ありがとう 世界
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 6.722}ありがとう 世界
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 6.744}ありがとう 世界
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 6.767}ありがとう 世界
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 6.789}ありがとう 世界
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 6.811}ありがとう 世界
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 6.833}ありがとう 世界
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 6.856}ありがとう 世界
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 6.878}ありがとう 世界
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 6.900}ありがとう 世界
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 6.922}ありがとう 世界
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 6.944}ありがとう 世界
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 6.967}ありがとう 世界
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 6.989}ありがとう 世界
+Dialogue: 1,0:00:06.00,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 7.000}ありがとう 世界
+--- ass theme 1 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,日本語 - 歌手
+Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{\hl 0.000}ありがとう 世界
+Dialogue: 1,0:00:01.00,0:00:01.04,ActiveVerse,,0,0,0,,{\hl 0.050}ありがとう 世界
+Dialogue: 1,0:00:01.04,0:00:01.08,ActiveVerse,,0,0,0,,{\hl 0.150}ありがとう 世界
+Dialogue: 1,0:00:01.08,0:00:01.12,ActiveVerse,,0,0,0,,{\hl 0.250}ありがとう 世界
+Dialogue: 1,0:00:01.12,0:00:01.16,ActiveVerse,,0,0,0,,{\hl 0.350}ありがとう 世界
+Dialogue: 1,0:00:01.16,0:00:01.20,ActiveVerse,,0,0,0,,{\hl 0.450}ありがとう 世界
+Dialogue: 1,0:00:01.20,0:00:01.24,ActiveVerse,,0,0,0,,{\hl 0.550}ありがとう 世界
+Dialogue: 1,0:00:01.24,0:00:01.28,ActiveVerse,,0,0,0,,{\hl 0.650}ありがとう 世界
+Dialogue: 1,0:00:01.28,0:00:01.32,ActiveVerse,,0,0,0,,{\hl 0.750}ありがとう 世界
+Dialogue: 1,0:00:01.32,0:00:01.36,ActiveVerse,,0,0,0,,{\hl 0.850}ありがとう 世界
+Dialogue: 1,0:00:01.36,0:00:01.40,ActiveVerse,,0,0,0,,{\hl 0.950}ありがとう 世界
+Dialogue: 1,0:00:01.40,0:00:01.44,ActiveVerse,,0,0,0,,{\hl 1.050}ありがとう 世界
+Dialogue: 1,0:00:01.44,0:00:01.48,ActiveVerse,,0,0,0,,{\hl 1.150}ありがとう 世界
+Dialogue: 1,0:00:01.48,0:00:01.52,ActiveVerse,,0,0,0,,{\hl 1.250}ありがとう 世界
+Dialogue: 1,0:00:01.52,0:00:01.56,ActiveVerse,,0,0,0,,{\hl 1.350}ありがとう 世界
+Dialogue: 1,0:00:01.56,0:00:01.60,ActiveVerse,,0,0,0,,{\hl 1.450}ありがとう 世界
+Dialogue: 1,0:00:01.60,0:00:01.64,ActiveVerse,,0,0,0,,{\hl 1.550}ありがとう 世界
+Dialogue: 1,0:00:01.64,0:00:01.68,ActiveVerse,,0,0,0,,{\hl 1.650}ありがとう 世界
+Dialogue: 1,0:00:01.68,0:00:01.72,ActiveVerse,,0,0,0,,{\hl 1.750}ありがとう 世界
+Dialogue: 1,0:00:01.72,0:00:01.76,ActiveVerse,,0,0,0,,{\hl 1.850}ありがとう 世界
+Dialogue: 1,0:00:01.76,0:00:01.80,ActiveVerse,,0,0,0,,{\hl 1.950}ありがとう 世界
+Dialogue: 1,0:00:01.80,0:00:01.84,ActiveVerse,,0,0,0,,{\hl 2.050}ありがとう 世界
+Dialogue: 1,0:00:01.84,0:00:01.88,ActiveVerse,,0,0,0,,{\hl 2.150}ありがとう 世界
+Dialogue: 1,0:00:01.88,0:00:01.92,ActiveVerse,,0,0,0,,{\hl 2.250}ありがとう 世界
+Dialogue: 1,0:00:01.92,0:00:01.96,ActiveVerse,,0,0,0,,{\hl 2.350}ありがとう 世界
+Dialogue: 1,0:00:01.96,0:00:02.00,ActiveVerse,,0,0,0,,{\hl 2.450}ありがとう 世界
+Dialogue: 1,0:00:02.00,0:00:02.04,ActiveVerse,,0,0,0,,{\hl 2.550}ありがとう 世界
+Dialogue: 1,0:00:02.04,0:00:02.08,ActiveVerse,,0,0,0,,{\hl 2.650}ありがとう 世界
+Dialogue: 1,0:00:02.08,0:00:02.12,ActiveVerse,,0,0,0,,{\hl 2.750}ありがとう 世界
+Dialogue: 1,0:00:02.12,0:00:02.16,ActiveVerse,,0,0,0,,{\hl 2.850}ありがとう 世界
+Dialogue: 1,0:00:02.16,0:00:02.20,ActiveVerse,,0,0,0,,{\hl 2.950}ありがとう 世界
+Dialogue: 1,0:00:02.20,0:00:02.24,ActiveVerse,,0,0,0,,{\hl 3.050}ありがとう 世界
+Dialogue: 1,0:00:02.24,0:00:02.28,ActiveVerse,,0,0,0,,{\hl 3.150}ありがとう 世界
+Dialogue: 1,0:00:02.28,0:00:02.32,ActiveVerse,,0,0,0,,{\hl 3.250}ありがとう 世界
+Dialogue: 1,0:00:02.32,0:00:02.36,ActiveVerse,,0,0,0,,{\hl 3.350}ありがとう 世界
+Dialogue: 1,0:00:02.36,0:00:02.40,ActiveVerse,,0,0,0,,{\hl 3.450}ありがとう 世界
+Dialogue: 1,0:00:02.40,0:00:02.44,ActiveVerse,,0,0,0,,{\hl 3.550}ありがとう 世界
+Dialogue: 1,0:00:02.44,0:00:02.48,ActiveVerse,,0,0,0,,{\hl 3.650}ありがとう 世界
+Dialogue: 1,0:00:02.48,0:00:02.52,ActiveVerse,,0,0,0,,{\hl 3.750}ありがとう 世界
+Dialogue: 1,0:00:02.52,0:00:02.56,ActiveVerse,,0,0,0,,{\hl 3.850}ありがとう 世界
+Dialogue: 1,0:00:02.56,0:00:02.60,ActiveVerse,,0,0,0,,{\hl 3.950}ありがとう 世界
+Dialogue: 1,0:00:02.60,0:00:02.64,ActiveVerse,,0,0,0,,{\hl 4.050}ありがとう 世界
+Dialogue: 1,0:00:02.64,0:00:02.68,ActiveVerse,,0,0,0,,{\hl 4.150}ありがとう 世界
+Dialogue: 1,0:00:02.68,0:00:02.72,ActiveVerse,,0,0,0,,{\hl 4.250}ありがとう 世界
+Dialogue: 1,0:00:02.72,0:00:02.76,ActiveVerse,,0,0,0,,{\hl 4.350}ありがとう 世界
+Dialogue: 1,0:00:02.76,0:00:02.80,ActiveVerse,,0,0,0,,{\hl 4.450}ありがとう 世界
+Dialogue: 1,0:00:02.80,0:00:02.84,ActiveVerse,,0,0,0,,{\hl 4.550}ありがとう 世界
+Dialogue: 1,0:00:02.84,0:00:02.88,ActiveVerse,,0,0,0,,{\hl 4.650}ありがとう 世界
+Dialogue: 1,0:00:02.88,0:00:02.92,ActiveVerse,,0,0,0,,{\hl 4.750}ありがとう 世界
+Dialogue: 1,0:00:02.92,0:00:02.96,ActiveVerse,,0,0,0,,{\hl 4.850}ありがとう 世界
+Dialogue: 1,0:00:02.96,0:00:03.00,ActiveVerse,,0,0,0,,{\hl 4.950}ありがとう 世界
+Dialogue: 1,0:00:03.00,0:00:03.52,ActiveVerse,,0,0,0,,{\hl 5.000}ありがとう 世界
+Dialogue: 1,0:00:03.52,0:00:03.56,ActiveVerse,,0,0,0,,{\hl 5.057}ありがとう 世界
+Dialogue: 1,0:00:03.56,0:00:03.60,ActiveVerse,,0,0,0,,{\hl 5.114}ありがとう 世界
+Dialogue: 1,0:00:03.60,0:00:03.64,ActiveVerse,,0,0,0,,{\hl 5.171}ありがとう 世界
+Dialogue: 1,0:00:03.64,0:00:03.68,ActiveVerse,,0,0,0,,{\hl 5.229}ありがとう 世界
+Dialogue: 1,0:00:03.68,0:00:03.72,ActiveVerse,,0,0,0,,{\hl 5.286}ありがとう 世界
+Dialogue: 1,0:00:03.72,0:00:03.76,ActiveVerse,,0,0,0,,{\hl 5.343}ありがとう 世界
+Dialogue: 1,0:00:03.76,0:00:03.80,ActiveVerse,,0,0,0,,{\hl 5.400}ありがとう 世界
+Dialogue: 1,0:00:03.80,0:00:03.84,ActiveVerse,,0,0,0,,{\hl 5.457}ありがとう 世界
+Dialogue: 1,0:00:03.84,0:00:03.88,ActiveVerse,,0,0,0,,{\hl 5.514}ありがとう 世界
+Dialogue: 1,0:00:03.88,0:00:03.92,ActiveVerse,,0,0,0,,{\hl 5.571}ありがとう 世界
+Dialogue: 1,0:00:03.92,0:00:03.96,ActiveVerse,,0,0,0,,{\hl 5.629}ありがとう 世界
+Dialogue: 1,0:00:03.96,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 5.686}ありがとう 世界
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 5.743}ありがとう 世界
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 5.800}ありがとう 世界
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 5.857}ありがとう 世界
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 5.914}ありがとう 世界
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 5.971}ありがとう 世界
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 6.011}ありがとう 世界
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 6.033}ありがとう 世界
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 6.056}ありがとう 世界
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 6.078}ありがとう 世界
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 6.100}ありがとう 世界
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 6.122}ありがとう 世界
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 6.144}ありがとう 世界
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 6.167}ありがとう 世界
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 6.189}ありがとう 世界
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 6.211}ありがとう 世界
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 6.233}ありがとう 世界
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 6.256}ありがとう 世界
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 6.278}ありがとう 世界
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 6.300}ありがとう 世界
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 6.322}ありがとう 世界
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.344}ありがとう 世界
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.367}ありがとう 世界
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.389}ありがとう 世界
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.411}ありがとう 世界
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.433}ありがとう 世界
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 6.456}ありがとう 世界
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 6.478}ありがとう 世界
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 6.500}ありがとう 世界
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 6.522}ありがとう 世界
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 6.544}ありがとう 世界
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 6.567}ありがとう 世界
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 6.589}ありがとう 世界
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 6.611}ありがとう 世界
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 6.633}ありがとう 世界
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 6.656}ありがとう 世界
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 6.678}ありがとう 世界
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 6.700}ありがとう 世界
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 6.722}ありがとう 世界
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 6.744}ありがとう 世界
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 6.767}ありがとう 世界
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 6.789}ありがとう 世界
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 6.811}ありがとう 世界
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 6.833}ありがとう 世界
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 6.856}ありがとう 世界
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 6.878}ありがとう 世界
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 6.900}ありがとう 世界
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 6.922}ありがとう 世界
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 6.944}ありがとう 世界
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 6.967}ありがとう 世界
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 6.989}ありがとう 世界
+--- ass theme 1 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,160,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,日本語 - 歌手
+Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{\hl 0.000}ありがとう 世界
+Dialogue: 1,0:00:01.00,0:00:01.04,ActiveVerse,,0,0,0,,{\hl 0.050}ありがとう 世界
+Dialogue: 1,0:00:01.04,0:00:01.08,ActiveVerse,,0,0,0,,{\hl 0.150}ありがとう 世界
+Dialogue: 1,0:00:01.08,0:00:01.12,ActiveVerse,,0,0,0,,{\hl 0.250}ありがとう 世界
+Dialogue: 1,0:00:01.12,0:00:01.16,ActiveVerse,,0,0,0,,{\hl 0.350}ありがとう 世界
+Dialogue: 1,0:00:01.16,0:00:01.20,ActiveVerse,,0,0,0,,{\hl 0.450}ありがとう 世界
+Dialogue: 1,0:00:01.20,0:00:01.24,ActiveVerse,,0,0,0,,{\hl 0.550}ありがとう 世界
+Dialogue: 1,0:00:01.24,0:00:01.28,ActiveVerse,,0,0,0,,{\hl 0.650}ありがとう 世界
+Dialogue: 1,0:00:01.28,0:00:01.32,ActiveVerse,,0,0,0,,{\hl 0.750}ありがとう 世界
+Dialogue: 1,0:00:01.32,0:00:01.36,ActiveVerse,,0,0,0,,{\hl 0.850}ありがとう 世界
+Dialogue: 1,0:00:01.36,0:00:01.40,ActiveVerse,,0,0,0,,{\hl 0.950}ありがとう 世界
+Dialogue: 1,0:00:01.40,0:00:01.44,ActiveVerse,,0,0,0,,{\hl 1.050}ありがとう 世界
+Dialogue: 1,0:00:01.44,0:00:01.48,ActiveVerse,,0,0,0,,{\hl 1.150}ありがとう 世界
+Dialogue: 1,0:00:01.48,0:00:01.52,ActiveVerse,,0,0,0,,{\hl 1.250}ありがとう 世界
+Dialogue: 1,0:00:01.52,0:00:01.56,ActiveVerse,,0,0,0,,{\hl 1.350}ありがとう 世界
+Dialogue: 1,0:00:01.56,0:00:01.60,ActiveVerse,,0,0,0,,{\hl 1.450}ありがとう 世界
+Dialogue: 1,0:00:01.60,0:00:01.64,ActiveVerse,,0,0,0,,{\hl 1.550}ありがとう 世界
+Dialogue: 1,0:00:01.64,0:00:01.68,ActiveVerse,,0,0,0,,{\hl 1.650}ありがとう 世界
+Dialogue: 1,0:00:01.68,0:00:01.72,ActiveVerse,,0,0,0,,{\hl 1.750}ありがとう 世界
+Dialogue: 1,0:00:01.72,0:00:01.76,ActiveVerse,,0,0,0,,{\hl 1.850}ありがとう 世界
+Dialogue: 1,0:00:01.76,0:00:01.80,ActiveVerse,,0,0,0,,{\hl 1.950}ありがとう 世界
+Dialogue: 1,0:00:01.80,0:00:01.84,ActiveVerse,,0,0,0,,{\hl 2.050}ありがとう 世界
+Dialogue: 1,0:00:01.84,0:00:01.88,ActiveVerse,,0,0,0,,{\hl 2.150}ありがとう 世界
+Dialogue: 1,0:00:01.88,0:00:01.92,ActiveVerse,,0,0,0,,{\hl 2.250}ありがとう 世界
+Dialogue: 1,0:00:01.92,0:00:01.96,ActiveVerse,,0,0,0,,{\hl 2.350}ありがとう 世界
+Dialogue: 1,0:00:01.96,0:00:02.00,ActiveVerse,,0,0,0,,{\hl 2.450}ありがとう 世界
+Dialogue: 1,0:00:02.00,0:00:02.04,ActiveVerse,,0,0,0,,{\hl 2.550}ありがとう 世界
+Dialogue: 1,0:00:02.04,0:00:02.08,ActiveVerse,,0,0,0,,{\hl 2.650}ありがとう 世界
+Dialogue: 1,0:00:02.08,0:00:02.12,ActiveVerse,,0,0,0,,{\hl 2.750}ありがとう 世界
+Dialogue: 1,0:00:02.12,0:00:02.16,ActiveVerse,,0,0,0,,{\hl 2.850}ありがとう 世界
+Dialogue: 1,0:00:02.16,0:00:02.20,ActiveVerse,,0,0,0,,{\hl 2.950}ありがとう 世界
+Dialogue: 1,0:00:02.20,0:00:02.24,ActiveVerse,,0,0,0,,{\hl 3.050}ありがとう 世界
+Dialogue: 1,0:00:02.24,0:00:02.28,ActiveVerse,,0,0,0,,{\hl 3.150}ありがとう 世界
+Dialogue: 1,0:00:02.28,0:00:02.32,ActiveVerse,,0,0,0,,{\hl 3.250}ありがとう 世界
+Dialogue: 1,0:00:02.32,0:00:02.36,ActiveVerse,,0,0,0,,{\hl 3.350}ありがとう 世界
+Dialogue: 1,0:00:02.36,0:00:02.40,ActiveVerse,,0,0,0,,{\hl 3.450}ありがとう 世界
+Dialogue: 1,0:00:02.40,0:00:02.44,ActiveVerse,,0,0,0,,{\hl 3.550}ありがとう 世界
+Dialogue: 1,0:00:02.44,0:00:02.48,ActiveVerse,,0,0,0,,{\hl 3.650}ありがとう 世界
+Dialogue: 1,0:00:02.48,0:00:02.52,ActiveVerse,,0,0,0,,{\hl 3.750}ありがとう 世界
+Dialogue: 1,0:00:02.52,0:00:02.56,ActiveVerse,,0,0,0,,{\hl 3.850}ありがとう 世界
+Dialogue: 1,0:00:02.56,0:00:02.60,ActiveVerse,,0,0,0,,{\hl 3.950}ありがとう 世界
+Dialogue: 1,0:00:02.60,0:00:02.64,ActiveVerse,,0,0,0,,{\hl 4.050}ありがとう 世界
+Dialogue: 1,0:00:02.64,0:00:02.68,ActiveVerse,,0,0,0,,{\hl 4.150}ありがとう 世界
+Dialogue: 1,0:00:02.68,0:00:02.72,ActiveVerse,,0,0,0,,{\hl 4.250}ありがとう 世界
+Dialogue: 1,0:00:02.72,0:00:02.76,ActiveVerse,,0,0,0,,{\hl 4.350}ありがとう 世界
+Dialogue: 1,0:00:02.76,0:00:02.80,ActiveVerse,,0,0,0,,{\hl 4.450}ありがとう 世界
+Dialogue: 1,0:00:02.80,0:00:02.84,ActiveVerse,,0,0,0,,{\hl 4.550}ありがとう 世界
+Dialogue: 1,0:00:02.84,0:00:02.88,ActiveVerse,,0,0,0,,{\hl 4.650}ありがとう 世界
+Dialogue: 1,0:00:02.88,0:00:02.92,ActiveVerse,,0,0,0,,{\hl 4.750}ありがとう 世界
+Dialogue: 1,0:00:02.92,0:00:02.96,ActiveVerse,,0,0,0,,{\hl 4.850}ありがとう 世界
+Dialogue: 1,0:00:02.96,0:00:03.00,ActiveVerse,,0,0,0,,{\hl 4.950}ありがとう 世界
+Dialogue: 1,0:00:03.00,0:00:03.52,ActiveVerse,,0,0,0,,{\hl 5.000}ありがとう 世界
+Dialogue: 1,0:00:03.52,0:00:03.56,ActiveVerse,,0,0,0,,{\hl 5.057}ありがとう 世界
+Dialogue: 1,0:00:03.56,0:00:03.60,ActiveVerse,,0,0,0,,{\hl 5.114}ありがとう 世界
+Dialogue: 1,0:00:03.60,0:00:03.64,ActiveVerse,,0,0,0,,{\hl 5.171}ありがとう 世界
+Dialogue: 1,0:00:03.64,0:00:03.68,ActiveVerse,,0,0,0,,{\hl 5.229}ありがとう 世界
+Dialogue: 1,0:00:03.68,0:00:03.72,ActiveVerse,,0,0,0,,{\hl 5.286}ありがとう 世界
+Dialogue: 1,0:00:03.72,0:00:03.76,ActiveVerse,,0,0,0,,{\hl 5.343}ありがとう 世界
+Dialogue: 1,0:00:03.76,0:00:03.80,ActiveVerse,,0,0,0,,{\hl 5.400}ありがとう 世界
+Dialogue: 1,0:00:03.80,0:00:03.84,ActiveVerse,,0,0,0,,{\hl 5.457}ありがとう 世界
+Dialogue: 1,0:00:03.84,0:00:03.88,ActiveVerse,,0,0,0,,{\hl 5.514}ありがとう 世界
+Dialogue: 1,0:00:03.88,0:00:03.92,ActiveVerse,,0,0,0,,{\hl 5.571}ありがとう 世界
+Dialogue: 1,0:00:03.92,0:00:03.96,ActiveVerse,,0,0,0,,{\hl 5.629}ありがとう 世界
+Dialogue: 1,0:00:03.96,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 5.686}ありがとう 世界
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 5.743}ありがとう 世界
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 5.800}ありがとう 世界
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 5.857}ありがとう 世界
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 5.914}ありがとう 世界
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 5.971}ありがとう 世界
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 6.011}ありがとう 世界
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 6.033}ありがとう 世界
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 6.056}ありがとう 世界
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 6.078}ありがとう 世界
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 6.100}ありがとう 世界
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 6.122}ありがとう 世界
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 6.144}ありがとう 世界
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 6.167}ありがとう 世界
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 6.189}ありがとう 世界
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 6.211}ありがとう 世界
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 6.233}ありがとう 世界
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 6.256}ありがとう 世界
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 6.278}ありがとう 世界
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 6.300}ありがとう 世界
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 6.322}ありがとう 世界
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.344}ありがとう 世界
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.367}ありがとう 世界
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.389}ありがとう 世界
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.411}ありがとう 世界
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.433}ありがとう 世界
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 6.456}ありがとう 世界
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 6.478}ありがとう 世界
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 6.500}ありがとう 世界
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 6.522}ありがとう 世界
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 6.544}ありがとう 世界
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 6.567}ありがとう 世界
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 6.589}ありがとう 世界
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 6.611}ありがとう 世界
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 6.633}ありがとう 世界
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 6.656}ありがとう 世界
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 6.678}ありがとう 世界
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 6.700}ありがとう 世界
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 6.722}ありがとう 世界
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 6.744}ありがとう 世界
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 6.767}ありがとう 世界
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 6.789}ありがとう 世界
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 6.811}ありがとう 世界
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 6.833}ありがとう 世界
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 6.856}ありがとう 世界
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 6.878}ありがとう 世界
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 6.900}ありがとう 世界
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 6.922}ありがとう 世界
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 6.944}ありがとう 世界
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 6.967}ありがとう 世界
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 6.989}ありがとう 世界
+Dialogue: 1,0:00:06.00,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 7.000}ありがとう 世界

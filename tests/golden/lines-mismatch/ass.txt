@@ -1,0 +1,600 @@
+--- ass theme 0 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,144,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Edited after timing - A
+Dialogue: 1,0:00:00.00,0:00:05.00,ActiveVerse,,0,0,0,,changed text now
+Dialogue: 0,0:00:00.00,0:00:05.00,NextVerse,,0,0,0,,Next: only line timed
+Dialogue: 1,0:00:05.15,0:00:05.99,ActiveVerse,,0,0,0,,{\hl 0.000}only line timed
+Dialogue: 1,0:00:05.99,0:00:06.03,ActiveVerse,,0,0,0,,{\hl 0.043}only line timed
+Dialogue: 1,0:00:06.03,0:00:06.07,ActiveVerse,,0,0,0,,{\hl 0.217}only line timed
+Dialogue: 1,0:00:06.07,0:00:06.11,ActiveVerse,,0,0,0,,{\hl 0.390}only line timed
+Dialogue: 1,0:00:06.11,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.563}only line timed
+Dialogue: 1,0:00:06.15,0:00:06.19,ActiveVerse,,0,0,0,,{\hl 0.737}only line timed
+Dialogue: 1,0:00:06.19,0:00:06.23,ActiveVerse,,0,0,0,,{\hl 0.910}only line timed
+Dialogue: 1,0:00:06.23,0:00:06.27,ActiveVerse,,0,0,0,,{\hl 1.083}only line timed
+Dialogue: 1,0:00:06.27,0:00:06.31,ActiveVerse,,0,0,0,,{\hl 1.257}only line timed
+Dialogue: 1,0:00:06.31,0:00:06.35,ActiveVerse,,0,0,0,,{\hl 1.430}only line timed
+Dialogue: 1,0:00:06.35,0:00:06.39,ActiveVerse,,0,0,0,,{\hl 1.603}only line timed
+Dialogue: 1,0:00:06.39,0:00:06.43,ActiveVerse,,0,0,0,,{\hl 1.777}only line timed
+Dialogue: 1,0:00:06.43,0:00:06.47,ActiveVerse,,0,0,0,,{\hl 1.950}only line timed
+Dialogue: 1,0:00:06.47,0:00:06.51,ActiveVerse,,0,0,0,,{\hl 2.123}only line timed
+Dialogue: 1,0:00:06.51,0:00:06.55,ActiveVerse,,0,0,0,,{\hl 2.297}only line timed
+Dialogue: 1,0:00:06.55,0:00:06.59,ActiveVerse,,0,0,0,,{\hl 2.470}only line timed
+Dialogue: 1,0:00:06.59,0:00:06.63,ActiveVerse,,0,0,0,,{\hl 2.643}only line timed
+Dialogue: 1,0:00:06.63,0:00:06.67,ActiveVerse,,0,0,0,,{\hl 2.817}only line timed
+Dialogue: 1,0:00:06.67,0:00:06.71,ActiveVerse,,0,0,0,,{\hl 2.990}only line timed
+Dialogue: 1,0:00:06.71,0:00:06.75,ActiveVerse,,0,0,0,,{\hl 3.163}only line timed
+Dialogue: 1,0:00:06.75,0:00:06.79,ActiveVerse,,0,0,0,,{\hl 3.337}only line timed
+Dialogue: 1,0:00:06.79,0:00:06.83,ActiveVerse,,0,0,0,,{\hl 3.510}only line timed
+Dialogue: 1,0:00:06.83,0:00:06.87,ActiveVerse,,0,0,0,,{\hl 3.683}only line timed
+Dialogue: 1,0:00:06.87,0:00:06.91,ActiveVerse,,0,0,0,,{\hl 3.857}only line timed
+Dialogue: 1,0:00:06.91,0:00:06.95,ActiveVerse,,0,0,0,,{\hl 4.030}only line timed
+Dialogue: 1,0:00:06.95,0:00:06.99,ActiveVerse,,0,0,0,,{\hl 4.203}only line timed
+Dialogue: 1,0:00:06.99,0:00:07.03,ActiveVerse,,0,0,0,,{\hl 4.377}only line timed
+Dialogue: 1,0:00:07.03,0:00:07.07,ActiveVerse,,0,0,0,,{\hl 4.550}only line timed
+Dialogue: 1,0:00:07.07,0:00:07.11,ActiveVerse,,0,0,0,,{\hl 4.723}only line timed
+Dialogue: 1,0:00:07.11,0:00:07.15,ActiveVerse,,0,0,0,,{\hl 4.897}only line timed
+Dialogue: 1,0:00:07.15,0:00:07.19,ActiveVerse,,0,0,0,,{\hl 5.070}only line timed
+Dialogue: 1,0:00:07.19,0:00:07.23,ActiveVerse,,0,0,0,,{\hl 5.243}only line timed
+Dialogue: 1,0:00:07.23,0:00:07.27,ActiveVerse,,0,0,0,,{\hl 5.417}only line timed
+Dialogue: 1,0:00:07.27,0:00:07.31,ActiveVerse,,0,0,0,,{\hl 5.590}only line timed
+Dialogue: 1,0:00:07.31,0:00:07.35,ActiveVerse,,0,0,0,,{\hl 5.763}only line timed
+Dialogue: 1,0:00:07.35,0:00:07.39,ActiveVerse,,0,0,0,,{\hl 5.937}only line timed
+Dialogue: 1,0:00:07.39,0:00:07.43,ActiveVerse,,0,0,0,,{\hl 6.110}only line timed
+Dialogue: 1,0:00:07.43,0:00:07.47,ActiveVerse,,0,0,0,,{\hl 6.283}only line timed
+Dialogue: 1,0:00:07.47,0:00:07.51,ActiveVerse,,0,0,0,,{\hl 6.457}only line timed
+Dialogue: 1,0:00:07.51,0:00:07.55,ActiveVerse,,0,0,0,,{\hl 6.630}only line timed
+Dialogue: 1,0:00:07.55,0:00:07.59,ActiveVerse,,0,0,0,,{\hl 6.803}only line timed
+Dialogue: 1,0:00:07.59,0:00:07.63,ActiveVerse,,0,0,0,,{\hl 6.977}only line timed
+Dialogue: 1,0:00:07.63,0:00:07.67,ActiveVerse,,0,0,0,,{\hl 7.150}only line timed
+Dialogue: 1,0:00:07.67,0:00:07.71,ActiveVerse,,0,0,0,,{\hl 7.323}only line timed
+Dialogue: 1,0:00:07.71,0:00:07.75,ActiveVerse,,0,0,0,,{\hl 7.497}only line timed
+Dialogue: 1,0:00:07.75,0:00:07.79,ActiveVerse,,0,0,0,,{\hl 7.670}only line timed
+Dialogue: 1,0:00:07.79,0:00:07.83,ActiveVerse,,0,0,0,,{\hl 7.843}only line timed
+Dialogue: 1,0:00:07.83,0:00:07.87,ActiveVerse,,0,0,0,,{\hl 8.017}only line timed
+Dialogue: 1,0:00:07.87,0:00:07.91,ActiveVerse,,0,0,0,,{\hl 8.190}only line timed
+Dialogue: 1,0:00:07.91,0:00:07.95,ActiveVerse,,0,0,0,,{\hl 8.363}only line timed
+Dialogue: 1,0:00:07.95,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 8.537}only line timed
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 8.710}only line timed
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 8.883}only line timed
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 9.057}only line timed
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 9.230}only line timed
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 9.403}only line timed
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 9.577}only line timed
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 9.750}only line timed
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 9.923}only line timed
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 10.097}only line timed
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 10.270}only line timed
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 10.443}only line timed
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 10.617}only line timed
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 10.790}only line timed
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 10.963}only line timed
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 11.137}only line timed
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 11.310}only line timed
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 11.483}only line timed
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 11.657}only line timed
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 11.830}only line timed
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 12.003}only line timed
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 12.177}only line timed
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 12.350}only line timed
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 12.523}only line timed
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 12.697}only line timed
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 12.870}only line timed
+Dialogue: 1,0:00:08.99,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 12.978}only line timed
+Dialogue: 0,0:00:05.15,0:00:09.00,NextVerse,,0,0,0,,Next: words missing
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}words missing
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.060}words missing
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.300}words missing
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.540}words missing
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.780}words missing
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 1.020}words missing
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.260}words missing
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.500}words missing
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.740}words missing
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.980}words missing
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 2.220}words missing
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.460}words missing
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.700}words missing
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.940}words missing
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 3.180}words missing
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 3.420}words missing
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.660}words missing
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.900}words missing
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 4.140}words missing
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 4.380}words missing
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 4.620}words missing
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.860}words missing
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 5.100}words missing
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 5.340}words missing
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 5.580}words missing
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 5.820}words missing
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 6.060}words missing
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 6.300}words missing
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 6.540}words missing
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 6.780}words missing
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 7.020}words missing
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 7.260}words missing
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 7.500}words missing
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 7.740}words missing
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.980}words missing
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 8.220}words missing
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 8.460}words missing
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 8.700}words missing
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 8.940}words missing
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 9.180}words missing
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 9.420}words missing
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 9.660}words missing
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 9.900}words missing
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 10.140}words missing
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 10.380}words missing
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 10.620}words missing
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 10.860}words missing
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 11.100}words missing
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 11.340}words missing
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 11.580}words missing
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 11.820}words missing
+Dialogue: 1,0:00:11.99,0:00:12.00,ActiveVerse,,0,0,0,,{\hl 11.970}words missing
+--- ass theme 0 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,144,&H00FFFFFF,&H004DD8FF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FFFFFF,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Edited after timing - A
+Dialogue: 1,0:00:00.00,0:00:05.00,ActiveVerse,,0,0,0,,changed text now
+Dialogue: 0,0:00:00.00,0:00:05.00,NextVerse,,0,0,0,,Next: only line timed
+Dialogue: 1,0:00:05.15,0:00:05.99,ActiveVerse,,0,0,0,,{\hl 0.000}only line timed
+Dialogue: 1,0:00:05.99,0:00:06.03,ActiveVerse,,0,0,0,,{\hl 0.043}only line timed
+Dialogue: 1,0:00:06.03,0:00:06.07,ActiveVerse,,0,0,0,,{\hl 0.217}only line timed
+Dialogue: 1,0:00:06.07,0:00:06.11,ActiveVerse,,0,0,0,,{\hl 0.390}only line timed
+Dialogue: 1,0:00:06.11,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.563}only line timed
+Dialogue: 1,0:00:06.15,0:00:06.19,ActiveVerse,,0,0,0,,{\hl 0.737}only line timed
+Dialogue: 1,0:00:06.19,0:00:06.23,ActiveVerse,,0,0,0,,{\hl 0.910}only line timed
+Dialogue: 1,0:00:06.23,0:00:06.27,ActiveVerse,,0,0,0,,{\hl 1.083}only line timed
+Dialogue: 1,0:00:06.27,0:00:06.31,ActiveVerse,,0,0,0,,{\hl 1.257}only line timed
+Dialogue: 1,0:00:06.31,0:00:06.35,ActiveVerse,,0,0,0,,{\hl 1.430}only line timed
+Dialogue: 1,0:00:06.35,0:00:06.39,ActiveVerse,,0,0,0,,{\hl 1.603}only line timed
+Dialogue: 1,0:00:06.39,0:00:06.43,ActiveVerse,,0,0,0,,{\hl 1.777}only line timed
+Dialogue: 1,0:00:06.43,0:00:06.47,ActiveVerse,,0,0,0,,{\hl 1.950}only line timed
+Dialogue: 1,0:00:06.47,0:00:06.51,ActiveVerse,,0,0,0,,{\hl 2.123}only line timed
+Dialogue: 1,0:00:06.51,0:00:06.55,ActiveVerse,,0,0,0,,{\hl 2.297}only line timed
+Dialogue: 1,0:00:06.55,0:00:06.59,ActiveVerse,,0,0,0,,{\hl 2.470}only line timed
+Dialogue: 1,0:00:06.59,0:00:06.63,ActiveVerse,,0,0,0,,{\hl 2.643}only line timed
+Dialogue: 1,0:00:06.63,0:00:06.67,ActiveVerse,,0,0,0,,{\hl 2.817}only line timed
+Dialogue: 1,0:00:06.67,0:00:06.71,ActiveVerse,,0,0,0,,{\hl 2.990}only line timed
+Dialogue: 1,0:00:06.71,0:00:06.75,ActiveVerse,,0,0,0,,{\hl 3.163}only line timed
+Dialogue: 1,0:00:06.75,0:00:06.79,ActiveVerse,,0,0,0,,{\hl 3.337}only line timed
+Dialogue: 1,0:00:06.79,0:00:06.83,ActiveVerse,,0,0,0,,{\hl 3.510}only line timed
+Dialogue: 1,0:00:06.83,0:00:06.87,ActiveVerse,,0,0,0,,{\hl 3.683}only line timed
+Dialogue: 1,0:00:06.87,0:00:06.91,ActiveVerse,,0,0,0,,{\hl 3.857}only line timed
+Dialogue: 1,0:00:06.91,0:00:06.95,ActiveVerse,,0,0,0,,{\hl 4.030}only line timed
+Dialogue: 1,0:00:06.95,0:00:06.99,ActiveVerse,,0,0,0,,{\hl 4.203}only line timed
+Dialogue: 1,0:00:06.99,0:00:07.03,ActiveVerse,,0,0,0,,{\hl 4.377}only line timed
+Dialogue: 1,0:00:07.03,0:00:07.07,ActiveVerse,,0,0,0,,{\hl 4.550}only line timed
+Dialogue: 1,0:00:07.07,0:00:07.11,ActiveVerse,,0,0,0,,{\hl 4.723}only line timed
+Dialogue: 1,0:00:07.11,0:00:07.15,ActiveVerse,,0,0,0,,{\hl 4.897}only line timed
+Dialogue: 1,0:00:07.15,0:00:07.19,ActiveVerse,,0,0,0,,{\hl 5.070}only line timed
+Dialogue: 1,0:00:07.19,0:00:07.23,ActiveVerse,,0,0,0,,{\hl 5.243}only line timed
+Dialogue: 1,0:00:07.23,0:00:07.27,ActiveVerse,,0,0,0,,{\hl 5.417}only line timed
+Dialogue: 1,0:00:07.27,0:00:07.31,ActiveVerse,,0,0,0,,{\hl 5.590}only line timed
+Dialogue: 1,0:00:07.31,0:00:07.35,ActiveVerse,,0,0,0,,{\hl 5.763}only line timed
+Dialogue: 1,0:00:07.35,0:00:07.39,ActiveVerse,,0,0,0,,{\hl 5.937}only line timed
+Dialogue: 1,0:00:07.39,0:00:07.43,ActiveVerse,,0,0,0,,{\hl 6.110}only line timed
+Dialogue: 1,0:00:07.43,0:00:07.47,ActiveVerse,,0,0,0,,{\hl 6.283}only line timed
+Dialogue: 1,0:00:07.47,0:00:07.51,ActiveVerse,,0,0,0,,{\hl 6.457}only line timed
+Dialogue: 1,0:00:07.51,0:00:07.55,ActiveVerse,,0,0,0,,{\hl 6.630}only line timed
+Dialogue: 1,0:00:07.55,0:00:07.59,ActiveVerse,,0,0,0,,{\hl 6.803}only line timed
+Dialogue: 1,0:00:07.59,0:00:07.63,ActiveVerse,,0,0,0,,{\hl 6.977}only line timed
+Dialogue: 1,0:00:07.63,0:00:07.67,ActiveVerse,,0,0,0,,{\hl 7.150}only line timed
+Dialogue: 1,0:00:07.67,0:00:07.71,ActiveVerse,,0,0,0,,{\hl 7.323}only line timed
+Dialogue: 1,0:00:07.71,0:00:07.75,ActiveVerse,,0,0,0,,{\hl 7.497}only line timed
+Dialogue: 1,0:00:07.75,0:00:07.79,ActiveVerse,,0,0,0,,{\hl 7.670}only line timed
+Dialogue: 1,0:00:07.79,0:00:07.83,ActiveVerse,,0,0,0,,{\hl 7.843}only line timed
+Dialogue: 1,0:00:07.83,0:00:07.87,ActiveVerse,,0,0,0,,{\hl 8.017}only line timed
+Dialogue: 1,0:00:07.87,0:00:07.91,ActiveVerse,,0,0,0,,{\hl 8.190}only line timed
+Dialogue: 1,0:00:07.91,0:00:07.95,ActiveVerse,,0,0,0,,{\hl 8.363}only line timed
+Dialogue: 1,0:00:07.95,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 8.537}only line timed
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 8.710}only line timed
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 8.883}only line timed
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 9.057}only line timed
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 9.230}only line timed
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 9.403}only line timed
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 9.577}only line timed
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 9.750}only line timed
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 9.923}only line timed
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 10.097}only line timed
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 10.270}only line timed
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 10.443}only line timed
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 10.617}only line timed
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 10.790}only line timed
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 10.963}only line timed
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 11.137}only line timed
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 11.310}only line timed
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 11.483}only line timed
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 11.657}only line timed
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 11.830}only line timed
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 12.003}only line timed
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 12.177}only line timed
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 12.350}only line timed
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 12.523}only line timed
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 12.697}only line timed
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 12.870}only line timed
+Dialogue: 1,0:00:08.99,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 12.978}only line timed
+Dialogue: 0,0:00:05.15,0:00:09.00,NextVerse,,0,0,0,,Next: words missing
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}words missing
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.060}words missing
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.300}words missing
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.540}words missing
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.780}words missing
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 1.020}words missing
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.260}words missing
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.500}words missing
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.740}words missing
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.980}words missing
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 2.220}words missing
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.460}words missing
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.700}words missing
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.940}words missing
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 3.180}words missing
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 3.420}words missing
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.660}words missing
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.900}words missing
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 4.140}words missing
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 4.380}words missing
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 4.620}words missing
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.860}words missing
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 5.100}words missing
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 5.340}words missing
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 5.580}words missing
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 5.820}words missing
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 6.060}words missing
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 6.300}words missing
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 6.540}words missing
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 6.780}words missing
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 7.020}words missing
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 7.260}words missing
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 7.500}words missing
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 7.740}words missing
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.980}words missing
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 8.220}words missing
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 8.460}words missing
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 8.700}words missing
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 8.940}words missing
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 9.180}words missing
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 9.420}words missing
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 9.660}words missing
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 9.900}words missing
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 10.140}words missing
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 10.380}words missing
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 10.620}words missing
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 10.860}words missing
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 11.100}words missing
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 11.340}words missing
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 11.580}words missing
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 11.820}words missing
+Dialogue: 1,0:00:11.99,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 12.000}words missing
+--- ass theme 1 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,144,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Edited after timing - A
+Dialogue: 1,0:00:00.00,0:00:05.00,ActiveVerse,,0,0,0,,changed text now
+Dialogue: 0,0:00:00.00,0:00:05.00,NextVerse,,0,0,0,,Next: only line timed
+Dialogue: 1,0:00:05.15,0:00:05.99,ActiveVerse,,0,0,0,,{\hl 0.000}only line timed
+Dialogue: 1,0:00:05.99,0:00:06.03,ActiveVerse,,0,0,0,,{\hl 0.043}only line timed
+Dialogue: 1,0:00:06.03,0:00:06.07,ActiveVerse,,0,0,0,,{\hl 0.217}only line timed
+Dialogue: 1,0:00:06.07,0:00:06.11,ActiveVerse,,0,0,0,,{\hl 0.390}only line timed
+Dialogue: 1,0:00:06.11,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.563}only line timed
+Dialogue: 1,0:00:06.15,0:00:06.19,ActiveVerse,,0,0,0,,{\hl 0.737}only line timed
+Dialogue: 1,0:00:06.19,0:00:06.23,ActiveVerse,,0,0,0,,{\hl 0.910}only line timed
+Dialogue: 1,0:00:06.23,0:00:06.27,ActiveVerse,,0,0,0,,{\hl 1.083}only line timed
+Dialogue: 1,0:00:06.27,0:00:06.31,ActiveVerse,,0,0,0,,{\hl 1.257}only line timed
+Dialogue: 1,0:00:06.31,0:00:06.35,ActiveVerse,,0,0,0,,{\hl 1.430}only line timed
+Dialogue: 1,0:00:06.35,0:00:06.39,ActiveVerse,,0,0,0,,{\hl 1.603}only line timed
+Dialogue: 1,0:00:06.39,0:00:06.43,ActiveVerse,,0,0,0,,{\hl 1.777}only line timed
+Dialogue: 1,0:00:06.43,0:00:06.47,ActiveVerse,,0,0,0,,{\hl 1.950}only line timed
+Dialogue: 1,0:00:06.47,0:00:06.51,ActiveVerse,,0,0,0,,{\hl 2.123}only line timed
+Dialogue: 1,0:00:06.51,0:00:06.55,ActiveVerse,,0,0,0,,{\hl 2.297}only line timed
+Dialogue: 1,0:00:06.55,0:00:06.59,ActiveVerse,,0,0,0,,{\hl 2.470}only line timed
+Dialogue: 1,0:00:06.59,0:00:06.63,ActiveVerse,,0,0,0,,{\hl 2.643}only line timed
+Dialogue: 1,0:00:06.63,0:00:06.67,ActiveVerse,,0,0,0,,{\hl 2.817}only line timed
+Dialogue: 1,0:00:06.67,0:00:06.71,ActiveVerse,,0,0,0,,{\hl 2.990}only line timed
+Dialogue: 1,0:00:06.71,0:00:06.75,ActiveVerse,,0,0,0,,{\hl 3.163}only line timed
+Dialogue: 1,0:00:06.75,0:00:06.79,ActiveVerse,,0,0,0,,{\hl 3.337}only line timed
+Dialogue: 1,0:00:06.79,0:00:06.83,ActiveVerse,,0,0,0,,{\hl 3.510}only line timed
+Dialogue: 1,0:00:06.83,0:00:06.87,ActiveVerse,,0,0,0,,{\hl 3.683}only line timed
+Dialogue: 1,0:00:06.87,0:00:06.91,ActiveVerse,,0,0,0,,{\hl 3.857}only line timed
+Dialogue: 1,0:00:06.91,0:00:06.95,ActiveVerse,,0,0,0,,{\hl 4.030}only line timed
+Dialogue: 1,0:00:06.95,0:00:06.99,ActiveVerse,,0,0,0,,{\hl 4.203}only line timed
+Dialogue: 1,0:00:06.99,0:00:07.03,ActiveVerse,,0,0,0,,{\hl 4.377}only line timed
+Dialogue: 1,0:00:07.03,0:00:07.07,ActiveVerse,,0,0,0,,{\hl 4.550}only line timed
+Dialogue: 1,0:00:07.07,0:00:07.11,ActiveVerse,,0,0,0,,{\hl 4.723}only line timed
+Dialogue: 1,0:00:07.11,0:00:07.15,ActiveVerse,,0,0,0,,{\hl 4.897}only line timed
+Dialogue: 1,0:00:07.15,0:00:07.19,ActiveVerse,,0,0,0,,{\hl 5.070}only line timed
+Dialogue: 1,0:00:07.19,0:00:07.23,ActiveVerse,,0,0,0,,{\hl 5.243}only line timed
+Dialogue: 1,0:00:07.23,0:00:07.27,ActiveVerse,,0,0,0,,{\hl 5.417}only line timed
+Dialogue: 1,0:00:07.27,0:00:07.31,ActiveVerse,,0,0,0,,{\hl 5.590}only line timed
+Dialogue: 1,0:00:07.31,0:00:07.35,ActiveVerse,,0,0,0,,{\hl 5.763}only line timed
+Dialogue: 1,0:00:07.35,0:00:07.39,ActiveVerse,,0,0,0,,{\hl 5.937}only line timed
+Dialogue: 1,0:00:07.39,0:00:07.43,ActiveVerse,,0,0,0,,{\hl 6.110}only line timed
+Dialogue: 1,0:00:07.43,0:00:07.47,ActiveVerse,,0,0,0,,{\hl 6.283}only line timed
+Dialogue: 1,0:00:07.47,0:00:07.51,ActiveVerse,,0,0,0,,{\hl 6.457}only line timed
+Dialogue: 1,0:00:07.51,0:00:07.55,ActiveVerse,,0,0,0,,{\hl 6.630}only line timed
+Dialogue: 1,0:00:07.55,0:00:07.59,ActiveVerse,,0,0,0,,{\hl 6.803}only line timed
+Dialogue: 1,0:00:07.59,0:00:07.63,ActiveVerse,,0,0,0,,{\hl 6.977}only line timed
+Dialogue: 1,0:00:07.63,0:00:07.67,ActiveVerse,,0,0,0,,{\hl 7.150}only line timed
+Dialogue: 1,0:00:07.67,0:00:07.71,ActiveVerse,,0,0,0,,{\hl 7.323}only line timed
+Dialogue: 1,0:00:07.71,0:00:07.75,ActiveVerse,,0,0,0,,{\hl 7.497}only line timed
+Dialogue: 1,0:00:07.75,0:00:07.79,ActiveVerse,,0,0,0,,{\hl 7.670}only line timed
+Dialogue: 1,0:00:07.79,0:00:07.83,ActiveVerse,,0,0,0,,{\hl 7.843}only line timed
+Dialogue: 1,0:00:07.83,0:00:07.87,ActiveVerse,,0,0,0,,{\hl 8.017}only line timed
+Dialogue: 1,0:00:07.87,0:00:07.91,ActiveVerse,,0,0,0,,{\hl 8.190}only line timed
+Dialogue: 1,0:00:07.91,0:00:07.95,ActiveVerse,,0,0,0,,{\hl 8.363}only line timed
+Dialogue: 1,0:00:07.95,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 8.537}only line timed
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 8.710}only line timed
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 8.883}only line timed
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 9.057}only line timed
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 9.230}only line timed
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 9.403}only line timed
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 9.577}only line timed
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 9.750}only line timed
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 9.923}only line timed
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 10.097}only line timed
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 10.270}only line timed
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 10.443}only line timed
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 10.617}only line timed
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 10.790}only line timed
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 10.963}only line timed
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 11.137}only line timed
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 11.310}only line timed
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 11.483}only line timed
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 11.657}only line timed
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 11.830}only line timed
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 12.003}only line timed
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 12.177}only line timed
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 12.350}only line timed
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 12.523}only line timed
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 12.697}only line timed
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 12.870}only line timed
+Dialogue: 1,0:00:08.99,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 12.978}only line timed
+Dialogue: 0,0:00:05.15,0:00:09.00,NextVerse,,0,0,0,,Next: words missing
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}words missing
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.060}words missing
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.300}words missing
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.540}words missing
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.780}words missing
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 1.020}words missing
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.260}words missing
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.500}words missing
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.740}words missing
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.980}words missing
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 2.220}words missing
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.460}words missing
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.700}words missing
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.940}words missing
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 3.180}words missing
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 3.420}words missing
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.660}words missing
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.900}words missing
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 4.140}words missing
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 4.380}words missing
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 4.620}words missing
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.860}words missing
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 5.100}words missing
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 5.340}words missing
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 5.580}words missing
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 5.820}words missing
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 6.060}words missing
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 6.300}words missing
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 6.540}words missing
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 6.780}words missing
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 7.020}words missing
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 7.260}words missing
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 7.500}words missing
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 7.740}words missing
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.980}words missing
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 8.220}words missing
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 8.460}words missing
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 8.700}words missing
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 8.940}words missing
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 9.180}words missing
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 9.420}words missing
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 9.660}words missing
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 9.900}words missing
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 10.140}words missing
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 10.380}words missing
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 10.620}words missing
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 10.860}words missing
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 11.100}words missing
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 11.340}words missing
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 11.580}words missing
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 11.820}words missing
+Dialogue: 1,0:00:11.99,0:00:12.00,ActiveVerse,,0,0,0,,{\hl 11.970}words missing
+--- ass theme 1 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00F8BD38,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,144,&H00222222,&H00601BD8,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,1,0,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70222222,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,1,0,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Edited after timing - A
+Dialogue: 1,0:00:00.00,0:00:05.00,ActiveVerse,,0,0,0,,changed text now
+Dialogue: 0,0:00:00.00,0:00:05.00,NextVerse,,0,0,0,,Next: only line timed
+Dialogue: 1,0:00:05.15,0:00:05.99,ActiveVerse,,0,0,0,,{\hl 0.000}only line timed
+Dialogue: 1,0:00:05.99,0:00:06.03,ActiveVerse,,0,0,0,,{\hl 0.043}only line timed
+Dialogue: 1,0:00:06.03,0:00:06.07,ActiveVerse,,0,0,0,,{\hl 0.217}only line timed
+Dialogue: 1,0:00:06.07,0:00:06.11,ActiveVerse,,0,0,0,,{\hl 0.390}only line timed
+Dialogue: 1,0:00:06.11,0:00:06.15,ActiveVerse,,0,0,0,,{\hl 0.563}only line timed
+Dialogue: 1,0:00:06.15,0:00:06.19,ActiveVerse,,0,0,0,,{\hl 0.737}only line timed
+Dialogue: 1,0:00:06.19,0:00:06.23,ActiveVerse,,0,0,0,,{\hl 0.910}only line timed
+Dialogue: 1,0:00:06.23,0:00:06.27,ActiveVerse,,0,0,0,,{\hl 1.083}only line timed
+Dialogue: 1,0:00:06.27,0:00:06.31,ActiveVerse,,0,0,0,,{\hl 1.257}only line timed
+Dialogue: 1,0:00:06.31,0:00:06.35,ActiveVerse,,0,0,0,,{\hl 1.430}only line timed
+Dialogue: 1,0:00:06.35,0:00:06.39,ActiveVerse,,0,0,0,,{\hl 1.603}only line timed
+Dialogue: 1,0:00:06.39,0:00:06.43,ActiveVerse,,0,0,0,,{\hl 1.777}only line timed
+Dialogue: 1,0:00:06.43,0:00:06.47,ActiveVerse,,0,0,0,,{\hl 1.950}only line timed
+Dialogue: 1,0:00:06.47,0:00:06.51,ActiveVerse,,0,0,0,,{\hl 2.123}only line timed
+Dialogue: 1,0:00:06.51,0:00:06.55,ActiveVerse,,0,0,0,,{\hl 2.297}only line timed
+Dialogue: 1,0:00:06.55,0:00:06.59,ActiveVerse,,0,0,0,,{\hl 2.470}only line timed
+Dialogue: 1,0:00:06.59,0:00:06.63,ActiveVerse,,0,0,0,,{\hl 2.643}only line timed
+Dialogue: 1,0:00:06.63,0:00:06.67,ActiveVerse,,0,0,0,,{\hl 2.817}only line timed
+Dialogue: 1,0:00:06.67,0:00:06.71,ActiveVerse,,0,0,0,,{\hl 2.990}only line timed
+Dialogue: 1,0:00:06.71,0:00:06.75,ActiveVerse,,0,0,0,,{\hl 3.163}only line timed
+Dialogue: 1,0:00:06.75,0:00:06.79,ActiveVerse,,0,0,0,,{\hl 3.337}only line timed
+Dialogue: 1,0:00:06.79,0:00:06.83,ActiveVerse,,0,0,0,,{\hl 3.510}only line timed
+Dialogue: 1,0:00:06.83,0:00:06.87,ActiveVerse,,0,0,0,,{\hl 3.683}only line timed
+Dialogue: 1,0:00:06.87,0:00:06.91,ActiveVerse,,0,0,0,,{\hl 3.857}only line timed
+Dialogue: 1,0:00:06.91,0:00:06.95,ActiveVerse,,0,0,0,,{\hl 4.030}only line timed
+Dialogue: 1,0:00:06.95,0:00:06.99,ActiveVerse,,0,0,0,,{\hl 4.203}only line timed
+Dialogue: 1,0:00:06.99,0:00:07.03,ActiveVerse,,0,0,0,,{\hl 4.377}only line timed
+Dialogue: 1,0:00:07.03,0:00:07.07,ActiveVerse,,0,0,0,,{\hl 4.550}only line timed
+Dialogue: 1,0:00:07.07,0:00:07.11,ActiveVerse,,0,0,0,,{\hl 4.723}only line timed
+Dialogue: 1,0:00:07.11,0:00:07.15,ActiveVerse,,0,0,0,,{\hl 4.897}only line timed
+Dialogue: 1,0:00:07.15,0:00:07.19,ActiveVerse,,0,0,0,,{\hl 5.070}only line timed
+Dialogue: 1,0:00:07.19,0:00:07.23,ActiveVerse,,0,0,0,,{\hl 5.243}only line timed
+Dialogue: 1,0:00:07.23,0:00:07.27,ActiveVerse,,0,0,0,,{\hl 5.417}only line timed
+Dialogue: 1,0:00:07.27,0:00:07.31,ActiveVerse,,0,0,0,,{\hl 5.590}only line timed
+Dialogue: 1,0:00:07.31,0:00:07.35,ActiveVerse,,0,0,0,,{\hl 5.763}only line timed
+Dialogue: 1,0:00:07.35,0:00:07.39,ActiveVerse,,0,0,0,,{\hl 5.937}only line timed
+Dialogue: 1,0:00:07.39,0:00:07.43,ActiveVerse,,0,0,0,,{\hl 6.110}only line timed
+Dialogue: 1,0:00:07.43,0:00:07.47,ActiveVerse,,0,0,0,,{\hl 6.283}only line timed
+Dialogue: 1,0:00:07.47,0:00:07.51,ActiveVerse,,0,0,0,,{\hl 6.457}only line timed
+Dialogue: 1,0:00:07.51,0:00:07.55,ActiveVerse,,0,0,0,,{\hl 6.630}only line timed
+Dialogue: 1,0:00:07.55,0:00:07.59,ActiveVerse,,0,0,0,,{\hl 6.803}only line timed
+Dialogue: 1,0:00:07.59,0:00:07.63,ActiveVerse,,0,0,0,,{\hl 6.977}only line timed
+Dialogue: 1,0:00:07.63,0:00:07.67,ActiveVerse,,0,0,0,,{\hl 7.150}only line timed
+Dialogue: 1,0:00:07.67,0:00:07.71,ActiveVerse,,0,0,0,,{\hl 7.323}only line timed
+Dialogue: 1,0:00:07.71,0:00:07.75,ActiveVerse,,0,0,0,,{\hl 7.497}only line timed
+Dialogue: 1,0:00:07.75,0:00:07.79,ActiveVerse,,0,0,0,,{\hl 7.670}only line timed
+Dialogue: 1,0:00:07.79,0:00:07.83,ActiveVerse,,0,0,0,,{\hl 7.843}only line timed
+Dialogue: 1,0:00:07.83,0:00:07.87,ActiveVerse,,0,0,0,,{\hl 8.017}only line timed
+Dialogue: 1,0:00:07.87,0:00:07.91,ActiveVerse,,0,0,0,,{\hl 8.190}only line timed
+Dialogue: 1,0:00:07.91,0:00:07.95,ActiveVerse,,0,0,0,,{\hl 8.363}only line timed
+Dialogue: 1,0:00:07.95,0:00:07.99,ActiveVerse,,0,0,0,,{\hl 8.537}only line timed
+Dialogue: 1,0:00:07.99,0:00:08.03,ActiveVerse,,0,0,0,,{\hl 8.710}only line timed
+Dialogue: 1,0:00:08.03,0:00:08.07,ActiveVerse,,0,0,0,,{\hl 8.883}only line timed
+Dialogue: 1,0:00:08.07,0:00:08.11,ActiveVerse,,0,0,0,,{\hl 9.057}only line timed
+Dialogue: 1,0:00:08.11,0:00:08.15,ActiveVerse,,0,0,0,,{\hl 9.230}only line timed
+Dialogue: 1,0:00:08.15,0:00:08.19,ActiveVerse,,0,0,0,,{\hl 9.403}only line timed
+Dialogue: 1,0:00:08.19,0:00:08.23,ActiveVerse,,0,0,0,,{\hl 9.577}only line timed
+Dialogue: 1,0:00:08.23,0:00:08.27,ActiveVerse,,0,0,0,,{\hl 9.750}only line timed
+Dialogue: 1,0:00:08.27,0:00:08.31,ActiveVerse,,0,0,0,,{\hl 9.923}only line timed
+Dialogue: 1,0:00:08.31,0:00:08.35,ActiveVerse,,0,0,0,,{\hl 10.097}only line timed
+Dialogue: 1,0:00:08.35,0:00:08.39,ActiveVerse,,0,0,0,,{\hl 10.270}only line timed
+Dialogue: 1,0:00:08.39,0:00:08.43,ActiveVerse,,0,0,0,,{\hl 10.443}only line timed
+Dialogue: 1,0:00:08.43,0:00:08.47,ActiveVerse,,0,0,0,,{\hl 10.617}only line timed
+Dialogue: 1,0:00:08.47,0:00:08.51,ActiveVerse,,0,0,0,,{\hl 10.790}only line timed
+Dialogue: 1,0:00:08.51,0:00:08.55,ActiveVerse,,0,0,0,,{\hl 10.963}only line timed
+Dialogue: 1,0:00:08.55,0:00:08.59,ActiveVerse,,0,0,0,,{\hl 11.137}only line timed
+Dialogue: 1,0:00:08.59,0:00:08.63,ActiveVerse,,0,0,0,,{\hl 11.310}only line timed
+Dialogue: 1,0:00:08.63,0:00:08.67,ActiveVerse,,0,0,0,,{\hl 11.483}only line timed
+Dialogue: 1,0:00:08.67,0:00:08.71,ActiveVerse,,0,0,0,,{\hl 11.657}only line timed
+Dialogue: 1,0:00:08.71,0:00:08.75,ActiveVerse,,0,0,0,,{\hl 11.830}only line timed
+Dialogue: 1,0:00:08.75,0:00:08.79,ActiveVerse,,0,0,0,,{\hl 12.003}only line timed
+Dialogue: 1,0:00:08.79,0:00:08.83,ActiveVerse,,0,0,0,,{\hl 12.177}only line timed
+Dialogue: 1,0:00:08.83,0:00:08.87,ActiveVerse,,0,0,0,,{\hl 12.350}only line timed
+Dialogue: 1,0:00:08.87,0:00:08.91,ActiveVerse,,0,0,0,,{\hl 12.523}only line timed
+Dialogue: 1,0:00:08.91,0:00:08.95,ActiveVerse,,0,0,0,,{\hl 12.697}only line timed
+Dialogue: 1,0:00:08.95,0:00:08.99,ActiveVerse,,0,0,0,,{\hl 12.870}only line timed
+Dialogue: 1,0:00:08.99,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 12.978}only line timed
+Dialogue: 0,0:00:05.15,0:00:09.00,NextVerse,,0,0,0,,Next: words missing
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}words missing
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.060}words missing
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.300}words missing
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.540}words missing
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.780}words missing
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 1.020}words missing
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.260}words missing
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.500}words missing
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.740}words missing
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.980}words missing
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 2.220}words missing
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.460}words missing
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.700}words missing
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.940}words missing
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 3.180}words missing
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 3.420}words missing
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.660}words missing
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.900}words missing
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 4.140}words missing
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 4.380}words missing
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 4.620}words missing
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.860}words missing
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 5.100}words missing
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 5.340}words missing
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 5.580}words missing
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 5.820}words missing
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 6.060}words missing
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 6.300}words missing
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 6.540}words missing
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 6.780}words missing
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 7.020}words missing
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 7.260}words missing
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 7.500}words missing
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 7.740}words missing
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.980}words missing
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 8.220}words missing
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 8.460}words missing
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 8.700}words missing
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 8.940}words missing
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 9.180}words missing
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 9.420}words missing
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 9.660}words missing
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 9.900}words missing
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 10.140}words missing
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 10.380}words missing
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 10.620}words missing
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 10.860}words missing
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 11.100}words missing
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 11.340}words missing
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 11.580}words missing
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 11.820}words missing
+Dialogue: 1,0:00:11.99,0:00:30.00,ActiveVerse,,0,0,0,,{\hl 12.000}words missing

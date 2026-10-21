@@ -1,0 +1,4 @@
+plan 0: none
+plan 5: none
+plan 40: none
+sizes: title 78.49623217129712 header 40.0 verse 96.14863636363637
