@@ -119,7 +119,7 @@ async function downloadAudioFromUrl(url: string, button: HTMLButtonElement): Pro
 }
 
 // Fill in the details only if the user hasn't typed their own
-export function fillDetailsIfEmpty(title: string, artist: string): void {
+function fillDetailsIfEmpty(title: string, artist: string): void {
   const titleInput = $("song-title");
   const artistInput = $("song-artist");
   if (title && !titleInput.value.trim()) titleInput.value = title;
@@ -135,7 +135,11 @@ export function showSourceTab(boxId: string, pane: string): void {
   });
 }
 
-function wireLinkDownload(inputId: "karaoke-url" | "singer-url", buttonId: "btn-karaoke-url" | "btn-singer-url", onDownloaded: (file: File, url: string) => void): void {
+function wireLinkDownload(
+  inputId: "karaoke-url" | "singer-url",
+  buttonId: "btn-karaoke-url" | "btn-singer-url",
+  onDownloaded: (file: File, url: string) => void,
+): void {
   const input = $(inputId);
   const button = $(buttonId);
   const run = async () => {

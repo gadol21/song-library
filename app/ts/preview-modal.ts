@@ -70,16 +70,17 @@ export function openPreviewModal(song: Song): void {
   }
 
   audio.src = `/api/songs/${song.id}/audio`;
-  modalPlayer = { song, cache: { key: null, els: [] }, frame: null };
+  const player: ModalPlayer = { song, cache: { key: null, els: [] }, frame: null };
+  modalPlayer = player;
   applyModalColors(song);
   const render = () => renderModalLyrics(audio.currentTime);
   // timeupdate fires only ~4 times a second, so a word's fill is driven by animation frames while playing
   const tick = () => {
     render();
-    modalPlayer!.frame = audio.paused ? null : requestAnimationFrame(tick);
+    player.frame = audio.paused ? null : requestAnimationFrame(tick);
   };
   audio.onplay = () => {
-    if (modalPlayer!.frame === null) modalPlayer!.frame = requestAnimationFrame(tick);
+    if (player.frame === null) player.frame = requestAnimationFrame(tick);
   };
   audio.ontimeupdate = render;
   audio.onseeked = render;
@@ -148,7 +149,14 @@ function fitModalLyrics(): void {
     box.style.fontSize = "";
     modalPlayer.fitSize = Math.max(
       20,
-      fitFontPx(box, modalPlayer.song.verses.map(stageVerseLines), (stage.clientWidth - 48) * 0.9, stage.clientHeight - 48, FS_LINE_HEIGHT, stage.clientHeight * 0.25),
+      fitFontPx(
+        box,
+        modalPlayer.song.verses.map(stageVerseLines),
+        (stage.clientWidth - 48) * 0.9,
+        stage.clientHeight - 48,
+        FS_LINE_HEIGHT,
+        stage.clientHeight * 0.25,
+      ),
     );
   }
   box.style.fontSize = `${modalPlayer.fitSize}px`;

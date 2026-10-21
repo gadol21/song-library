@@ -10,13 +10,25 @@ function timedVerse(id = 1, start = 10): Verse {
     start_time: start,
     end_time: start + 6,
     lines: [
-      { text: "hello big world", start_time: start, end_time: start + 3, words: [
-        { text: "hello", start_time: start, end_time: start + 1 },
-        { text: "big", start_time: start + 1, end_time: start + 2 },
-        { text: "world", start_time: start + 2, end_time: start + 3 }] },
-      { text: "second line", start_time: start + 3, end_time: start + 6, words: [
-        { text: "second", start_time: start + 3, end_time: start + 4.5 },
-        { text: "line", start_time: start + 4.5, end_time: start + 6 }] },
+      {
+        text: "hello big world",
+        start_time: start,
+        end_time: start + 3,
+        words: [
+          { text: "hello", start_time: start, end_time: start + 1 },
+          { text: "big", start_time: start + 1, end_time: start + 2 },
+          { text: "world", start_time: start + 2, end_time: start + 3 },
+        ],
+      },
+      {
+        text: "second line",
+        start_time: start + 3,
+        end_time: start + 6,
+        words: [
+          { text: "second", start_time: start + 3, end_time: start + 4.5 },
+          { text: "line", start_time: start + 4.5, end_time: start + 6 },
+        ],
+      },
     ],
   };
 }
@@ -39,8 +51,20 @@ test("words can be edited while they match the text", () => {
 });
 
 test("words of a language written without spaces are single characters", () => {
-  const verse: Verse = { id: 1, text: "ありがとう 世界", start_time: 1, end_time: 5, lines: [
-    { text: "ありがとう 世界", start_time: 1, end_time: 5, words: ["あ", "り", "が", "と", "う", "世", "界"].map((t, i) => ({ text: t, start_time: 1 + i / 2, end_time: 1.5 + i / 2 })) }] };
+  const verse: Verse = {
+    id: 1,
+    text: "ありがとう 世界",
+    start_time: 1,
+    end_time: 5,
+    lines: [
+      {
+        text: "ありがとう 世界",
+        start_time: 1,
+        end_time: 5,
+        words: ["あ", "り", "が", "と", "う", "世", "界"].map((t, i) => ({ text: t, start_time: 1 + i / 2, end_time: 1.5 + i / 2 })),
+      },
+    ],
+  };
   assert.ok(verseHasWords(verse));
 });
 

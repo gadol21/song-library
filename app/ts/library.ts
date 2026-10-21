@@ -35,13 +35,16 @@ export function renderSongCards(songs: Song[]): void {
   container.innerHTML = "";
 
   if (songs.length === 0) {
-    setHtml(container, html`
+    setHtml(
+      container,
+      html`
       <div class="empty-state">
         <div class="empty-icon">${icon("music")}</div>
         <h3>לא נמצאו שירים</h3>
         <p>לחץ על <strong>שיר חדש</strong> כדי להוסיף שיר לספרייה.</p>
       </div>
-    `);
+    `,
+    );
     return;
   }
 
@@ -52,7 +55,9 @@ export function renderSongCards(songs: Song[]): void {
     const durationStr = formatTime(song.duration || 0).split(".")[0];
     const videoSong = isVideoSong(song);
 
-    setHtml(card, html`
+    setHtml(
+      card,
+      html`
       <div class="card-header">
         <button class="card-cover btn-preview" title="נגן ותצוגה מקדימה">
           <span class="icon-rest">${icon(videoSong ? "video" : "music")}</span>
@@ -66,23 +71,27 @@ export function renderSongCards(songs: Song[]): void {
       </div>
 
       <div class="card-meta">
-        ${videoSong
-          ? html`<span class="chip">${icon("video")} מוצג כמו שהוא</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>`
-          : html`<span class="chip">${icon("text")} ${verseCount} בתים</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>${song.has_audio ? "" : html`<span class="chip chip-muted">${icon("mute")} ללא שמע</span>`}`}
+        ${
+          videoSong
+            ? html`<span class="chip">${icon("video")} מוצג כמו שהוא</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>`
+            : html`<span class="chip">${icon("text")} ${verseCount} בתים</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>${song.has_audio ? "" : html`<span class="chip chip-muted">${icon("mute")} ללא שמע</span>`}`
+        }
         ${bpmBadgeHtml(song)}
       </div>
 
       <div class="card-actions">
-        ${videoSong
-          ? html`<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
+        ${
+          videoSong
+            ? html`<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
               ${icon("sync")} המר
             </button>
             <button class="icon-btn icon-btn-sm btn-rename" title="ערוך שם שיר ואמן">
               ${icon("edit")}
             </button>`
-          : html`<button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
+            : html`<button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
               ${icon("edit")} ערוך
-            </button>`}
+            </button>`
+        }
         <button class="btn btn-ghost btn-sm btn-pptx" title="הורד מצגת PowerPoint">
           ${icon("slides")} מצגת
         </button>
@@ -94,7 +103,8 @@ export function renderSongCards(songs: Song[]): void {
           ${icon("trash")}
         </button>
       </div>
-    `);
+    `,
+    );
 
     // Handlers
     setupBpmBadge(card, song);

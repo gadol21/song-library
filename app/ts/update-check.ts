@@ -39,9 +39,7 @@ export function setupUpdateCheck(): void {
     dismissBtn.disabled = busy;
     progress.hidden = !busy;
     if (st.state === "downloading") {
-      progressText.textContent = st.size
-        ? `מוריד... ${ltr(`${mb(st.done)} / ${mb(st.size)} MB`)}`
-        : `מוריד... ${ltr(`${mb(st.done)} MB`)}`;
+      progressText.textContent = st.size ? `מוריד... ${ltr(`${mb(st.done)} / ${mb(st.size)} MB`)}` : `מוריד... ${ltr(`${mb(st.done)} MB`)}`;
     } else if (st.state === "installing") {
       progressText.textContent = "מתקין ופותח מחדש...";
     }

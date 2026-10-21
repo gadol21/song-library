@@ -16,12 +16,22 @@ test("every verse gets the times and words the server found", () => {
   verses[0]!.lines = [lineOf("old", 9)];
   const timed = applyTimings(
     verses,
-    [{ start_time: 1, end_time: 3 }, { start_time: null, end_time: null }, { start_time: 5, end_time: 7 }],
+    [
+      { start_time: 1, end_time: 3 },
+      { start_time: null, end_time: null },
+      { start_time: 5, end_time: 7 },
+    ],
     [[lineOf("a b", 1)], null, undefined],
   );
   assert.equal(timed, 2);
-  assert.deepEqual(verses.map((v) => v.start_time), [1, null, 5]);
-  assert.deepEqual(verses.map((v) => v.end_time), [3, null, 7]);
+  assert.deepEqual(
+    verses.map((v) => v.start_time),
+    [1, null, 5],
+  );
+  assert.deepEqual(
+    verses.map((v) => v.end_time),
+    [3, null, 7],
+  );
   assert.equal(verses[0]!.lines![0]!.text, "a b");
   assert.equal(verses[1]!.lines, undefined);
   assert.equal(verses[2]!.lines, undefined);
@@ -54,7 +64,10 @@ test("the verse before makes room, and words keep to the new start", () => {
   applyRetiming(verses, middle, { start_time: 9.2, end_time: 12 }, [lineOf("aa bb", 8.9)]);
   assert.equal(middle.start_time, 9.2);
   const words = middle.lines![0]!.words;
-  assert.ok(words.every((w) => w.start_time >= 9.2), JSON.stringify(words));
+  assert.ok(
+    words.every((w) => w.start_time >= 9.2),
+    JSON.stringify(words),
+  );
   assert.equal(middle.lines![0]!.start_time, words[0]!.start_time);
   assert.equal(before.end_time, 9.1);
 });

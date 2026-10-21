@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backgroundIsStale, colorLuminance, effectiveBrightness, effectiveColor, noColors, songHighlightColor, spotlightStageColor, validBrightness, validHex } from "./colors.ts";
+import {
+  backgroundIsStale,
+  colorLuminance,
+  effectiveBrightness,
+  effectiveColor,
+  noColors,
+  songHighlightColor,
+  spotlightStageColor,
+  validBrightness,
+  validHex,
+} from "./colors.ts";
 
 test("validHex accepts #rrggbb only", () => {
   assert.equal(validHex("#AbCdEf"), "#AbCdEf");

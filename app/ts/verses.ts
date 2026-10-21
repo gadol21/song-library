@@ -7,7 +7,7 @@ import type { Verse } from "./types.ts";
 // Only genuinely new verses are untimed.
 
 /** min. text similarity (0-1) to count as "the same verse, edited" */
-export const VERSE_MATCH_THRESHOLD = 0.4;
+const VERSE_MATCH_THRESHOLD = 0.4;
 /** How many verses that were removed while timed are remembered, to be restored if their text comes back */
 const REMOVED_MEMORY = 100;
 
@@ -29,7 +29,10 @@ export function normalizeVerseText(text: string): string {
 }
 
 export function splitLyricsIntoVerses(raw: string): string[] {
-  return raw.split(/\n\s*\n+/).map(normalizeVerseText).filter(Boolean);
+  return raw
+    .split(/\n\s*\n+/)
+    .map(normalizeVerseText)
+    .filter(Boolean);
 }
 
 export interface Bigrams {

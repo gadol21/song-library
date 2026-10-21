@@ -193,7 +193,12 @@ export function updateConvertBanner(): void {
 // song is saved under the same name once it has lyrics (the studio asks for the singer version and the lyrics as usual).
 // The video is deleted only when that song is saved; until then it stays in the library as it is.
 export async function convertVideoSong(song: Song): Promise<void> {
-  if (!confirm(`להמיר את "${song.title}" לגרסה של האפליקציה?\n\nהשמע של הסרטון ישמש כגרסת הקריוקי. בסטודיו תוסיף גרסה עם זמר ומילים ותתזמן אותם. אחרי השמירה הסרטון המקורי יימחק, ובמקומו תהיה הגרסה שלנו (בלי הסרטון). עד השמירה הסרטון נשאר כמו שהוא.`)) return;
+  if (
+    !confirm(
+      `להמיר את "${song.title}" לגרסה של האפליקציה?\n\nהשמע של הסרטון ישמש כגרסת הקריוקי. בסטודיו תוסיף גרסה עם זמר ומילים ותתזמן אותם. אחרי השמירה הסרטון המקורי יימחק, ובמקומו תהיה הגרסה שלנו (בלי הסרטון). עד השמירה הסרטון נשאר כמו שהוא.`,
+    )
+  )
+    return;
   showToast("מכין את השמע של הסרטון...", "info");
   let file: File;
   try {
@@ -205,7 +210,7 @@ export async function convertVideoSong(song: Song): Promise<void> {
     return;
   }
   resetStudio();
-  studio.song = song;  // the same name: the song saved from the studio takes the video's place
+  studio.song = song; // the same name: the song saved from the studio takes the video's place
   studio.convertingVideoSong = true;
   studio.audioMode = "two_versions";
   $("song-title").value = song.title || "";

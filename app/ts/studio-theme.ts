@@ -1,6 +1,12 @@
 import { AI_DIALOG_BACKGROUND, renderAiCost, setAiDialogText, showAiError, showAiProgress, showAiResult } from "./ai-dialog.ts";
 import { errorDetail, sendJson } from "./api.ts";
-import { backgroundIsStale, effectiveBrightness as effectiveBrightnessOf, effectiveColor as effectiveColorOf, noColors, spotlightStageColor } from "./colors.ts";
+import {
+  backgroundIsStale,
+  effectiveBrightness as effectiveBrightnessOf,
+  effectiveColor as effectiveColorOf,
+  noColors,
+  spotlightStageColor,
+} from "./colors.ts";
 import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
@@ -59,7 +65,10 @@ export function updateSongThemeUi(): void {
   const stale = backgroundIsStale(studio.background?.textColor, effectiveTextColor());
   warning.hidden = !stale;
   if (stale) {
-    setHtml(warning, html`${icon("alert")}<span>הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${studio.background!.textColor}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.</span>`);
+    setHtml(
+      warning,
+      html`${icon("alert")}<span>הרקע נוצר עבור טקסט בצבע <bdi dir="ltr">${studio.background!.textColor}</bdi>. מומלץ ליצור רקע חדש לצבע שנבחר.</span>`,
+    );
   }
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.checked = radio.value === studio.theme;

@@ -34,9 +34,12 @@ test("numbers are written as they are, including zero", () => {
 });
 
 test("the template's own text is kept exactly, with its spaces and new lines", () => {
-  assert.equal(html`
+  assert.equal(
+    html`
     a  ${"b"}
-  `.value, "\n    a  b\n  ");
+  `.value,
+    "\n    a  b\n  ",
+  );
 });
 
 test("raw markup and escapeHtml", () => {

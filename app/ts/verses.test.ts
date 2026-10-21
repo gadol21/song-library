@@ -1,7 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Verse } from "./types.ts";
-import { activeVerseIndex, playingVerseIndex, alignVerses, characterBigrams, firstUntimedVerseIndex, isVerseTimed, normalizeVerseText, reconcileVerses, splitLyricsIntoVerses, textSimilarity } from "./verses.ts";
+import {
+  activeVerseIndex,
+  playingVerseIndex,
+  alignVerses,
+  characterBigrams,
+  firstUntimedVerseIndex,
+  isVerseTimed,
+  normalizeVerseText,
+  reconcileVerses,
+  splitLyricsIntoVerses,
+  textSimilarity,
+} from "./verses.ts";
 
 const verse = (id: number, text: string, start: number | null = null, end: number | null = null): Verse => ({ id, text, start_time: start, end_time: end });
 
@@ -67,7 +78,10 @@ test("an edited verse keeps its timing and the verse before it loses its end", (
 test("a new verse is untimed and takes the next free id", () => {
   const old = [verse(1, "alpha beta gamma", 1, 4), verse(7, "delta epsilon zeta", 5, 8)];
   const result = reconcileVerses(old, ["alpha beta gamma", "something entirely new", "delta epsilon zeta"], []);
-  assert.deepEqual(result.verses.map((v) => v.id), [1, 8, 7]);
+  assert.deepEqual(
+    result.verses.map((v) => v.id),
+    [1, 8, 7],
+  );
   assert.equal(result.verses[1]!.start_time, null);
   // the verse before the new one now ends when the next starts
   assert.equal(result.verses[0]!.end_time, null);
@@ -133,6 +147,12 @@ test("the playing verse runs from its start to the next verse's start", () => {
 
 test("the last verse's own end wins over the fallback", () => {
   const verses = [verse(1, "a", 2, 4)];
-  assert.equal(playingVerseIndex(verses, 4, () => 99), 0);
-  assert.equal(playingVerseIndex(verses, 4.5, () => 99), -1);
+  assert.equal(
+    playingVerseIndex(verses, 4, () => 99),
+    0,
+  );
+  assert.equal(
+    playingVerseIndex(verses, 4.5, () => 99),
+    -1,
+  );
 });
