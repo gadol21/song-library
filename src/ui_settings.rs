@@ -29,17 +29,26 @@ pub fn load() -> Map<String, Value> {
 }
 
 fn read() -> Map<String, Value> {
-    let Ok(text) = std::fs::read_to_string(path()) else { return Map::new() };
+    let Ok(text) = std::fs::read_to_string(path()) else {
+        return Map::new();
+    };
     match serde_json::from_str::<Value>(&text) {
         // Drop anything a hand edit broke rather than handing it to the page
-        Ok(Value::Object(saved)) => saved.into_iter().filter(|(k, v)| validate(k, v).is_ok()).collect(),
+        Ok(Value::Object(saved)) => saved
+            .into_iter()
+            .filter(|(k, v)| validate(k, v).is_ok())
+            .collect(),
         _ => Map::new(),
     }
 }
 
 /// The saved theme, or the default.
 pub fn theme() -> String {
-    load().get("theme").and_then(Value::as_str).unwrap_or(DEFAULT_THEME).to_string()
+    load()
+        .get("theme")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_THEME)
+        .to_string()
 }
 
 /// Check one setting. Only known keys with valid values are accepted.
@@ -53,7 +62,12 @@ fn validate(key: &str, value: &Value) -> Result<(), String> {
             let obj = value.as_object().ok_or("video_export must be an object")?;
             match obj.get("fps").and_then(Value::as_f64) {
                 Some(fps) if (FPS_MIN..=FPS_MAX).contains(&fps) => {}
-                _ => return Err(format!("video_export.fps must be a number from {} to {}", FPS_MIN, FPS_MAX)),
+                _ => {
+                    return Err(format!(
+                        "video_export.fps must be a number from {} to {}",
+                        FPS_MIN, FPS_MAX
+                    ))
+                }
             }
             // `mode` (constant/variable frame rate) is left over from files saved before variable frame rate was
             // removed: still accepted so those files load, but nothing reads it
@@ -78,11 +92,14 @@ pub fn update(changes: Map<String, Value>) -> Result<Map<String, Value>, String>
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut settings = read();
     settings.extend(changes);
-    let text = serde_json::to_string_pretty(&Value::Object(settings.clone())).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&Value::Object(settings.clone()))
+        .map_err(|e| e.to_string())?;
     // Write a temporary file and rename it over the old one, so a crash never leaves half a file
     let target = path();
     let temp = target.with_extension("json.tmp");
-    std::fs::write(&temp, text).and_then(|_| std::fs::rename(&temp, &target)).map_err(|e| e.to_string())?;
+    std::fs::write(&temp, text)
+        .and_then(|_| std::fs::rename(&temp, &target))
+        .map_err(|e| e.to_string())?;
     Ok(settings)
 }
 

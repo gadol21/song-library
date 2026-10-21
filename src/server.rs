@@ -1355,7 +1355,11 @@ async fn static_file(UrlPath(path): UrlPath<String>) -> Response {
 // ---------------------------------------------------------------- UI settings
 
 async fn get_ui_settings() -> Json<Value> {
-    Json(Value::Object(tokio::task::spawn_blocking(ui_settings::load).await.unwrap_or_default()))
+    Json(Value::Object(
+        tokio::task::spawn_blocking(ui_settings::load)
+            .await
+            .unwrap_or_default(),
+    ))
 }
 
 /// Merge the given settings into the saved ones; answers with all saved settings.
@@ -1376,9 +1380,15 @@ async fn index() -> Response {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut html = String::from_utf8_lossy(&file.data).into_owned();
-    let theme = tokio::task::spawn_blocking(ui_settings::theme).await.unwrap_or_else(|_| ui_settings::DEFAULT_THEME.into());
+    let theme = tokio::task::spawn_blocking(ui_settings::theme)
+        .await
+        .unwrap_or_else(|_| ui_settings::DEFAULT_THEME.into());
     // `theme` is one of the fixed names (ui_settings validates what it reads), so it is safe in an attribute
-    html = html.replacen(HTML_TAG_DEFAULT_THEME, &HTML_TAG_DEFAULT_THEME.replace("original", &theme), 1);
+    html = html.replacen(
+        HTML_TAG_DEFAULT_THEME,
+        &HTML_TAG_DEFAULT_THEME.replace("original", &theme),
+        1,
+    );
     // Put each asset's last-modified time in its address, so a changed file is always fetched fresh
     for asset in ["css/style.css", "js/app.js"] {
         let version = Assets::get(asset)
@@ -1464,7 +1474,10 @@ pub fn router(extra: Option<Router>) -> Router {
             get(export_video_progress),
         )
         .route("/api/downloads/{folder}/{filename}", get(download_file))
-        .route("/api/ui-settings", get(get_ui_settings).put(put_ui_settings))
+        .route(
+            "/api/ui-settings",
+            get(get_ui_settings).put(put_ui_settings),
+        )
         .route("/static/{*path}", get(static_file))
         .route("/", get(index));
     if let Some(extra) = extra {
