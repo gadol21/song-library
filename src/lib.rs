@@ -3,6 +3,8 @@
 // Style lints that would mean rewriting code on purpose kept close to the old Python version (index loops in
 // the DSP and alignment code, long tuple types, hand-written parsers)
 #![allow(
+    unknown_lints,
+    clippy::chunks_exact_to_as_chunks,
     clippy::needless_range_loop,
     clippy::type_complexity,
     clippy::while_let_loop,
