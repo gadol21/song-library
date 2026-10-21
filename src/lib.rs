@@ -29,6 +29,7 @@ pub mod storage;
 pub mod sync;
 pub mod text_fit;
 pub mod theme;
+pub mod ui_settings;
 pub mod update;
 pub mod video;
 pub mod vocals;
