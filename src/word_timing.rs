@@ -21,12 +21,15 @@ pub const LEAD_SECONDS: f64 = 0.2;
 /// This many words within `BUNCH_SECONDS` of each other cannot be sung
 const BUNCH_WORDS: usize = 4;
 const BUNCH_SECONDS: f64 = 0.45;
+const BUNCH_CHARACTERS: usize = 8;
 /// Words closer than this are treated as given the same moment and spread apart
 const TIE_SECONDS: f64 = 0.08;
 /// Words whose time is guessed (not heard) before the first and after the last heard word of a verse
 const GUESSED_WORD_SECONDS: f64 = 0.35;
 /// Heard stretches of at least this many words that the lyrics do not have are reported (and handled)
 const MIN_EXTRA_WORDS: usize = 5;
+/// ... and of characters, for lyrics in an unspaced script (a misheard phrase is five characters)
+const MIN_EXTRA_CHARACTERS: usize = 12;
 /// A heard stretch is a repeat of a passage when this share of its words appear in that passage in the same order
 const MIN_REPEAT_SIMILARITY: f64 = 0.75;
 /// A heard stretch that starts within this long of the verse before it is taken to be the rest of that verse
@@ -40,7 +43,91 @@ fn normalize(word: &str) -> String {
     word.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Indexes of the words that are kept: those not part of a run of `BUNCH_WORDS` or more starting within `BUNCH_SECONDS`.
+/// Scripts written without spaces between words (Chinese, Japanese, Thai, Lao, Khmer, Burmese). Their lyrics are timed one
+/// character at a time (see `units`), as the recognizer hears them.
+fn is_unspaced(c: char) -> bool {
+    matches!(c as u32,
+        0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF // Thai, Lao, Burmese, Khmer
+        | 0x2E80..=0x2FDF | 0x3005..=0x3007 | 0x3021..=0x3029 | 0x3038..=0x303B | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF // Han
+        | 0x3040..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F // Hiragana, Katakana (with the long-vowel mark), half-width Katakana
+        | 0x20000..=0x3FFFF)
+}
+
+/// Vowels written before the consonant they follow in sound: they belong to the next character.
+fn is_prefix_vowel(c: char) -> bool {
+    matches!(c as u32, 0x0E40..=0x0E44 | 0x0EC0..=0x0EC4)
+}
+
+/// The units a whitespace-free chunk of text is timed in: every character of an unspaced script on its own, any other run
+/// of letters and digits as one word (so spaced languages keep their words), marks and punctuation attached to the unit
+/// before them (opening brackets and prefix vowels to the one after). The units always add up to the chunk.
+fn units(chunk: &str) -> Vec<String> {
+    use unicode_general_category::{get_general_category as category, GeneralCategory as Cat};
+    let mut out: Vec<String> = Vec::new();
+    let mut pending = String::new();
+    // The last unit is a run of letters that more letters can join
+    let mut open_run = false;
+    for c in chunk.chars() {
+        let cat = category(c);
+        let mark = matches!(cat, Cat::NonspacingMark | Cat::SpacingMark | Cat::EnclosingMark);
+        if is_prefix_vowel(c) || (!open_run && matches!(cat, Cat::OpenPunctuation | Cat::InitialPunctuation)) {
+            pending.push(c);
+        } else if mark || !c.is_alphanumeric() {
+            match out.last_mut() {
+                Some(last) => last.push(c),
+                None => pending.push(c),
+            }
+        } else if is_unspaced(c) {
+            let mut unit = std::mem::take(&mut pending);
+            unit.push(c);
+            out.push(unit);
+            open_run = false;
+        } else if open_run && pending.is_empty() {
+            out.last_mut().unwrap().push(c);
+        } else {
+            let mut unit = std::mem::take(&mut pending);
+            unit.push(c);
+            out.push(unit);
+            open_run = true;
+        }
+    }
+    if !pending.is_empty() {
+        match out.last_mut() {
+            Some(last) => last.push_str(&pending),
+            None => out.push(pending),
+        }
+    }
+    out
+}
+
+fn has_letters(text: &str) -> bool {
+    text.chars().any(|c| c.is_alphanumeric())
+}
+
+/// The transcript in the units the lyrics are timed in: a heard token with several units (a recognizer that returns whole
+/// Japanese phrases) is cut into them over the time it takes, and a token of only punctuation joins the one before it.
+fn heard_units(transcript: &[Word]) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::with_capacity(transcript.len());
+    for word in transcript {
+        let parts = units(&word.text);
+        if !has_letters(&word.text) {
+            if let Some(last) = out.last_mut() {
+                last.text.push_str(&word.text);
+            }
+            continue;
+        }
+        let n = parts.len();
+        let span = word.end - word.start;
+        for (k, text) in parts.into_iter().enumerate() {
+            let (start, end) = (word.start + span * k as f64 / n as f64, word.start + span * (k + 1) as f64 / n as f64);
+            out.push(Word { text, start, end });
+        }
+    }
+    out
+}
+
+/// Indexes of the words that are kept: those not part of a run of `BUNCH_WORDS` or more starting within `BUNCH_SECONDS`
+/// (`BUNCH_CHARACTERS` when the run is single characters of an unspaced script, which are sung several to a second).
 pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
     let mut dropped = vec![false; words.len()];
     let mut i = 0;
@@ -49,7 +136,8 @@ pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
         while j + 1 < words.len() && words[j + 1].start - words[i].start < BUNCH_SECONDS {
             j += 1;
         }
-        if j + 1 - i >= BUNCH_WORDS {
+        let needed = if words[i..=j].iter().any(|w| w.text.chars().any(is_unspaced)) { BUNCH_CHARACTERS } else { BUNCH_WORDS };
+        if j + 1 - i >= needed {
             dropped[i..=j].iter_mut().for_each(|d| *d = true);
             i = j + 1;
         } else {
@@ -251,7 +339,7 @@ fn tile_repeats(run: &[String], words: &[String]) -> Option<Vec<(usize, usize)>>
 /// The stretches of heard words between matched lyrics words (or before the first / after the last) that no lyrics word
 /// was matched to, with what each one is. `heard` and `lyrics` are normalized words, `verse_of` the verse of each lyrics
 /// word, `matched` as `align_verses` returns it and `starts` the times the heard words start.
-fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched: &[Option<usize>], starts: &[f64]) -> Vec<Extra> {
+fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched: &[Option<usize>], starts: &[f64], min_extra: usize) -> Vec<Extra> {
     let n = heard.len();
     let mut owner: Vec<Option<usize>> = vec![None; n];
     for (j, m) in matched.iter().enumerate() {
@@ -275,7 +363,7 @@ fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched:
         let right = pairs.get(g).copied();
         let from = left.map_or(0, |(_, s)| s + 1);
         let to = right.map_or(n, |(_, s)| s);
-        if to < from + MIN_EXTRA_WORDS {
+        if to < from + min_extra {
             continue;
         }
         let (after_verse, before_verse) = (left.map(|(j, _)| verse_of[j]), right.map(|(j, _)| verse_of[j]));
@@ -357,8 +445,14 @@ fn find_extras(heard: &[String], lyrics: &[String], verse_of: &[usize], matched:
     out
 }
 
+/// A verse's lines as the studio shows them (whitespace tidied)
+fn split_lines(text: &str) -> Vec<String> {
+    text.split('\n').map(py::strip).filter(|l| !l.is_empty()).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect()
+}
+
+/// A verse's lines as the units they are timed in
 fn split_verse(text: &str) -> Vec<Vec<String>> {
-    text.split('\n').map(py::strip).filter(|l| !l.is_empty()).map(|l| l.split_whitespace().map(String::from).collect()).collect()
+    split_lines(text).iter().map(|l| l.split_whitespace().flat_map(units).collect()).collect()
 }
 
 fn clock(seconds: f64) -> String {
@@ -371,14 +465,18 @@ fn clock(seconds: f64) -> String {
 /// song (one verse timed again), where words around the piece are not extra.
 pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_singer: f64, whole_song: bool) -> Result<Timed, String> {
     let verses: Vec<Vec<Vec<String>>> = verse_texts.iter().map(|t| split_verse(t)).collect();
+    let line_texts: Vec<Vec<String>> = verse_texts.iter().map(|t| split_lines(t)).collect();
     if verses.iter().flatten().flatten().next().is_none() {
         return Err("אין מילים לתזמון. הוסף מילים קודם.".into());
     }
     if transcript.is_empty() {
         return Err("לא זוהו מילים בהקלטת הזמר. ודא שזו הקלטה עם שירה.".into());
     }
+    // Heard and written text are compared in the same units (a character at a time in Japanese)
+    let heard = heard_units(transcript);
+    let transcript = &heard[..];
     let kept = drop_bunched(transcript);
-    let (mut timed, mut extras) = time_verses(&verses, transcript, &kept, karaoke_minus_singer, whole_song);
+    let (mut timed, mut extras) = time_verses(&verses, &line_texts, transcript, &kept, karaoke_minus_singer, whole_song);
     let time_of = |s: usize| transcript[kept[s]].start + karaoke_minus_singer - LEAD_SECONDS;
 
     // Repeats the lyrics leave out become verses of their own (copies of the verse they repeat), and the song is timed again
@@ -388,21 +486,24 @@ pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_sin
     if !repeats.is_empty() {
         texts.clear();
         let mut augmented: Vec<Vec<Vec<String>>> = Vec::new();
-        let mut add_repeats_after = |after: Option<usize>, texts: &mut Vec<String>, augmented: &mut Vec<Vec<Vec<String>>>| {
+        let mut augmented_lines: Vec<Vec<String>> = Vec::new();
+        let mut add_repeats_after = |after: Option<usize>, texts: &mut Vec<String>, augmented: &mut Vec<Vec<Vec<String>>>, augmented_lines: &mut Vec<Vec<String>>| {
             for &(first, a, v) in repeats.iter().filter(|(_, a, _)| *a == after) {
                 inserted.push((texts.len(), v, time_of(first)));
                 texts.push(verse_texts[v].clone());
                 augmented.push(verses[v].clone());
+                augmented_lines.push(line_texts[v].clone());
                 let _ = a;
             }
         };
-        add_repeats_after(None, &mut texts, &mut augmented);
+        add_repeats_after(None, &mut texts, &mut augmented, &mut augmented_lines);
         for (i, text) in verse_texts.iter().enumerate() {
             texts.push(text.clone());
             augmented.push(verses[i].clone());
-            add_repeats_after(Some(i), &mut texts, &mut augmented);
+            augmented_lines.push(line_texts[i].clone());
+            add_repeats_after(Some(i), &mut texts, &mut augmented, &mut augmented_lines);
         }
-        (timed, extras) = time_verses(&augmented, transcript, &kept, karaoke_minus_singer, whole_song);
+        (timed, extras) = time_verses(&augmented, &augmented_lines, transcript, &kept, karaoke_minus_singer, whole_song);
         let list: Vec<String> = inserted.iter().map(|&(index, _, at)| format!("בית {} ({})", index + 1, clock(at))).collect();
         timed.warnings.insert(0, format!("בהקלטה יש חזרות שחסרות במילים, והן נוספו אוטומטית כבתים עם עותק של הבית שחוזר: {}", list.join(", ")));
     }
@@ -431,7 +532,7 @@ pub fn time_words(verse_texts: &[String], transcript: &[Word], karaoke_minus_sin
 
 /// `time_words` for verses split into lines of words and the words that survived `drop_bunched` (indexes into the transcript).
 /// Also returns the stretches heard that are not in the lyrics (when `find` is set).
-fn time_verses(verses: &[Vec<Vec<String>>], transcript: &[Word], kept: &[usize], karaoke_minus_singer: f64, find: bool) -> (Timed, Vec<Extra>) {
+fn time_verses(verses: &[Vec<Vec<String>>], line_texts: &[Vec<String>], transcript: &[Word], kept: &[usize], karaoke_minus_singer: f64, find: bool) -> (Timed, Vec<Extra>) {
     let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
     let verse_of: Vec<usize> = verses.iter().enumerate().flat_map(|(v, verse)| std::iter::repeat(v).take(verse.iter().map(|l| l.len()).sum())).collect();
     let sung: Vec<String> = kept.iter().map(|&k| transcript[k].text.clone()).collect();
@@ -445,7 +546,8 @@ fn time_verses(verses: &[Vec<Vec<String>>], transcript: &[Word], kept: &[usize],
         let heard: Vec<String> = sung.iter().map(|w| normalize(w)).collect();
         let lyrics_normalized: Vec<String> = lyrics.iter().map(|w| normalize(w)).collect();
         let starts: Vec<f64> = kept.iter().map(|&k| transcript[k].start).collect();
-        find_extras(&heard, &lyrics_normalized, &verse_of, &matched, &starts)
+        let min_extra = if lyrics.iter().any(|w| w.chars().any(is_unspaced)) { MIN_EXTRA_CHARACTERS } else { MIN_EXTRA_WORDS };
+        find_extras(&heard, &lyrics_normalized, &verse_of, &matched, &starts, min_extra)
     } else {
         Vec::new()
     };
@@ -498,7 +600,7 @@ fn time_verses(verses: &[Vec<Vec<String>>], transcript: &[Word], kept: &[usize],
         let shown_until = tail_end[vi].map_or(end, |t| (t + 0.8).min(cap).max(end));
         let mut lines = Vec::new();
         let mut at = 0;
-        for line in verse {
+        for (li, line) in verse.iter().enumerate() {
             let words: Vec<Value> = line
                 .iter()
                 .enumerate()
@@ -509,7 +611,7 @@ fn time_verses(verses: &[Vec<Vec<String>>], transcript: &[Word], kept: &[usize],
                 })
                 .collect();
             let (ls, le) = (words[0]["start_time"].clone(), words.last().unwrap()["end_time"].clone());
-            lines.push(json!({"text": line.join(" "), "start_time": ls, "end_time": le, "words": words}));
+            lines.push(json!({"text": line_texts[vi][li], "start_time": ls, "end_time": le, "words": words}));
             at += line.len();
         }
         timings.push(json!({"start_time": round2(starts[0]), "end_time": round2(shown_until.max(starts[0] + 0.1))}));
@@ -689,5 +791,76 @@ mod tests {
         assert!(timed.timings.iter().all(|t| !t["start_time"].is_null()));
         // The last verse stays on screen through the rest of the chorus
         assert!(timed.timings[4]["end_time"].as_f64().unwrap() > 43.5);
+    }
+
+    #[test]
+    fn unspaced_scripts_are_cut_into_characters_and_spaced_ones_are_not() {
+        assert_eq!(units("かっこいい"), vec!["か", "っ", "こ", "い", "い"]);
+        // Opening brackets go with the next character, closing ones and marks with the one before; a Latin run stays whole
+        assert_eq!(units("「ヒーロー」"), vec!["「ヒ", "ー", "ロ", "ー」"]);
+        assert_eq!(units("LINEだって"), vec!["LINE", "だ", "っ", "て"]);
+        assert_eq!(units("ふ\u{3099}"), vec!["ふ\u{3099}"]);
+        assert_eq!(units("don't"), vec!["don't"]);
+        assert_eq!(units("baby."), vec!["baby."]);
+        assert_eq!(units("שלום,"), vec!["שלום,"]);
+        assert_eq!(units("-"), vec!["-"]);
+        // Thai: the vowel written first goes with its consonant, the marks with theirs
+        assert_eq!(units("เที่ยว"), vec!["เที่", "ย", "ว"]);
+        for text in ["あぁ 本当に愛してやまない貴方のこと", "「またね」ってひとりごと", "abc(def) ghi", "(-)"] {
+            for chunk in text.split_whitespace() {
+                assert_eq!(units(chunk).concat(), chunk);
+            }
+        }
+    }
+
+    #[test]
+    fn heard_japanese_tokens_are_cut_and_punctuation_joins_the_character_before() {
+        let heard = vec![
+            Word { text: "ありがとう".into(), start: 1.0, end: 2.0 },
+            Word { text: "。".into(), start: 2.0, end: 2.0 },
+            Word { text: "LINE".into(), start: 3.0, end: 3.4 },
+        ];
+        let units = heard_units(&heard);
+        assert_eq!(units.iter().map(|u| u.text.as_str()).collect::<Vec<_>>(), vec!["あ", "り", "が", "と", "う。", "LINE"]);
+        assert!((units[1].start - 1.2).abs() < 1e-9 && (units[4].end - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn characters_sung_fast_are_not_bunched_but_a_squeezed_phrase_is() {
+        // Four characters in 0.4 s is ordinary Japanese singing
+        let fast: Vec<Word> = (0..4).map(|i| w("あ", 1.0 + 0.1 * i as f64)).collect();
+        assert_eq!(drop_bunched(&fast), vec![0, 1, 2, 3]);
+        let squeezed: Vec<Word> = (0..9).map(|i| w("あ", 1.0 + 0.01 * i as f64)).collect();
+        assert!(drop_bunched(&squeezed).is_empty());
+    }
+
+    #[test]
+    fn a_japanese_song_is_timed_character_by_character() {
+        let verses = vec!["かっこいいから\n好きだから".to_string(), "「ヒーロー」\nLINE だってしたい".to_string(), "夜空に月が昇る".to_string()];
+        let line = |text: &str, at: f64| -> Vec<Word> {
+            let mut out: Vec<Word> = text.chars().enumerate().map(|(i, c)| w(&c.to_string(), at + 0.15 * i as f64)).collect();
+            out.push(w("。", at + 0.15 * text.chars().count() as f64));
+            out
+        };
+        let mut t = line("かっこいいから", 5.0);
+        t.extend(line("好きだから", 8.0));
+        t.extend(line("ヒーロー", 12.0));
+        t.push(w("LINE", 14.0));
+        t.extend(line("だってしたい", 14.5));
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        // The line text is the written line, the words are its characters (the Latin word stays whole)
+        assert_eq!(timed.lines[0][0]["text"], "かっこいいから");
+        assert_eq!(timed.lines[0][0]["words"].as_array().unwrap().len(), 7);
+        assert_eq!(timed.lines[1][0]["text"], "「ヒーロー」");
+        assert_eq!(timed.lines[1][1]["text"], "LINE だってしたい");
+        let words: Vec<&str> = timed.lines[1][1]["words"].as_array().unwrap().iter().map(|w| w["text"].as_str().unwrap()).collect();
+        assert_eq!(words, vec!["LINE", "だ", "っ", "て", "し", "た", "い"]);
+        // Each character starts when it was sung (less the lead)
+        assert_eq!(timed.lines[0][0]["words"][1]["start_time"], round2(5.15 - LEAD_SECONDS));
+        assert_eq!(timed.timings[0]["start_time"], round2(5.0 - LEAD_SECONDS));
+        assert_eq!(timed.timings[1]["start_time"], round2(12.0 - LEAD_SECONDS));
+        // The last verse was not sung at all
+        assert!(timed.timings[2]["start_time"].is_null());
+        assert_eq!(timed.verses, verses);
     }
 }

@@ -1942,11 +1942,12 @@ function verseHasWords(verse) {
   if (!isVerseTimed(verse) || !Array.isArray(verse.lines) || verse.lines.length === 0) return false;
   const shown = verseTextLines(verse);
   if (shown.length !== verse.lines.length) return false;
-  const tokens = (s) => s.split(/\s+/).filter(Boolean).join(" ");
+  // Compared without spaces: words of a language written without them (Japanese) are single characters
+  const letters = (s) => s.replace(/\s+/g, "");
   return verse.lines.every((line, i) =>
     Array.isArray(line.words) && line.words.length > 0 &&
     line.words.every(w => typeof w.start_time === "number") &&
-    tokens(line.words.map(w => w.text).join(" ")) === tokens(shown[i]));
+    letters(line.words.map(w => w.text).join("")) === letters(shown[i]));
 }
 
 // All words of a verse in singing order
@@ -2228,13 +2229,26 @@ function previewHighlightColor() {
   return songHighlightColor(currentEditingSong, effectiveTextColor());
 }
 
+// A line's words as spans, with the spaces the line's own text has (a language written without spaces, like
+// Japanese, has one word per character and no space between them)
+function lineWordsHtml(line) {
+  const text = line.text || "";
+  let pos = 0;
+  return line.words.map(w => {
+    let gap = "";
+    while (pos < text.length && /\s/.test(text[pos])) { gap = " "; pos++; }
+    pos += w.text.length;
+    return `${gap}<span class="pw">${escapeHtml(w.text)}</span>`;
+  }).join("");
+}
+
 // A verse with word timing: every word that has started is colored, like the exported video.
 // `cache` ({key, els}) belongs to the caller's box; `isEditing(wordRef)` marks the word open in the word editor.
 function renderWordFill(box, verse, curTime, cache, isEditing) {
   const key = `${verse.id}|${verse.lines.map(l => l.words.map(w => w.text).join(" ")).join("\n")}`;
   if (cache.key !== key || !cache.els.length || !box.contains(cache.els[0])) {
     box.innerHTML = verse.lines
-      .map(line => line.words.map(w => `<span class="pw">${escapeHtml(w.text)}</span>`).join(" "))
+      .map(lineWordsHtml)
       .join("\n");
     box._previewText = null;
     cache.key = key;
