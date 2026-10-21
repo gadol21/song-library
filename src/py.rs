@@ -11,7 +11,7 @@ pub fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map_or(true, |f| f != 0.0),
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
         Some(Value::String(s)) => !s.is_empty(),
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(o)) => !o.is_empty(),
@@ -27,7 +27,11 @@ pub fn float(v: &Value) -> Option<f64> {
             let t = s.trim_matches(is_space).replace('_', "");
             let lower = t.to_ascii_lowercase();
             match lower.trim_start_matches(['+', '-']) {
-                "inf" | "infinity" => Some(if lower.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY }),
+                "inf" | "infinity" => Some(if lower.starts_with('-') {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                }),
                 "nan" => Some(f64::NAN),
                 _ => t.parse::<f64>().ok(),
             }
@@ -107,7 +111,10 @@ pub fn quote(s: &str) -> String {
 
 /// Python `"".join(c if c.isalnum() else "_" for c in s)[:30]`: the file-name prefix of exports.
 pub fn clean_prefix(s: &str) -> String {
-    s.chars().map(|c| if is_alnum(c) { c } else { '_' }).take(30).collect()
+    s.chars()
+        .map(|c| if is_alnum(c) { c } else { '_' })
+        .take(30)
+        .collect()
 }
 
 /// Seconds since the epoch, like `time.time()`.
@@ -126,10 +133,18 @@ pub fn float_repr(x: f64) -> String {
         return "NaN".into();
     }
     if x.is_infinite() {
-        return if x > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+        return if x > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
     }
     if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+        return if x.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
     }
     // Shortest round-trip digits, as "d.ddde<exp>"
     let sci = format!("{:e}", x);
@@ -146,12 +161,26 @@ pub fn float_repr(x: f64) -> String {
         } else if point as usize >= digits.len() {
             format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
         } else {
-            format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+            format!(
+                "{}.{}",
+                &digits[..point as usize],
+                &digits[point as usize..]
+            )
         };
         format!("{}{}", sign, s)
     } else {
-        let m = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits };
-        format!("{}{}e{}{:02}", sign, m, if exp < 0 { '-' } else { '+' }, exp.abs())
+        let m = if digits.len() > 1 {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        } else {
+            digits
+        };
+        format!(
+            "{}{}e{}{:02}",
+            sign,
+            m,
+            if exp < 0 { '-' } else { '+' },
+            exp.abs()
+        )
     }
 }
 
@@ -187,7 +216,13 @@ fn write_number(out: &mut String, n: &serde_json::Number) {
     }
 }
 
-fn write_json(out: &mut String, v: &Value, indent: Option<usize>, level: usize, ensure_ascii: bool) {
+fn write_json(
+    out: &mut String,
+    v: &Value,
+    indent: Option<usize>,
+    level: usize,
+    ensure_ascii: bool,
+) {
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -292,7 +327,10 @@ mod tests {
     fn json_matches_python() {
         let v = json!({"a": [1, 2.0, "ש\n"], "b": {}, "c": [], "d": null});
         assert_eq!(json_pretty(&v), "{\n  \"a\": [\n    1,\n    2.0,\n    \"ש\\n\"\n  ],\n  \"b\": {},\n  \"c\": [],\n  \"d\": null\n}");
-        assert_eq!(json_dumps(&v), "{\"a\": [1, 2.0, \"\\u05e9\\n\"], \"b\": {}, \"c\": [], \"d\": null}");
+        assert_eq!(
+            json_dumps(&v),
+            "{\"a\": [1, 2.0, \"\\u05e9\\n\"], \"b\": {}, \"c\": [], \"d\": null}"
+        );
     }
 
     #[test]

@@ -35,7 +35,9 @@ window.pywebview = { api: {
 /// Open an Explorer window with the saved file selected. Failure is not worth reporting: the file is already saved.
 fn reveal_in_explorer(path: &Path) {
     use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+    let _ = std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn();
 }
 
 /// Open a web link in the user's default browser (target="_blank" links would otherwise do nothing in the window).
@@ -45,7 +47,12 @@ fn open_in_browser(url: &str) {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return;
     }
-    let _ = std::process::Command::new("rundll32.exe").raw_arg(format!("url.dll,FileProtocolHandler \"{}\"", url.replace('"', "%22"))).spawn();
+    let _ = std::process::Command::new("rundll32.exe")
+        .raw_arg(format!(
+            "url.dll,FileProtocolHandler \"{}\"",
+            url.replace('"', "%22")
+        ))
+        .spawn();
 }
 
 /// Copy a finished export to a place the user picks. Returns the saved path, or None if cancelled.
@@ -55,7 +62,11 @@ fn save_export(folder: &str, filename: &str) -> Result<Option<String>, String> {
         "videos" => &paths().videos,
         _ => return Err("Invalid export".into()),
     };
-    if Path::new(filename).file_name().map(|n| n.to_string_lossy() != filename).unwrap_or(true) {
+    if Path::new(filename)
+        .file_name()
+        .map(|n| n.to_string_lossy() != filename)
+        .unwrap_or(true)
+    {
         return Err("Invalid export".into());
     }
     let source = dir.join(filename);
@@ -64,22 +75,43 @@ fn save_export(folder: &str, filename: &str) -> Result<Option<String>, String> {
     }
     let mut dialog = rfd::FileDialog::new().set_file_name(filename);
     if let Some(ext) = Path::new(filename).extension() {
-        dialog = dialog.add_filter(ext.to_string_lossy().to_uppercase(), &[ext.to_string_lossy().to_string()]);
+        dialog = dialog.add_filter(
+            ext.to_string_lossy().to_uppercase(),
+            &[ext.to_string_lossy().to_string()],
+        );
     }
-    let Some(target) = dialog.save_file() else { return Ok(None) };
+    let Some(target) = dialog.save_file() else {
+        return Ok(None);
+    };
     std::fs::copy(&source, &target).map_err(|e| e.to_string())?;
     reveal_in_explorer(&target);
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
-async fn save_export_route(Json(body): Json<Value>) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
-    let folder = body.get("folder").and_then(Value::as_str).unwrap_or("").to_string();
-    let filename = body.get("filename").and_then(Value::as_str).unwrap_or("").to_string();
+async fn save_export_route(
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+    let folder = body
+        .get("folder")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let filename = body
+        .get("filename")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     // The dialog blocks, so keep it off the async threads
-    let result = tokio::task::spawn_blocking(move || save_export(&folder, &filename)).await.map_err(|e| e.to_string()).and_then(|r| r);
+    let result = tokio::task::spawn_blocking(move || save_export(&folder, &filename))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
     match result {
         Ok(path) => Ok(Json(json!({"path": path}))),
-        Err(e) => Err((axum::http::StatusCode::BAD_REQUEST, Json(json!({"detail": e})))),
+        Err(e) => Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({"detail": e})),
+        )),
     }
 }
 
@@ -115,7 +147,9 @@ pub fn run() {
     // Serve on a free local port, in a thread of its own
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free local port");
     let port = listener.local_addr().expect("local address").port();
-    listener.set_nonblocking(true).expect("non-blocking listener");
+    listener
+        .set_nonblocking(true)
+        .expect("non-blocking listener");
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("async runtime");
         rt.block_on(async move {
@@ -123,7 +157,9 @@ pub fn run() {
             // In the background: is a newer exe published? (the page asks for the answer)
             tokio::spawn(update::check_at_startup());
             let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
-            let extra = Router::new().route("/__desktop/save_export", post(save_export_route)).merge(update::routes());
+            let extra = Router::new()
+                .route("/__desktop/save_export", post(save_export_route))
+                .merge(update::routes());
             let _ = server::serve(listener, Some(extra)).await;
         });
     });
@@ -154,11 +190,18 @@ pub fn run() {
         })
         .build(&window)
         .expect("WebView2 (the Edge WebView2 Runtime is needed; it ships with Windows 11)");
-    log::info(&format!("[update {}] The window is created", chrono::Local::now().format("%H:%M:%S%.3f")));
+    log::info(&format!(
+        "[update {}] The window is created",
+        chrono::Local::now().format("%H:%M:%S%.3f")
+    ));
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = event {
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
             *control_flow = ControlFlow::Exit;
         }
     });

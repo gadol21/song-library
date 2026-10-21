@@ -27,12 +27,24 @@ fn is_light(hex: &str) -> bool {
 }
 
 /// The prompt for the picture. `text_color` is the color (#RRGGBB) the lyrics will have on the slide.
-pub fn build_prompt(title: &str, artist: &str, lyrics: &str, extra: &str, text_color: &str) -> String {
+pub fn build_prompt(
+    title: &str,
+    artist: &str,
+    lyrics: &str,
+    extra: &str,
+    text_color: &str,
+) -> String {
     let light = is_light(text_color);
     let (tone, avoid) = if light {
-        ("dark or deep and muted (dark blues, purples, charcoal, deep greens, warm darks)", "light, bright or white")
+        (
+            "dark or deep and muted (dark blues, purples, charcoal, deep greens, warm darks)",
+            "light, bright or white",
+        )
     } else {
-        ("light and soft (pastels, cream, pale tints)", "dark or black")
+        (
+            "light and soft (pastels, cream, pale tints)",
+            "dark or black",
+        )
     };
     let lyrics: String = lyrics.trim().chars().take(MAX_LYRICS_CHARS).collect();
     let mut prompt = format!(
@@ -55,7 +67,10 @@ Make it an artistic, atmospheric picture that captures the mood, theme and image
         avoid = avoid,
     );
     if !lyrics.is_empty() {
-        prompt.push_str(&format!("\nThe song's lyrics, for inspiration:\n\"\"\"\n{}\n\"\"\"\n", lyrics));
+        prompt.push_str(&format!(
+            "\nThe song's lyrics, for inspiration:\n\"\"\"\n{}\n\"\"\"\n",
+            lyrics
+        ));
     }
     if !extra.trim().is_empty() {
         prompt.push_str(&format!(
@@ -76,31 +91,59 @@ pub fn build_request(prompt: &str) -> Value {
 
 /// The first picture in the answer (mime type, base64 data).
 fn find_image(response: &Value) -> Option<(String, String)> {
-    let parts = response.get("candidates")?.get(0)?.get("content")?.get("parts")?.as_array()?;
+    let parts = response
+        .get("candidates")?
+        .get(0)?
+        .get("content")?
+        .get("parts")?
+        .as_array()?;
     parts.iter().find_map(|p| {
         let data = p.get("inlineData").or_else(|| p.get("inline_data"))?;
         let b64 = data.get("data")?.as_str()?;
-        let mime = data.get("mimeType").or_else(|| data.get("mime_type")).and_then(Value::as_str).unwrap_or("image/png");
+        let mime = data
+            .get("mimeType")
+            .or_else(|| data.get("mime_type"))
+            .and_then(Value::as_str)
+            .unwrap_or("image/png");
         Some((mime.to_string(), b64.to_string()))
     })
 }
 
 fn why_no_image(response: &Value) -> String {
-    if let Some(reason) = response.get("promptFeedback").and_then(|f| f.get("blockReason")).and_then(Value::as_str) {
-        return format!("Gemini סירב ליצור תמונה לבקשה הזו ({}). נסה לשנות את הבקשה הנוספת.", reason);
+    if let Some(reason) = response
+        .get("promptFeedback")
+        .and_then(|f| f.get("blockReason"))
+        .and_then(Value::as_str)
+    {
+        return format!(
+            "Gemini סירב ליצור תמונה לבקשה הזו ({}). נסה לשנות את הבקשה הנוספת.",
+            reason
+        );
     }
     let candidate = response.get("candidates").and_then(|c| c.get(0));
-    let finish = candidate.and_then(|c| c.get("finishReason")).and_then(Value::as_str).unwrap_or("");
+    let finish = candidate
+        .and_then(|c| c.get("finishReason"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let said = candidate
         .and_then(|c| c.get("content"))
         .and_then(|c| c.get("parts"))
         .and_then(Value::as_array)
-        .map(|parts| parts.iter().filter_map(|p| p.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join(" "))
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .unwrap_or_default();
     match (finish, said.trim()) {
         (_, text) if !text.is_empty() => format!("Gemini לא החזיר תמונה: {}", text),
         ("", _) | ("STOP", _) => "Gemini לא החזיר תמונה. נסה שוב.".into(),
-        (reason, _) => format!("Gemini לא החזיר תמונה ({}). נסה שוב או שנה את הבקשה.", reason),
+        (reason, _) => format!(
+            "Gemini לא החזיר תמונה ({}). נסה שוב או שנה את הבקשה.",
+            reason
+        ),
     }
 }
 
@@ -112,8 +155,14 @@ pub fn compute_cost(input_tokens: i64, output_tokens: i64) -> Map<String, Value>
     cost.insert("model".into(), json!(IMAGE_MODEL));
     cost.insert("input_tokens".into(), json!(input_tokens));
     cost.insert("output_tokens".into(), json!(output_tokens));
-    cost.insert("input_price_per_million".into(), json!(INPUT_PRICE_PER_MILLION));
-    cost.insert("output_price_per_million".into(), json!(OUTPUT_PRICE_PER_MILLION));
+    cost.insert(
+        "input_price_per_million".into(),
+        json!(INPUT_PRICE_PER_MILLION),
+    );
+    cost.insert(
+        "output_price_per_million".into(),
+        json!(OUTPUT_PRICE_PER_MILLION),
+    );
     cost.insert("input_cost_usd".into(), json!(input_cost));
     cost.insert("output_cost_usd".into(), json!(output_cost));
     cost.insert("total_cost_usd".into(), json!(input_cost + output_cost));
@@ -121,22 +170,41 @@ pub fn compute_cost(input_tokens: i64, output_tokens: i64) -> Map<String, Value>
 }
 
 /// Generate a background. Returns {"png_base64", "cost"}: the picture as a 1920x1080 PNG, and what the request cost.
-pub async fn generate_background(title: &str, artist: &str, lyrics: &str, extra: &str, text_color: &str) -> Result<Map<String, Value>, GeminiError> {
+pub async fn generate_background(
+    title: &str,
+    artist: &str,
+    lyrics: &str,
+    extra: &str,
+    text_color: &str,
+) -> Result<Map<String, Value>, GeminiError> {
     let client = Client::new(gemini::api_key()?);
     let body = build_request(&build_prompt(title, artist, lyrics, extra, text_color));
     let response = client.generate_content_with(IMAGE_MODEL, &body).await?;
     let (_mime, b64) = find_image(&response).ok_or_else(|| GeminiError(why_no_image(&response)))?;
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
         .map_err(|_| GeminiError("Gemini החזיר תמונה לא תקינה. נסה שוב.".into()))?;
-    let png = background::normalize_to_png(&bytes).map_err(|e| GeminiError(format!("לא ניתן לקרוא את התמונה ש-Gemini יצר: {}", e)))?;
+    let png = background::normalize_to_png(&bytes)
+        .map_err(|e| GeminiError(format!("לא ניתן לקרוא את התמונה ש-Gemini יצר: {}", e)))?;
 
-    let usage = response.get("usageMetadata").cloned().unwrap_or(Value::Null);
+    let usage = response
+        .get("usageMetadata")
+        .cloned()
+        .unwrap_or(Value::Null);
     let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
     let mut out = Map::new();
-    out.insert("png_base64".into(), json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png)));
+    out.insert(
+        "png_base64".into(),
+        json!(base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            &png
+        )),
+    );
     // Thinking tokens, if the model used any, are billed as output
     let output_tokens = count("candidatesTokenCount") + count("thoughtsTokenCount");
-    out.insert("cost".into(), Value::Object(compute_cost(count("promptTokenCount"), output_tokens)));
+    out.insert(
+        "cost".into(),
+        Value::Object(compute_cost(count("promptTokenCount"), output_tokens)),
+    );
     Ok(out)
 }
 
@@ -147,7 +215,12 @@ mod tests {
     #[test]
     fn prompt_names_the_text_color_and_the_center() {
         let p = build_prompt("הללו", "אהוד בנאי", "שורה אחת\nשורה שתיים", "", "#ffffff");
-        assert!(p.contains("#FFFFFF") && p.contains("CENTER") && p.contains("הללו") && p.contains("שורה שתיים"));
+        assert!(
+            p.contains("#FFFFFF")
+                && p.contains("CENTER")
+                && p.contains("הללו")
+                && p.contains("שורה שתיים")
+        );
         assert!(p.contains("dark or deep"));
         assert!(!p.contains("Additional wishes"));
     }

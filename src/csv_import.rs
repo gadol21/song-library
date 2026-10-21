@@ -17,10 +17,50 @@ pub struct Row {
     pub url: String,
 }
 
-const TITLE_NAMES: &[&str] = &["song", "songname", "songtitle", "title", "track", "trackname", "שיר", "שםהשיר", "שםשיר", "שירים"];
-const ARTIST_NAMES: &[&str] = &["artist", "artistname", "singer", "performer", "אמן", "שםהאמן", "האמן", "זמר", "הזמר", "מבצע", "המבצע", "שםהמבצע", "אמןמבצע"];
+const TITLE_NAMES: &[&str] = &[
+    "song",
+    "songname",
+    "songtitle",
+    "title",
+    "track",
+    "trackname",
+    "שיר",
+    "שםהשיר",
+    "שםשיר",
+    "שירים",
+];
+const ARTIST_NAMES: &[&str] = &[
+    "artist",
+    "artistname",
+    "singer",
+    "performer",
+    "אמן",
+    "שםהאמן",
+    "האמן",
+    "זמר",
+    "הזמר",
+    "מבצע",
+    "המבצע",
+    "שםהמבצע",
+    "אמןמבצע",
+];
 const URL_NAMES: &[&str] = &[
-    "youtube", "youtubeurl", "youtubelink", "youtubevideo", "url", "link", "video", "videourl", "videolink", "יוטיוב", "קישור", "לינק", "סרטון", "קישוריוטיוב", "קישורליוטיוב", "סרטוןיוטיוב",
+    "youtube",
+    "youtubeurl",
+    "youtubelink",
+    "youtubevideo",
+    "url",
+    "link",
+    "video",
+    "videourl",
+    "videolink",
+    "יוטיוב",
+    "קישור",
+    "לינק",
+    "סרטון",
+    "קישוריוטיוב",
+    "קישורליוטיוב",
+    "סרטוןיוטיוב",
 ];
 
 /// The file's text: UTF-8 (with or without a byte order mark), else Windows-1255 as Excel saves Hebrew CSV in Israel.
@@ -35,7 +75,10 @@ pub fn decode(bytes: &[u8]) -> String {
 /// The separator the first line uses: a comma, or a semicolon or tab as Excel writes them in some countries.
 fn delimiter(text: &str) -> char {
     let first_line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    [',', ';', '\t'].into_iter().max_by_key(|d| (first_line.matches(*d).count(), *d == ',')).unwrap_or(',')
+    [',', ';', '\t']
+        .into_iter()
+        .max_by_key(|d| (first_line.matches(*d).count(), *d == ','))
+        .unwrap_or(',')
 }
 
 /// The records of a CSV text (RFC 4180: quoted fields may hold separators, doubled quotes and line breaks), with the
@@ -84,7 +127,9 @@ fn column_key(name: &str) -> String {
 }
 
 fn find_column(header: &[String], names: &[&str]) -> Option<usize> {
-    header.iter().position(|h| names.contains(&column_key(h).as_str()))
+    header
+        .iter()
+        .position(|h| names.contains(&column_key(h).as_str()))
 }
 
 fn looks_like_youtube(s: &str) -> bool {
@@ -98,25 +143,52 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Row>, String> {
     let Some(((_, header), rest)) = all.split_first() else {
         return Err("קובץ ה-CSV ריק".into());
     };
-    let (title_col, artist_col) = (find_column(header, TITLE_NAMES), find_column(header, ARTIST_NAMES));
+    let (title_col, artist_col) = (
+        find_column(header, TITLE_NAMES),
+        find_column(header, ARTIST_NAMES),
+    );
     let (Some(title_col), Some(artist_col)) = (title_col, artist_col) else {
-        let names = header.iter().map(|h| h.trim()).filter(|h| !h.is_empty()).collect::<Vec<_>>().join(", ");
+        let names = header
+            .iter()
+            .map(|h| h.trim())
+            .filter(|h| !h.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(format!(
             "בשורה הראשונה צריכות להיות עמודות בשם \"שיר\" ו\"אמן\" (או song ו-artist). נמצאו: {}",
-            if names.is_empty() { "אין שמות עמודות" } else { &names }
+            if names.is_empty() {
+                "אין שמות עמודות"
+            } else {
+                &names
+            }
         ));
     };
     let url_col = find_column(header, URL_NAMES);
-    let cell = |fields: &[String], col: usize| fields.get(col).map(|f| f.trim().to_string()).unwrap_or_default();
+    let cell = |fields: &[String], col: usize| {
+        fields
+            .get(col)
+            .map(|f| f.trim().to_string())
+            .unwrap_or_default()
+    };
     Ok(rest
         .iter()
         .map(|(line, fields)| {
             let mut url = url_col.map(|c| cell(fields, c)).unwrap_or_default();
             if url.is_empty() {
                 // A link in a column with no name
-                url = fields.iter().map(|f| f.trim()).find(|f| looks_like_youtube(f)).unwrap_or("").to_string();
+                url = fields
+                    .iter()
+                    .map(|f| f.trim())
+                    .find(|f| looks_like_youtube(f))
+                    .unwrap_or("")
+                    .to_string();
             }
-            Row { line: *line, title: cell(fields, title_col), artist: cell(fields, artist_col), url }
+            Row {
+                line: *line,
+                title: cell(fields, title_col),
+                artist: cell(fields, artist_col),
+                url,
+            }
         })
         .collect())
 }
@@ -124,7 +196,8 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Row>, String> {
 /// Is the library song (`have_title` by `have_artist`) the one this row asks for? The same artist, and the title either as
 /// written or with the artist added (how `library_title` names a song whose title another artist's song already has).
 pub fn is_same_song(title: &str, artist: &str, have_title: &str, have_artist: &str) -> bool {
-    compact(artist) == compact(have_artist) && [compact(title), compact(&with_artist(title, artist))].contains(&compact(have_title))
+    compact(artist) == compact(have_artist)
+        && [compact(title), compact(&with_artist(title, artist))].contains(&compact(have_title))
 }
 
 fn with_artist(title: &str, artist: &str) -> String {
@@ -146,7 +219,9 @@ mod tests {
     use super::*;
 
     fn titles(rows: &[Row]) -> Vec<(&str, &str, &str)> {
-        rows.iter().map(|r| (r.title.as_str(), r.artist.as_str(), r.url.as_str())).collect()
+        rows.iter()
+            .map(|r| (r.title.as_str(), r.artist.as_str(), r.url.as_str()))
+            .collect()
     }
 
     #[test]
@@ -155,34 +230,63 @@ mod tests {
         let rows = parse(csv.as_bytes()).unwrap();
         assert_eq!(
             titles(&rows),
-            vec![("Dancing Queen", "ABBA", ""), ("Jumpin', Jumpin'", "Destiny's Child", ""), ("Boogie Wonderland", "Earth, Wind & Fire ft. The Emotions", "")]
+            vec![
+                ("Dancing Queen", "ABBA", ""),
+                ("Jumpin', Jumpin'", "Destiny's Child", ""),
+                (
+                    "Boogie Wonderland",
+                    "Earth, Wind & Fire ft. The Emotions",
+                    ""
+                )
+            ]
         );
-        assert_eq!(rows.iter().map(|r| r.line).collect::<Vec<_>>(), vec![2, 3, 4]);
+        assert_eq!(
+            rows.iter().map(|r| r.line).collect::<Vec<_>>(),
+            vec![2, 3, 4]
+        );
     }
 
     #[test]
     fn columns_by_name_in_any_order_with_a_link() {
         let csv = "Artist,YouTube,Song\nABBA,https://youtu.be/abc,Waterloo\nBoston,,More Than a Feeling\n";
-        assert_eq!(titles(&parse(csv.as_bytes()).unwrap()), vec![("Waterloo", "ABBA", "https://youtu.be/abc"), ("More Than a Feeling", "Boston", "")]);
+        assert_eq!(
+            titles(&parse(csv.as_bytes()).unwrap()),
+            vec![
+                ("Waterloo", "ABBA", "https://youtu.be/abc"),
+                ("More Than a Feeling", "Boston", "")
+            ]
+        );
     }
 
     #[test]
     fn a_link_in_a_column_without_a_name() {
         let csv = "שיר,אמן,,\nWaterloo,ABBA,https://www.youtube.com/watch?v=abc,\nMamma Mia,ABBA,,not a link\n";
-        assert_eq!(titles(&parse(csv.as_bytes()).unwrap()), vec![("Waterloo", "ABBA", "https://www.youtube.com/watch?v=abc"), ("Mamma Mia", "ABBA", "")]);
+        assert_eq!(
+            titles(&parse(csv.as_bytes()).unwrap()),
+            vec![
+                ("Waterloo", "ABBA", "https://www.youtube.com/watch?v=abc"),
+                ("Mamma Mia", "ABBA", "")
+            ]
+        );
     }
 
     #[test]
     fn semicolons_quotes_and_line_breaks() {
         let csv = "song;artist\n\"Say \"\"hi\"\"\";\"A\nB\"\nplain;x";
         let rows = parse(csv.as_bytes()).unwrap();
-        assert_eq!(titles(&rows), vec![("Say \"hi\"", "A\nB", ""), ("plain", "x", "")]);
+        assert_eq!(
+            titles(&rows),
+            vec![("Say \"hi\"", "A\nB", ""), ("plain", "x", "")]
+        );
     }
 
     #[test]
     fn windows_1255_files() {
         // "שיר,אמן" and "שלום,דנה" in windows-1255
-        let bytes = [0xF9, 0xE9, 0xF8, b',', 0xE0, 0xEE, 0xEF, b'\n', 0xF9, 0xEC, 0xE5, 0xED, b',', 0xE3, 0xF0, 0xE4];
+        let bytes = [
+            0xF9, 0xE9, 0xF8, b',', 0xE0, 0xEE, 0xEF, b'\n', 0xF9, 0xEC, 0xE5, 0xED, b',', 0xE3,
+            0xF0, 0xE4,
+        ];
         assert_eq!(titles(&parse(&bytes).unwrap()), vec![("שלום", "דנה", "")]);
     }
 
@@ -196,12 +300,30 @@ mod tests {
     #[test]
     fn songs_with_the_same_name_by_different_artists() {
         let taken = |t: &str| t == "Jump";
-        assert_eq!(library_title("Jump", "Van Halen", taken), "Jump (Van Halen)");
+        assert_eq!(
+            library_title("Jump", "Van Halen", taken),
+            "Jump (Van Halen)"
+        );
         assert_eq!(library_title("Stay", "Zedd", taken), "Stay");
         // A song already in the library, under either name
         assert!(is_same_song("Jump", "Van Halen", "Jump", "van halen"));
-        assert!(is_same_song("Jump", "Van Halen", "Jump (Van Halen)", "Van Halen"));
-        assert!(!is_same_song("Jump", "Van Halen", "Jump", "Pointer Sisters"));
-        assert!(!is_same_song("Jump", "Van Halen", "Jump (Pointer Sisters)", "Van Halen"));
+        assert!(is_same_song(
+            "Jump",
+            "Van Halen",
+            "Jump (Van Halen)",
+            "Van Halen"
+        ));
+        assert!(!is_same_song(
+            "Jump",
+            "Van Halen",
+            "Jump",
+            "Pointer Sisters"
+        ));
+        assert!(!is_same_song(
+            "Jump",
+            "Van Halen",
+            "Jump (Pointer Sisters)",
+            "Van Halen"
+        ));
     }
 }

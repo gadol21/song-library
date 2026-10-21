@@ -21,7 +21,9 @@ const MAX_SHIFT_SECONDS: f64 = 60.0;
 pub fn mono_16k(pcm: &Pcm) -> Vec<f32> {
     let ch = pcm.channels.max(1);
     let frames = pcm.samples.len() / ch;
-    let mono: Vec<f32> = (0..frames).map(|f| pcm.samples[f * ch..(f + 1) * ch].iter().sum::<f32>() / ch as f32).collect();
+    let mono: Vec<f32> = (0..frames)
+        .map(|f| pcm.samples[f * ch..(f + 1) * ch].iter().sum::<f32>() / ch as f32)
+        .collect();
     if pcm.rate == RATE || mono.is_empty() {
         return mono;
     }
@@ -44,7 +46,9 @@ fn onset_curve(x: &[f32]) -> Vec<f32> {
         return Vec::new();
     }
     let fft = FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE);
-    let window: Vec<f32> = (0..FFT_SIZE).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT_SIZE as f32).cos()).collect();
+    let window: Vec<f32> = (0..FFT_SIZE)
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT_SIZE as f32).cos())
+        .collect();
     let mut prev: Option<Vec<f32>> = None;
     let mut out = Vec::new();
     let mut buf = vec![Complex::new(0.0f32, 0.0); FFT_SIZE];
@@ -54,13 +58,20 @@ fn onset_curve(x: &[f32]) -> Vec<f32> {
             *b = Complex::new(x[i + k] * window[k], 0.0);
         }
         fft.process(&mut buf);
-        let mag: Vec<f32> = buf[..FFT_SIZE / 2].iter().map(|c| c.norm().ln_1p()).collect();
-        out.push(prev.as_ref().map_or(0.0, |p| mag.iter().zip(p).map(|(m, q)| (m - q).max(0.0)).sum()));
+        let mag: Vec<f32> = buf[..FFT_SIZE / 2]
+            .iter()
+            .map(|c| c.norm().ln_1p())
+            .collect();
+        out.push(prev.as_ref().map_or(0.0, |p| {
+            mag.iter().zip(p).map(|(m, q)| (m - q).max(0.0)).sum()
+        }));
         prev = Some(mag);
         i += HOP;
     }
     let mean = out.iter().sum::<f32>() / out.len() as f32;
-    let sd = (out.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / out.len() as f32).sqrt().max(1e-6);
+    let sd = (out.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / out.len() as f32)
+        .sqrt()
+        .max(1e-6);
     out.iter().map(|v| (v - mean) / sd).collect()
 }
 
@@ -72,7 +83,9 @@ fn correlation(a: &[f32], b: &[f32], lag: i64, min_overlap: usize) -> Option<f32
         return None;
     }
     let end = end as usize;
-    let sum: f32 = (start..end).map(|i| a[i] * b[(i as i64 + lag) as usize]).sum();
+    let sum: f32 = (start..end)
+        .map(|i| a[i] * b[(i as i64 + lag) as usize])
+        .sum();
     Some(sum / (end - start) as f32)
 }
 
@@ -81,17 +94,26 @@ fn correlation(a: &[f32], b: &[f32], lag: i64, min_overlap: usize) -> Option<f32
 pub fn estimate_bpm(x: &[f32]) -> Option<f64> {
     let c = onset_curve(x);
     let frame = HOP as f64 / RATE as f64;
-    let (min_lag, max_lag) = ((60.0 / 200.0 / frame) as i64, (60.0 / 60.0 / frame) as i64);
+    let (min_lag, max_lag) = ((60.0 / 200.0 / frame) as i64, (1.0 / frame) as i64);
     if (c.len() as i64) < max_lag * 4 {
         return None;
     }
-    let scores: Vec<f32> = (min_lag - 1..=max_lag + 1).map(|l| correlation(&c, &c, l, 1).unwrap_or(0.0)).collect();
-    let (i, best) = (1..scores.len() - 1).map(|i| (i, scores[i])).filter(|(i, v)| *v >= scores[i - 1] && *v >= scores[i + 1]).max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let scores: Vec<f32> = (min_lag - 1..=max_lag + 1)
+        .map(|l| correlation(&c, &c, l, 1).unwrap_or(0.0))
+        .collect();
+    let (i, best) = (1..scores.len() - 1)
+        .map(|i| (i, scores[i]))
+        .filter(|(i, v)| *v >= scores[i - 1] && *v >= scores[i + 1])
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
     if best <= 0.0 {
         return None;
     }
     let (a, b, d) = (scores[i - 1], scores[i], scores[i + 1]);
-    let shift = if a - 2.0 * b + d != 0.0 { 0.5 * (a - d) / (a - 2.0 * b + d) } else { 0.0 };
+    let shift = if a - 2.0 * b + d != 0.0 {
+        0.5 * (a - d) / (a - 2.0 * b + d)
+    } else {
+        0.0
+    };
     let mut bpm = 60.0 / ((min_lag - 1 + i as i64) as f64 + shift as f64) / frame;
     while bpm < 70.0 {
         bpm *= 2.0;
@@ -116,7 +138,11 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
     if k.is_empty() || s.is_empty() {
         return None;
     }
-    let coarse = |c: &[f32]| -> Vec<f32> { c.chunks(COARSE_FACTOR).map(|w| w.iter().sum::<f32>() / w.len() as f32).collect() };
+    let coarse = |c: &[f32]| -> Vec<f32> {
+        c.chunks(COARSE_FACTOR)
+            .map(|w| w.iter().sum::<f32>() / w.len() as f32)
+            .collect()
+    };
     let (kc, sc) = (coarse(&k), coarse(&s));
     let steps_per_second = (RATE as usize / HOP / COARSE_FACTOR) as f64;
     let max_lag = (MAX_SHIFT_SECONDS * steps_per_second) as i64;
@@ -143,7 +169,13 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
         let local = (best - per_second as i64 / 2..=best + per_second as i64 / 2)
             .filter_map(|lag| {
                 let from = at as i64 + lag;
-                (from >= 0 && from as usize + win <= s.len()).then(|| (correlation(piece, &s[from as usize..from as usize + win], 0, win / 2).unwrap_or(f32::MIN), lag))
+                (from >= 0 && from as usize + win <= s.len()).then(|| {
+                    (
+                        correlation(piece, &s[from as usize..from as usize + win], 0, win / 2)
+                            .unwrap_or(f32::MIN),
+                        lag,
+                    )
+                })
             })
             .max_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, lag)) = local {
@@ -154,14 +186,24 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
         }
         at += stride;
     }
-    Some(Sync { offset: best as f64 * HOP as f64 / RATE as f64, agreement: if total > 0 { agree as f64 / total as f64 } else { 0.0 } })
+    Some(Sync {
+        offset: best as f64 * HOP as f64 / RATE as f64,
+        agreement: if total > 0 {
+            agree as f64 / total as f64
+        } else {
+            0.0
+        },
+    })
 }
 
 /// A piece of a 16 kHz mono recording as a 16-bit WAV file (what is sent to Gemini).
 pub fn wav_clip(x: &[f32], from: f64, to: f64) -> Vec<u8> {
     let a = ((from.max(0.0) * RATE as f64) as usize).min(x.len());
     let b = ((to.max(0.0) * RATE as f64) as usize).clamp(a, x.len());
-    let data: Vec<u8> = x[a..b].iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+    let data: Vec<u8> = x[a..b]
+        .iter()
+        .flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect();
     let mut out = Vec::with_capacity(44 + data.len());
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
@@ -190,7 +232,8 @@ mod tests {
             let at = (t * RATE as f64) as usize;
             for k in 0..400 {
                 if at + k < x.len() {
-                    x[at + k] = ((k as f32 * (0.3 + 0.05 * (n % 7) as f32)).sin()) * (1.0 - k as f32 / 400.0);
+                    x[at + k] = ((k as f32 * (0.3 + 0.05 * (n % 7) as f32)).sin())
+                        * (1.0 - k as f32 / 400.0);
                 }
             }
         }
@@ -209,7 +252,14 @@ mod tests {
         }
         let karaoke = clicks(&times, 75.0);
         // The singer version starts 2.5 s later and is shorter at the end
-        let singer = clicks(&times.iter().map(|t| t + 2.5).filter(|t| *t < 60.0).collect::<Vec<_>>(), 62.0);
+        let singer = clicks(
+            &times
+                .iter()
+                .map(|t| t + 2.5)
+                .filter(|t| *t < 60.0)
+                .collect::<Vec<_>>(),
+            62.0,
+        );
         let sync = find_offset(&karaoke, &singer).unwrap();
         assert!((sync.offset - 2.5).abs() < 0.011, "{:?}", sync);
         assert!(sync.agreement > 0.8, "{:?}", sync);

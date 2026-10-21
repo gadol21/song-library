@@ -25,11 +25,15 @@ const PLAYER_CLIENT_ATTEMPTS: [Option<&str>; 3] = [None, Some("default,-android_
 const SEARCH_ATTEMPTS: u32 = 3;
 
 /// Errors worth retrying with another client; anything else (private/removed video...) fails right away
-const RETRYABLE: [&str; 4] = ["403", "forbidden", "requested format is not available", "page needs to be reloaded"];
+const RETRYABLE: [&str; 4] = [
+    "403",
+    "forbidden",
+    "requested format is not available",
+    "page needs to be reloaded",
+];
 
 /// Small video with its audio track: Gemini counts video tokens per second regardless of resolution,
 /// so a low resolution only saves download/upload time. Prefer MP4 (H.264 + AAC), which Gemini accepts.
-
 /// A karaoke video to keep as it is: H.264 up to full HD with AAC audio (the only codecs the exports can read), preferably
 /// one file, else a video-only and an audio-only stream that `mp4::merge_streams` joins.
 const VIDEO_FORMAT: &str = "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][vcodec^=avc1][ext=mp4]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[ext=mp4]";
@@ -60,38 +64,83 @@ struct Tool {
 
 #[cfg(windows)]
 const TOOLS: [Tool; 2] = [
-    Tool { file: "yt-dlp.exe", url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", sha256: None },
-    Tool { file: "qjs.exe", url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-windows-x86_64.exe", sha256: Some("2aeabf0092c3262d6b2609824418f7dd7ed1f1df939f73b2b15645230cac0d77") },
+    Tool {
+        file: "yt-dlp.exe",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+        sha256: None,
+    },
+    Tool {
+        file: "qjs.exe",
+        url:
+            "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-windows-x86_64.exe",
+        sha256: Some("2aeabf0092c3262d6b2609824418f7dd7ed1f1df939f73b2b15645230cac0d77"),
+    },
 ];
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const TOOLS: [Tool; 2] = [
-    Tool { file: "yt-dlp", url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux", sha256: None },
-    Tool { file: "qjs", url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-linux-x86_64", sha256: Some("0bfc02511a9f549c28b53880d988fc7cd5d361e90c5e8afdfcd7dc6774ceace5") },
+    Tool {
+        file: "yt-dlp",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
+        sha256: None,
+    },
+    Tool {
+        file: "qjs",
+        url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-linux-x86_64",
+        sha256: Some("0bfc02511a9f549c28b53880d988fc7cd5d361e90c5e8afdfcd7dc6774ceace5"),
+    },
 ];
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const TOOLS: [Tool; 2] = [
-    Tool { file: "yt-dlp", url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64", sha256: None },
-    Tool { file: "qjs", url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-linux-aarch64", sha256: Some("3372133484edf50a69f3c67903af41206d22a061e930e3cfb63269272ef56d2e") },
+    Tool {
+        file: "yt-dlp",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64",
+        sha256: None,
+    },
+    Tool {
+        file: "qjs",
+        url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-linux-aarch64",
+        sha256: Some("3372133484edf50a69f3c67903af41206d22a061e930e3cfb63269272ef56d2e"),
+    },
 ];
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const TOOLS: [Tool; 2] = [
-    Tool { file: "yt-dlp", url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos", sha256: None },
-    Tool { file: "qjs", url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-arm64", sha256: Some("8be3ddfe3397d2e692e4e1e8972ee9d032a0a580505d2f8b4ea528cf1b651c11") },
+    Tool {
+        file: "yt-dlp",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+        sha256: None,
+    },
+    Tool {
+        file: "qjs",
+        url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-arm64",
+        sha256: Some("8be3ddfe3397d2e692e4e1e8972ee9d032a0a580505d2f8b4ea528cf1b651c11"),
+    },
 ];
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const TOOLS: [Tool; 2] = [
-    Tool { file: "yt-dlp", url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos", sha256: None },
-    Tool { file: "qjs", url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-x86_64", sha256: Some("9e5e101b4fd13cda3204222ca9f8be35412c41dcdef3745829633b7a67245412") },
+    Tool {
+        file: "yt-dlp",
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+        sha256: None,
+    },
+    Tool {
+        file: "qjs",
+        url: "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-x86_64",
+        sha256: Some("9e5e101b4fd13cda3204222ca9f8be35412c41dcdef3745829633b7a67245412"),
+    },
 ];
 
-const YTDLP_SUMS_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+const YTDLP_SUMS_URL: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
 
 /// One download of the tools at a time, shared by all requests
 static TOOLS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(data).iter().map(|b| format!("{:02x}", b)).collect()
+    sha2::Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 fn http_client() -> reqwest::Client {
@@ -166,7 +215,10 @@ async fn self_update(ytdlp: &Path) {
     match command(ytdlp).arg("-U").arg("--no-warnings").output().await {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout);
-            log::info(&format!("yt-dlp -U: {}", text.lines().last().unwrap_or("").trim()));
+            log::info(&format!(
+                "yt-dlp -U: {}",
+                text.lines().last().unwrap_or("").trim()
+            ));
         }
         Err(e) => log::warn(&format!("yt-dlp -U failed: {}", e)),
     }
@@ -181,7 +233,9 @@ async fn ensure_tools() -> Result<Tools, AudioDownloadError> {
     let http = http_client();
     for tool in &TOOLS {
         if !bin.join(tool.file).is_file() {
-            install(&http, tool, &bin).await.map_err(|e| AudioDownloadError(format!("הורדת רכיב ההורדה מיוטיוב נכשלה: {}", e)))?;
+            install(&http, tool, &bin).await.map_err(|e| {
+                AudioDownloadError(format!("הורדת רכיב ההורדה מיוטיוב נכשלה: {}", e))
+            })?;
             if tool.file.starts_with("yt-dlp") {
                 let _ = std::fs::write(bin.join(tool.file).with_extension("updated"), b"");
             }
@@ -195,7 +249,10 @@ async fn ensure_tools() -> Result<Tools, AudioDownloadError> {
     if stale {
         self_update(&ytdlp).await;
     }
-    Ok(Tools { ytdlp, qjs: bin.join(TOOLS[1].file) })
+    Ok(Tools {
+        ytdlp,
+        qjs: bin.join(TOOLS[1].file),
+    })
 }
 
 // ---------------------------------------------------------------- downloads
@@ -208,9 +265,14 @@ pub fn normalize_url(url: &str) -> Result<String, AudioDownloadError> {
     }
     let (scheme, rest) = url.split_once(':').unwrap_or(("", ""));
     let scheme_ok = matches!(scheme.to_lowercase().as_str(), "http" | "https");
-    let netloc = rest.strip_prefix("//").map(|r| r.split(['/', '?', '#']).next().unwrap_or("")).unwrap_or("");
+    let netloc = rest
+        .strip_prefix("//")
+        .map(|r| r.split(['/', '?', '#']).next().unwrap_or(""))
+        .unwrap_or("");
     if !scheme_ok || !netloc.contains('.') || url.chars().any(crate::py::is_space) {
-        return Err(AudioDownloadError("הקישור אינו תקין. הדבק כתובת מלאה שמתחילה ב-https://".into()));
+        return Err(AudioDownloadError(
+            "הקישור אינו תקין. הדבק כתובת מלאה שמתחילה ב-https://".into(),
+        ));
     }
     Ok(url)
 }
@@ -220,7 +282,11 @@ fn clean_message(stderr: &str) -> String {
     let ansi = regex::Regex::new("\x1b\\[[0-9;]*m").unwrap();
     let text = ansi.replace_all(stderr, "");
     let errors: Vec<&str> = text.lines().filter(|l| l.starts_with("ERROR:")).collect();
-    let chosen = if errors.is_empty() { text.trim().to_string() } else { errors.join("\n") };
+    let chosen = if errors.is_empty() {
+        text.trim().to_string()
+    } else {
+        errors.join("\n")
+    };
     chosen.replace("ERROR: ", "").trim().to_string()
 }
 
@@ -269,10 +335,19 @@ fn cookie_sources() -> Vec<CookieSource> {
     if file.is_file() {
         sources.push(CookieSource::File(file));
     }
-    let browsers = std::env::var("YTDLP_COOKIES_BROWSER").ok().filter(|v| !v.trim().is_empty());
+    let browsers = std::env::var("YTDLP_COOKIES_BROWSER")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
     let names: Vec<String> = match browsers {
-        Some(list) => list.split(',').map(|b| b.trim().to_lowercase()).filter(|b| !b.is_empty()).collect(),
-        None => DEFAULT_COOKIE_BROWSERS.iter().map(|b| b.to_string()).collect(),
+        Some(list) => list
+            .split(',')
+            .map(|b| b.trim().to_lowercase())
+            .filter(|b| !b.is_empty())
+            .collect(),
+        None => DEFAULT_COOKIE_BROWSERS
+            .iter()
+            .map(|b| b.to_string())
+            .collect(),
     };
     sources.extend(names.into_iter().map(CookieSource::Browser));
     sources
@@ -287,7 +362,11 @@ fn is_bot_check(message: &str) -> bool {
 /// yt-dlp could not read the browser's cookies (browser missing, database locked, Chrome's encryption)
 fn is_cookie_error(message: &str) -> bool {
     let m = message.to_lowercase();
-    !is_bot_check(message) && (m.contains("cookie") || m.contains("dpapi") || m.contains("decrypt") || m.contains("keyring"))
+    !is_bot_check(message)
+        && (m.contains("cookie")
+            || m.contains("dpapi")
+            || m.contains("decrypt")
+            || m.contains("keyring"))
 }
 
 /// Why `try_sources` gave up
@@ -302,25 +381,53 @@ enum CookieFailure {
 /// The core of `with_cookies`: runs `attempt` (one yt-dlp run, given extra arguments) with the `remembered` source or none,
 /// and when YouTube asks for a sign-in, with the other `sources` in turn. Returns the result with the source that made it
 /// work, if one had to.
-async fn try_sources<T, F, Fut>(remembered: Option<CookieSource>, sources: Vec<CookieSource>, attempt: F) -> Result<(T, Option<CookieSource>), CookieFailure>
+async fn try_sources<T, F, Fut>(
+    remembered: Option<CookieSource>,
+    sources: Vec<CookieSource>,
+    attempt: F,
+) -> Result<(T, Option<CookieSource>), CookieFailure>
 where
     F: Fn(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    match attempt(remembered.as_ref().map(CookieSource::args).unwrap_or_default()).await {
+    match attempt(
+        remembered
+            .as_ref()
+            .map(CookieSource::args)
+            .unwrap_or_default(),
+    )
+    .await
+    {
         Ok(value) => return Ok((value, None)),
-        Err(e) if is_bot_check(&e) => log::warn(&format!("YouTube asked yt-dlp to sign in; trying cookies ({})", e.lines().next().unwrap_or(""))),
+        Err(e) if is_bot_check(&e) => log::warn(&format!(
+            "YouTube asked yt-dlp to sign in; trying cookies ({})",
+            e.lines().next().unwrap_or("")
+        )),
         Err(e) => return Err(CookieFailure::Other(e)),
     }
     let mut notes = Vec::new();
-    for source in sources.into_iter().filter(|s| Some(s) != remembered.as_ref()) {
+    for source in sources
+        .into_iter()
+        .filter(|s| Some(s) != remembered.as_ref())
+    {
         match attempt(source.args()).await {
             Ok(value) => return Ok((value, Some(source))),
-            Err(e) if is_bot_check(&e) => notes.push(format!("{}: יוטיוב ביקש התחברות גם עם העוגיות האלה (אולי אינך מחובר ליוטיוב שם)", source.describe())),
+            Err(e) if is_bot_check(&e) => notes.push(format!(
+                "{}: יוטיוב ביקש התחברות גם עם העוגיות האלה (אולי אינך מחובר ליוטיוב שם)",
+                source.describe()
+            )),
             Err(e) if is_cookie_error(&e) => {
                 let first_line: String = e.lines().next().unwrap_or("").chars().take(120).collect();
-                log::warn(&format!("yt-dlp could not use the cookies from {}: {}", source.describe(), first_line));
-                notes.push(format!("{}: לא ניתן לקרוא את העוגיות ({})", source.describe(), first_line));
+                log::warn(&format!(
+                    "yt-dlp could not use the cookies from {}: {}",
+                    source.describe(),
+                    first_line
+                ));
+                notes.push(format!(
+                    "{}: לא ניתן לקרוא את העוגיות ({})",
+                    source.describe(),
+                    first_line
+                ));
             }
             // Another problem (the video is gone...): that is the answer
             Err(e) => return Err(CookieFailure::Other(e)),
@@ -336,11 +443,17 @@ where
     F: Fn(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    let remembered = COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let remembered = COOKIE_SOURCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     match try_sources(remembered, cookie_sources(), &attempt).await {
         Ok((value, worked)) => {
             if let Some(source) = worked {
-                log::info(&format!("yt-dlp works with the cookies from {}", source.describe()));
+                log::info(&format!(
+                    "yt-dlp works with the cookies from {}",
+                    source.describe()
+                ));
                 *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
             }
             Ok(value)
@@ -393,7 +506,15 @@ fn sign_in_message(notes: &[String]) -> String {
 }
 
 /// One yt-dlp attempt writing out_dir/<basename>.<ext>; returns yt-dlp's info, or None if the video was filtered out.
-async fn run_ytdlp(tools: &Tools, url: &str, out_dir: &Path, basename: &str, clients: Option<&str>, format: &str, extra: &[String]) -> Result<Option<Value>, String> {
+async fn run_ytdlp(
+    tools: &Tools,
+    url: &str,
+    out_dir: &Path,
+    basename: &str,
+    clients: Option<&str>,
+    format: &str,
+    extra: &[String],
+) -> Result<Option<Value>, String> {
     let mut cmd = command(&tools.ytdlp);
     cmd.args(extra);
     cmd.arg("--no-js-runtimes")
@@ -402,14 +523,25 @@ async fn run_ytdlp(tools: &Tools, url: &str, out_dir: &Path, basename: &str, cli
         // Never let a system FFmpeg take part: results must not depend on what else is installed
         .arg("--ffmpeg-location")
         .arg(out_dir.join("no-ffmpeg"))
-        .args(["--no-playlist", "--no-warnings", "--no-progress", "--color", "never", "--no-mtime"])
-        .args(["--match-filter", &format!("duration <= {}", MAX_DURATION_SECONDS)])
+        .args([
+            "--no-playlist",
+            "--no-warnings",
+            "--no-progress",
+            "--color",
+            "never",
+            "--no-mtime",
+        ])
+        .args([
+            "--match-filter",
+            &format!("duration <= {}", MAX_DURATION_SECONDS),
+        ])
         .args(["-f", format])
         .arg("-o")
         .arg(out_dir.join(format!("{}.%(ext)s", basename)))
         .args(["--no-simulate", "--print", "after_move:%()j"]);
     if let Some(c) = clients {
-        cmd.arg("--extractor-args").arg(format!("youtube:player_client={}", c));
+        cmd.arg("--extractor-args")
+            .arg(format!("youtube:player_client={}", c));
     }
     cmd.arg("--").arg(url);
     let out = cmd.output().await.map_err(|e| e.to_string())?;
@@ -417,17 +549,29 @@ async fn run_ytdlp(tools: &Tools, url: &str, out_dir: &Path, basename: &str, cli
         return Err(clean_message(&String::from_utf8_lossy(&out.stderr)));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let info = stdout.lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object));
+    let info = stdout.lines().rev().find_map(|l| {
+        serde_json::from_str::<Value>(l.trim())
+            .ok()
+            .filter(Value::is_object)
+    });
     Ok(info)
 }
 
 fn too_long_error() -> AudioDownloadError {
-    AudioDownloadError(format!("לא ניתן להוריד את הסרטון (ייתכן שהוא ארוך מ-{} דקות)", MAX_DURATION_SECONDS / 60))
+    AudioDownloadError(format!(
+        "לא ניתן להוריד את הסרטון (ייתכן שהוא ארוך מ-{} דקות)",
+        MAX_DURATION_SECONDS / 60
+    ))
 }
 
 /// Run yt-dlp, retrying through other YouTube clients when a download is refused.
 /// Each attempt gets its own subfolder of work_dir. Returns (that folder, yt-dlp's info).
-async fn download_with_retries(url: &str, work_dir: &Path, basename: &str, format: &str) -> Result<(PathBuf, Value), AudioDownloadError> {
+async fn download_with_retries(
+    url: &str,
+    work_dir: &Path,
+    basename: &str,
+    format: &str,
+) -> Result<(PathBuf, Value), AudioDownloadError> {
     let tools = ensure_tools().await?;
     let mut last_error = String::new();
     let mut updated = false;
@@ -437,8 +581,13 @@ async fn download_with_retries(url: &str, work_dir: &Path, basename: &str, forma
         let out_dir = work_dir.join(format!("attempt{}", attempt));
         attempt += 1;
         std::fs::create_dir_all(&out_dir).map_err(|e| AudioDownloadError(e.to_string()))?;
-        let (tools_ref, out_ref, clients) = (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
-        match with_cookies(|extra| async move { run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await }).await {
+        let (tools_ref, out_ref, clients) =
+            (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
+        match with_cookies(|extra| async move {
+            run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await
+        })
+        .await
+        {
             Ok(Some(info)) => return Ok((out_dir, info)),
             Ok(None) => return Err(too_long_error()),
             Err(message) => {
@@ -446,7 +595,10 @@ async fn download_with_retries(url: &str, work_dir: &Path, basename: &str, forma
                 if is_sign_in_message(&last_error) {
                     return Err(AudioDownloadError(last_error));
                 }
-                if !RETRYABLE.iter().any(|m| last_error.to_lowercase().contains(m)) {
+                if !RETRYABLE
+                    .iter()
+                    .any(|m| last_error.to_lowercase().contains(m))
+                {
                     return Err(AudioDownloadError(format!("ההורדה נכשלה: {}", last_error)));
                 }
                 // YouTube changes often: the first refusal is the moment to make sure yt-dlp is current
@@ -459,17 +611,28 @@ async fn download_with_retries(url: &str, work_dir: &Path, basename: &str, forma
             }
         }
     }
-    Err(AudioDownloadError(format!("ההורדה נכשלה: {} (יוטיוב חסם את ההורדה. נסה שוב בעוד רגע.)", last_error)))
+    Err(AudioDownloadError(format!(
+        "ההורדה נכשלה: {} (יוטיוב חסם את ההורדה. נסה שוב בעוד רגע.)",
+        last_error
+    )))
 }
 
 fn info_str(info: &Value, key: &str) -> String {
-    info.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("").to_string()
+    info.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn media_info(info: &Value) -> MediaInfo {
     let track = info_str(info, "track");
     MediaInfo {
-        title: if track.is_empty() { info_str(info, "title") } else { track },
+        title: if track.is_empty() {
+            info_str(info, "title")
+        } else {
+            track
+        },
         artist: info_str(info, "artist"),
         duration: info.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
     }
@@ -481,8 +644,14 @@ fn downloaded(dir: &Path, basename: &str) -> Vec<PathBuf> {
         .map(|e| e.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
     files.retain(|p| {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        p.is_file() && name.starts_with(&format!("{}.", basename)) && !name.ends_with(".part") && !name.ends_with(".ytdl")
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        p.is_file()
+            && name.starts_with(&format!("{}.", basename))
+            && !name.ends_with(".part")
+            && !name.ends_with(".ytdl")
     });
     files.sort();
     files
@@ -499,23 +668,45 @@ pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownlo
             tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
         }
         let tools_ref = &tools;
-        match with_cookies(|extra| async move { run_search(tools_ref, query, count, &extra).await }).await {
+        match with_cookies(|extra| async move { run_search(tools_ref, query, count, &extra).await })
+            .await
+        {
             Ok(results) => return Ok(results),
             // Needs a sign-in and no cookies are to be had: trying again won't help
             Err(e) if is_sign_in_message(&e) => return Err(AudioDownloadError(e)),
             Err(e) => {
-                log::warn(&format!("yt-dlp search {:?} failed (attempt {}): {}", query, attempt + 1, e));
+                log::warn(&format!(
+                    "yt-dlp search {:?} failed (attempt {}): {}",
+                    query,
+                    attempt + 1,
+                    e
+                ));
                 last_error = e;
             }
         }
     }
-    Err(AudioDownloadError(format!("החיפוש ביוטיוב נכשל: {}", last_error)))
+    Err(AudioDownloadError(format!(
+        "החיפוש ביוטיוב נכשל: {}",
+        last_error
+    )))
 }
 
-async fn run_search(tools: &Tools, query: &str, count: usize, extra: &[String]) -> Result<Vec<Value>, String> {
+async fn run_search(
+    tools: &Tools,
+    query: &str,
+    count: usize,
+    extra: &[String],
+) -> Result<Vec<Value>, String> {
     let out = command(&tools.ytdlp)
         .args(extra)
-        .args(["--no-warnings", "--no-progress", "--color", "never", "--flat-playlist", "--dump-json"])
+        .args([
+            "--no-warnings",
+            "--no-progress",
+            "--color",
+            "never",
+            "--flat-playlist",
+            "--dump-json",
+        ])
         .arg("--")
         .arg(format!("ytsearch{}:{}", count, query))
         .output()
@@ -525,7 +716,14 @@ async fn run_search(tools: &Tools, query: &str, count: usize, extra: &[String]) 
         return Err(clean_message(&String::from_utf8_lossy(&out.stderr)));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
-    Ok(stdout.lines().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok().filter(Value::is_object)).collect())
+    Ok(stdout
+        .lines()
+        .filter_map(|l| {
+            serde_json::from_str::<Value>(l.trim())
+                .ok()
+                .filter(Value::is_object)
+        })
+        .collect())
 }
 
 /// Download the audio of a video link and convert it to MP3 (192 kbps). Returns (mp3 bytes, info).
@@ -533,7 +731,10 @@ pub async fn download_audio_mp3(url: &str) -> Result<(Vec<u8>, MediaInfo), Audio
     let url = normalize_url(url)?;
     let work = tempfile::tempdir().map_err(|e| AudioDownloadError(e.to_string()))?;
     let (out_dir, info) = download_with_retries(&url, work.path(), "audio", AUDIO_FORMAT).await?;
-    let file = downloaded(&out_dir, "audio").into_iter().next().ok_or_else(too_long_error)?;
+    let file = downloaded(&out_dir, "audio")
+        .into_iter()
+        .next()
+        .ok_or_else(too_long_error)?;
     let mp3 = tokio::task::spawn_blocking(move || crate::audio::convert_to_mp3(&file, 192))
         .await
         .map_err(|e| AudioDownloadError(e.to_string()))?
@@ -542,7 +743,10 @@ pub async fn download_audio_mp3(url: &str) -> Result<(Vec<u8>, MediaInfo), Audio
 }
 
 /// Download a video with its sound inside work_dir, as an MP4. Returns (video file, info).
-pub async fn download_video(url: &str, work_dir: &Path) -> Result<(PathBuf, MediaInfo), AudioDownloadError> {
+pub async fn download_video(
+    url: &str,
+    work_dir: &Path,
+) -> Result<(PathBuf, MediaInfo), AudioDownloadError> {
     let url = normalize_url(url)?;
     let (out_dir, info) = download_with_retries(&url, work_dir, "video", VIDEO_FORMAT).await?;
     let files = downloaded(&out_dir, "video");
@@ -570,31 +774,45 @@ mod tests {
 
     #[test]
     fn urls() {
-        assert_eq!(normalize_url(" www.youtube.com/watch?v=x ").unwrap(), "https://www.youtube.com/watch?v=x");
+        assert_eq!(
+            normalize_url(" www.youtube.com/watch?v=x ").unwrap(),
+            "https://www.youtube.com/watch?v=x"
+        );
         assert!(normalize_url("ftp://x.com/a").is_err());
         assert!(normalize_url("https://localhost/a").is_err());
         assert!(normalize_url("https://x.com/a b").is_err());
     }
 
     fn bot() -> String {
-        "[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies".into()
+        "[youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies"
+            .into()
     }
 
     /// An attempt that is refused as a bot unless it is given the cookies of `good` (a browser name), and records its calls
-    fn attempt_with(good: &'static str, calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>) -> impl Fn(Vec<String>) -> std::future::Ready<Result<&'static str, String>> {
+    fn attempt_with(
+        good: &'static str,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+    ) -> impl Fn(Vec<String>) -> std::future::Ready<Result<&'static str, String>> {
         move |extra: Vec<String>| {
             calls.lock().unwrap().push(extra.clone());
             std::future::ready(match extra.as_slice() {
                 [flag, name] if flag == "--cookies-from-browser" && name == good => Ok("done"),
-                [flag, name] if flag == "--cookies-from-browser" && name == "chrome" => Err("ERROR: Failed to decrypt with DPAPI".to_string()),
-                [flag, name] if flag == "--cookies-from-browser" && name == "edge" => Err("could not find edge cookies database".to_string()),
+                [flag, name] if flag == "--cookies-from-browser" && name == "chrome" => {
+                    Err("ERROR: Failed to decrypt with DPAPI".to_string())
+                }
+                [flag, name] if flag == "--cookies-from-browser" && name == "edge" => {
+                    Err("could not find edge cookies database".to_string())
+                }
                 _ => Err(bot()),
             })
         }
     }
 
     fn browsers() -> Vec<CookieSource> {
-        ["chrome", "firefox", "edge"].iter().map(|b| CookieSource::Browser(b.to_string())).collect()
+        ["chrome", "firefox", "edge"]
+            .iter()
+            .map(|b| CookieSource::Browser(b.to_string()))
+            .collect()
     }
 
     #[tokio::test]
@@ -602,22 +820,41 @@ mod tests {
         let ok = |_: Vec<String>| std::future::ready(Ok::<_, String>(1));
         assert_eq!(try_sources(None, browsers(), ok).await, Ok((1, None)));
         // Another kind of failure is the answer, with no cookies tried
-        let gone = |extra: Vec<String>| { assert!(extra.is_empty()); std::future::ready(Err::<u8, _>("Video unavailable".to_string())) };
-        assert_eq!(try_sources(None, browsers(), gone).await, Err(CookieFailure::Other("Video unavailable".into())));
+        let gone = |extra: Vec<String>| {
+            assert!(extra.is_empty());
+            std::future::ready(Err::<u8, _>("Video unavailable".to_string()))
+        };
+        assert_eq!(
+            try_sources(None, browsers(), gone).await,
+            Err(CookieFailure::Other("Video unavailable".into()))
+        );
     }
 
     #[tokio::test]
     async fn the_next_browser_is_tried_when_one_cannot_be_read() {
         let calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
         let result = try_sources(None, browsers(), attempt_with("firefox", calls.clone())).await;
-        assert_eq!(result, Ok(("done", Some(CookieSource::Browser("firefox".into())))));
+        assert_eq!(
+            result,
+            Ok(("done", Some(CookieSource::Browser("firefox".into()))))
+        );
         // Without cookies, then chrome (could not decrypt), then firefox
-        let names: Vec<String> = calls.lock().unwrap().iter().map(|c| c.last().cloned().unwrap_or_default()).collect();
+        let names: Vec<String> = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.last().cloned().unwrap_or_default())
+            .collect();
         assert_eq!(names, vec!["", "chrome", "firefox"]);
 
         // The source that worked is used right away next time, and the others are not tried
         let calls: std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>> = Default::default();
-        let result = try_sources(Some(CookieSource::Browser("firefox".into())), browsers(), attempt_with("firefox", calls.clone())).await;
+        let result = try_sources(
+            Some(CookieSource::Browser("firefox".into())),
+            browsers(),
+            attempt_with("firefox", calls.clone()),
+        )
+        .await;
         assert_eq!(result, Ok(("done", None)));
         assert_eq!(calls.lock().unwrap().len(), 1);
     }
@@ -626,15 +863,26 @@ mod tests {
     async fn a_cookie_file_goes_through_dash_dash_cookies() {
         let file = CookieSource::File(PathBuf::from("/x/cookies.txt"));
         assert_eq!(file.args(), vec!["--cookies", "/x/cookies.txt"]);
-        let attempt = |extra: Vec<String>| std::future::ready(if extra.first().map(String::as_str) == Some("--cookies") { Ok(7) } else { Err(bot()) });
-        assert_eq!(try_sources(None, vec![file.clone()], attempt).await, Ok((7, Some(file))));
+        let attempt = |extra: Vec<String>| {
+            std::future::ready(if extra.first().map(String::as_str) == Some("--cookies") {
+                Ok(7)
+            } else {
+                Err(bot())
+            })
+        };
+        assert_eq!(
+            try_sources(None, vec![file.clone()], attempt).await,
+            Ok((7, Some(file)))
+        );
     }
 
     #[tokio::test]
     async fn nothing_works_is_a_sign_in_failure_with_a_note_per_source() {
         let calls = Default::default();
         let result = try_sources(None, browsers(), attempt_with("opera", calls)).await;
-        let Err(CookieFailure::SignIn(notes)) = result else { panic!("{:?}", result) };
+        let Err(CookieFailure::SignIn(notes)) = result else {
+            panic!("{:?}", result)
+        };
         assert_eq!(notes.len(), 3);
         assert!(notes[0].starts_with("chrome:") && notes[2].starts_with("edge:"));
     }
@@ -645,13 +893,18 @@ mod tests {
         // The bot check mentions cookies; it is not a cookie problem
         assert!(!is_cookie_error(&bot()));
         assert!(is_cookie_error("ERROR: Failed to decrypt with DPAPI"));
-        assert!(is_cookie_error("could not find chrome cookies database in \"/x\""));
+        assert!(is_cookie_error(
+            "could not find chrome cookies database in \"/x\""
+        ));
         assert!(!is_bot_check("Video unavailable"));
         assert!(is_sign_in_message("יוטיוב דורש התחברות (בדיקת בוט). ..."));
     }
 
     #[test]
     fn messages() {
-        assert_eq!(clean_message("\x1b[0;31mERROR:\x1b[0m [youtube] abc: Video unavailable\n"), "[youtube] abc: Video unavailable");
+        assert_eq!(
+            clean_message("\x1b[0;31mERROR:\x1b[0m [youtube] abc: Video unavailable\n"),
+            "[youtube] abc: Video unavailable"
+        );
     }
 }

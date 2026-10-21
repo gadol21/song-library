@@ -39,14 +39,24 @@ fn with_jobs<R>(f: impl FnOnce(&mut HashMap<String, Job>) -> R) -> R {
 
 /// Start a job; returns its id.
 pub fn create(stage: &str) -> String {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let id = format!("{:x}{:x}", nanos, COUNTER.fetch_add(1, Ordering::Relaxed));
     with_jobs(|jobs| {
         // A running job stays however long it takes; a finished one is kept for a while
         jobs.retain(|_, j| j.finished.is_none_or(|f| f.elapsed() < KEEP));
         jobs.insert(
             id.clone(),
-            Job { state: State::Running, stage: stage.to_string(), progress: None, detail: Value::Null, cancel: false, started: Instant::now(), finished: None },
+            Job {
+                state: State::Running,
+                stage: stage.to_string(),
+                progress: None,
+                detail: Value::Null,
+                cancel: false,
+                started: Instant::now(),
+                finished: None,
+            },
         );
     });
     id

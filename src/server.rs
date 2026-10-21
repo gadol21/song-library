@@ -16,7 +16,10 @@ use serde_json::{json, Map, Value};
 use crate::config::paths;
 use crate::log;
 use crate::py::{self, Dict};
-use crate::{audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs, karaoke_search, pptx, sample, storage, video, vocals, youtube};
+use crate::{
+    audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs,
+    karaoke_search, pptx, sample, storage, video, vocals, youtube,
+};
 
 #[derive(RustEmbed)]
 #[folder = "app/static"]
@@ -69,7 +72,10 @@ fn required_str(body: &Dict, key: &str) -> ApiResult<String> {
 }
 
 fn optional_str(body: &Dict, key: &str) -> String {
-    body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    body.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The text fields of a multipart form, and the first file of each of the named file fields.
@@ -80,25 +86,46 @@ struct Form {
 
 impl Form {
     fn text(&self, key: &str) -> String {
-        self.fields.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+        self.fields
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
     }
 
     /// A file field as (bytes, extension with the dot; ".mp3" when the name has none)
     fn audio(&mut self, key: &str) -> Option<(Vec<u8>, String)> {
         self.files.remove(key).map(|(name, bytes)| {
             let ext = suffix(&name);
-            (bytes, if ext.is_empty() { ".mp3".to_string() } else { ext })
+            (
+                bytes,
+                if ext.is_empty() {
+                    ".mp3".to_string()
+                } else {
+                    ext
+                },
+            )
         })
     }
 }
 
 async fn read_form(mut multipart: Multipart, file_fields: &[&str]) -> ApiResult<Form> {
-    let mut form = Form { fields: Map::new(), files: std::collections::HashMap::new() };
-    while let Some(field) = multipart.next_field().await.map_err(|e| bad_request(e.to_string()))? {
+    let mut form = Form {
+        fields: Map::new(),
+        files: std::collections::HashMap::new(),
+    };
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?
+    {
         let name = field.name().unwrap_or("").to_string();
         if file_fields.contains(&name.as_str()) {
             let filename = field.file_name().unwrap_or("").to_string();
-            let data = field.bytes().await.map_err(|e| bad_request(e.to_string()))?;
+            let data = field
+                .bytes()
+                .await
+                .map_err(|e| bad_request(e.to_string()))?;
             if !filename.is_empty() && !form.files.contains_key(&name) {
                 form.files.insert(name, (filename, data.to_vec()));
             }
@@ -112,7 +139,10 @@ async fn read_form(mut multipart: Multipart, file_fields: &[&str]) -> ApiResult<
 
 /// Python's Path(name).suffix
 fn suffix(name: &str) -> String {
-    Path::new(name).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default()
+    Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- songs
@@ -128,7 +158,9 @@ async fn list_songs(Query(q): Query<ListQuery>) -> Json<Value> {
 }
 
 async fn get_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    storage::get_song(&id).map(dict_response).ok_or_else(|| not_found("Song not found"))
+    storage::get_song(&id)
+        .map(dict_response)
+        .ok_or_else(|| not_found("Song not found"))
 }
 
 async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
@@ -142,22 +174,44 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         Err(e) => return Err(bad_request(format!("Invalid JSON data: {}", e))),
     };
     // A new AI background comes along as base64 PNG text (the song may not exist yet, so it is stored after saving)
-    let background_png = match form.fields.get("background_png").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let background_png = match form
+        .fields
+        .get("background_png")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         Some(b64) => {
-            let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes()).map_err(|_| bad_request("Invalid background picture"))?;
-            Some(background::normalize_to_png(&bytes).map_err(|e| bad_request(format!("Invalid background picture: {}", e)))?)
+            let bytes =
+                base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
+                    .map_err(|_| bad_request("Invalid background picture"))?;
+            Some(
+                background::normalize_to_png(&bytes)
+                    .map_err(|e| bad_request(format!("Invalid background picture: {}", e)))?,
+            )
         }
         None => None,
     };
     // The raw transcript of the last automatic timing (JSON text), stored beside the song
-    let transcript = match form.fields.get("transcript_json").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        Some(text) => Some(serde_json::from_str::<Value>(text).map_err(|e| bad_request(format!("Invalid transcript: {}", e)))?),
+    let transcript = match form
+        .fields
+        .get("transcript_json")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        Some(text) => Some(
+            serde_json::from_str::<Value>(text)
+                .map_err(|e| bad_request(format!("Invalid transcript: {}", e)))?,
+        ),
         None => None,
     };
     let audio = form.audio("audio_file");
     let singer = form.audio("singer_file");
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Dict> {
-        let mut saved = storage::save_song(data, audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())), singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())))?;
+        let mut saved = storage::save_song(
+            data,
+            audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
+            singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
+        )?;
         if let Some(png) = &background_png {
             storage::save_background(py::get_str(&saved, "id", ""), png)?;
         }
@@ -167,9 +221,17 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         if storage::background_path(py::get_str(&saved, "id", "")).exists() {
             saved.insert("has_background".into(), json!(true));
         }
-        saved.insert("has_transcript".into(), json!(storage::transcript_path(py::get_str(&saved, "id", "")).exists()));
+        saved.insert(
+            "has_transcript".into(),
+            json!(storage::transcript_path(py::get_str(&saved, "id", "")).exists()),
+        );
         // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
-        if !saved.contains_key("bpm") && saved.get("has_audio").and_then(Value::as_bool).unwrap_or(false) {
+        if !saved.contains_key("bpm")
+            && saved
+                .get("has_audio")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
             crate::bpm::enqueue(py::get_str(&saved, "id", ""));
         }
         Ok(saved)
@@ -189,7 +251,10 @@ async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
 }
 
 /// Chunks of a file part, read off the async threads, for a body too big to hold in memory
-fn file_chunks(file: std::fs::File, length: u64) -> impl futures_util::Stream<Item = std::io::Result<Vec<u8>>> {
+fn file_chunks(
+    file: std::fs::File,
+    length: u64,
+) -> impl futures_util::Stream<Item = std::io::Result<Vec<u8>>> {
     use std::io::Read;
     futures_util::stream::unfold(Some((file, length)), |state| async move {
         let (mut file, remaining) = state?;
@@ -212,16 +277,25 @@ fn file_chunks(file: std::fs::File, length: u64) -> impl futures_util::Stream<It
 
 /// A file response with Range support (the audio and video players seek), as Starlette's FileResponse. Only the asked
 /// part is read from the disk, and a big one is streamed.
-async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, request_headers: &HeaderMap) -> ApiResult<Response> {
+async fn file_response(
+    path: &Path,
+    media_type: &str,
+    filename: Option<&str>,
+    request_headers: &HeaderMap,
+) -> ApiResult<Response> {
     use std::io::{Seek, SeekFrom};
     let (mut file, total) = {
         let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.len() as usize))))
-            .await
-            .map_err(|e| internal(e.to_string()))?
-            .map_err(|_| not_found("File not found"))?
+        tokio::task::spawn_blocking(move || {
+            std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.len() as usize)))
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|_| not_found("File not found"))?
     };
-    let mut builder = Response::builder().header(header::CONTENT_TYPE, media_type).header(header::ACCEPT_RANGES, "bytes");
+    let mut builder = Response::builder()
+        .header(header::CONTENT_TYPE, media_type)
+        .header(header::ACCEPT_RANGES, "bytes");
     if let Some(name) = filename {
         let disposition = if name.is_ascii() {
             format!("attachment; filename=\"{}\"", name.replace('"', "\\\""))
@@ -230,17 +304,30 @@ async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, re
         };
         builder = builder.header(header::CONTENT_DISPOSITION, disposition);
     }
-    let range = request_headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("bytes=")).and_then(|v| {
-        let (a, b) = v.split_once('-')?;
-        let start: usize = if a.is_empty() { total.saturating_sub(b.parse::<usize>().ok()?) } else { a.parse().ok()? };
-        let end: usize = if a.is_empty() || b.is_empty() { total.saturating_sub(1) } else { b.parse::<usize>().ok()?.min(total.saturating_sub(1)) };
-        (start <= end && start < total).then_some((start, end))
-    });
+    let range = request_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes="))
+        .and_then(|v| {
+            let (a, b) = v.split_once('-')?;
+            let start: usize = if a.is_empty() {
+                total.saturating_sub(b.parse::<usize>().ok()?)
+            } else {
+                a.parse().ok()?
+            };
+            let end: usize = if a.is_empty() || b.is_empty() {
+                total.saturating_sub(1)
+            } else {
+                b.parse::<usize>().ok()?.min(total.saturating_sub(1))
+            };
+            (start <= end && start < total).then_some((start, end))
+        });
     let (start, length) = match range {
         Some((start, end)) => (start, end - start + 1),
         None => (0, total),
     };
-    file.seek(SeekFrom::Start(start as u64)).map_err(|e| internal(e.to_string()))?;
+    file.seek(SeekFrom::Start(start as u64))
+        .map_err(|e| internal(e.to_string()))?;
     let body = if length <= 8 << 20 {
         let bytes = tokio::task::spawn_blocking(move || {
             use std::io::Read;
@@ -257,7 +344,10 @@ async fn file_response(path: &Path, media_type: &str, filename: Option<&str>, re
     let response = match range {
         Some((start, end)) => builder
             .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_RANGE, format!("bytes {}-{}/{}", start, end, total))
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, end, total),
+            )
             .header(header::CONTENT_LENGTH, end - start + 1)
             .body(body),
         None => builder.header(header::CONTENT_LENGTH, total).body(body),
@@ -271,20 +361,30 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
 
 /// The user's correction of a song's tempo: body `{"bpm": 120.5}`, or `{"bpm": null}` for no tempo. (The tempo itself is
 /// detected in the background and kept in the song, see `bpm`; the song list carries it.)
-async fn set_song_bpm(UrlPath(id): UrlPath<String>, body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+async fn set_song_bpm(
+    UrlPath(id): UrlPath<String>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let bpm = match body.get("bpm") {
         Some(Value::Null) => None,
         Some(v) => match v.as_f64().filter(|b| (MIN_BPM..=MAX_BPM).contains(b)) {
             Some(b) => Some(b),
-            None => return Err(bad_request(format!("הקצב צריך להיות מספר בין {} ל-{}", MIN_BPM, MAX_BPM))),
+            None => {
+                return Err(bad_request(format!(
+                    "הקצב צריך להיות מספר בין {} ל-{}",
+                    MIN_BPM, MAX_BPM
+                )))
+            }
         },
         None => return Err(unprocessable("Field required: bpm")),
     };
-    let found = tokio::task::spawn_blocking(move || storage::set_bpm(&id, bpm).map(|found| (found, bpm.map(|b| (b * 10.0).round() / 10.0))))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))?;
+    let found = tokio::task::spawn_blocking(move || {
+        storage::set_bpm(&id, bpm).map(|found| (found, bpm.map(|b| (b * 10.0).round() / 10.0)))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(|e| internal(e.to_string()))?;
     match found {
         (true, bpm) => Ok(Json(json!({ "bpm": bpm }))),
         (false, _) => Err(not_found("Song not found")),
@@ -307,24 +407,48 @@ async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
 
 /// The sound of an imported video as an MP3: the karaoke version when the song is turned into a regular one
 async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
-    let path = storage::get_song(&id).and_then(|s| s.get("video_path").and_then(Value::as_str).map(PathBuf::from)).filter(|p| p.exists()).ok_or_else(|| not_found("Video not found"))?;
+    let path = storage::get_song(&id)
+        .and_then(|s| {
+            s.get("video_path")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+        })
+        .filter(|p| p.exists())
+        .ok_or_else(|| not_found("Video not found"))?;
     let mp3 = tokio::task::spawn_blocking(move || audio::convert_to_mp3(&path, 192))
         .await
         .map_err(|e| internal(e.to_string()))?
         .map_err(|e| bad_request(format!("לא ניתן לקרוא את השמע של הסרטון: {}", e)))?;
-    Response::builder().header(header::CONTENT_TYPE, "audio/mpeg").body(Body::from(mp3)).map_err(|e| internal(e.to_string()))
+    Response::builder()
+        .header(header::CONTENT_TYPE, "audio/mpeg")
+        .body(Body::from(mp3))
+        .map_err(|e| internal(e.to_string()))
 }
 
-async fn song_recording(id: &str, path_key: &str, media_type: &str, as_download: bool, headers: &HeaderMap) -> ApiResult<Response> {
+async fn song_recording(
+    id: &str,
+    path_key: &str,
+    media_type: &str,
+    as_download: bool,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
     let song = storage::get_song(id);
-    let Some(audio_path) = song.as_ref().and_then(|s| s.get(path_key)).and_then(Value::as_str).filter(|p| !p.is_empty()) else {
+    let Some(audio_path) = song
+        .as_ref()
+        .and_then(|s| s.get(path_key))
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+    else {
         return Err(not_found("Audio file not found"));
     };
     let path = PathBuf::from(audio_path);
     if !path.exists() {
         return Err(not_found("Audio file missing on disk"));
     }
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|_| as_download);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|_| as_download);
     file_response(&path, media_type, name.as_deref(), headers).await
 }
 
@@ -349,7 +473,13 @@ async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult
     if !path.exists() {
         return Err(not_found("LRC file not found"));
     }
-    file_response(&path, "text/plain; charset=utf-8", Some(&format!("{}.lrc", id)), &headers).await
+    file_response(
+        &path,
+        "text/plain; charset=utf-8",
+        Some(&format!("{}.lrc", id)),
+        &headers,
+    )
+    .await
 }
 
 // ---------------------------------------------------------------- audio from a link, and AI
@@ -357,7 +487,9 @@ async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult
 async fn audio_from_url(body: axum::body::Bytes) -> ApiResult<Response> {
     let body = parse_body(&body)?;
     let url = required_str(&body, "url")?;
-    let (mp3, info) = youtube::download_audio_mp3(&url).await.map_err(|e| bad_request(e.0))?;
+    let (mp3, info) = youtube::download_audio_mp3(&url)
+        .await
+        .map_err(|e| bad_request(e.0))?;
     // Titles may be Hebrew, so send metadata percent-encoded in headers
     Response::builder()
         .header(header::CONTENT_TYPE, "audio/mpeg")
@@ -376,31 +508,57 @@ fn string_list(v: Option<&Value>) -> Option<Vec<String>> {
 
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
-    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
-    gemini_lyrics::find_lyrics(&title, &artist).await.map(dict_response).map_err(|e| bad_request(e.0))
+    let (title, artist) = (
+        required_str(&body, "title")?,
+        required_str(&body, "artist")?,
+    );
+    gemini_lyrics::find_lyrics(&title, &artist)
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
 }
 
 async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let title = required_str(&body, "title")?;
     // The text's color on the slide: the show's default unless the page says otherwise
-    let text_color = Some(optional_str(&body, "text_color")).filter(|c| crate::theme::is_hex_color(c)).unwrap_or_else(|| crate::theme::Theme::default().text_color);
-    gemini_background::generate_background(&title, &optional_str(&body, "artist"), &optional_str(&body, "lyrics"), &optional_str(&body, "prompt"), &text_color)
+    let text_color = Some(optional_str(&body, "text_color"))
+        .filter(|c| crate::theme::is_hex_color(c))
+        .unwrap_or_else(|| crate::theme::Theme::default().text_color);
+    gemini_background::generate_background(
+        &title,
+        &optional_str(&body, "artist"),
+        &optional_str(&body, "lyrics"),
+        &optional_str(&body, "prompt"),
+        &text_color,
+    )
+    .await
+    .map(dict_response)
+    .map_err(|e| bad_request(e.0))
+}
+
+async fn ai_find_singer(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let (title, artist) = (
+        required_str(&body, "title")?,
+        required_str(&body, "artist")?,
+    );
+    karaoke_search::find_singer(&title, &artist, &optional_str(&body, "request"))
         .await
         .map(dict_response)
         .map_err(|e| bad_request(e.0))
 }
 
-async fn ai_find_singer(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
-    let body = parse_body(&body)?;
-    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
-    karaoke_search::find_singer(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
-}
-
 async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
-    let (title, artist) = (required_str(&body, "title")?, required_str(&body, "artist")?);
-    karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request")).await.map(dict_response).map_err(|e| bad_request(e.0))
+    let (title, artist) = (
+        required_str(&body, "title")?,
+        required_str(&body, "artist")?,
+    );
+    karaoke_search::find_karaoke(&title, &artist, &optional_str(&body, "request"))
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
 }
 
 /// Import a karaoke video as a song of its own, as it is: a background job (the page polls `job_status`, and the finished
@@ -408,19 +566,32 @@ async fn ai_find_karaoke(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
 /// (a YouTube link). A blank title is taken from the link or the file name.
 async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["video_file"]).await?;
-    let (title, artist, url) = (form.text("title").trim().to_string(), form.text("artist").trim().to_string(), form.text("url").trim().to_string());
+    let (title, artist, url) = (
+        form.text("title").trim().to_string(),
+        form.text("artist").trim().to_string(),
+        form.text("url").trim().to_string(),
+    );
     let upload = form.files.remove("video_file");
     if upload.is_none() && url.is_empty() {
         return Err(bad_request("בחר קובץ וידאו או הדבק קישור"));
     }
     if !title.is_empty() && storage::get_song(&storage::slugify(&title)).is_some() {
-        return Err(bad_request(format!("כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.", title)));
+        return Err(bad_request(format!(
+            "כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.",
+            title
+        )));
     }
-    let work = tempfile::Builder::new().prefix("singalong-import-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let work = tempfile::Builder::new()
+        .prefix("singalong-import-")
+        .tempdir()
+        .map_err(|e| internal(e.to_string()))?;
     let mut file_stem = String::new();
     let input = match upload {
         Some((name, bytes)) => {
-            file_stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            file_stem = Path::new(&name)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let path = work.path().join("input.mp4");
             std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
             Some(path)
@@ -433,7 +604,11 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     tokio::spawn(async move {
         let report = |text: &str| jobs::update(&job, text, None);
         match import_video_job(&report, work.path(), title, artist, url, input, file_stem).await {
-            Ok(song) => jobs::finish_with_type(&job, serde_json::to_vec(&song).unwrap_or_default(), "application/json"),
+            Ok(song) => jobs::finish_with_type(
+                &job,
+                serde_json::to_vec(&song).unwrap_or_default(),
+                "application/json",
+            ),
             Err(e) => {
                 log::warn(&format!("importing a video failed: {}", e));
                 jobs::fail(&job, &e)
@@ -443,7 +618,15 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     Ok(Json(json!({"job_id": id})))
 }
 
-async fn import_video_job(report: &(dyn Fn(&str) + Sync), work: &Path, mut title: String, mut artist: String, url: String, input: Option<PathBuf>, file_stem: String) -> Result<Value, String> {
+async fn import_video_job(
+    report: &(dyn Fn(&str) + Sync),
+    work: &Path,
+    mut title: String,
+    mut artist: String,
+    url: String,
+    input: Option<PathBuf>,
+    file_stem: String,
+) -> Result<Value, String> {
     let video = match input {
         Some(path) => path,
         None => {
@@ -466,13 +649,21 @@ async fn import_video_job(report: &(dyn Fn(&str) + Sync), work: &Path, mut title
     }
     report("בודק את הסרטון");
     let probe_path = video.clone();
-    let info = tokio::task::spawn_blocking(move || crate::h264::probe(&probe_path)).await.map_err(|e| e.to_string())??;
+    let info = tokio::task::spawn_blocking(move || crate::h264::probe(&probe_path))
+        .await
+        .map_err(|e| e.to_string())??;
     report("מחשב את הקצב (BPM)");
     let bpm_path = video.clone();
-    let bpm = tokio::task::spawn_blocking(move || crate::bpm::detect(&bpm_path)).await.map_err(|e| e.to_string())?;
+    let bpm = tokio::task::spawn_blocking(move || crate::bpm::detect(&bpm_path))
+        .await
+        .map_err(|e| e.to_string())?;
     report("שומר בספרייה");
     let (link, duration) = (url.clone(), info.duration);
-    let song = tokio::task::spawn_blocking(move || storage::import_video_song(&title, &artist, &link, duration, bpm, &video)).await.map_err(|e| e.to_string())??;
+    let song = tokio::task::spawn_blocking(move || {
+        storage::import_video_song(&title, &artist, &link, duration, bpm, &video)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     Ok(Value::Object(song))
 }
 
@@ -491,7 +682,10 @@ const MAX_FAILED_IN_A_ROW: usize = 5;
 /// the counts), the result is the summary, and `POST /api/jobs/{id}/cancel` stops it after the current song.
 async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["csv_file"]).await?;
-    let (_, bytes) = form.files.remove("csv_file").ok_or_else(|| bad_request("בחר קובץ CSV"))?;
+    let (_, bytes) = form
+        .files
+        .remove("csv_file")
+        .ok_or_else(|| bad_request("בחר קובץ CSV"))?;
     let rows = csv_import::parse(&bytes).map_err(bad_request)?;
     if rows.is_empty() {
         return Err(bad_request("בקובץ אין שירים (יש רק שורת כותרת)"));
@@ -502,7 +696,9 @@ async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut running = CSV_IMPORT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((id, _)) = running.as_ref() {
         if jobs::status(id).is_some_and(|s| s["state"] == "running") {
-            return Err(bad_request("ייבוא מקובץ כבר רץ. אפשר לחכות לו או לעצור אותו."));
+            return Err(bad_request(
+                "ייבוא מקובץ כבר רץ. אפשר לחכות לו או לעצור אותו.",
+            ));
         }
     }
     let count = rows.len();
@@ -511,7 +707,11 @@ async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let job = id.clone();
     tokio::spawn(async move {
         let summary = import_csv_job(&job, rows).await;
-        jobs::finish_with_type(&job, serde_json::to_vec(&summary).unwrap_or_default(), "application/json");
+        jobs::finish_with_type(
+            &job,
+            serde_json::to_vec(&summary).unwrap_or_default(),
+            "application/json",
+        );
     });
     Ok(Json(json!({"job_id": id, "count": count})))
 }
@@ -520,7 +720,9 @@ async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
 async fn import_csv_active() -> Json<Value> {
     let running = CSV_IMPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match running {
-        Some((id, count)) if jobs::status(&id).is_some_and(|s| s["state"] == "running") => Json(json!({"job_id": id, "count": count})),
+        Some((id, count)) if jobs::status(&id).is_some_and(|s| s["state"] == "running") => {
+            Json(json!({"job_id": id, "count": count}))
+        }
         _ => Json(json!({"job_id": null})),
     }
 }
@@ -535,7 +737,10 @@ async fn job_cancel(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
 
 /// What happened to one song of the list
 enum RowOutcome {
-    Imported { title: String, url: String },
+    Imported {
+        title: String,
+        url: String,
+    },
     /// Nothing to do: the song is in the library already
     Skipped(String),
     /// This song could not be imported (the second is whether it was found: the video itself is what failed)
@@ -546,12 +751,25 @@ enum RowOutcome {
 
 fn row_json(row: &csv_import::Row, reason: &str) -> Value {
     // yt-dlp's complaints can run to several lines
-    let reason: String = reason.lines().next().unwrap_or("").chars().take(200).collect();
+    let reason: String = reason
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
     json!({"line": row.line, "title": row.title, "artist": row.artist, "reason": reason})
 }
 
 /// What the page shows while the import runs: where it is, the counts so far and the latest failures
-fn batch_detail(index: usize, total: usize, current: &str, imported: &[Value], skipped: &[Value], failed: &[Value]) -> Value {
+fn batch_detail(
+    index: usize,
+    total: usize,
+    current: &str,
+    imported: &[Value],
+    skipped: &[Value],
+    failed: &[Value],
+) -> Value {
     json!({
         "index": index + 1, "total": total, "current": current,
         "imported": imported.len(), "skipped": skipped.len(), "failed": failed.len(),
@@ -561,29 +779,46 @@ fn batch_detail(index: usize, total: usize, current: &str, imported: &[Value], s
 
 async fn import_csv_job(job: &str, rows: Vec<csv_import::Row>) -> Value {
     let total = rows.len();
-    let (mut imported, mut skipped, mut failed): (Vec<Value>, Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut imported, mut skipped, mut failed): (Vec<Value>, Vec<Value>, Vec<Value>) =
+        (Vec::new(), Vec::new(), Vec::new());
     let (mut in_a_row, mut stopped, mut cancelled, mut processed) = (0, None::<String>, false, 0);
     for (index, row) in rows.iter().enumerate() {
         if jobs::cancel_requested(job) {
             cancelled = true;
             break;
         }
-        let name = if row.artist.is_empty() { row.title.clone() } else { format!("{} – {}", row.title, row.artist) };
+        let name = if row.artist.is_empty() {
+            row.title.clone()
+        } else {
+            format!("{} – {}", row.title, row.artist)
+        };
         let progress = index as f64 / total as f64;
         let step = |text: &str| {
-            jobs::update(job, &format!("{} מתוך {}: {} · {}", index + 1, total, name, text), Some(progress));
+            jobs::update(
+                job,
+                &format!("{} מתוך {}: {} · {}", index + 1, total, name, text),
+                Some(progress),
+            );
         };
-        jobs::set_detail(job, batch_detail(index, total, &name, &imported, &skipped, &failed));
+        jobs::set_detail(
+            job,
+            batch_detail(index, total, &name, &imported, &skipped, &failed),
+        );
         let outcome = import_csv_row(&step, row).await;
         processed = index + 1;
         match outcome {
             RowOutcome::Imported { title, url } => {
                 in_a_row = 0;
-                imported.push(json!({"line": row.line, "title": title, "artist": row.artist, "url": url}));
+                imported.push(
+                    json!({"line": row.line, "title": title, "artist": row.artist, "url": url}),
+                );
             }
             RowOutcome::Skipped(reason) => skipped.push(row_json(row, &reason)),
             RowOutcome::Failed(reason, found) => {
-                log::warn(&format!("csv import: row {} ({}) failed: {}", row.line, name, reason));
+                log::warn(&format!(
+                    "csv import: row {} ({}) failed: {}",
+                    row.line, name, reason
+                ));
                 in_a_row = if found { in_a_row + 1 } else { 0 };
                 failed.push(row_json(row, &reason));
                 if in_a_row >= MAX_FAILED_IN_A_ROW {
@@ -595,7 +830,10 @@ async fn import_csv_job(job: &str, rows: Vec<csv_import::Row>) -> Value {
                 stopped = Some(format!("{} שאר השירים לא נבדקו. אפשר להעלות את אותו הקובץ שוב: שירים שכבר יובאו ידולגו.", reason));
             }
         }
-        jobs::set_detail(job, batch_detail(index, total, &name, &imported, &skipped, &failed));
+        jobs::set_detail(
+            job,
+            batch_detail(index, total, &name, &imported, &skipped, &failed),
+        );
         if stopped.is_some() {
             break;
         }
@@ -615,9 +853,18 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
     if row.title.is_empty() {
         return RowOutcome::Failed("חסר שם שיר".into(), false);
     }
-    let library = tokio::task::spawn_blocking(|| storage::list_songs(None)).await.unwrap_or_default();
+    let library = tokio::task::spawn_blocking(|| storage::list_songs(None))
+        .await
+        .unwrap_or_default();
     let have = |key: &str, song: &Dict| py::get_str(song, key, "").to_string();
-    if library.iter().any(|s| csv_import::is_same_song(&row.title, &row.artist, &have("title", s), &have("artist", s))) {
+    if library.iter().any(|s| {
+        csv_import::is_same_song(
+            &row.title,
+            &row.artist,
+            &have("title", s),
+            &have("artist", s),
+        )
+    }) {
         return RowOutcome::Skipped("כבר בספרייה".into());
     }
     let mut url = row.url.clone();
@@ -627,21 +874,53 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
         }
         step("מחפש ביוטיוב");
         match karaoke_search::find_karaoke(&row.title, &row.artist, "").await {
-            Ok(found) => url = found.get("video").and_then(|v| v.get("url")).and_then(Value::as_str).unwrap_or("").to_string(),
+            Ok(found) => {
+                url = found
+                    .get("video")
+                    .and_then(|v| v.get("url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            }
             Err(e) if karaoke_search::is_fatal(&e) => return RowOutcome::Stop(e.0),
             Err(e) => return RowOutcome::Failed(e.0, false),
         }
     }
-    if library.iter().any(|s| !url.is_empty() && have("youtube_url", s) == url) {
+    if library
+        .iter()
+        .any(|s| !url.is_empty() && have("youtube_url", s) == url)
+    {
         return RowOutcome::Skipped("הסרטון כבר בספרייה".into());
     }
-    let title = csv_import::library_title(&row.title, &row.artist, |t| storage::get_song(&storage::slugify(t)).is_some());
-    let work = match tempfile::Builder::new().prefix("singalong-import-").tempdir() {
+    let title = csv_import::library_title(&row.title, &row.artist, |t| {
+        storage::get_song(&storage::slugify(t)).is_some()
+    });
+    let work = match tempfile::Builder::new()
+        .prefix("singalong-import-")
+        .tempdir()
+    {
         Ok(work) => work,
         Err(e) => return RowOutcome::Failed(e.to_string(), true),
     };
-    match import_video_job(step, work.path(), title, row.artist.clone(), url.clone(), None, String::new()).await {
-        Ok(song) => RowOutcome::Imported { title: song.get("title").and_then(Value::as_str).unwrap_or("").to_string(), url },
+    match import_video_job(
+        step,
+        work.path(),
+        title,
+        row.artist.clone(),
+        url.clone(),
+        None,
+        String::new(),
+    )
+    .await
+    {
+        Ok(song) => RowOutcome::Imported {
+            title: song
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            url,
+        },
         Err(e) => RowOutcome::Failed(e, true),
     }
 }
@@ -649,8 +928,13 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
 /// Start removing the voice from a recording (form file `audio`): a background job, see `job_status` / `job_result`.
 async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["audio"]).await?;
-    let (bytes, ext) = form.audio("audio").ok_or_else(|| unprocessable("Field required: audio"))?;
-    let work = tempfile::Builder::new().prefix("singalong-vocals-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let (bytes, ext) = form
+        .audio("audio")
+        .ok_or_else(|| unprocessable("Field required: audio"))?;
+    let work = tempfile::Builder::new()
+        .prefix("singalong-vocals-")
+        .tempdir()
+        .map_err(|e| internal(e.to_string()))?;
     let input = work.path().join(format!("input{}", ext));
     std::fs::write(&input, bytes).map_err(|e| internal(e.to_string()))?;
 
@@ -675,27 +959,42 @@ async fn vocals_job(job: &str, input: PathBuf) -> Result<Vec<u8>, String> {
     report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
     let ready = vocals::ensure_ready(&report).await?;
     report("טוען את ההקלטה", None);
-    let recording = tokio::task::spawn_blocking(move || audio::decode(&input)).await.map_err(|e| e.to_string())?.map_err(|e| format!("לא ניתן לקרוא את ההקלטה: {}", e))?;
+    let recording = tokio::task::spawn_blocking(move || audio::decode(&input))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("לא ניתן לקרוא את ההקלטה: {}", e))?;
     report("טוען את המודל (כחצי דקה)", None);
     let id = job.to_string();
     let instrumental = tokio::task::spawn_blocking(move || {
         vocals::remove_vocals(&ready, &recording, &mut |done, total| {
-            jobs::update(&id, &format!("מסיר את השירה ({} מתוך {})", done, total), Some(done as f64 / total as f64))
+            jobs::update(
+                &id,
+                &format!("מסיר את השירה ({} מתוך {})", done, total),
+                Some(done as f64 / total as f64),
+            )
         })
     })
     .await
     .map_err(|e| e.to_string())??;
     report("שומר את גרסת הקריוקי", None);
-    tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 async fn job_status(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    jobs::status(&id).map(Json).ok_or_else(|| not_found("Job not found"))
+    jobs::status(&id)
+        .map(Json)
+        .ok_or_else(|| not_found("Job not found"))
 }
 
 async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
-    let (bytes, content_type) = jobs::result_with_type(&id).ok_or_else(|| not_found("Job not finished"))?;
-    Response::builder().header(header::CONTENT_TYPE, content_type).body(Body::from(bytes)).map_err(|e| internal(e.to_string()))
+    let (bytes, content_type) =
+        jobs::result_with_type(&id).ok_or_else(|| not_found("Job not finished"))?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(bytes))
+        .map_err(|e| internal(e.to_string()))
 }
 
 /// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
@@ -704,13 +1003,31 @@ async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
 /// `window_end` (seconds on the karaoke timeline) limit the transcription to that piece, for timing a single verse again.
 async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
-    let verses_raw = form.fields.get("verses").and_then(Value::as_str).ok_or_else(|| unprocessable("Field required: verses"))?;
-    let verses = serde_json::from_str::<Value>(verses_raw).ok().and_then(|v| string_list(Some(&v))).ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+    let verses_raw = form
+        .fields
+        .get("verses")
+        .and_then(Value::as_str)
+        .ok_or_else(|| unprocessable("Field required: verses"))?;
+    let verses = serde_json::from_str::<Value>(verses_raw)
+        .ok()
+        .and_then(|v| string_list(Some(&v)))
+        .ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
     let from_singer = form.text("karaoke_from_singer") == "1";
-    let song = Some(form.text("song_id")).filter(|s| !s.is_empty()).and_then(|id| storage::get_song(&id));
-    let saved_path = |key: &str| song.as_ref().and_then(|s| s.get(key)).and_then(Value::as_str).filter(|p| !p.is_empty()).map(PathBuf::from);
+    let song = Some(form.text("song_id"))
+        .filter(|s| !s.is_empty())
+        .and_then(|id| storage::get_song(&id));
+    let saved_path = |key: &str| {
+        song.as_ref()
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+    };
 
-    let work = tempfile::Builder::new().prefix("singalong-timing-").tempdir().map_err(|e| internal(e.to_string()))?;
+    let work = tempfile::Builder::new()
+        .prefix("singalong-timing-")
+        .tempdir()
+        .map_err(|e| internal(e.to_string()))?;
     let mut upload = |key: &str, stem: &str| -> ApiResult<Option<PathBuf>> {
         match form.audio(key) {
             Some((bytes, ext)) => {
@@ -721,11 +1038,19 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
             None => Ok(None),
         }
     };
-    let singer = upload("singer_audio", "singer")?.or_else(|| saved_path("singer_path")).ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
+    let singer = upload("singer_audio", "singer")?
+        .or_else(|| saved_path("singer_path"))
+        .ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
     let karaoke = if from_singer {
         None
     } else {
-        Some(upload("karaoke_audio", "karaoke")?.or_else(|| saved_path("audio_path")).ok_or_else(|| bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר."))?)
+        Some(
+            upload("karaoke_audio", "karaoke")?
+                .or_else(|| saved_path("audio_path"))
+                .ok_or_else(|| {
+                    bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר.")
+                })?,
+        )
     };
     // Timing one verse again: only the piece of the singer recording around it (karaoke timeline) is transcribed
     let number = |key: &str| form.text(key).parse::<f64>().ok().filter(|v| v.is_finite());
@@ -733,17 +1058,27 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         (Some(from), Some(to)) if to > from => Some((from, to)),
         _ => None,
     };
-    auto_timing::time_song(&singer, karaoke.as_deref(), &verses, window).await.map(dict_response).map_err(bad_request)
+    auto_timing::time_song(&singer, karaoke.as_deref(), &verses, window)
+        .await
+        .map(dict_response)
+        .map_err(bad_request)
 }
 
 // ---------------------------------------------------------------- performances
 
 async fn list_performances() -> Json<Value> {
-    Json(Value::Array(storage::list_performances().into_iter().map(Value::Object).collect()))
+    Json(Value::Array(
+        storage::list_performances()
+            .into_iter()
+            .map(Value::Object)
+            .collect(),
+    ))
 }
 
 async fn get_performance(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    storage::get_performance(&id).map(dict_response).ok_or_else(|| not_found("Performance not found"))
+    storage::get_performance(&id)
+        .map(dict_response)
+        .ok_or_else(|| not_found("Performance not found"))
 }
 
 async fn save_performance(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
@@ -770,8 +1105,8 @@ fn py_bool(v: &Value) -> Option<bool> {
     match v {
         Value::Bool(b) => Some(*b),
         Value::Number(n) => match n.as_f64()? {
-            x if x == 1.0 => Some(true),
-            x if x == 0.0 => Some(false),
+            1.0 => Some(true),
+            0.0 => Some(false),
             _ => None,
         },
         Value::String(s) => match s.trim().to_lowercase().as_str() {
@@ -784,11 +1119,16 @@ fn py_bool(v: &Value) -> Option<bool> {
 }
 
 fn opt_id(body: &Dict, key: &str) -> Option<String> {
-    body.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from)
+    body.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
 }
 
 fn file_name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
@@ -796,16 +1136,19 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     // Each song with audio waits for a click on its title slide (on unless turned off)
     let wait_for_click = match body.get("wait_for_click") {
         None => true,
-        Some(v) => py_bool(v).ok_or_else(|| unprocessable("Input should be a valid boolean: wait_for_click"))?,
+        Some(v) => py_bool(v)
+            .ok_or_else(|| unprocessable("Input should be a valid boolean: wait_for_click"))?,
     };
     // Words of timed verses are colored in as they are sung (on unless turned off)
     let word_animation = match body.get("word_animation") {
         None => true,
-        Some(v) => py_bool(v).ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
+        Some(v) => py_bool(v)
+            .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
     let (songs, title, prefix, theme): (Vec<Dict>, String, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
-        let perf = storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
+        let perf =
+            storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
         songs = storage::performance_songs(&perf);
         title = py::get_str(&perf, "title", "שירה בציבור").to_string();
         prefix = py::get_str(&perf, "id", "performance").to_string();
@@ -823,10 +1166,19 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         return Err(bad_request("No songs to export"));
     }
     let count = songs.len();
-    let path = tokio::task::spawn_blocking(move || pptx::generate_presentation(&songs, &title, &prefix, theme.as_ref(), wait_for_click, word_animation))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(internal)?;
+    let path = tokio::task::spawn_blocking(move || {
+        pptx::generate_presentation(
+            &songs,
+            &title,
+            &prefix,
+            theme.as_ref(),
+            wait_for_click,
+            word_animation,
+        )
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(internal)?;
     let filename = file_name_of(&path);
     Ok(Json(json!({
         "success": true,
@@ -837,8 +1189,11 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
 }
 
 /// Progress of running video exports by the id the page chose, so the page can poll while the export request is open.
-fn export_progress() -> &'static std::sync::Mutex<std::collections::HashMap<String, video::Progress>> {
-    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, video::Progress>>> = std::sync::OnceLock::new();
+fn export_progress() -> &'static std::sync::Mutex<std::collections::HashMap<String, video::Progress>>
+{
+    static MAP: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, video::Progress>>,
+    > = std::sync::OnceLock::new();
     MAP.get_or_init(Default::default)
 }
 
@@ -848,15 +1203,24 @@ struct ProgressGuard(Option<String>);
 impl Drop for ProgressGuard {
     fn drop(&mut self) {
         if let Some(id) = &self.0 {
-            export_progress().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+            export_progress()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(id);
         }
     }
 }
 
 async fn export_video_progress(UrlPath(id): UrlPath<String>) -> Json<Value> {
-    let found = export_progress().lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+    let found = export_progress()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .cloned();
     match found {
-        Some(p) => Json(json!({ "progress": p.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0 })),
+        Some(p) => Json(
+            json!({ "progress": p.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.0 }),
+        ),
         None => Json(json!({ "progress": null })),
     }
 }
@@ -866,28 +1230,39 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let progress = video::Progress::default();
     let progress_id = opt_id(&body, "progress_id");
     if let Some(id) = &progress_id {
-        export_progress().lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), progress.clone());
+        export_progress()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), progress.clone());
     }
     let _guard = ProgressGuard(progress_id);
     let progress = Some(progress);
     // Frames per second; left out (or null, which older clients sent for a variable frame rate): the default.
     let requested = match body.get("frame_rate") {
         None | Some(Value::Null) => video::DEFAULT_FRAME_RATE,
-        Some(v) => py::float(v).ok_or_else(|| unprocessable("Input should be a valid number: frame_rate"))?,
+        Some(v) => py::float(v)
+            .ok_or_else(|| unprocessable("Input should be a valid number: frame_rate"))?,
     };
     let frame_rate = video::check_frame_rate(requested).map_err(bad_request)?;
 
     if let Some(pid) = opt_id(&body, "performance_id") {
-        let perf = storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
+        let perf =
+            storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
         let songs = storage::performance_songs(&perf);
         if songs.is_empty() {
             return Err(bad_request("Performance contains no songs"));
         }
-        let (prefix, perf_title, count) = (py::get_str(&perf, "id", "performance").to_string(), perf.get("title").cloned().unwrap_or(Value::Null), songs.len());
-        let path = tokio::task::spawn_blocking(move || video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate, progress))
-            .await
-            .map_err(|e| internal(e.to_string()))?
-            .map_err(internal)?;
+        let (prefix, perf_title, count) = (
+            py::get_str(&perf, "id", "performance").to_string(),
+            perf.get("title").cloned().unwrap_or(Value::Null),
+            songs.len(),
+        );
+        let path = tokio::task::spawn_blocking(move || {
+            video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate, progress)
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(internal)?;
         let filename = file_name_of(&path);
         Ok(Json(json!({
             "success": true,
@@ -900,10 +1275,12 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
         let song_title = song.get("title").cloned().unwrap_or(Value::Null);
         let prefix = py::get_str(&song, "id", "karaoke").to_string();
-        let path = tokio::task::spawn_blocking(move || video::generate_karaoke_video(&song, &prefix, None, frame_rate, progress))
-            .await
-            .map_err(|e| internal(e.to_string()))?
-            .map_err(internal)?;
+        let path = tokio::task::spawn_blocking(move || {
+            video::generate_karaoke_video(&song, &prefix, None, frame_rate, progress)
+        })
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(internal)?;
         let filename = file_name_of(&path);
         Ok(Json(json!({
             "success": true,
@@ -916,9 +1293,15 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     }
 }
 
-async fn download_file(UrlPath((folder, filename)): UrlPath<(String, String)>, headers: HeaderMap) -> ApiResult<Response> {
+async fn download_file(
+    UrlPath((folder, filename)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
     let (target, media_type) = match folder.as_str() {
-        "presentations" => (paths().presentations.join(&filename), "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+        "presentations" => (
+            paths().presentations.join(&filename),
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
         "videos" => (paths().videos.join(&filename), "video/mp4"),
         _ => return Err(bad_request("Invalid folder")),
     };
@@ -948,24 +1331,41 @@ fn mime_for(path: &str) -> &'static str {
 }
 
 fn no_cache(mut response: Response) -> Response {
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
 
 async fn static_file(UrlPath(path): UrlPath<String>) -> Response {
     match Assets::get(&path) {
-        Some(file) => no_cache(([(header::CONTENT_TYPE, mime_for(&path))], file.data.into_owned()).into_response()),
-        None => no_cache((StatusCode::NOT_FOUND, Json(json!({"detail": "Not Found"}))).into_response()),
+        Some(file) => no_cache(
+            (
+                [(header::CONTENT_TYPE, mime_for(&path))],
+                file.data.into_owned(),
+            )
+                .into_response(),
+        ),
+        None => {
+            no_cache((StatusCode::NOT_FOUND, Json(json!({"detail": "Not Found"}))).into_response())
+        }
     }
 }
 
 async fn index() -> Response {
-    let Some(file) = Assets::get("index.html") else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(file) = Assets::get("index.html") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let mut html = String::from_utf8_lossy(&file.data).into_owned();
     // Put each asset's last-modified time in its address, so a changed file is always fetched fresh
     for asset in ["css/style.css", "js/app.js"] {
-        let version = Assets::get(asset).and_then(|f| f.metadata.last_modified()).unwrap_or(0);
-        html = html.replace(&format!("/static/{}", asset), &format!("/static/{}?v={}", asset, version));
+        let version = Assets::get(asset)
+            .and_then(|f| f.metadata.last_modified())
+            .unwrap_or(0);
+        html = html.replace(
+            &format!("/static/{}", asset),
+            &format!("/static/{}?v={}", asset, version),
+        );
     }
     no_cache(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response())
 }
@@ -974,16 +1374,29 @@ async fn index() -> Response {
 async fn cors(request: Request, next: Next) -> Response {
     let preflight = request.method() == axum::http::Method::OPTIONS;
     let origin = request.headers().get(header::ORIGIN).cloned();
-    let mut response = if preflight { StatusCode::OK.into_response() } else { next.run(request).await };
+    let mut response = if preflight {
+        StatusCode::OK.into_response()
+    } else {
+        next.run(request).await
+    };
     let h = response.headers_mut();
     if let Some(origin) = origin {
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-        h.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true"));
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
         h.insert(header::VARY, HeaderValue::from_static("Origin"));
     }
     if preflight {
-        h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("*"),
+        );
     }
     response
 }
@@ -1014,18 +1427,28 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/jobs/{id}", get(job_status))
         .route("/api/jobs/{id}/result", get(job_result))
         .route("/api/jobs/{id}/cancel", post(job_cancel))
-        .route("/api/performances", get(list_performances).post(save_performance))
-        .route("/api/performances/{id}", get(get_performance).delete(delete_performance))
+        .route(
+            "/api/performances",
+            get(list_performances).post(save_performance),
+        )
+        .route(
+            "/api/performances/{id}",
+            get(get_performance).delete(delete_performance),
+        )
         .route("/api/export/pptx", post(export_pptx))
         .route("/api/export/video", post(export_video))
-        .route("/api/export/video/progress/{id}", get(export_video_progress))
+        .route(
+            "/api/export/video/progress/{id}",
+            get(export_video_progress),
+        )
         .route("/api/downloads/{folder}/{filename}", get(download_file))
         .route("/static/{*path}", get(static_file))
         .route("/", get(index));
     if let Some(extra) = extra {
         app = app.merge(extra);
     }
-    app.layer(DefaultBodyLimit::disable()).layer(middleware::from_fn(cors))
+    app.layer(DefaultBodyLimit::disable())
+        .layer(middleware::from_fn(cors))
 }
 
 /// Create the folders and the sample songs (the Python app's startup event), and drop the last run's exports.
@@ -1038,6 +1461,9 @@ pub fn startup() {
 }
 
 /// Serve on an address until the process ends.
-pub async fn serve(listener: tokio::net::TcpListener, extra: Option<Router>) -> std::io::Result<()> {
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    extra: Option<Router>,
+) -> std::io::Result<()> {
     axum::serve(listener, router(extra)).await
 }
