@@ -6,6 +6,7 @@
 //!   pixels (a composite glyph flagged USE_MY_METRICS takes its component's advance);
 //! - kerning from the 'kern' table is rounded to whole pixels, and Pillow then adds that pixel count to a 1/64 px
 //!   value, so a kerning pair contributes kern_px / 64 px. (A Pillow quirk, kept for identical results.)
+//!
 //! Verified against Pillow 12.3 for every glyph and kerning pair of Windows' arialbd.ttf.
 
 use std::path::PathBuf;
@@ -116,11 +117,7 @@ impl MeasureFont {
                 }
                 let mut at = start + 10;
                 let mut next = None;
-                loop {
-                    let (Some(flags), Some(component)) = (be16(glyf, at), be16(glyf, at + 2))
-                    else {
-                        break;
-                    };
+                while let (Some(flags), Some(component)) = (be16(glyf, at), be16(glyf, at + 2)) {
                     if flags & 0x0200 != 0 {
                         next = Some(component);
                         break;

@@ -219,10 +219,7 @@ impl<'a> Text<'a> {
         while self.at(p).is_some_and(|c| is_ws(c) || c == b'/') {
             p += 1;
         }
-        loop {
-            let Some(name_end) = self.attr_name(p) else {
-                break;
-            };
+        while let Some(name_end) = self.attr_name(p) {
             let mut q = self.value_indicator(name_end);
             while self.at(q).is_some_and(|c| is_ws(c) || c == b'/') {
                 q += 1;
@@ -480,8 +477,8 @@ fn parse_comment(html: &str, i: usize) -> Option<usize> {
 
 fn parse_declaration(html: &str, i: usize) -> Option<usize> {
     let rest = &html[i..];
-    if rest.starts_with("<![CDATA[") {
-        return rest[9..].find("]]>").map(|o| i + 9 + o + 3);
+    if let Some(after) = rest.strip_prefix("<![CDATA[") {
+        return after.find("]]>").map(|o| i + 9 + o + 3);
     }
     if rest.len() >= 9 && rest.as_bytes()[..9].eq_ignore_ascii_case(b"<!doctype") {
         return rest[9..].find('>').map(|o| i + 9 + o + 1);

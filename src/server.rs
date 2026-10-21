@@ -1105,8 +1105,8 @@ fn py_bool(v: &Value) -> Option<bool> {
     match v {
         Value::Bool(b) => Some(*b),
         Value::Number(n) => match n.as_f64()? {
-            x if x == 1.0 => Some(true),
-            x if x == 0.0 => Some(false),
+            1.0 => Some(true),
+            0.0 => Some(false),
             _ => None,
         },
         Value::String(s) => match s.trim().to_lowercase().as_str() {

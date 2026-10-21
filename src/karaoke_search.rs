@@ -547,7 +547,7 @@ pub fn rank(
         })
         .collect();
     // The sort is stable, so equal views keep YouTube's relevance order
-    fitting.sort_by(|a, b| (b.0, b.1, b.2).cmp(&(a.0, a.1, a.2)));
+    fitting.sort_by_key(|f| std::cmp::Reverse((f.0, f.1, f.2)));
     fitting.into_iter().map(|(_, _, _, c)| c.clone()).collect()
 }
 
