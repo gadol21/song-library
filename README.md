@@ -58,7 +58,7 @@ A streamlined, non-technical studio designed for sing-along singers, community s
 ## 🚀 Quick Start
 
 ### 1. Launch the Application
-The backend is a single Rust program (needs the Rust toolchain to build from source). Run the web server:
+The backend is a single Rust program. Building from source needs the Rust toolchain and [Node.js](https://nodejs.org) 22 or later (the web UI is TypeScript; `cargo build` compiles it, fetching the compiler from npm the first time). Run the web server:
 ```bash
 ./run.sh          # or run.bat on Windows; same as: cargo run --release -- --server --port 8000
 ```
@@ -90,7 +90,7 @@ The same app also runs in its own window, as **one portable file** (no installer
    ONNX Runtime needs the Microsoft Visual C++ runtime, which most Windows PCs already have.
 5. If something goes wrong, `%APPDATA%\Sing-Along Studio\logspp.log` may help.
 
-Build it with `build_desktop.bat` (needs the Rust toolchain); it writes `dist\SingAlongStudio.exe`.
+Build it with `build_desktop.bat` (needs the Rust toolchain and Node.js); it writes `dist\SingAlongStudio.exe`.
 
 ---
 
@@ -101,7 +101,7 @@ Nurit/
 ├── src/
 │   ├── main.rs, desktop.rs   # Entry point; native window (WebView2) around the same server
 │   ├── server.rs             # HTTP API and web UI (axum)
-│   ├── storage.rs            # Filesystem database & LRC generator
+│   ├── storage.rs, song.rs   # Filesystem database & LRC generator; the Song type (Verse, Line, Word, Bpm)
 │   ├── pptx.rs               # 16:9 PowerPoint generator (RTL Hebrew enabled)
 │   ├── background.rs         # Per-song backgrounds: Aurora Glow, Spotlight Stage, AI picture
 │   ├── video.rs, mp4.rs      # Karaoke video: drawing, H.264/AAC encoding, MP4 writing
@@ -114,7 +114,8 @@ Nurit/
 │   ├── vocals.rs, jobs.rs    # Removing the singer's voice (htdemucs via ONNX Runtime) as a background job
 │   ├── youtube.rs            # yt-dlp (+ QuickJS) downloaded on first use
 │   └── sample.rs             # Pre-seeded demo songs
-├── app/static/               # Clean web UI (HTML, CSS, JS), embedded into the exe
+├── app/static/               # The web UI's page and styles, embedded into the exe
+├── app/ts/                   # The web UI's TypeScript; build.rs compiles it, and the exe embeds the result
 ├── assets/pptx/              # Fixed parts of the PowerPoint package
 ├── data/                     # Songs and performances (created at run time)
 ├── exports/                  # Generated .pptx decks and .mp4 videos (deleted at the next start)
