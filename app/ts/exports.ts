@@ -108,9 +108,9 @@ export async function exportSongPptx(songId: string): Promise<void> {
 }
 
 // ==================== VIDEO EXPORT OPTIONS ====================
-export const VIDEO_FPS_DEFAULT = 20,
-  VIDEO_FPS_MIN = 1,
-  VIDEO_FPS_MAX = 30;
+const VIDEO_FPS_DEFAULT = 20;
+export const VIDEO_FPS_MIN = 1;
+export const VIDEO_FPS_MAX = 30;
 
 // Ask how the video should be built. Resolves to { frame_rate } (frames per second), or to null if the user
 // cancels. The last choice is remembered.

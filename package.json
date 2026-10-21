@@ -6,10 +6,13 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --test \"app/ts/**/*.test.ts\"",
-    "gen:ids": "node scripts/gen-dom-ids.mjs"
+    "gen:ids": "node scripts/gen-dom-ids.mjs",
+    "format": "prettier --write app/ts scripts e2e",
+    "format:check": "prettier --check app/ts scripts e2e"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "prettier": "^3.9.10",
     "typescript": "^7.0.2"
   }
 }

@@ -77,7 +77,11 @@ function renderCsvResult(r: CsvResult): void {
       <ul>${items.map((i) => html`<li dir="auto">${i.title}${i.artist ? ` – ${i.artist}` : ""}${i.reason ? html` <span>(שורה ${i.line}: ${i.reason})</span>` : ""}</li>`)}</ul>
     </details>`
       : "";
-  const headline = r.cancelled ? html`${icon("square")} הייבוא נעצר` : r.stopped ? html`${icon("alert")} הייבוא נעצר באמצע` : html`${icon("check-circle")} הייבוא הסתיים`;
+  const headline = r.cancelled
+    ? html`${icon("square")} הייבוא נעצר`
+    : r.stopped
+      ? html`${icon("alert")} הייבוא נעצר באמצע`
+      : html`${icon("check-circle")} הייבוא הסתיים`;
   setHtml(
     $("csv-result"),
     html`

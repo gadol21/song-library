@@ -38,16 +38,25 @@ test("the derive status", () => {
 });
 
 test("the karaoke source line", () => {
-  assert.deepEqual(karaokeSourceStatus(facts({ hasKaraoke: true, derived: true }), { fileName: "k.mp3", saved: false }), { text: "נוצר מגרסת הזמר", kind: "ok" });
+  assert.deepEqual(karaokeSourceStatus(facts({ hasKaraoke: true, derived: true }), { fileName: "k.mp3", saved: false }), {
+    text: "נוצר מגרסת הזמר",
+    kind: "ok",
+  });
   assert.deepEqual(karaokeSourceStatus(facts({ hasKaraoke: true }), { fileName: "k.mp3", saved: false }), { text: "k.mp3", kind: "ok" });
   assert.equal(karaokeSourceStatus(facts({ hasKaraoke: true }), { fileName: null, saved: true }).text, "שמור בספרייה");
   assert.deepEqual(karaokeSourceStatus(facts(), { fileName: null, saved: false }), { text: "טרם נבחרה", kind: "missing" });
-  assert.equal(karaokeSourceStatus(facts({ hasKaraoke: true, karaokeFromUnkeptSinger: true }), { fileName: null, saved: true }).text, "נוצר מגרסת הזמר ונשמר בספרייה");
+  assert.equal(
+    karaokeSourceStatus(facts({ hasKaraoke: true, karaokeFromUnkeptSinger: true }), { fileName: null, saved: true }).text,
+    "נוצר מגרסת הזמר ונשמר בספרייה",
+  );
 });
 
 test("the singer source line", () => {
   assert.deepEqual(singerSourceStatus(facts({ hasSinger: true }), { fileName: "s.mp3", saved: false }), { text: "s.mp3", kind: "ok" });
   assert.equal(singerSourceStatus(facts({ hasSinger: true }), { fileName: null, saved: true }).text, "שמור בספרייה");
-  assert.deepEqual(singerSourceStatus(facts({ karaokeFromUnkeptSinger: true }), { fileName: null, saved: false }), { text: "לא נשמרה (שיר ישן), הקריוקי כבר נוצר ממנה", kind: "ok" });
+  assert.deepEqual(singerSourceStatus(facts({ karaokeFromUnkeptSinger: true }), { fileName: null, saved: false }), {
+    text: "לא נשמרה (שיר ישן), הקריוקי כבר נוצר ממנה",
+    kind: "ok",
+  });
   assert.deepEqual(singerSourceStatus(facts(), { fileName: null, saved: false }), { text: "טרם נבחרה", kind: "missing" });
 });

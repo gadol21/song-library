@@ -12,13 +12,37 @@ const html = readFileSync(join(root, "app/static/index.html"), "utf8");
 const target = join(root, "app/ts/dom-ids.generated.ts");
 
 const interfaces = {
-  a: "HTMLAnchorElement", audio: "HTMLAudioElement", button: "HTMLButtonElement", canvas: "HTMLCanvasElement",
-  details: "HTMLDetailsElement", div: "HTMLDivElement", form: "HTMLFormElement", h1: "HTMLHeadingElement",
-  h2: "HTMLHeadingElement", h3: "HTMLHeadingElement", h4: "HTMLHeadingElement", header: "HTMLElement", i: "HTMLElement",
-  img: "HTMLImageElement", input: "HTMLInputElement", label: "HTMLLabelElement", li: "HTMLLIElement", ol: "HTMLOListElement", output: "HTMLOutputElement",
-  p: "HTMLParagraphElement", progress: "HTMLProgressElement", section: "HTMLElement", select: "HTMLSelectElement",
-  small: "HTMLElement", span: "HTMLSpanElement", strong: "HTMLElement", svg: "SVGSVGElement", table: "HTMLTableElement",
-  textarea: "HTMLTextAreaElement", ul: "HTMLUListElement", video: "HTMLVideoElement",
+  a: "HTMLAnchorElement",
+  audio: "HTMLAudioElement",
+  button: "HTMLButtonElement",
+  canvas: "HTMLCanvasElement",
+  details: "HTMLDetailsElement",
+  div: "HTMLDivElement",
+  form: "HTMLFormElement",
+  h1: "HTMLHeadingElement",
+  h2: "HTMLHeadingElement",
+  h3: "HTMLHeadingElement",
+  h4: "HTMLHeadingElement",
+  header: "HTMLElement",
+  i: "HTMLElement",
+  img: "HTMLImageElement",
+  input: "HTMLInputElement",
+  label: "HTMLLabelElement",
+  li: "HTMLLIElement",
+  ol: "HTMLOListElement",
+  output: "HTMLOutputElement",
+  p: "HTMLParagraphElement",
+  progress: "HTMLProgressElement",
+  section: "HTMLElement",
+  select: "HTMLSelectElement",
+  small: "HTMLElement",
+  span: "HTMLSpanElement",
+  strong: "HTMLElement",
+  svg: "SVGSVGElement",
+  table: "HTMLTableElement",
+  textarea: "HTMLTextAreaElement",
+  ul: "HTMLUListElement",
+  video: "HTMLVideoElement",
 };
 
 const found = new Map();
@@ -38,7 +62,11 @@ ${lines.join("\n")}
 
 if (process.argv.includes("--check")) {
   let current = "";
-  try { current = readFileSync(target, "utf8"); } catch { /* missing */ }
+  try {
+    current = readFileSync(target, "utf8");
+  } catch {
+    /* missing */
+  }
   if (current !== output) {
     console.error("app/ts/dom-ids.generated.ts is out of date: run `npm run gen:ids`");
     process.exit(1);
@@ -46,6 +74,10 @@ if (process.argv.includes("--check")) {
 } else {
   // Left alone when it is current, so a build does not see a changed file every time
   let current = "";
-  try { current = readFileSync(target, "utf8"); } catch { /* missing */ }
+  try {
+    current = readFileSync(target, "utf8");
+  } catch {
+    /* missing */
+  }
   if (current !== output) writeFileSync(target, output);
 }

@@ -29,9 +29,3 @@ export function icon(name: string): SafeHtml {
 export function setIcon(svg: Element, name: string): void {
   $one("use", svg).setAttribute("href", `#i-${name}`);
 }
-
-/** The icon-and-label content of a button */
-export function iconLabel(name: string, label: string): SafeHtml {
-  return html`${icon(name)}<span>${label}</span>`;
-}
-

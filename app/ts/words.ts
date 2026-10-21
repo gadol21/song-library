@@ -12,7 +12,7 @@ export const WORD_GAP = 0.01;
 
 export type VerseWithWords = Verse & { lines: Line[] };
 
-export function verseTextLines(verse: Verse): string[] {
+function verseTextLines(verse: Verse): string[] {
   return verse.text
     .split("\n")
     .map((l) => l.trim())

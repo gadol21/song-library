@@ -8,25 +8,46 @@ const song = (id: string, title: string, artist?: string, duration?: number): So
 
 test("performances are listed newest event first", () => {
   const list = [perf("a", "A", "2026-01-01"), perf("b", "B", "2026-03-01"), perf("c", "C", "2026-02-01"), perf("d", "D", "")];
-  assert.deepEqual(sortPerformances(list).map((p) => p.id), ["b", "c", "a", "d"]);
-  assert.deepEqual(list.map((p) => p.id), ["a", "b", "c", "d"]); // the list itself is not reordered
+  assert.deepEqual(
+    sortPerformances(list).map((p) => p.id),
+    ["b", "c", "a", "d"],
+  );
+  assert.deepEqual(
+    list.map((p) => p.id),
+    ["a", "b", "c", "d"],
+  ); // the list itself is not reordered
   // events on the same day keep the server's order
-  assert.deepEqual(sortPerformances([perf("x", "X", "2026-01-01"), perf("y", "Y", "2026-01-01")]).map((p) => p.id), ["x", "y"]);
+  assert.deepEqual(
+    sortPerformances([perf("x", "X", "2026-01-01"), perf("y", "Y", "2026-01-01")]).map((p) => p.id),
+    ["x", "y"],
+  );
 });
 
 test("performances are found by title or date", () => {
   const list = [perf("a", "Friday Night", "2026-01-01"), perf("b", "Shabbat", "2026-03-01")];
   assert.equal(searchPerformances(list, "").length, 2);
   assert.equal(searchPerformances(list, "  ").length, 2);
-  assert.deepEqual(searchPerformances(list, "FRIDAY").map((p) => p.id), ["a"]);
-  assert.deepEqual(searchPerformances(list, "2026-03").map((p) => p.id), ["b"]);
+  assert.deepEqual(
+    searchPerformances(list, "FRIDAY").map((p) => p.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    searchPerformances(list, "2026-03").map((p) => p.id),
+    ["b"],
+  );
   assert.equal(searchPerformances(list, "nothing").length, 0);
 });
 
 test("songs are found by title or artist, ignoring case", () => {
   const songs = [song("1", "Stand By Me", "Ben E. King"), song("2", "Hello", undefined)];
-  assert.deepEqual(searchSongs(songs, "STAND").map((s) => s.id), ["1"]);
-  assert.deepEqual(searchSongs(songs, "king").map((s) => s.id), ["1"]);
+  assert.deepEqual(
+    searchSongs(songs, "STAND").map((s) => s.id),
+    ["1"],
+  );
+  assert.deepEqual(
+    searchSongs(songs, "king").map((s) => s.id),
+    ["1"],
+  );
   assert.equal(searchSongs(songs, "").length, 2);
   assert.equal(searchSongs(songs, "zzz").length, 0);
 });

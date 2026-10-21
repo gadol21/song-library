@@ -1,4 +1,16 @@
-import { AI_DIALOG_KARAOKE, AI_DIALOG_LYRICS, AI_DIALOG_SINGER, AI_DIALOG_TIMING, renderAiCost, renderAiWarnings, renderTranscriptionUsage, setAiDialogText, showAiError, showAiProgress, showAiResult } from "./ai-dialog.ts";
+import {
+  AI_DIALOG_KARAOKE,
+  AI_DIALOG_LYRICS,
+  AI_DIALOG_SINGER,
+  AI_DIALOG_TIMING,
+  renderAiCost,
+  renderAiWarnings,
+  renderTranscriptionUsage,
+  setAiDialogText,
+  showAiError,
+  showAiProgress,
+  showAiResult,
+} from "./ai-dialog.ts";
 import { errorDetail, sendJson } from "./api.ts";
 import { $, icon } from "./dom.ts";
 import { formatTime, formatVideoLength } from "./format.ts";
@@ -261,7 +273,9 @@ export type SearchTarget = "karaoke" | "singer" | "import";
 
 function renderKaraokeChoice(video: FoundVideo, primary: boolean, target: SearchTarget): SafeHtml {
   const label = target === "import" ? "ייבא" : "הורד";
-  const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""].filter(Boolean).join(" · ");
+  const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
+    .filter(Boolean)
+    .join(" · ");
   return html`
     <div class="karaoke-choice">
       <div>
