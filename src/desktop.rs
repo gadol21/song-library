@@ -249,7 +249,8 @@ pub fn run() {
                 ));
             }
             Event::UserEvent(command) => {
-                if window_command(&window, &command) {
+                let close = window_command(&window, &command);
+                if close {
                     *control_flow = ControlFlow::Exit;
                 }
             }
