@@ -4,6 +4,8 @@
 //
 //   node e2e/compare-ui.cjs http://127.0.0.1:8801 /tmp/out-old
 //
+// Compare builds of the same kind (both debug, or both optimized): the tempo of a song that was just saved is detected in
+// the background, and an optimized server finishes before the next step's snapshot while a debug one has not.
 // Needs Playwright (npm i -g playwright, or NODE_PATH pointing at it) and a Chromium (PLAYWRIGHT_BROWSERS_PATH).
 // Everything the page asks of the AI, YouTube and the exporters is answered with canned data here, so no key or
 // credit is used and the server only has to serve the page and store songs.
@@ -301,7 +303,7 @@ const click = (selector, opts) => page.locator(selector).first().click(opts);
   await page.locator("#song-text-color").evaluate((el) => { el.value = "#eeeeee"; el.dispatchEvent(new Event("input", { bubbles: true })); }); await snap("ai-background-stale");
   await click("#btn-reset-colors"); await snap("colors-reset");
 
-  await click("#btn-save-song"); await snap("song-saved");
+  await click("#btn-save-song"); await page.waitForSelector('.nav-btn[data-tab="library"].active'); await snap("song-saved");
   await page.locator(".card", { hasText: "Words Demo" }).locator(".btn-edit").click(); await snap("studio-edit-existing");
   // the studio keeps the open verse's id across songs (a quirk): open the words only if they are not open already
   if (!(await page.locator(".verse-item:nth-child(1) .word-chip").count())) await click(".verse-item:nth-child(1) .btn-words");
