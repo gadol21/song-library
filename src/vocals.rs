@@ -260,14 +260,17 @@ fn chunk_window() -> Vec<f32> {
     w
 }
 
+/// One block of audio per channel
+type Channels = Vec<Vec<f32>>;
+
 /// Cut `channels` (equal lengths) into overlapping chunks of SEGMENT samples, run `model` on each (it returns the
 /// instrumental of the chunk, SEGMENT samples per channel) and blend the results. `progress(done, total)` is called
 /// after each chunk.
 fn overlap_add(
     channels: &[Vec<f32>],
-    model: &mut dyn FnMut(&[f32]) -> Result<Vec<Vec<f32>>, String>,
+    model: &mut dyn FnMut(&[f32]) -> Result<Channels, String>,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<Vec<Vec<f32>>, String> {
+) -> Result<Channels, String> {
     let total = channels[0].len();
     let stride = SEGMENT - OVERLAP;
     let chunks = total.div_ceil(stride).max(1);
@@ -353,9 +356,9 @@ pub fn remove_vocals(
     let instrumental = overlap_add(&channels, &mut run, progress)?;
     let frames = instrumental[0].len();
     let mut samples = Vec::with_capacity(frames * 2);
-    for f in 0..frames {
-        samples.push(instrumental[0][f]);
-        samples.push(instrumental[1][f]);
+    for (left, right) in instrumental[0].iter().zip(&instrumental[1]) {
+        samples.push(*left);
+        samples.push(*right);
     }
     Ok(Pcm {
         rate: SAMPLE_RATE,

@@ -38,8 +38,8 @@ pub fn thinking_config() -> Value {
 
 /// Paid-tier price in USD per 1M tokens: (valid through this date, input, output). Output includes
 /// thinking tokens. Source: https://ai.google.dev/gemini-api/docs/pricing (introductory price until the end of 2026).
-const PRICE_SCHEDULE: [(Option<(i32, u32, u32)>, f64, f64); 2] =
-    [(Some((2026, 12, 31)), 0.75, 3.75), (None, 1.50, 7.50)];
+type PriceStep = (Option<(i32, u32, u32)>, f64, f64);
+const PRICE_SCHEDULE: [PriceStep; 2] = [(Some((2026, 12, 31)), 0.75, 3.75), (None, 1.50, 7.50)];
 
 /// Env var holding the key (first one set wins)
 pub const API_KEY_VARS: [&str; 3] = ["GOOGLE_AI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];

@@ -201,8 +201,8 @@ pub fn align_verses(sung: &[String], lyrics: &[String], verse_of: &[usize]) -> V
     for (i, row) in score.iter_mut().enumerate() {
         row[0] = i as i32 * EXTRA_BETWEEN_VERSES;
     }
-    for j in 0..=m {
-        score[0][j] = j as i32 * NOT_HEARD;
+    for (j, cell) in score[0].iter_mut().enumerate() {
+        *cell = j as i32 * NOT_HEARD;
     }
     for i in 1..=n {
         for j in 1..=m {
@@ -258,9 +258,9 @@ pub fn fill_starts(heard: &[Option<f64>], words: &[String]) -> Option<Vec<f64>> 
         let (ta, tb) = (out[a].unwrap(), out[b].unwrap());
         let total: f64 = (a..b).map(weight).sum();
         let mut at = ta;
-        for i in a + 1..b {
-            at += (tb - ta) * weight(i - 1) / total;
-            out[i] = Some(at);
+        for (k, slot) in out[a + 1..b].iter_mut().enumerate() {
+            at += (tb - ta) * weight(a + k) / total;
+            *slot = Some(at);
         }
     }
     Some(out.into_iter().map(|t| t.unwrap()).collect())
@@ -424,8 +424,8 @@ fn find_extras(
         let mut best: Option<(f64, usize)> = None;
         for w in (0..=n - r).filter(|&w| w + r <= from || w >= to) {
             let mut verses_here = vec![0usize; verse_count];
-            for s in w..w + r {
-                if let Some(j) = owner[s] {
+            for slot in &owner[w..w + r] {
+                if let Some(j) = *slot {
                     verses_here[verse_of[j]] += 1;
                 }
             }

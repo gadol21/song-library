@@ -213,7 +213,7 @@ fn to_bytes(c: Rgb) -> [u8; 3] {
 
 fn paint(f: impl Fn(f32, f32) -> Rgb) -> Image {
     let mut rgb = vec![0u8; WIDTH * HEIGHT * 3];
-    for (i, px) in rgb.chunks_exact_mut(3).enumerate() {
+    for (i, px) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         // Both coordinates are in units of the slide's width, so circles stay round
         let (x, y) = (
             (i % WIDTH) as f32 / WIDTH as f32,
@@ -325,12 +325,16 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
         let rgb: Vec<u8> = match info.color_type {
             png::ColorType::Rgb => data.to_vec(),
             png::ColorType::Rgba => data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[1], p[2]])
                 .collect(),
             png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g]).collect(),
             png::ColorType::GrayscaleAlpha => data
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[0], p[0]])
                 .collect(),
             png::ColorType::Indexed => return Err("unexpected palette picture".into()),

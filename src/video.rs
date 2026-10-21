@@ -740,8 +740,8 @@ pub struct Frame {
 impl Frame {
     fn new(bg: (u8, u8, u8)) -> Frame {
         let mut rgb = vec![0u8; OUTPUT_W * OUTPUT_H * 3];
-        for px in rgb.chunks_exact_mut(3) {
-            px.copy_from_slice(&[bg.0, bg.1, bg.2]);
+        for px in rgb.as_chunks_mut::<3>().0 {
+            *px = [bg.0, bg.1, bg.2];
         }
         Frame { rgb }
     }
@@ -897,6 +897,8 @@ fn draw_glyph(frame: &mut Frame, style: &Style, g: &SungGlyph, part: f64) {
 
 /// A rectangle of the frame in pixels: left, top, right, bottom (the last two excluded).
 type Rect = (usize, usize, usize, usize);
+/// The encoded samples, then the codec configuration records (SPS and PPS)
+type Encoded = (Vec<OutSample>, Vec<u8>, Vec<u8>);
 
 fn glyph_rect(g: &SungGlyph) -> Option<Rect> {
     let (l, t) = (g.left.max(0), g.top.max(0));
@@ -1549,7 +1551,7 @@ fn encode_group(
     frames_done: &std::sync::atomic::AtomicUsize,
     total_frames: usize,
     progress: &Option<Progress>,
-) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+) -> Result<Encoded, String> {
     let mut encoder = VideoEncoder::new(group.keyframe_interval, group.imported)?;
     let mut samples: Vec<OutSample> = Vec::new();
     let mut encode_frame = |encoder: &mut VideoEncoder, yuv: &[u8]| -> Result<(), String> {
@@ -1658,7 +1660,7 @@ impl Movie {
     /// one group at a time, so only a few groups are ever in memory; a song's lyrics are drawn by the encoding threads,
     /// each picture right before it is encoded). Keeping all drawn pictures took several GB for a long performance, and
     /// the system ended the app when it ran out.
-    fn encode_video(&self) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+    fn encode_video(&self) -> Result<Encoded, String> {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let keyint = self.keyframe_interval.max(1);
         let total_frames: usize = self
@@ -1679,51 +1681,45 @@ impl Movie {
         let failed = AtomicBool::new(false);
         let frames_done = AtomicUsize::new(0);
         type Done = (usize, Vec<OutSample>, Vec<u8>, Vec<u8>);
-        let (produced, results): (Result<(), String>, Vec<Result<Vec<Done>, String>>) =
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..workers)
-                    .map(|_| {
-                        scope.spawn(|| -> Result<Vec<Done>, String> {
-                            let mut done = Vec::new();
-                            let mut error: Option<String> = None;
-                            loop {
-                                let next =
-                                    receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                                let Ok((i, group)) = next else { break };
-                                if error.is_some() {
-                                    continue; // keep emptying the channel so the feeding thread never blocks
-                                }
-                                match encode_group(
-                                    &group,
-                                    &frames_done,
-                                    total_frames,
-                                    &self.progress,
-                                ) {
-                                    Ok((samples, sps, pps)) => done.push((i, samples, sps, pps)),
-                                    Err(e) => {
-                                        failed.store(true, Ordering::Relaxed);
-                                        error = Some(e);
-                                    }
+        type Collected = (Result<(), String>, Vec<Result<Vec<Done>, String>>);
+        let (produced, results): Collected = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| -> Result<Vec<Done>, String> {
+                        let mut done = Vec::new();
+                        let mut error: Option<String> = None;
+                        loop {
+                            let next = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                            let Ok((i, group)) = next else { break };
+                            if error.is_some() {
+                                continue; // keep emptying the channel so the feeding thread never blocks
+                            }
+                            match encode_group(&group, &frames_done, total_frames, &self.progress) {
+                                Ok((samples, sps, pps)) => done.push((i, samples, sps, pps)),
+                                Err(e) => {
+                                    failed.store(true, Ordering::Relaxed);
+                                    error = Some(e);
                                 }
                             }
-                            match error {
-                                Some(e) => Err(e),
-                                None => Ok(done),
-                            }
-                        })
+                        }
+                        match error {
+                            Some(e) => Err(e),
+                            None => Ok(done),
+                        }
                     })
-                    .collect();
-                let produced = self.feed_groups(keyint, &sender, &failed);
-                drop(sender);
-                let results = handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join()
-                            .unwrap_or_else(|_| Err("video encoder thread failed".into()))
-                    })
-                    .collect();
-                (produced, results)
-            });
+                })
+                .collect();
+            let produced = self.feed_groups(keyint, &sender, &failed);
+            drop(sender);
+            let results = handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("video encoder thread failed".into()))
+                })
+                .collect();
+            (produced, results)
+        });
         let mut all: Vec<Done> = Vec::new();
         for r in results {
             all.extend(r?);
@@ -2241,7 +2237,9 @@ mod tests {
         // More of the text is colored on every screen: the green sung color shows up and grows
         let green = |f: &Frame| {
             f.rgb
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|p| p[1] > 200 && p[0] < 100)
                 .count()
         };
@@ -2277,7 +2275,7 @@ mod tests {
                 .render(0, &Frame::new((0, 0, 0)), &mut ScreenCache::default())
                 .unwrap();
             let (mut green, mut white) = ((usize::MAX, 0), (usize::MAX, 0));
-            for (i, p) in frame.rgb.chunks_exact(3).enumerate() {
+            for (i, p) in frame.rgb.as_chunks::<3>().0.iter().enumerate() {
                 let x = i % OUTPUT_W;
                 let range = if p[1] > 200 && p[0] < 100 {
                     &mut green

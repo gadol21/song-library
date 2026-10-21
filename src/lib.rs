@@ -1,19 +1,5 @@
 //! Sing-Along Studio: song library, verse timing, PowerPoint decks and karaoke videos.
 
-// Style lints that would mean rewriting code on purpose kept close to the old Python version (index loops in
-// the DSP and alignment code, long tuple types, hand-written parsers)
-#![allow(
-    unknown_lints,
-    clippy::chunks_exact_to_as_chunks,
-    clippy::needless_range_loop,
-    clippy::type_complexity,
-    clippy::while_let_loop,
-    clippy::manual_strip,
-    clippy::redundant_guards,
-    clippy::doc_lazy_continuation,
-    clippy::unnecessary_sort_by
-)]
-
 pub mod audio;
 pub mod auto_timing;
 pub mod background;
