@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::config::paths;
 use crate::log;
 use crate::py::{self, Dict};
+use crate::song::Song;
 use crate::{
     audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs,
     karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
@@ -154,12 +155,12 @@ struct ListQuery {
 
 async fn list_songs(Query(q): Query<ListQuery>) -> Json<Value> {
     let songs = storage::list_songs(q.search.as_deref());
-    Json(Value::Array(songs.into_iter().map(Value::Object).collect()))
+    Json(Value::Array(songs.iter().map(Song::to_value).collect()))
 }
 
 async fn get_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     storage::get_song(&id)
-        .map(dict_response)
+        .map(|song| Json(song.to_value()))
         .ok_or_else(|| not_found("Song not found"))
 }
 
@@ -206,40 +207,32 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     };
     let audio = form.audio("audio_file");
     let singer = form.audio("singer_file");
-    let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Dict> {
+    let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Song> {
         let mut saved = storage::save_song(
-            data,
+            Song::from_dict(data),
             audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
             singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
         )?;
         if let Some(png) = &background_png {
-            storage::save_background(py::get_str(&saved, "id", ""), png)?;
+            storage::save_background(&saved.id, png)?;
         }
         if let Some(t) = &transcript {
-            storage::save_transcript(py::get_str(&saved, "id", ""), t)?;
+            storage::save_transcript(&saved.id, t)?;
         }
-        if storage::background_path(py::get_str(&saved, "id", "")).exists() {
-            saved.insert("has_background".into(), json!(true));
+        if storage::background_path(&saved.id).exists() {
+            saved.has_background = Some(true);
         }
-        saved.insert(
-            "has_transcript".into(),
-            json!(storage::transcript_path(py::get_str(&saved, "id", "")).exists()),
-        );
+        saved.has_transcript = Some(storage::transcript_path(&saved.id).exists());
         // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
-        if !saved.contains_key("bpm")
-            && saved
-                .get("has_audio")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        {
-            crate::bpm::enqueue(py::get_str(&saved, "id", ""));
+        if saved.bpm.is_not_detected() && saved.has_audio() {
+            crate::bpm::enqueue(&saved.id);
         }
         Ok(saved)
     })
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(|e| internal(e.to_string()))?;
-    Ok(dict_response(saved))
+    Ok(Json(saved.to_value()))
 }
 
 async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -356,7 +349,7 @@ async fn file_response(
 }
 
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, "audio_path", "audio/mpeg", true, &headers).await
+    song_recording(&id, |s| &s.audio_path, "audio/mpeg", true, &headers).await
 }
 
 /// The user's correction of a song's tempo: body `{"bpm": 120.5}`, or `{"bpm": null}` for no tempo. (The tempo itself is
@@ -397,22 +390,18 @@ const MAX_BPM: f64 = 300.0;
 
 /// The saved recording with the singer's voice
 async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, "singer_path", "audio/mpeg", true, &headers).await
+    song_recording(&id, |s| &s.singer_path, "audio/mpeg", true, &headers).await
 }
 
 /// The imported karaoke video of a song (played in the page, so not offered as a download)
 async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, "video_path", "video/mp4", false, &headers).await
+    song_recording(&id, |s| &s.video_path, "video/mp4", false, &headers).await
 }
 
 /// The sound of an imported video as an MP3: the karaoke version when the song is turned into a regular one
 async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
     let path = storage::get_song(&id)
-        .and_then(|s| {
-            s.get("video_path")
-                .and_then(Value::as_str)
-                .map(PathBuf::from)
-        })
+        .and_then(|s| s.video_path.map(PathBuf::from))
         .filter(|p| p.exists())
         .ok_or_else(|| not_found("Video not found"))?;
     let mp3 = tokio::task::spawn_blocking(move || audio::convert_to_mp3(&path, 192))
@@ -427,7 +416,7 @@ async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
 
 async fn song_recording(
     id: &str,
-    path_key: &str,
+    path_of: fn(&Song) -> &Option<String>,
     media_type: &str,
     as_download: bool,
     headers: &HeaderMap,
@@ -435,8 +424,7 @@ async fn song_recording(
     let song = storage::get_song(id);
     let Some(audio_path) = song
         .as_ref()
-        .and_then(|s| s.get(path_key))
-        .and_then(Value::as_str)
+        .and_then(|s| path_of(s).as_deref())
         .filter(|p| !p.is_empty())
     else {
         return Err(not_found("Audio file not found"));
@@ -664,7 +652,7 @@ async fn import_video_job(
     })
     .await
     .map_err(|e| e.to_string())??;
-    Ok(Value::Object(song))
+    Ok(song.to_value())
 }
 
 // ---------------------------------------------------------------- importing a list of songs from a CSV file
@@ -856,15 +844,10 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
     let library = tokio::task::spawn_blocking(|| storage::list_songs(None))
         .await
         .unwrap_or_default();
-    let have = |key: &str, song: &Dict| py::get_str(song, key, "").to_string();
-    if library.iter().any(|s| {
-        csv_import::is_same_song(
-            &row.title,
-            &row.artist,
-            &have("title", s),
-            &have("artist", s),
-        )
-    }) {
+    if library
+        .iter()
+        .any(|s| csv_import::is_same_song(&row.title, &row.artist, s.title(), s.artist()))
+    {
         return RowOutcome::Skipped("כבר בספרייה".into());
     }
     let mut url = row.url.clone();
@@ -888,7 +871,7 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
     }
     if library
         .iter()
-        .any(|s| !url.is_empty() && have("youtube_url", s) == url)
+        .any(|s| !url.is_empty() && s.youtube_url.as_deref().unwrap_or("") == url)
     {
         return RowOutcome::Skipped("הסרטון כבר בספרייה".into());
     }
@@ -1016,10 +999,9 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let song = Some(form.text("song_id"))
         .filter(|s| !s.is_empty())
         .and_then(|id| storage::get_song(&id));
-    let saved_path = |key: &str| {
+    let saved_path = |path_of: fn(&Song) -> &Option<String>| {
         song.as_ref()
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_str)
+            .and_then(|s| path_of(s).as_deref())
             .filter(|p| !p.is_empty())
             .map(PathBuf::from)
     };
@@ -1039,14 +1021,14 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
     };
     let singer = upload("singer_audio", "singer")?
-        .or_else(|| saved_path("singer_path"))
+        .or_else(|| saved_path(|s| &s.singer_path))
         .ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
     let karaoke = if from_singer {
         None
     } else {
         Some(
             upload("karaoke_audio", "karaoke")?
-                .or_else(|| saved_path("audio_path"))
+                .or_else(|| saved_path(|s| &s.audio_path))
                 .ok_or_else(|| {
                     bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר.")
                 })?,
@@ -1125,6 +1107,15 @@ fn opt_id(body: &Dict, key: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// The song's id, or `default` for a song stored without one
+fn song_id_or<'a>(song: &'a Song, default: &'a str) -> &'a str {
+    if song.id.is_empty() {
+        default
+    } else {
+        &song.id
+    }
+}
+
 fn file_name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1145,7 +1136,7 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
-    let (songs, title, prefix, theme): (Vec<Dict>, String, String, Option<Dict>);
+    let (songs, title, prefix, theme): (Vec<Song>, String, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
@@ -1155,8 +1146,8 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         theme = Some(perf);
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
-        title = py::get_str(&song, "title", "").to_string();
-        prefix = py::get_str(&song, "id", "song").to_string();
+        title = song.title().to_string();
+        prefix = song_id_or(&song, "song").to_string();
         songs = vec![song];
         theme = None;
     } else {
@@ -1273,8 +1264,8 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         })))
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
-        let song_title = song.get("title").cloned().unwrap_or(Value::Null);
-        let prefix = py::get_str(&song, "id", "karaoke").to_string();
+        let song_title = song.title.clone().map_or(Value::Null, Value::String);
+        let prefix = song_id_or(&song, "karaoke").to_string();
         let path = tokio::task::spawn_blocking(move || {
             video::generate_karaoke_video(&song, &prefix, None, frame_rate, progress)
         })

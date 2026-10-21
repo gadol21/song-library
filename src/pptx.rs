@@ -8,13 +8,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
-
 use crate::audio;
 use crate::background;
 use crate::config::paths;
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
+use crate::song::{Song, Verse};
 use crate::storage::detect_language;
 use crate::text_fit::{fit_font_size, line_height_em};
 use crate::theme::{resolve_theme, Theme};
@@ -227,23 +226,6 @@ fn xml_attr(s: &str) -> String {
     xml_text(s).replace('"', "&quot;")
 }
 
-fn verse_lines(verse: &Value) -> Vec<String> {
-    let text = verse.get("text").and_then(Value::as_str).unwrap_or("");
-    py::strip(text)
-        .split('\n')
-        .map(py::strip)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect()
-}
-
-fn verses_of(song: &Dict) -> Vec<Value> {
-    match song.get("verses") {
-        Some(Value::Array(v)) => v.clone(),
-        _ => Vec::new(),
-    }
-}
-
 /// Largest point size at which every block fits inside a text box of the given size (inches).
 fn fit_pt(
     blocks: &[Vec<String>],
@@ -261,9 +243,9 @@ fn fit_pt(
     )
 }
 
-fn header_text(song: &Dict, verse: &Value, index: usize, total: usize) -> String {
-    let song_title = py::get_str(song, "title", "");
-    let verse_text = verse.get("text").and_then(Value::as_str).unwrap_or("");
+fn header_text(song: &Song, verse: &Verse, index: usize, total: usize) -> String {
+    let song_title = song.title();
+    let verse_text = verse.text();
     let progress = if detect_language(&format!("{}{}", verse_text, song_title)) == "he" {
         // A right-to-left mark after each number keeps PowerPoint from reordering the numbers and spaces
         format!("בית {}\u{200f} מתוך {}\u{200f}", index, total)
@@ -273,8 +255,8 @@ fn header_text(song: &Dict, verse: &Value, index: usize, total: usize) -> String
     format!("{}  •  {}", song_title, progress)
 }
 
-fn song_title(song: &Dict) -> &str {
-    py::get_str(song, "title", "שיר ללא שם")
+fn song_title(song: &Song) -> &str {
+    song.title.as_deref().unwrap_or("שיר ללא שם")
 }
 
 pub struct Sizes {
@@ -284,14 +266,14 @@ pub struct Sizes {
 }
 
 /// Point sizes used for every slide of a song: the largest that fit its longest title/header/verse.
-pub fn song_font_sizes(song: &Dict) -> Sizes {
-    let verses = verses_of(song);
+pub fn song_font_sizes(song: &Song) -> Sizes {
+    let verses = &song.verses;
     let headers: Vec<Vec<String>> = verses
         .iter()
         .enumerate()
         .map(|(i, v)| vec![header_text(song, v, i + 1, verses.len())])
         .collect();
-    let blocks: Vec<Vec<String>> = verses.iter().map(verse_lines).collect();
+    let blocks: Vec<Vec<String>> = verses.iter().map(Verse::text_lines).collect();
     Sizes {
         title: fit_pt(
             &[vec![song_title(song).to_string()]],
@@ -574,7 +556,7 @@ fn reveal_paragraph(
 
 /// A stylish title slide introducing the song.
 fn title_slide(
-    song: &Dict,
+    song: &Song,
     theme: &Theme,
     sizes: &Sizes,
     perf_title: &str,
@@ -612,7 +594,7 @@ fn title_slide(
         space_before_pt: Some(14.0),
         line_spacing: None,
     })?);
-    let artist = py::get_str(song, "artist", "");
+    let artist = song.artist();
     if !artist.is_empty() {
         paras.push(paragraph(&Para {
             text: artist,
@@ -628,9 +610,9 @@ fn title_slide(
 }
 
 /// The paragraphs of a verse's lyrics box, one per line, in the given color.
-fn verse_paragraphs(verse: &Value, sizes: &Sizes, color: &str) -> Result<Vec<String>, String> {
+fn verse_paragraphs(verse: &Verse, sizes: &Sizes, color: &str) -> Result<Vec<String>, String> {
     let mut paras = Vec::new();
-    for line in verse_lines(verse) {
+    for line in verse.text_lines() {
         paras.push(paragraph(&Para {
             text: &line,
             size_pt: sizes.verse,
@@ -649,8 +631,8 @@ fn verse_paragraphs(verse: &Value, sizes: &Sizes, color: &str) -> Result<Vec<Str
 
 /// A verse slide with the song header and progress indicator.
 fn verse_slide(
-    song: &Dict,
-    verse: &Value,
+    song: &Song,
+    verse: &Verse,
     index: usize,
     total: usize,
     theme: &Theme,
@@ -700,35 +682,27 @@ pub struct SlidePlan {
 /// until the end of the audio, else its end_time. The audio starts on the title slide, which then lasts until the first
 /// verse appears (at least `MIN_TITLE_SECONDS`); if the first verse starts (almost) at 0 the title slide is a short
 /// lead-in and the audio starts on the first verse slide.
-pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
-    let verses = verses_of(song);
+pub fn slide_durations(song: &Song, audio_length: f64) -> Option<SlidePlan> {
+    let verses = &song.verses;
     if verses.is_empty() {
         return None;
     }
     let mut starts = Vec::new();
-    for v in &verses {
-        match v.get("start_time") {
-            None | Some(Value::Null) => return None,
-            Some(t) => starts.push(py::float(t)?),
-        }
+    for v in verses {
+        starts.push(v.start_time?);
     }
     if starts.windows(2).any(|w| w[1] < w[0]) {
         return None;
     }
     let last_start = *starts.last().unwrap();
-    let last_end = verses
-        .last()
-        .unwrap()
-        .get("end_time")
-        .filter(|v| !v.is_null())
-        .and_then(py::float);
+    let last_end = verses.last().unwrap().end_time;
     let end = match last_end {
         _ if audio_length > last_start => audio_length,
         Some(e) if e > last_start => e,
         _ => last_start + LAST_VERSE_FALLBACK_SECONDS,
     };
     // Slides change a little before their verse is sung (see `slide_starts`); the last verse still ends at `end`
-    let mut shown = crate::video::slide_starts(&verses);
+    let mut shown = crate::video::slide_starts(verses);
     if starts[0] >= MIN_TITLE_SECONDS {
         shown[0] = shown[0].max(MIN_TITLE_SECONDS);
     }
@@ -789,7 +763,7 @@ const REVEAL_STEP_SECONDS: f64 = 0.12;
 /// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
 /// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown in equal pieces
 /// from its start to its end; `appears` is the song time at which the verse's slide appears.
-fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
+fn word_reveals(verse: &Verse, appears: f64) -> Option<Vec<Reveal>> {
     let steps = crate::video::karaoke_steps(verse)?;
     let mut reveals = Vec::new();
     for (start, end, before, n) in steps {
@@ -814,7 +788,7 @@ fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
 
 /// The paragraphs of a lyrics box that shows only the letters `from..to` of the verse, in the given color.
 fn reveal_paragraphs(
-    verse: &Value,
+    verse: &Verse,
     sizes: &Sizes,
     color: &str,
     from: usize,
@@ -822,7 +796,7 @@ fn reveal_paragraphs(
 ) -> Result<Vec<String>, String> {
     let mut paras = Vec::new();
     let mut first_letter = 0;
-    for line in verse_lines(verse) {
+    for line in verse.text_lines() {
         let para = Para {
             text: &line,
             size_pt: sizes.verse,
@@ -969,7 +943,7 @@ fn embed_video(
 /// An imported karaoke video as it is: its title slide, then a slide with the video, which starts by itself and moves on to
 /// the next song when it ends. Returns the slides.
 fn video_song_slides(
-    song: &Dict,
+    song: &Song,
     video: &Path,
     theme: &Theme,
     title: &str,
@@ -1046,21 +1020,18 @@ fn powerpoint_audio(audio_path: &Path) -> Option<(String, Vec<u8>)> {
     }
 }
 
-fn audio_duration(song: &Dict, audio_path: &Path) -> f64 {
+fn audio_duration(song: &Song, audio_path: &Path) -> f64 {
     let probed = audio::probe_duration(audio_path);
     if probed != 0.0 {
         return probed;
     }
-    song.get("duration")
-        .and_then(py::float)
-        .filter(|d| *d != 0.0)
-        .unwrap_or(0.0)
+    song.duration.filter(|d| *d != 0.0).unwrap_or(0.0)
 }
 
 /// The media part holding a song's background picture (added to the package the first time it is needed), or None for a
 /// song with a plain background.
 fn song_background(
-    song: &Dict,
+    song: &Song,
     theme: &Theme,
     known: &mut Vec<(String, String)>,
     media: &mut Vec<Media>,
@@ -1090,7 +1061,7 @@ fn song_background(
 /// With `word_animation`, the verses of a timed song with audio color their words in as they are sung (only verses with
 /// word timing, like the video).
 pub fn generate_presentation(
-    songs: &[Dict],
+    songs: &[Song],
     title: &str,
     filename_prefix: &str,
     theme: Option<&Dict>,
@@ -1108,7 +1079,7 @@ pub fn generate_presentation(
 
     for song in songs {
         let theme = base_theme.for_song(song);
-        if let Some(video) = crate::storage::imported_video_path(song) {
+        if let Some(video) = song.imported_video_path() {
             slides.extend(video_song_slides(
                 song,
                 &video,
@@ -1119,7 +1090,7 @@ pub fn generate_presentation(
             )?);
             continue;
         }
-        let verses = verses_of(song);
+        let verses = &song.verses;
         let sizes = song_font_sizes(song);
         let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;
         let bg = bg.as_deref();
@@ -1138,12 +1109,7 @@ pub fn generate_presentation(
         }
         let mut count = slides.len() - first;
 
-        let Some(audio_path) = song
-            .get("audio_path")
-            .and_then(Value::as_str)
-            .map(PathBuf::from)
-            .filter(|p| p.exists())
-        else {
+        let Some(audio_path) = song.audio_file() else {
             continue;
         };
         let Some((ext, data)) = powerpoint_audio(&audio_path) else {
@@ -1384,6 +1350,7 @@ fn write_package(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn verse() -> Value {
         serde_json::json!({
@@ -1398,7 +1365,7 @@ mod tests {
     }
 
     fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
-        word_reveals(v, appears)
+        word_reveals(&Verse::from_value(v.clone()), appears)
             .unwrap()
             .iter()
             .map(|r| (r.delay_ms, r.from, r.to))
@@ -1428,10 +1395,12 @@ mod tests {
         // A verse whose text was edited after timing, or one without lines, gets no animation
         let mut edited = instant.clone();
         edited["text"] = serde_json::json!("שלום עולם יפה");
-        assert!(word_reveals(&edited, 0.0).is_none());
-        assert!(
-            word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0).is_none()
-        );
+        assert!(word_reveals(&Verse::from_value(edited), 0.0).is_none());
+        assert!(word_reveals(
+            &Verse::from_value(serde_json::json!({"text": "a b", "start_time": 1.0})),
+            0.0
+        )
+        .is_none());
     }
 
     #[test]
