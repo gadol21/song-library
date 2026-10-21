@@ -29,7 +29,11 @@ pub fn is_hex_color(s: &str) -> bool {
 pub fn resolve_theme(source: Option<&Dict>) -> Theme {
     let mut theme = Theme::default();
     if let Some(src) = source {
-        for (key, slot) in [("bg_color", &mut theme.bg_color), ("text_color", &mut theme.text_color), ("title_color", &mut theme.title_color)] {
+        for (key, slot) in [
+            ("bg_color", &mut theme.bg_color),
+            ("text_color", &mut theme.text_color),
+            ("title_color", &mut theme.title_color),
+        ] {
             if let Some(Value::String(v)) = src.get(key) {
                 if is_hex_color(v) {
                     *slot = v.to_uppercase();
@@ -45,7 +49,11 @@ impl Theme {
     /// otherwise these (the show's, or the defaults).
     pub fn for_song(&self, song: &Dict) -> Theme {
         let mut theme = self.clone();
-        for (key, slot) in [("bg_color", &mut theme.bg_color), ("text_color", &mut theme.text_color), ("title_color", &mut theme.title_color)] {
+        for (key, slot) in [
+            ("bg_color", &mut theme.bg_color),
+            ("text_color", &mut theme.text_color),
+            ("title_color", &mut theme.title_color),
+        ] {
             if let Some(Value::String(c)) = song.get(key) {
                 if is_hex_color(c) {
                     *slot = c.to_uppercase();
@@ -87,7 +95,10 @@ mod tests {
         song.insert("text_color".into(), "#112233".into());
         song.insert("bg_color".into(), "#abcdef".into());
         let themed = show.for_song(&song);
-        assert_eq!((themed.text_color.as_str(), themed.bg_color.as_str()), ("#112233", "#ABCDEF"));
+        assert_eq!(
+            (themed.text_color.as_str(), themed.bg_color.as_str()),
+            ("#112233", "#ABCDEF")
+        );
         assert_eq!(themed.title_color, show.title_color);
         song.insert("text_color".into(), "red".into());
         assert_eq!(show.for_song(&song).text_color, show.text_color);

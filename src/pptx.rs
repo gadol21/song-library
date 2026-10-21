@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use crate::audio;
 use crate::background;
-use crate::notes::{self, Seg};
 use crate::config::paths;
+use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
 use crate::storage::detect_language;
 use crate::text_fit::{fit_font_size, line_height_em};
@@ -35,7 +35,11 @@ const MIN_VERSE_PT: f64 = 20.0;
 const TITLE_HEIGHT_IN: f64 = 2.0;
 
 /// PowerPoint plays only these formats; anything else is converted to MP3 first.
-const AUDIO_CONTENT_TYPES: [(&str, &str); 3] = [(".mp3", "audio/mpeg"), (".m4a", "audio/mp4"), (".wav", "audio/wav")];
+const AUDIO_CONTENT_TYPES: [(&str, &str); 3] = [
+    (".mp3", "audio/mpeg"),
+    (".m4a", "audio/mp4"),
+    (".wav", "audio/wav"),
+];
 /// Seconds the title slide is shown when the first verse starts at (almost) 0, so the audio starts on the verse slide
 const LEAD_IN_SECONDS: f64 = 3.0;
 const MIN_TITLE_SECONDS: f64 = 2.0;
@@ -47,7 +51,8 @@ const SLIDE_HEIGHT: i64 = 6858000; // Inches(7.5)
 const NS: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 const XML_DECL: &str = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n";
 const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-const RT_LAYOUT: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+const RT_LAYOUT: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
 const RT_VIDEO: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/video";
 const RT_AUDIO: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio";
 const RT_MEDIA: &str = "http://schemas.microsoft.com/office/2007/relationships/media";
@@ -57,11 +62,17 @@ const RT_SLIDE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/re
 /// The parts python-pptx's template contributed unchanged, in the order it wrote them.
 macro_rules! asset {
     ($p:literal) => {
-        ($p, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pptx/", $p)) as &[u8])
+        (
+            $p,
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pptx/", $p)) as &[u8],
+        )
     };
 }
 const HEAD_PARTS: &[(&str, &[u8])] = &[asset!("docProps/core.xml"), asset!("docProps/app.xml")];
-const PRESENTATION_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pptx/ppt/presentation.xml"));
+const PRESENTATION_XML: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/pptx/ppt/presentation.xml"
+));
 const TEMPLATE_PARTS: &[(&str, &[u8])] = &[
     asset!("ppt/presProps.xml"),
     asset!("ppt/viewProps.xml"),
@@ -96,29 +107,89 @@ const TEMPLATE_PARTS: &[(&str, &[u8])] = &[
 const PKG_RELS: (&str, &[u8]) = asset!("_rels/.rels");
 const THUMBNAIL: (&str, &[u8]) = asset!("docProps/thumbnail.jpeg");
 /// A tiny transparent picture: the face of the audio object (PowerPoint hides it while the show runs)
-const ICON_PNG: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pptx/ppt/media/image1.png"));
+const ICON_PNG: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/pptx/ppt/media/image1.png"
+));
 
 const CT_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
 const STATIC_OVERRIDES: &[(&str, &str)] = &[
-    ("/docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml"),
-    ("/docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
-    ("/ppt/presProps.xml", "application/vnd.openxmlformats-officedocument.presentationml.presProps+xml"),
-    ("/ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"),
-    ("/ppt/slideLayouts/slideLayout1.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout10.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout11.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout2.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout3.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout4.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout5.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout6.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout7.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout8.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideLayouts/slideLayout9.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"),
-    ("/ppt/slideMasters/slideMaster1.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"),
-    ("/ppt/tableStyles.xml", "application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"),
-    ("/ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml"),
-    ("/ppt/viewProps.xml", "application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml"),
+    (
+        "/docProps/app.xml",
+        "application/vnd.openxmlformats-officedocument.extended-properties+xml",
+    ),
+    (
+        "/docProps/core.xml",
+        "application/vnd.openxmlformats-package.core-properties+xml",
+    ),
+    (
+        "/ppt/presProps.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.presProps+xml",
+    ),
+    (
+        "/ppt/presentation.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout1.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout10.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout11.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout2.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout3.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout4.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout5.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout6.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout7.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout8.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideLayouts/slideLayout9.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml",
+    ),
+    (
+        "/ppt/slideMasters/slideMaster1.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml",
+    ),
+    (
+        "/ppt/tableStyles.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml",
+    ),
+    (
+        "/ppt/theme/theme1.xml",
+        "application/vnd.openxmlformats-officedocument.theme+xml",
+    ),
+    (
+        "/ppt/viewProps.xml",
+        "application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml",
+    ),
 ];
 
 /// python-pptx's Inches(): EMU, truncated.
@@ -143,7 +214,9 @@ fn xml_text(s: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            '\u{00}'..='\u{08}' | '\u{0b}'..='\u{1f}' => out.push_str(&format!("_x{:04X}_", c as u32)),
+            '\u{00}'..='\u{08}' | '\u{0b}'..='\u{1f}' => {
+                out.push_str(&format!("_x{:04X}_", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -156,7 +229,12 @@ fn xml_attr(s: &str) -> String {
 
 fn verse_lines(verse: &Value) -> Vec<String> {
     let text = verse.get("text").and_then(Value::as_str).unwrap_or("");
-    py::strip(text).split('\n').map(py::strip).filter(|l| !l.is_empty()).map(String::from).collect()
+    py::strip(text)
+        .split('\n')
+        .map(py::strip)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 fn verses_of(song: &Dict) -> Vec<Value> {
@@ -167,7 +245,13 @@ fn verses_of(song: &Dict) -> Vec<Value> {
 }
 
 /// Largest point size at which every block fits inside a text box of the given size (inches).
-fn fit_pt(blocks: &[Vec<String>], box_w_in: f64, box_h_in: f64, line_spacing: f64, max_pt: f64) -> f64 {
+fn fit_pt(
+    blocks: &[Vec<String>],
+    box_w_in: f64,
+    box_h_in: f64,
+    line_spacing: f64,
+    max_pt: f64,
+) -> f64 {
     fit_font_size(
         blocks,
         (box_w_in - 2.0 * INSET_X) * 72.0,
@@ -202,13 +286,28 @@ pub struct Sizes {
 /// Point sizes used for every slide of a song: the largest that fit its longest title/header/verse.
 pub fn song_font_sizes(song: &Dict) -> Sizes {
     let verses = verses_of(song);
-    let headers: Vec<Vec<String>> =
-        verses.iter().enumerate().map(|(i, v)| vec![header_text(song, v, i + 1, verses.len())]).collect();
+    let headers: Vec<Vec<String>> = verses
+        .iter()
+        .enumerate()
+        .map(|(i, v)| vec![header_text(song, v, i + 1, verses.len())])
+        .collect();
     let blocks: Vec<Vec<String>> = verses.iter().map(verse_lines).collect();
     Sizes {
-        title: fit_pt(&[vec![song_title(song).to_string()]], TITLE_BOX.2, TITLE_HEIGHT_IN, 1.0, MAX_TITLE_PT),
+        title: fit_pt(
+            &[vec![song_title(song).to_string()]],
+            TITLE_BOX.2,
+            TITLE_HEIGHT_IN,
+            1.0,
+            MAX_TITLE_PT,
+        ),
         header: fit_pt(&headers, HEADER_BOX.2, HEADER_BOX.3, 1.0, MAX_HEADER_PT),
-        verse: MIN_VERSE_PT.max(fit_pt(&blocks, VERSE_BOX.2, VERSE_BOX.3, VERSE_LINE_SPACING, MAX_VERSE_PT)),
+        verse: MIN_VERSE_PT.max(fit_pt(
+            &blocks,
+            VERSE_BOX.2,
+            VERSE_BOX.3,
+            VERSE_LINE_SPACING,
+            MAX_VERSE_PT,
+        )),
     }
 }
 
@@ -222,7 +321,7 @@ struct SlideXml {
     next_id: u32,
     transition: Option<String>,
     audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
-    video: Option<(u32, f64)>,   // (shape id of the video object, its length in seconds): plays by itself when the slide appears
+    video: Option<(u32, f64)>, // (shape id of the video object, its length in seconds): plays by itself when the slide appears
     words: Option<WordAnim>,
     background: Option<String>, // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>, // (type, target); rId1 is the layout
@@ -230,7 +329,16 @@ struct SlideXml {
 
 impl SlideXml {
     fn new() -> SlideXml {
-        SlideXml { shapes: String::new(), next_id: 2, transition: None, audio: None, video: None, words: None, background: None, rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())] }
+        SlideXml {
+            shapes: String::new(),
+            next_id: 2,
+            transition: None,
+            audio: None,
+            video: None,
+            words: None,
+            background: None,
+            rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())],
+        }
     }
 
     /// Fill the slide with a picture from /ppt/media (a real slide background, so it is not a shape to click on).
@@ -258,17 +366,30 @@ impl SlideXml {
             let (l, t, r, b) = notes::bounds(&note);
             let (x, y) = ((l * sx).floor() as i64, (t * sy).floor() as i64);
             let (cx, cy) = ((r * sx).ceil() as i64 - x, (b * sy).ceil() as i64 - y);
-            let pt = |px: f64, py: f64| format!(r#"<a:pt x="{}" y="{}"/>"#, (px * sx).round() as i64 - x, (py * sy).round() as i64 - y);
+            let pt = |px: f64, py: f64| {
+                format!(
+                    r#"<a:pt x="{}" y="{}"/>"#,
+                    (px * sx).round() as i64 - x,
+                    (py * sy).round() as i64 - y
+                )
+            };
             let mut paths = String::new();
             for part in &note {
                 paths.push_str(&format!(r#"<a:path w="{}" h="{}">"#, cx, cy));
                 for seg in part {
                     match *seg {
-                        Seg::Move(px, py) => paths.push_str(&format!("<a:moveTo>{}</a:moveTo>", pt(px, py))),
-                        Seg::Line(px, py) => paths.push_str(&format!("<a:lnTo>{}</a:lnTo>", pt(px, py))),
-                        Seg::Cubic(x1, y1, x2, y2, px, py) => {
-                            paths.push_str(&format!("<a:cubicBezTo>{}{}{}</a:cubicBezTo>", pt(x1, y1), pt(x2, y2), pt(px, py)))
+                        Seg::Move(px, py) => {
+                            paths.push_str(&format!("<a:moveTo>{}</a:moveTo>", pt(px, py)))
                         }
+                        Seg::Line(px, py) => {
+                            paths.push_str(&format!("<a:lnTo>{}</a:lnTo>", pt(px, py)))
+                        }
+                        Seg::Cubic(x1, y1, x2, y2, px, py) => paths.push_str(&format!(
+                            "<a:cubicBezTo>{}{}{}</a:cubicBezTo>",
+                            pt(x1, y1),
+                            pt(x2, y2),
+                            pt(px, py)
+                        )),
                     }
                 }
                 paths.push_str("<a:close/></a:path>");
@@ -333,9 +454,19 @@ impl SlideXml {
             .rels
             .iter()
             .enumerate()
-            .map(|(i, (t, target))| format!(r#"<Relationship Id="rId{}" Type="{}" Target="{}"/>"#, i + 1, t, target))
+            .map(|(i, (t, target))| {
+                format!(
+                    r#"<Relationship Id="rId{}" Type="{}" Target="{}"/>"#,
+                    i + 1,
+                    t,
+                    target
+                )
+            })
             .collect();
-        format!(r#"{}<Relationships xmlns="{}">{}</Relationships>"#, XML_DECL, REL_NS, rels)
+        format!(
+            r#"{}<Relationships xmlns="{}">{}</Relationships>"#,
+            XML_DECL, REL_NS, rels
+        )
     }
 }
 
@@ -350,13 +481,23 @@ struct Para<'a> {
 
 /// A paragraph's properties: right-aligned right-to-left if it has Hebrew, otherwise centered.
 fn paragraph_props(p: &Para) -> Result<String, String> {
-    let align = if detect_language(p.text) == "he" { r#"algn="r" rtl="1""# } else { r#"algn="ctr""# };
+    let align = if detect_language(p.text) == "he" {
+        r#"algn="r" rtl="1""#
+    } else {
+        r#"algn="ctr""#
+    };
     let mut ppr = String::new();
     if let Some(ls) = p.line_spacing {
-        ppr.push_str(&format!(r#"<a:lnSpc><a:spcPct val="{}"/></a:lnSpc>"#, py::round_int(ls * 100000.0)));
+        ppr.push_str(&format!(
+            r#"<a:lnSpc><a:spcPct val="{}"/></a:lnSpc>"#,
+            py::round_int(ls * 100000.0)
+        ));
     }
     if let Some(sb) = p.space_before_pt {
-        ppr.push_str(&format!(r#"<a:spcBef><a:spcPts val="{}"/></a:spcBef>"#, font_sz(sb)?));
+        ppr.push_str(&format!(
+            r#"<a:spcBef><a:spcPts val="{}"/></a:spcBef>"#,
+            font_sz(sb)?
+        ));
     }
     ppr.push_str(&format!(
         r#"<a:defRPr sz="{}"{}><a:solidFill><a:srgbClr val="{}"/></a:solidFill><a:latin typeface="Arial"/></a:defRPr>"#,
@@ -383,11 +524,24 @@ fn paragraph(p: &Para) -> Result<String, String> {
 
 /// A lyrics line in which only the letters numbered `from..to` (counting non-whitespace characters from `first_letter`
 /// at the line's start) are shown; the rest keeps its place but has no fill. Laid out exactly like `paragraph`.
-fn reveal_paragraph(p: &Para, first_letter: usize, from: usize, to: usize) -> Result<String, String> {
-    let hidden = format!(r#"<a:rPr sz="{}"{}><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#, font_sz(p.size_pt)?, if p.bold { r#" b="1""# } else { "" });
+fn reveal_paragraph(
+    p: &Para,
+    first_letter: usize,
+    from: usize,
+    to: usize,
+) -> Result<String, String> {
+    let hidden = format!(
+        r#"<a:rPr sz="{}"{}><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#,
+        font_sz(p.size_pt)?,
+        if p.bold { r#" b="1""# } else { "" }
+    );
     let flush = |runs: &mut String, text: &mut String, shown: bool| {
         if !text.is_empty() {
-            runs.push_str(&format!("<a:r>{}<a:t>{}</a:t></a:r>", if shown { "" } else { hidden.as_str() }, xml_text(text)));
+            runs.push_str(&format!(
+                "<a:r>{}<a:t>{}</a:t></a:r>",
+                if shown { "" } else { hidden.as_str() },
+                xml_text(text)
+            ));
             text.clear();
         }
     };
@@ -419,22 +573,55 @@ fn reveal_paragraph(p: &Para, first_letter: usize, from: usize, to: usize) -> Re
 }
 
 /// A stylish title slide introducing the song.
-fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str, bg: Option<&str>) -> Result<SlideXml, String> {
+fn title_slide(
+    song: &Dict,
+    theme: &Theme,
+    sizes: &Sizes,
+    perf_title: &str,
+    bg: Option<&str>,
+) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
     match bg {
         Some(name) => s.set_background(name),
         None => s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color),
     }
     s.music_notes(theme);
-    s.rect(inches(1.5), inches(1.8), inches(10.333), inches(0.08), &theme.title_color);
+    s.rect(
+        inches(1.5),
+        inches(1.8),
+        inches(10.333),
+        inches(0.08),
+        &theme.title_color,
+    );
     let mut paras = Vec::new();
     if !perf_title.is_empty() {
-        paras.push(paragraph(&Para { text: perf_title, size_pt: 20.0, bold: false, color: &theme.text_color, space_before_pt: None, line_spacing: None })?);
+        paras.push(paragraph(&Para {
+            text: perf_title,
+            size_pt: 20.0,
+            bold: false,
+            color: &theme.text_color,
+            space_before_pt: None,
+            line_spacing: None,
+        })?);
     }
-    paras.push(paragraph(&Para { text: song_title(song), size_pt: sizes.title, bold: true, color: &theme.title_color, space_before_pt: Some(14.0), line_spacing: None })?);
+    paras.push(paragraph(&Para {
+        text: song_title(song),
+        size_pt: sizes.title,
+        bold: true,
+        color: &theme.title_color,
+        space_before_pt: Some(14.0),
+        line_spacing: None,
+    })?);
     let artist = py::get_str(song, "artist", "");
     if !artist.is_empty() {
-        paras.push(paragraph(&Para { text: artist, size_pt: 32.0, bold: false, color: &theme.text_color, space_before_pt: Some(10.0), line_spacing: None })?);
+        paras.push(paragraph(&Para {
+            text: artist,
+            size_pt: 32.0,
+            bold: false,
+            color: &theme.text_color,
+            space_before_pt: Some(10.0),
+            line_spacing: None,
+        })?);
     }
     s.textbox(TITLE_BOX, &paras);
     Ok(s)
@@ -444,7 +631,14 @@ fn title_slide(song: &Dict, theme: &Theme, sizes: &Sizes, perf_title: &str, bg: 
 fn verse_paragraphs(verse: &Value, sizes: &Sizes, color: &str) -> Result<Vec<String>, String> {
     let mut paras = Vec::new();
     for line in verse_lines(verse) {
-        paras.push(paragraph(&Para { text: &line, size_pt: sizes.verse, bold: true, color, space_before_pt: None, line_spacing: Some(VERSE_LINE_SPACING) })?);
+        paras.push(paragraph(&Para {
+            text: &line,
+            size_pt: sizes.verse,
+            bold: true,
+            color,
+            space_before_pt: None,
+            line_spacing: Some(VERSE_LINE_SPACING),
+        })?);
     }
     if paras.is_empty() {
         // python-pptx's new text box starts with one empty paragraph
@@ -454,7 +648,15 @@ fn verse_paragraphs(verse: &Value, sizes: &Sizes, color: &str) -> Result<Vec<Str
 }
 
 /// A verse slide with the song header and progress indicator.
-fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &Theme, sizes: &Sizes, bg: Option<&str>) -> Result<SlideXml, String> {
+fn verse_slide(
+    song: &Dict,
+    verse: &Value,
+    index: usize,
+    total: usize,
+    theme: &Theme,
+    sizes: &Sizes,
+    bg: Option<&str>,
+) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
     match bg {
         Some(name) => s.set_background(name),
@@ -462,9 +664,22 @@ fn verse_slide(song: &Dict, verse: &Value, index: usize, total: usize, theme: &T
     }
     s.music_notes(theme);
     let header = header_text(song, verse, index, total);
-    let p = paragraph(&Para { text: &header, size_pt: sizes.header, bold: true, color: &theme.title_color, space_before_pt: None, line_spacing: None })?;
+    let p = paragraph(&Para {
+        text: &header,
+        size_pt: sizes.header,
+        bold: true,
+        color: &theme.title_color,
+        space_before_pt: None,
+        line_spacing: None,
+    })?;
     s.textbox(HEADER_BOX, &[p]);
-    s.rect(inches(1.0), inches(1.3), inches(11.333), inches(0.02), &theme.title_color);
+    s.rect(
+        inches(1.0),
+        inches(1.3),
+        inches(11.333),
+        inches(0.02),
+        &theme.title_color,
+    );
     let paras = verse_paragraphs(verse, sizes, &theme.text_color)?;
     s.textbox(VERSE_BOX, &paras);
     Ok(s)
@@ -501,7 +716,12 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
         return None;
     }
     let last_start = *starts.last().unwrap();
-    let last_end = verses.last().unwrap().get("end_time").filter(|v| !v.is_null()).and_then(py::float);
+    let last_end = verses
+        .last()
+        .unwrap()
+        .get("end_time")
+        .filter(|v| !v.is_null())
+        .and_then(py::float);
     let end = match last_end {
         _ if audio_length > last_start => audio_length,
         Some(e) if e > last_start => e,
@@ -512,20 +732,37 @@ pub fn slide_durations(song: &Dict, audio_length: f64) -> Option<SlidePlan> {
     if starts[0] >= MIN_TITLE_SECONDS {
         shown[0] = shown[0].max(MIN_TITLE_SECONDS);
     }
-    let mut durations: Vec<f64> = shown.iter().zip(shown.iter().skip(1).chain(std::iter::once(&end))).map(|(a, b)| (b - a).max(0.0)).collect();
+    let mut durations: Vec<f64> = shown
+        .iter()
+        .zip(shown.iter().skip(1).chain(std::iter::once(&end)))
+        .map(|(a, b)| (b - a).max(0.0))
+        .collect();
     if starts[0] >= MIN_TITLE_SECONDS {
-        return Some(SlidePlan { title: shown[0], verses: durations, audio_on_title: true, verse_appears: shown });
+        return Some(SlidePlan {
+            title: shown[0],
+            verses: durations,
+            audio_on_title: true,
+            verse_appears: shown,
+        });
     }
     // The first verse slide carries the audio, which starts at 0 of the song, so it also covers the time before its start
     durations[0] += shown[0];
     // ...so that slide appears at second 0 of the audio
     let mut appears = shown;
     appears[0] = 0.0;
-    Some(SlidePlan { title: LEAD_IN_SECONDS, verses: durations, audio_on_title: false, verse_appears: appears })
+    Some(SlidePlan {
+        title: LEAD_IN_SECONDS,
+        verses: durations,
+        audio_on_title: false,
+        verse_appears: appears,
+    })
 }
 
 fn auto_advance(seconds: f64) -> String {
-    format!(r#"<p:transition advTm="{}"/>"#, 1.max(py::round_int(seconds * 1000.0)))
+    format!(
+        r#"<p:transition advTm="{}"/>"#,
+        1.max(py::round_int(seconds * 1000.0))
+    )
 }
 
 /// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
@@ -564,7 +801,11 @@ fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
         for j in 1..=pieces {
             let to = before + (n * j).div_ceil(pieces);
             let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
-            reveals.push(Reveal { delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)), from: shown, to });
+            reveals.push(Reveal {
+                delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)),
+                from: shown,
+                to,
+            });
             shown = to;
         }
     }
@@ -572,11 +813,24 @@ fn word_reveals(verse: &Value, appears: f64) -> Option<Vec<Reveal>> {
 }
 
 /// The paragraphs of a lyrics box that shows only the letters `from..to` of the verse, in the given color.
-fn reveal_paragraphs(verse: &Value, sizes: &Sizes, color: &str, from: usize, to: usize) -> Result<Vec<String>, String> {
+fn reveal_paragraphs(
+    verse: &Value,
+    sizes: &Sizes,
+    color: &str,
+    from: usize,
+    to: usize,
+) -> Result<Vec<String>, String> {
     let mut paras = Vec::new();
     let mut first_letter = 0;
     for line in verse_lines(verse) {
-        let para = Para { text: &line, size_pt: sizes.verse, bold: true, color, space_before_pt: None, line_spacing: Some(VERSE_LINE_SPACING) };
+        let para = Para {
+            text: &line,
+            size_pt: sizes.verse,
+            bold: true,
+            color,
+            space_before_pt: None,
+            line_spacing: Some(VERSE_LINE_SPACING),
+        };
         paras.push(reveal_paragraph(&para, first_letter, from, to)?);
         first_letter += line.chars().filter(|c| !c.is_whitespace()).count();
     }
@@ -622,7 +876,11 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
         )
     });
     let builds = words.map_or(String::new(), |w| {
-        let each: String = w.boxes.iter().map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape)).collect();
+        let each: String = w
+            .boxes
+            .iter()
+            .map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape))
+            .collect();
         format!("<p:bldLst>{}</p:bldLst>", each)
     });
     Some(timing_xml(&effects, &media, &builds))
@@ -674,13 +932,23 @@ fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
 }
 
 /// Put the video on the slide, as large as fits, set to play by itself when the slide appears.
-fn embed_video(slide: &mut SlideXml, video_name: &str, poster_name: &str, (width, height): (u32, u32), seconds: f64) {
+fn embed_video(
+    slide: &mut SlideXml,
+    video_name: &str,
+    poster_name: &str,
+    (width, height): (u32, u32),
+    seconds: f64,
+) {
     let video_rid = slide.rel(RT_VIDEO, &format!("../media/{}", video_name));
     let media_rid = slide.rel(RT_MEDIA, &format!("../media/{}", video_name));
     let image_rid = slide.rel(RT_IMAGE, &format!("../media/{}", poster_name));
     // Fit the slide, centred (an HD video fills it)
-    let scale = (SLIDE_WIDTH as f64 / width.max(1) as f64).min(SLIDE_HEIGHT as f64 / height.max(1) as f64);
-    let (cx, cy) = ((width as f64 * scale) as i64, (height as f64 * scale) as i64);
+    let scale =
+        (SLIDE_WIDTH as f64 / width.max(1) as f64).min(SLIDE_HEIGHT as f64 / height.max(1) as f64);
+    let (cx, cy) = (
+        (width as f64 * scale) as i64,
+        (height as f64 * scale) as i64,
+    );
     let (x, y) = ((SLIDE_WIDTH - cx) / 2, (SLIDE_HEIGHT - cy) / 2);
     let id = slide.next_id;
     slide.next_id += 1;
@@ -700,17 +968,35 @@ fn embed_video(slide: &mut SlideXml, video_name: &str, poster_name: &str, (width
 
 /// An imported karaoke video as it is: its title slide, then a slide with the video, which starts by itself and moves on to
 /// the next song when it ends. Returns the slides.
-fn video_song_slides(song: &Dict, video: &Path, theme: &Theme, title: &str, wait_for_click: bool, media: &mut Vec<Media>) -> Result<Vec<SlideXml>, String> {
+fn video_song_slides(
+    song: &Dict,
+    video: &Path,
+    theme: &Theme,
+    title: &str,
+    wait_for_click: bool,
+    media: &mut Vec<Media>,
+) -> Result<Vec<SlideXml>, String> {
     let info = crate::h264::probe(video).map_err(|e| format!("{}: {}", song_title(song), e))?;
     let data = std::fs::read(video).map_err(|e| e.to_string())?;
     let poster = crate::h264::poster_png(video, (info.duration * 0.1).min(10.0))?;
     let next = |prefix: &str, ext: &str, media: &[Media]| -> String {
-        (1..).map(|n| format!("{}{}{}", prefix, n, ext)).find(|c| !media.iter().any(|m| &m.name == c)).unwrap_or_default()
+        (1..)
+            .map(|n| format!("{}{}{}", prefix, n, ext))
+            .find(|c| !media.iter().any(|m| &m.name == c))
+            .unwrap_or_default()
     };
     let video_name = next("video", ".mp4", media);
-    media.push(Media { name: video_name.clone(), content_type: Some("video/mp4"), data });
+    media.push(Media {
+        name: video_name.clone(),
+        content_type: Some("video/mp4"),
+        data,
+    });
     let poster_name = next("poster", ".png", media);
-    media.push(Media { name: poster_name.clone(), content_type: Some("image/png"), data: poster });
+    media.push(Media {
+        name: poster_name.clone(),
+        content_type: Some("image/png"),
+        data: poster,
+    });
 
     let sizes = song_font_sizes(song);
     let mut intro = title_slide(song, theme, &sizes, title, None)?;
@@ -720,26 +1006,41 @@ fn video_song_slides(song: &Dict, video: &Path, theme: &Theme, title: &str, wait
     }
     let mut show = SlideXml::new();
     show.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, "#000000");
-    embed_video(&mut show, &video_name, &poster_name, (info.width, info.height), info.duration);
+    embed_video(
+        &mut show,
+        &video_name,
+        &poster_name,
+        (info.width, info.height),
+        info.duration,
+    );
     // The next song follows by itself a moment after the video ends
     show.transition = Some(auto_advance(info.duration + 1.0));
     Ok(vec![intro, show])
 }
 
 fn content_type_for(ext: &str) -> Option<&'static str> {
-    AUDIO_CONTENT_TYPES.iter().find(|(e, _)| *e == ext).map(|(_, ct)| *ct)
+    AUDIO_CONTENT_TYPES
+        .iter()
+        .find(|(e, _)| *e == ext)
+        .map(|(_, ct)| *ct)
 }
 
 /// The audio as PowerPoint can play it: the file itself, or an MP3 copy. None if it can't be converted.
 fn powerpoint_audio(audio_path: &Path) -> Option<(String, Vec<u8>)> {
-    let ext = audio_path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default();
+    let ext = audio_path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
     if content_type_for(&ext).is_some() {
         return std::fs::read(audio_path).ok().map(|d| (ext, d));
     }
     match audio::convert_to_mp3(audio_path, 192) {
         Ok(data) => Some((".mp3".into(), data)),
         Err(e) => {
-            crate::log::warn(&format!("Audio for the deck could not be converted to MP3: {}", e));
+            crate::log::warn(&format!(
+                "Audio for the deck could not be converted to MP3: {}",
+                e
+            ));
             None
         }
     }
@@ -750,19 +1051,35 @@ fn audio_duration(song: &Dict, audio_path: &Path) -> f64 {
     if probed != 0.0 {
         return probed;
     }
-    song.get("duration").and_then(py::float).filter(|d| *d != 0.0).unwrap_or(0.0)
+    song.get("duration")
+        .and_then(py::float)
+        .filter(|d| *d != 0.0)
+        .unwrap_or(0.0)
 }
 
 /// The media part holding a song's background picture (added to the package the first time it is needed), or None for a
 /// song with a plain background.
-fn song_background(song: &Dict, theme: &Theme, known: &mut Vec<(String, String)>, media: &mut Vec<Media>) -> Result<Option<String>, String> {
-    let Some(key) = background::cache_key(song, theme) else { return Ok(None) };
+fn song_background(
+    song: &Dict,
+    theme: &Theme,
+    known: &mut Vec<(String, String)>,
+    media: &mut Vec<Media>,
+) -> Result<Option<String>, String> {
+    let Some(key) = background::cache_key(song, theme) else {
+        return Ok(None);
+    };
     if let Some((_, name)) = known.iter().find(|(k, _)| *k == key) {
         return Ok(Some(name.clone()));
     }
-    let Some(image) = background::render(song, theme) else { return Ok(None) };
+    let Some(image) = background::render(song, theme) else {
+        return Ok(None);
+    };
     let name = format!("background{}.png", known.len() + 1);
-    media.push(Media { name: name.clone(), content_type: Some("image/png"), data: background::to_png(&image.rgb)? });
+    media.push(Media {
+        name: name.clone(),
+        content_type: Some("image/png"),
+        data: background::to_png(&image.rgb)?,
+    });
     known.push((key, name.clone()));
     Ok(Some(name))
 }
@@ -772,7 +1089,14 @@ fn song_background(song: &Dict, theme: &Theme, known: &mut Vec<(String, String)>
 /// timed slides then start from that click.
 /// With `word_animation`, the verses of a timed song with audio color their words in as they are sung (only verses with
 /// word timing, like the video).
-pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str, theme: Option<&Dict>, wait_for_click: bool, word_animation: bool) -> Result<PathBuf, String> {
+pub fn generate_presentation(
+    songs: &[Dict],
+    title: &str,
+    filename_prefix: &str,
+    theme: Option<&Dict>,
+    wait_for_click: bool,
+    word_animation: bool,
+) -> Result<PathBuf, String> {
     let base_theme = resolve_theme(theme);
     let dir = &paths().presentations;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -785,7 +1109,14 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
     for song in songs {
         let theme = base_theme.for_song(song);
         if let Some(video) = crate::storage::imported_video_path(song) {
-            slides.extend(video_song_slides(song, &video, &theme, title, wait_for_click, &mut media)?);
+            slides.extend(video_song_slides(
+                song,
+                &video,
+                &theme,
+                title,
+                wait_for_click,
+                &mut media,
+            )?);
             continue;
         }
         let verses = verses_of(song);
@@ -795,19 +1126,42 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
         let first = slides.len();
         slides.push(title_slide(song, &theme, &sizes, title, bg)?);
         for (i, verse) in verses.iter().enumerate() {
-            slides.push(verse_slide(song, verse, i + 1, verses.len(), &theme, &sizes, bg)?);
+            slides.push(verse_slide(
+                song,
+                verse,
+                i + 1,
+                verses.len(),
+                &theme,
+                &sizes,
+                bg,
+            )?);
         }
         let mut count = slides.len() - first;
 
-        let Some(audio_path) = song.get("audio_path").and_then(Value::as_str).map(PathBuf::from).filter(|p| p.exists()) else {
+        let Some(audio_path) = song
+            .get("audio_path")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+        else {
             continue;
         };
-        let Some((ext, data)) = powerpoint_audio(&audio_path) else { continue };
+        let Some((ext, data)) = powerpoint_audio(&audio_path) else {
+            continue;
+        };
         let plan = slide_durations(song, audio_duration(song, &audio_path));
         // Seconds each slide of the song is shown (None: until the presenter clicks)
-        let mut durations: Option<Vec<Option<f64>>> =
-            plan.as_ref().map(|p| std::iter::once(p.title).chain(p.verses.iter().copied()).map(Some).collect());
-        let mut audio_slide = if plan.as_ref().is_some_and(|p| !p.audio_on_title) && count > 1 { 1 } else { 0 };
+        let mut durations: Option<Vec<Option<f64>>> = plan.as_ref().map(|p| {
+            std::iter::once(p.title)
+                .chain(p.verses.iter().copied())
+                .map(Some)
+                .collect()
+        });
+        let mut audio_slide = if plan.as_ref().is_some_and(|p| !p.audio_on_title) && count > 1 {
+            1
+        } else {
+            0
+        };
         if wait_for_click {
             // The first title slide waits for a click; the audio starts on the slide after it
             if plan.as_ref().is_some_and(|p| p.audio_on_title) {
@@ -842,7 +1196,13 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
                 if let Some(reveals) = word_reveals(verse, plan.verse_appears[i]) {
                     let mut boxes = Vec::with_capacity(reveals.len());
                     for r in &reveals {
-                        boxes.push((slide.textbox(VERSE_BOX, &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?), r.delay_ms));
+                        boxes.push((
+                            slide.textbox(
+                                VERSE_BOX,
+                                &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?,
+                            ),
+                            r.delay_ms,
+                        ));
                     }
                     slide.words = Some(WordAnim { boxes });
                 }
@@ -858,66 +1218,113 @@ pub fn generate_presentation(songs: &[Dict], title: &str, filename_prefix: &str,
             n += 1;
         };
         embed_audio(&mut slides[first + audio_slide], &name, count - audio_slide);
-        media.push(Media { name, content_type: content_type_for(&ext), data });
+        media.push(Media {
+            name,
+            content_type: content_type_for(&ext),
+            data,
+        });
         icon_used = true;
     }
 
     let timestamp = py::time_now() as i64;
-    let out_path = dir.join(format!("{}_{}.pptx", py::clean_prefix(filename_prefix), timestamp));
+    let out_path = dir.join(format!(
+        "{}_{}.pptx",
+        py::clean_prefix(filename_prefix),
+        timestamp
+    ));
     write_package(&out_path, &slides, &media, icon_used)?;
     Ok(out_path)
 }
 
 fn content_types_xml(slide_count: usize, media: &[Media], icon_used: bool) -> String {
     let mut defaults: Vec<(&str, &str)> = vec![
-        ("bin", "application/vnd.openxmlformats-officedocument.presentationml.printerSettings"),
+        (
+            "bin",
+            "application/vnd.openxmlformats-officedocument.presentationml.printerSettings",
+        ),
         ("jpeg", "image/jpeg"),
-        ("rels", "application/vnd.openxmlformats-package.relationships+xml"),
+        (
+            "rels",
+            "application/vnd.openxmlformats-package.relationships+xml",
+        ),
         ("xml", "application/xml"),
     ];
     if icon_used {
         defaults.push(("png", "image/png"));
     }
     defaults.sort();
-    let mut overrides: Vec<(String, String)> = STATIC_OVERRIDES.iter().map(|(p, c)| (p.to_string(), c.to_string())).collect();
+    let mut overrides: Vec<(String, String)> = STATIC_OVERRIDES
+        .iter()
+        .map(|(p, c)| (p.to_string(), c.to_string()))
+        .collect();
     for i in 1..=slide_count {
         overrides.push((format!("/ppt/slides/slide{}.xml", i), CT_SLIDE.into()));
     }
     for m in media {
-        overrides.push((format!("/ppt/media/{}", m.name), m.content_type.unwrap_or("application/octet-stream").into()));
+        overrides.push((
+            format!("/ppt/media/{}", m.name),
+            m.content_type.unwrap_or("application/octet-stream").into(),
+        ));
     }
     overrides.sort();
-    let mut xml = format!(r#"{}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#, XML_DECL);
+    let mut xml = format!(
+        r#"{}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        XML_DECL
+    );
     for (ext, ct) in defaults {
-        xml.push_str(&format!(r#"<Default Extension="{}" ContentType="{}"/>"#, ext, ct));
+        xml.push_str(&format!(
+            r#"<Default Extension="{}" ContentType="{}"/>"#,
+            ext, ct
+        ));
     }
     for (part, ct) in overrides {
-        xml.push_str(&format!(r#"<Override PartName="{}" ContentType="{}"/>"#, xml_attr(&part), ct));
+        xml.push_str(&format!(
+            r#"<Override PartName="{}" ContentType="{}"/>"#,
+            xml_attr(&part),
+            ct
+        ));
     }
     xml.push_str("</Types>");
     xml
 }
 
-fn write_package(out_path: &Path, slides: &[SlideXml], media: &[Media], icon_used: bool) -> Result<(), String> {
+fn write_package(
+    out_path: &Path,
+    slides: &[SlideXml],
+    media: &[Media],
+    icon_used: bool,
+) -> Result<(), String> {
     let file = std::fs::File::create(out_path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
     // Videos and sound are compressed already: storing them saves minutes on a big deck and costs nothing in size
-    let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut put = |name: &str, data: &[u8]| -> Result<(), String> {
-        let compressed = !(name.ends_with(".mp4") || name.ends_with(".mp3") || name.ends_with(".m4a"));
-        zip.start_file(name, if compressed { options } else { stored }).map_err(|e| e.to_string())?;
+        let compressed =
+            !(name.ends_with(".mp4") || name.ends_with(".mp3") || name.ends_with(".m4a"));
+        zip.start_file(name, if compressed { options } else { stored })
+            .map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
     };
 
     // Same order python-pptx wrote the parts in
-    put("[Content_Types].xml", content_types_xml(slides.len(), media, icon_used).as_bytes())?;
+    put(
+        "[Content_Types].xml",
+        content_types_xml(slides.len(), media, icon_used).as_bytes(),
+    )?;
     put(PKG_RELS.0, PKG_RELS.1)?;
     for (name, data) in HEAD_PARTS {
         put(name, data)?;
     }
-    let ids: String = (0..slides.len()).map(|i| format!(r#"<p:sldId id="{}" r:id="rId{}"/>"#, 256 + i, 7 + i)).collect();
-    put("ppt/presentation.xml", PRESENTATION_XML.replace("{SLIDE_IDS}", &ids).as_bytes())?;
+    let ids: String = (0..slides.len())
+        .map(|i| format!(r#"<p:sldId id="{}" r:id="rId{}"/>"#, 256 + i, 7 + i))
+        .collect();
+    put(
+        "ppt/presentation.xml",
+        PRESENTATION_XML.replace("{SLIDE_IDS}", &ids).as_bytes(),
+    )?;
     let mut rels = String::from(concat!(
         r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>"#,
         r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings" Target="printerSettings/printerSettings1.bin"/>"#,
@@ -927,16 +1334,34 @@ fn write_package(out_path: &Path, slides: &[SlideXml], media: &[Media], icon_use
         r#"<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles" Target="tableStyles.xml"/>"#
     ));
     for i in 0..slides.len() {
-        rels.push_str(&format!(r#"<Relationship Id="rId{}" Type="{}" Target="slides/slide{}.xml"/>"#, 7 + i, RT_SLIDE, i + 1));
+        rels.push_str(&format!(
+            r#"<Relationship Id="rId{}" Type="{}" Target="slides/slide{}.xml"/>"#,
+            7 + i,
+            RT_SLIDE,
+            i + 1
+        ));
     }
-    put("ppt/_rels/presentation.xml.rels", format!(r#"{}<Relationships xmlns="{}">{}</Relationships>"#, XML_DECL, REL_NS, rels).as_bytes())?;
+    put(
+        "ppt/_rels/presentation.xml.rels",
+        format!(
+            r#"{}<Relationships xmlns="{}">{}</Relationships>"#,
+            XML_DECL, REL_NS, rels
+        )
+        .as_bytes(),
+    )?;
     for (name, data) in TEMPLATE_PARTS {
         put(name, data)?;
     }
     let mut written: Vec<String> = Vec::new();
     for (i, slide) in slides.iter().enumerate() {
-        put(&format!("ppt/slides/slide{}.xml", i + 1), slide.xml().as_bytes())?;
-        put(&format!("ppt/slides/_rels/slide{}.xml.rels", i + 1), slide.rels_xml().as_bytes())?;
+        put(
+            &format!("ppt/slides/slide{}.xml", i + 1),
+            slide.xml().as_bytes(),
+        )?;
+        put(
+            &format!("ppt/slides/_rels/slide{}.xml.rels", i + 1),
+            slide.rels_xml().as_bytes(),
+        )?;
         // Media parts follow the first slide that refers to them
         for (_, target) in slide.rels.iter().skip(1) {
             let name = target.trim_start_matches("../media/").to_string();
@@ -973,7 +1398,11 @@ mod tests {
     }
 
     fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
-        word_reveals(v, appears).unwrap().iter().map(|r| (r.delay_ms, r.from, r.to)).collect()
+        word_reveals(v, appears)
+            .unwrap()
+            .iter()
+            .map(|r| (r.delay_ms, r.from, r.to))
+            .collect()
     }
 
     #[test]
@@ -987,7 +1416,7 @@ mod tests {
         assert_eq!((r[0], r[6]), ((2000, 0, 1), (2000 + 857, 6, 7)));
         assert_eq!(r[7], (3500, 7, 8));
         assert_eq!(r.last().unwrap().2, 16); // "Listen," "baby" "No" "way" = 7 + 4 + 2 + 3 letters
-        // A word timed as instant is shown at once
+                                             // A word timed as instant is shown at once
         let instant = serde_json::json!({
             "text": "שלום עולם", "start_time": 1.0,
             "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
@@ -1000,45 +1429,82 @@ mod tests {
         let mut edited = instant.clone();
         edited["text"] = serde_json::json!("שלום עולם יפה");
         assert!(word_reveals(&edited, 0.0).is_none());
-        assert!(word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0).is_none());
+        assert!(
+            word_reveals(&serde_json::json!({"text": "a b", "start_time": 1.0}), 0.0).is_none()
+        );
     }
 
     #[test]
     fn a_reveal_box_keeps_the_layout_and_shows_only_its_letters() {
-        let para = Para { text: "Hi, you", size_pt: 40.0, bold: true, color: "#FFD84D", space_before_pt: None, line_spacing: Some(1.25) };
+        let para = Para {
+            text: "Hi, you",
+            size_pt: 40.0,
+            bold: true,
+            color: "#FFD84D",
+            space_before_pt: None,
+            line_spacing: Some(1.25),
+        };
         let plain = paragraph(&para).unwrap();
         // Letters 2..5 of the verse are "H i , y o u" = 0 1 2 3 4 5: ",", "y", "o" (the line starts at letter 0)
         let part = reveal_paragraph(&para, 0, 2, 5).unwrap();
         let props = &plain[..plain.find("</a:pPr>").unwrap()];
-        assert!(part.starts_with(props), "same paragraph properties as the plain line");
+        assert!(
+            part.starts_with(props),
+            "same paragraph properties as the plain line"
+        );
         let hidden = r#"<a:rPr sz="4000" b="1"><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#;
         assert!(part.ends_with(&format!(r#"<a:r>{h}<a:t>Hi</a:t></a:r><a:r><a:t>, yo</a:t></a:r><a:r>{h}<a:t>u</a:t></a:r></a:p>"#, h = hidden)));
         // The text of all the runs is the line's text, so PowerPoint lays it out the same way
-        let text: String = part.split("<a:t>").skip(1).map(|r| r.split("</a:t>").next().unwrap()).collect();
+        let text: String = part
+            .split("<a:t>")
+            .skip(1)
+            .map(|r| r.split("</a:t>").next().unwrap())
+            .collect();
         assert_eq!(text, "Hi, you");
         // A line that starts at letter 6 of the verse is cut at its own letters
-        assert!(reveal_paragraph(&para, 6, 0, 6).unwrap().contains(&format!("{}<a:t>Hi, you</a:t>", hidden)));
-        assert!(reveal_paragraph(&para, 0, 0, 99).unwrap().contains("<a:r><a:t>Hi, you</a:t></a:r>"));
+        assert!(reveal_paragraph(&para, 6, 0, 6)
+            .unwrap()
+            .contains(&format!("{}<a:t>Hi, you</a:t>", hidden)));
+        assert!(reveal_paragraph(&para, 0, 0, 99)
+            .unwrap()
+            .contains("<a:r><a:t>Hi, you</a:t></a:r>"));
     }
 
     #[test]
     fn timing_tree_holds_the_audio_and_the_word_effects() {
-        let anim = WordAnim { boxes: vec![(7, 0), (8, 3500)] };
+        let anim = WordAnim {
+            boxes: vec![(7, 0), (8, 3500)],
+        };
         let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
         assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
-        assert_eq!(both.matches(r#"presetID="1" presetClass="entr""#).count(), 2);
-        assert!(both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#));
+        assert_eq!(
+            both.matches(r#"presetID="1" presetClass="entr""#).count(),
+            2
+        );
+        assert!(
+            both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#)
+        );
         assert!(!both.contains("charRg"));
-        assert!(both.contains(r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#));
+        assert!(both.contains(
+            r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#
+        ));
         // Every timing node has its own id
-        let ids: Vec<&str> = both.split(r#"<p:cTn id=""#).skip(1).map(|r| r.split('"').next().unwrap()).collect();
+        let ids: Vec<&str> = both
+            .split(r#"<p:cTn id=""#)
+            .skip(1)
+            .map(|r| r.split('"').next().unwrap())
+            .collect();
         let mut sorted = ids.clone();
         sorted.sort_by_key(|i| i.parse::<u32>().unwrap());
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
         // Without words the tree is the audio-only one; without audio there is no media node
         let audio = slide_timing(Some((5, 4)), None).unwrap();
-        assert!(audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#) && !audio.contains("entr") && !audio.contains("bldLst"));
+        assert!(
+            audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
+                && !audio.contains("entr")
+                && !audio.contains("bldLst")
+        );
         let words = slide_timing(None, Some(&anim)).unwrap();
         assert!(!words.contains("<p:audio>") && words.contains("entr"));
         assert!(slide_timing(None, None).is_none());

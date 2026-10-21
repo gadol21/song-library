@@ -99,7 +99,15 @@ fn http_client() -> reqwest::Client {
 }
 
 /// Download `url` to `dest`, verified against `sha256`; written under a temporary name and renamed into place.
-async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, label: &str, expected_bytes: u64, report: Report<'_>) -> Result<(), String> {
+async fn download(
+    http: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    label: &str,
+    expected_bytes: u64,
+    report: Report<'_>,
+) -> Result<(), String> {
     use std::io::Write;
     log::info(&format!("Downloading {} from {}", label, url));
     let mut response = http.get(url).send().await.map_err(|e| e.to_string())?;
@@ -117,11 +125,18 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &str, 
         done += chunk.len() as u64;
         if done - last_report > 1 << 20 {
             last_report = done;
-            report(&format!("מוריד {} ({} מתוך {} MB)", label, done >> 20, total >> 20), Some((done as f64 / total as f64).min(1.0)));
+            report(
+                &format!("מוריד {} ({} מתוך {} MB)", label, done >> 20, total >> 20),
+                Some((done as f64 / total as f64).min(1.0)),
+            );
         }
     }
     drop(file);
-    let actual: String = hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect();
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
     if actual != sha256 {
         let _ = std::fs::remove_file(&part);
         return Err(format!("{}: checksum mismatch", label));
@@ -158,7 +173,9 @@ fn extract_member(archive: &Path, member: &str, dest: &Path) -> Result<(), Strin
 
 /// The ONNX Runtime library and the model, downloading whichever is missing (about 330 MB the first time).
 pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
-    let runtime = RUNTIME.as_ref().ok_or("הסרת שירה אינה נתמכת במערכת ההפעלה הזו")?;
+    let runtime = RUNTIME
+        .as_ref()
+        .ok_or("הסרת שירה אינה נתמכת במערכת ההפעלה הזו")?;
     let _guard = SETUP_LOCK.lock().await;
     let bin = paths().bin.clone();
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
@@ -166,10 +183,22 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     let library = bin.join(runtime.file);
     if !library.is_file() {
         let archive = bin.join("onnxruntime-download.tmp");
-        let archive = if runtime.archive_url.ends_with(".zip") { archive.with_extension("zip") } else { archive.with_extension("tgz") };
-        download(&http, runtime.archive_url, &archive, runtime.archive_sha256, "רכיב ההרצה (ONNX Runtime)", 80 << 20, report)
-            .await
-            .map_err(|e| format!("הורדת רכיב ההרצה נכשלה: {}", e))?;
+        let archive = if runtime.archive_url.ends_with(".zip") {
+            archive.with_extension("zip")
+        } else {
+            archive.with_extension("tgz")
+        };
+        download(
+            &http,
+            runtime.archive_url,
+            &archive,
+            runtime.archive_sha256,
+            "רכיב ההרצה (ONNX Runtime)",
+            80 << 20,
+            report,
+        )
+        .await
+        .map_err(|e| format!("הורדת רכיב ההרצה נכשלה: {}", e))?;
         report("מתקין את רכיב ההרצה", None);
         let result = extract_member(&archive, runtime.member, &library);
         let _ = std::fs::remove_file(&archive);
@@ -177,9 +206,17 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     }
     let model = bin.join(MODEL_FILE);
     if !model.is_file() {
-        download(&http, MODEL_URL, &model, MODEL_SHA256, "מודל הסרת השירה", MODEL_BYTES, report)
-            .await
-            .map_err(|e| format!("הורדת מודל הסרת השירה נכשלה: {}", e))?;
+        download(
+            &http,
+            MODEL_URL,
+            &model,
+            MODEL_SHA256,
+            "מודל הסרת השירה",
+            MODEL_BYTES,
+            report,
+        )
+        .await
+        .map_err(|e| format!("הורדת מודל הסרת השירה נכשלה: {}", e))?;
     }
     Ok(Ready { library, model })
 }
@@ -203,7 +240,11 @@ fn to_model_input(pcm: &Pcm) -> Vec<Vec<f32>> {
     let resampled = audio::resample(pcm, SAMPLE_RATE);
     let ch = resampled.channels.max(1);
     let frames = resampled.samples.len() / ch;
-    let channel = |c: usize| -> Vec<f32> { (0..frames).map(|f| resampled.samples[f * ch + c.min(ch - 1)]).collect() };
+    let channel = |c: usize| -> Vec<f32> {
+        (0..frames)
+            .map(|f| resampled.samples[f * ch + c.min(ch - 1)])
+            .collect()
+    };
     vec![channel(0), channel(1)]
 }
 
@@ -222,7 +263,11 @@ fn chunk_window() -> Vec<f32> {
 /// Cut `channels` (equal lengths) into overlapping chunks of SEGMENT samples, run `model` on each (it returns the
 /// instrumental of the chunk, SEGMENT samples per channel) and blend the results. `progress(done, total)` is called
 /// after each chunk.
-fn overlap_add(channels: &[Vec<f32>], model: &mut dyn FnMut(&[f32]) -> Result<Vec<Vec<f32>>, String>, progress: &mut dyn FnMut(usize, usize)) -> Result<Vec<Vec<f32>>, String> {
+fn overlap_add(
+    channels: &[Vec<f32>],
+    model: &mut dyn FnMut(&[f32]) -> Result<Vec<Vec<f32>>, String>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Vec<Vec<f32>>, String> {
     let total = channels[0].len();
     let stride = SEGMENT - OVERLAP;
     let chunks = total.div_ceil(stride).max(1);
@@ -261,7 +306,11 @@ fn ort_err<R>(e: ort::Error<R>) -> String {
 }
 
 /// The recording without its vocals (stereo, 44.1 kHz). Runs for a minute or two: call it from a blocking thread.
-pub fn remove_vocals(ready: &Ready, recording: &Pcm, progress: &mut dyn FnMut(usize, usize)) -> Result<Pcm, String> {
+pub fn remove_vocals(
+    ready: &Ready,
+    recording: &Pcm,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Pcm, String> {
     use ort::session::{builder::GraphOptimizationLevel, Session};
     use ort::value::Tensor;
 
@@ -279,14 +328,27 @@ pub fn remove_vocals(ready: &Ready, recording: &Pcm, progress: &mut dyn FnMut(us
     let channels = to_model_input(recording);
     let mut run = |input: &[f32]| -> Result<Vec<Vec<f32>>, String> {
         let tensor = Tensor::from_array(([1usize, 2, SEGMENT], input.to_vec())).map_err(ort_err)?;
-        let outputs = session.run(ort::inputs!["mix" => tensor]).map_err(ort_err)?;
-        let (shape, data) = outputs["stems"].try_extract_tensor::<f32>().map_err(ort_err)?;
+        let outputs = session
+            .run(ort::inputs!["mix" => tensor])
+            .map_err(ort_err)?;
+        let (shape, data) = outputs["stems"]
+            .try_extract_tensor::<f32>()
+            .map_err(ort_err)?;
         if shape.len() != 4 || shape[1] != 4 || shape[2] != 2 || shape[3] as usize != SEGMENT {
-            return Err(format!("הסרת השירה נכשלה: פלט לא צפוי מהמודל ({:?})", shape));
+            return Err(format!(
+                "הסרת השירה נכשלה: פלט לא צפוי מהמודל ({:?})",
+                shape
+            ));
         }
         // Stems are [drums, bass, other, vocals]; the instrumental is the first three
         let stem = |s: usize, c: usize| &data[(s * 2 + c) * SEGMENT..(s * 2 + c + 1) * SEGMENT];
-        Ok((0..2).map(|c| (0..SEGMENT).map(|k| stem(0, c)[k] + stem(1, c)[k] + stem(2, c)[k]).collect()).collect())
+        Ok((0..2)
+            .map(|c| {
+                (0..SEGMENT)
+                    .map(|k| stem(0, c)[k] + stem(1, c)[k] + stem(2, c)[k])
+                    .collect()
+            })
+            .collect())
     };
     let instrumental = overlap_add(&channels, &mut run, progress)?;
     let frames = instrumental[0].len();
@@ -295,7 +357,11 @@ pub fn remove_vocals(ready: &Ready, recording: &Pcm, progress: &mut dyn FnMut(us
         samples.push(instrumental[0][f]);
         samples.push(instrumental[1][f]);
     }
-    Ok(Pcm { rate: SAMPLE_RATE, channels: 2, samples })
+    Ok(Pcm {
+        rate: SAMPLE_RATE,
+        channels: 2,
+        samples,
+    })
 }
 
 #[cfg(test)]
@@ -311,14 +377,18 @@ mod tests {
             let mut calls = 0;
             let out = overlap_add(
                 &[left.clone(), right.clone()],
-                &mut |input: &[f32]| {
-                    Ok(vec![input[..SEGMENT].to_vec(), input[SEGMENT..].to_vec()])
-                },
+                &mut |input: &[f32]| Ok(vec![input[..SEGMENT].to_vec(), input[SEGMENT..].to_vec()]),
                 &mut |_, _| calls += 1,
             )
             .unwrap();
             assert_eq!(out[0].len(), total);
-            let worst = (0..total).map(|i| (out[0][i] - left[i]).abs().max((out[1][i] - right[i]).abs())).fold(0.0f32, f32::max);
+            let worst = (0..total)
+                .map(|i| {
+                    (out[0][i] - left[i])
+                        .abs()
+                        .max((out[1][i] - right[i]).abs())
+                })
+                .fold(0.0f32, f32::max);
             assert!(worst < 1e-4, "length {}: worst error {}", total, worst);
             assert_eq!(calls, total.div_ceil(SEGMENT - OVERLAP).max(1));
         }
@@ -326,9 +396,16 @@ mod tests {
 
     #[test]
     fn mono_input_becomes_stereo() {
-        let mono = Pcm { rate: SAMPLE_RATE, channels: 1, samples: vec![0.25; 100] };
+        let mono = Pcm {
+            rate: SAMPLE_RATE,
+            channels: 1,
+            samples: vec![0.25; 100],
+        };
         let channels = to_model_input(&mono);
-        assert_eq!((channels.len(), channels[0].len(), channels[1][5]), (2, 100, 0.25));
+        assert_eq!(
+            (channels.len(), channels[0].len(), channels[1][5]),
+            (2, 100, 0.25)
+        );
     }
 }
 
@@ -341,12 +418,23 @@ mod real_model {
     #[ignore]
     fn separate_a_real_recording() {
         let var = |n: &str| std::env::var(n).unwrap();
-        let ready = Ready { library: var("VOCALS_LIB").into(), model: var("VOCALS_MODEL").into() };
+        let ready = Ready {
+            library: var("VOCALS_LIB").into(),
+            model: var("VOCALS_MODEL").into(),
+        };
         let input = audio::decode(Path::new(&var("VOCALS_INPUT"))).unwrap();
         let t = std::time::Instant::now();
-        let out = remove_vocals(&ready, &input, &mut |d, n| eprintln!("chunk {}/{} at {:?}", d, n, t.elapsed())).unwrap();
+        let out = remove_vocals(&ready, &input, &mut |d, n| {
+            eprintln!("chunk {}/{} at {:?}", d, n, t.elapsed())
+        })
+        .unwrap();
         let bytes: Vec<u8> = out.samples.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(var("VOCALS_OUT"), bytes).unwrap();
-        eprintln!("done in {:?}: {} frames at {} Hz", t.elapsed(), out.frames(), out.rate);
+        eprintln!(
+            "done in {:?}: {} frames at {} Hz",
+            t.elapsed(),
+            out.frames(),
+            out.rate
+        );
     }
 }

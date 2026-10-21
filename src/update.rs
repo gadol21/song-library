@@ -68,7 +68,12 @@ struct State {
     error: Option<String>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { phase: Phase::Idle, remote: None, done: 0, error: None });
+static STATE: Mutex<State> = Mutex::new(State {
+    phase: Phase::Idle,
+    remote: None,
+    done: 0,
+    error: None,
+});
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -76,7 +81,11 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 fn update_url() -> String {
-    std::env::var("UPDATE_URL").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| UPDATE_URL.to_string())
+    std::env::var("UPDATE_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| UPDATE_URL.to_string())
 }
 
 fn http_client() -> reqwest::Client {
@@ -131,15 +140,33 @@ fn file_md5(path: &Path) -> std::io::Result<String> {
 
 /// Ask the object store about the published file, without downloading it.
 async fn fetch_remote(http: &reqwest::Client, url: &str) -> Result<Remote, String> {
-    let resp = http.head(url).timeout(Duration::from_secs(30)).send().await.map_err(|e| e.to_string())?;
+    let resp = http
+        .head(url)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }
     let headers = resp.headers();
-    let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string());
-    let md5 = text("content-md5").filter(|v| !v.is_empty()).ok_or("the server gave no Content-MD5")?;
-    let size = text("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
-    Ok(Remote { md5, size, published: text("last-modified") })
+    let text = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim().to_string())
+    };
+    let md5 = text("content-md5")
+        .filter(|v| !v.is_empty())
+        .ok_or("the server gave no Content-MD5")?;
+    let size = text("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    Ok(Remote {
+        md5,
+        size,
+        published: text("last-modified"),
+    })
 }
 
 /// The published file when it differs from the running exe, None when they are the same. Sizes are compared first:
@@ -151,7 +178,10 @@ async fn check_once(exe: &Path, url: &str) -> Result<Option<Remote>, String> {
     if remote.size != 0 && remote.size != local_size {
         return Ok(Some(remote));
     }
-    let local = tokio::task::spawn_blocking(move || file_md5(&exe)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let local = tokio::task::spawn_blocking(move || file_md5(&exe))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
     Ok((local != remote.md5).then_some(remote))
 }
 
@@ -165,7 +195,11 @@ pub async fn check_at_startup() {
     state().phase = Phase::Checking;
     match check_once(&exe, &update_url()).await {
         Ok(Some(remote)) => {
-            log::info(&format!("A new version is available ({} bytes, {})", remote.size, remote.published.as_deref().unwrap_or("?")));
+            log::info(&format!(
+                "A new version is available ({} bytes, {})",
+                remote.size,
+                remote.published.as_deref().unwrap_or("?")
+            ));
             let mut s = state();
             s.remote = Some(remote);
             s.phase = Phase::Available;
@@ -202,19 +236,43 @@ pub fn status_json() -> Value {
 
 /// Download `url` into `target`, checking size and MD5 against what the server says about the file it sends.
 /// `progress` is told the bytes received so far.
-async fn download_to(http: &reqwest::Client, url: &str, target: &Path, progress: impl Fn(u64)) -> Result<(), String> {
+async fn download_to(
+    http: &reqwest::Client,
+    url: &str,
+    target: &Path,
+    progress: impl Fn(u64),
+) -> Result<(), String> {
     use tokio::io::AsyncWriteExt;
-    let mut resp = http.get(url).timeout(Duration::from_secs(30 * 60)).send().await.map_err(|e| format!("ההורדה נכשלה: {}", e))?;
+    let mut resp = http
+        .get(url)
+        .timeout(Duration::from_secs(30 * 60))
+        .send()
+        .await
+        .map_err(|e| format!("ההורדה נכשלה: {}", e))?;
     if !resp.status().is_success() {
         return Err(format!("ההורדה נכשלה: HTTP {}", resp.status()));
     }
-    let expected_md5 = resp.headers().get("content-md5").and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string());
-    let expected_len: Option<u64> = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-    let mut file = tokio::fs::File::create(target).await.map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
+    let expected_md5 = resp
+        .headers()
+        .get("content-md5")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string());
+    let expected_len: Option<u64> = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok());
+    let mut file = tokio::fs::File::create(target)
+        .await
+        .map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
     let mut hasher = Md5::new();
     let mut done = 0u64;
     let mut first = true;
-    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("ההורדה נכשלה: {}", e))? {
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("ההורדה נכשלה: {}", e))?
+    {
         if first {
             // A real build is a Windows program: refuse an error page or anything else that is not one
             if cfg!(windows) && !chunk.starts_with(b"MZ") {
@@ -223,7 +281,9 @@ async fn download_to(http: &reqwest::Client, url: &str, target: &Path, progress:
             first = false;
         }
         hasher.update(&chunk);
-        file.write_all(&chunk).await.map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
         done += chunk.len() as u64;
         progress(done);
     }
@@ -243,7 +303,13 @@ async fn download_to(http: &reqwest::Client, url: &str, target: &Path, progress:
 /// `<exe>` -> `<exe>.old`, `<new>` -> `<exe>`. When the second step fails the first is undone.
 fn swap(exe: &Path, new: &Path) -> Result<(), String> {
     let old = sibling(exe, "old");
-    let denied = |e: std::io::Error| format!("אי אפשר להחליף את התוכנה בתיקייה {}: {}", exe.parent().unwrap_or(exe).display(), e);
+    let denied = |e: std::io::Error| {
+        format!(
+            "אי אפשר להחליף את התוכנה בתיקייה {}: {}",
+            exe.parent().unwrap_or(exe).display(),
+            e
+        )
+    };
     if old.exists() {
         std::fs::remove_file(&old).map_err(denied)?;
     }
@@ -258,8 +324,12 @@ fn swap(exe: &Path, new: &Path) -> Result<(), String> {
 /// Start the new exe with the same arguments and end this process.
 fn relaunch(exe: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(exe);
-    command.args(std::env::args_os().skip(1)).env(PREVIOUS_PID_VAR, std::process::id().to_string());
-    command.spawn().map_err(|e| format!("אי אפשר להפעיל את הגרסה החדשה: {}", e))?;
+    command
+        .args(std::env::args_os().skip(1))
+        .env(PREVIOUS_PID_VAR, std::process::id().to_string());
+    command
+        .spawn()
+        .map_err(|e| format!("אי אפשר להפעיל את הגרסה החדשה: {}", e))?;
     Ok(())
 }
 
@@ -271,10 +341,16 @@ async fn install() {
         let url = update_url();
         log::info(&format!("[update {}] Downloading", stamp()));
         download_to(&http, &url, &new, |done| state().done = done).await?;
-        log::info(&format!("[update {}] Downloaded; swapping the files", stamp()));
+        log::info(&format!(
+            "[update {}] Downloaded; swapping the files",
+            stamp()
+        ));
         state().phase = Phase::Installing;
         swap(&exe, &new)?;
-        log::info(&format!("[update {}] The new version is in place; starting it", stamp()));
+        log::info(&format!(
+            "[update {}] The new version is in place; starting it",
+            stamp()
+        ));
         relaunch(&exe).inspect_err(|_| {
             // Put the old one back rather than leave an app that was replaced and does not start
             let old = sibling(&exe, "old");
@@ -286,7 +362,10 @@ async fn install() {
     .await;
     match result {
         Ok(()) => {
-            log::info(&format!("[update {}] The new process is started; this one exits", stamp()));
+            log::info(&format!(
+                "[update {}] The new process is started; this one exits",
+                stamp()
+            ));
             std::process::exit(0);
         }
         Err(e) => {
@@ -317,7 +396,10 @@ pub fn start_install() {
 /// The routes the desktop window's page uses (merged into the app by `desktop.rs`).
 pub fn routes() -> Router {
     Router::new()
-        .route("/__desktop/update/status", get(|| async { Json(status_json()) }))
+        .route(
+            "/__desktop/update/status",
+            get(|| async { Json(status_json()) }),
+        )
         .route(
             "/__desktop/update/install",
             post(|| async {
@@ -331,18 +413,35 @@ pub fn routes() -> Router {
 /// Then remove what an update leaves behind, `<exe>.old` and a half-downloaded `<exe>.new`, in the background: the old
 /// exe can stay locked for a moment.
 pub fn finish_previous_update() {
-    log::info(&format!("[update {}] Process {} started", stamp(), std::process::id()));
-    if let Some(pid) = std::env::var(PREVIOUS_PID_VAR).ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+    log::info(&format!(
+        "[update {}] Process {} started",
+        stamp(),
+        std::process::id()
+    ));
+    if let Some(pid) = std::env::var(PREVIOUS_PID_VAR)
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+    {
         std::env::remove_var(PREVIOUS_PID_VAR);
-        log::info(&format!("[update {}] Waiting for the previous process {} to end", stamp(), pid));
+        log::info(&format!(
+            "[update {}] Waiting for the previous process {} to end",
+            stamp(),
+            pid
+        ));
         wait_for_process(pid, 15_000);
-        log::info(&format!("[update {}] The previous process has ended", stamp()));
+        log::info(&format!(
+            "[update {}] The previous process has ended",
+            stamp()
+        ));
     }
     let Some(exe) = exe_path() else { return };
     std::thread::spawn(move || {
         for attempt in 0..20 {
             if remove_leftovers(&exe) {
-                log::info(&format!("[update {}] The previous version's leftover files are removed", stamp()));
+                log::info(&format!(
+                    "[update {}] The previous version's leftover files are removed",
+                    stamp()
+                ));
                 return;
             }
             std::thread::sleep(Duration::from_millis(if attempt < 5 { 200 } else { 1000 }));
@@ -389,7 +488,8 @@ mod tests {
     use axum::http::{header, HeaderMap, HeaderValue};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("singalong-update-{}-{}", name, std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("singalong-update-{}-{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -408,7 +508,10 @@ mod tests {
                 async move {
                     let mut h = HeaderMap::new();
                     h.insert("content-md5", HeaderValue::from_str(&md5).unwrap());
-                    h.insert(header::LAST_MODIFIED, HeaderValue::from_static("Sat, 17 Oct 2026 08:22:18 GMT"));
+                    h.insert(
+                        header::LAST_MODIFIED,
+                        HeaderValue::from_static("Sat, 17 Oct 2026 08:22:18 GMT"),
+                    );
                     (h, body)
                 }
             }),
@@ -421,13 +524,19 @@ mod tests {
 
     #[test]
     fn leftovers_are_named_after_the_whole_file_name() {
-        assert_eq!(sibling(Path::new("C:/apps/SingAlongStudio.exe"), "new"), PathBuf::from("C:/apps/SingAlongStudio.exe.new"));
+        assert_eq!(
+            sibling(Path::new("C:/apps/SingAlongStudio.exe"), "new"),
+            PathBuf::from("C:/apps/SingAlongStudio.exe.new")
+        );
         assert_eq!(sibling(Path::new("a/b"), "old"), PathBuf::from("a/b.old"));
     }
 
     #[test]
     fn developer_builds_do_not_update() {
-        assert!(skip_reason(Path::new("/src/song-library/target/release/SingAlongStudio.exe")).is_some());
+        assert!(skip_reason(Path::new(
+            "/src/song-library/target/release/SingAlongStudio.exe"
+        ))
+        .is_some());
         assert!(skip_reason(Path::new("/apps/SingAlongStudio.exe")).is_none());
     }
 
@@ -483,7 +592,10 @@ mod tests {
         let remote = check_once(&exe, &url).await.unwrap().expect("an update");
         assert_eq!(remote.md5, md5_b64(BODY));
         assert_eq!(remote.size, BODY.len() as u64);
-        assert_eq!(remote.published.as_deref(), Some("Sat, 17 Oct 2026 08:22:18 GMT"));
+        assert_eq!(
+            remote.published.as_deref(),
+            Some("Sat, 17 Oct 2026 08:22:18 GMT")
+        );
 
         // Same size, different bytes: only the hash can tell
         std::fs::write(&exe, b"THE PUBLISHED BUILD").unwrap();
@@ -491,7 +603,9 @@ mod tests {
 
         std::fs::write(&exe, BODY).unwrap();
         assert!(check_once(&exe, &url).await.unwrap().is_none());
-        assert!(check_once(&exe, &url.replace("/exe", "/missing")).await.is_err());
+        assert!(check_once(&exe, &url.replace("/exe", "/missing"))
+            .await
+            .is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -505,7 +619,11 @@ mod tests {
 
         let good = stand_in(BODY, md5_b64(BODY)).await;
         let seen = std::sync::atomic::AtomicU64::new(0);
-        download_to(&http, &good, &target, |done| seen.store(done, Ordering::SeqCst)).await.unwrap();
+        download_to(&http, &good, &target, |done| {
+            seen.store(done, Ordering::SeqCst)
+        })
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), BODY);
         assert_eq!(seen.load(Ordering::SeqCst), BODY.len() as u64);
 

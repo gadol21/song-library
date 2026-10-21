@@ -12,7 +12,10 @@ use crate::py_tables::{CODEC_ALIASES, HTML5_ENTITIES, SINGLE_BYTE_CODECS};
 // ---------------------------------------------------------------- html.unescape
 
 fn entity(name: &str) -> Option<&'static str> {
-    HTML5_ENTITIES.binary_search_by(|(k, _)| (*k).cmp(name)).ok().map(|i| HTML5_ENTITIES[i].1)
+    HTML5_ENTITIES
+        .binary_search_by(|(k, _)| (*k).cmp(name))
+        .ok()
+        .map(|i| HTML5_ENTITIES[i].1)
 }
 
 fn invalid_charref(num: u32) -> Option<&'static str> {
@@ -56,7 +59,8 @@ fn invalid_charref(num: u32) -> Option<&'static str> {
 }
 
 fn invalid_codepoint(num: u32) -> bool {
-    matches!(num, 0x1..=0x8 | 0xb | 0xe..=0x1f | 0x7f..=0x9f | 0xfdd0..=0xfdef) || (num & 0xfffe == 0xfffe && num <= 0x10ffff)
+    matches!(num, 0x1..=0x8 | 0xb | 0xe..=0x1f | 0x7f..=0x9f | 0xfdd0..=0xfdef)
+        || (num & 0xfffe == 0xfffe && num <= 0x10ffff)
 }
 
 fn replace_charref(s: &str) -> String {
@@ -67,8 +71,16 @@ fn replace_charref(s: &str) -> String {
         };
         let digits = digits.trim_end_matches(';');
         // Python ints don't overflow; anything this long is far beyond U+10FFFF anyway
-        let num = u64::from_str_radix(digits.trim_start_matches('0'), radix).ok().or(if digits.trim_start_matches('0').is_empty() { Some(0) } else { None });
-        let Some(num) = num.filter(|n| *n <= 0x10FFFF + 1) else { return "\u{fffd}".into() };
+        let num = u64::from_str_radix(digits.trim_start_matches('0'), radix)
+            .ok()
+            .or(if digits.trim_start_matches('0').is_empty() {
+                Some(0)
+            } else {
+                None
+            });
+        let Some(num) = num.filter(|n| *n <= 0x10FFFF + 1) else {
+            return "\u{fffd}".into();
+        };
         let num = num as u32;
         if let Some(r) = invalid_charref(num) {
             return r.into();
@@ -79,7 +91,9 @@ fn replace_charref(s: &str) -> String {
         if invalid_codepoint(num) {
             return String::new();
         }
-        return char::from_u32(num).map(String::from).unwrap_or_else(|| "\u{fffd}".into());
+        return char::from_u32(num)
+            .map(String::from)
+            .unwrap_or_else(|| "\u{fffd}".into());
     }
     if let Some(v) = entity(s) {
         return v.into();
@@ -101,8 +115,11 @@ pub fn unescape(s: &str) -> String {
         return s.to_string();
     }
     static CHARREF: OnceLock<Regex> = OnceLock::new();
-    let re = CHARREF.get_or_init(|| Regex::new(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\x0c <&#;]{1,32};?)").unwrap());
-    re.replace_all(s, |c: &regex::Captures| replace_charref(&c[1])).into_owned()
+    let re = CHARREF.get_or_init(|| {
+        Regex::new(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\x0c <&#;]{1,32};?)").unwrap()
+    });
+    re.replace_all(s, |c: &regex::Captures| replace_charref(&c[1]))
+        .into_owned()
 }
 
 // ---------------------------------------------------------------- the parser's scanners
@@ -182,7 +199,12 @@ impl<'a> Text<'a> {
 
     /// Attribute name: (?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*  -> end, or None.
     fn attr_name(&self, i: usize) -> Option<usize> {
-        if i == 0 || !matches!(self.at(i - 1), Some(b'\'' | b'"' | b'\t' | b'\n' | b'\r' | b'\x0c' | b' ' | b'/')) {
+        if i == 0
+            || !matches!(
+                self.at(i - 1),
+                Some(b'\'' | b'"' | b'\t' | b'\n' | b'\r' | b'\x0c' | b' ' | b'/')
+            )
+        {
             return None;
         }
         match self.at(i) {
@@ -198,7 +220,9 @@ impl<'a> Text<'a> {
             p += 1;
         }
         loop {
-            let Some(name_end) = self.attr_name(p) else { break };
+            let Some(name_end) = self.attr_name(p) else {
+                break;
+            };
             let mut q = self.value_indicator(name_end);
             while self.at(q).is_some_and(|c| is_ws(c) || c == b'/') {
                 q += 1;
@@ -246,8 +270,12 @@ impl<'a> Text<'a> {
 // ---------------------------------------------------------------- _PageText
 
 const HIDDEN: [&str; 6] = ["script", "style", "noscript", "svg", "head", "template"];
-const BREAKS: [&str; 15] = ["br", "p", "div", "li", "tr", "td", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "pre"];
-const CDATA_CONTENT_ELEMENTS: [&str; 6] = ["script", "style", "xmp", "iframe", "noembed", "noframes"];
+const BREAKS: [&str; 15] = [
+    "br", "p", "div", "li", "tr", "td", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article",
+    "pre",
+];
+const CDATA_CONTENT_ELEMENTS: [&str; 6] =
+    ["script", "style", "xmp", "iframe", "noembed", "noframes"];
 const RCDATA_CONTENT_ELEMENTS: [&str; 2] = ["textarea", "title"];
 
 struct PageText {
@@ -279,9 +307,15 @@ impl PageText {
 
 /// HTMLParser(convert_charrefs=True).feed(html) driving _PageText (close() is never called, as in the Python app).
 fn parse(html: &str) -> String {
-    let t = Text { s: html, b: html.as_bytes() };
+    let t = Text {
+        s: html,
+        b: html.as_bytes(),
+    };
     let n = html.len();
-    let mut out = PageText { parts: Vec::new(), hidden: 0 };
+    let mut out = PageText {
+        parts: Vec::new(),
+        hidden: 0,
+    };
     // CDATA/RCDATA mode: the element, and whether its text is unescaped
     let mut cdata: Option<(String, bool)> = None;
     let mut i = 0usize;
@@ -315,8 +349,13 @@ fn parse(html: &str) -> String {
                 while let Some(off) = html[from..].find("</") {
                     let at = from + off;
                     let after = at + 2 + name.len();
-                    if bytes.get(at + 2..after).is_some_and(|s| s.eq_ignore_ascii_case(name))
-                        && matches!(bytes.get(after), Some(b'\t' | b'\n' | b'\r' | b'\x0c' | b' ' | b'/' | b'>'))
+                    if bytes
+                        .get(at + 2..after)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(name))
+                        && matches!(
+                            bytes.get(after),
+                            Some(b'\t' | b'\n' | b'\r' | b'\x0c' | b' ' | b'/' | b'>')
+                        )
                     {
                         found = Some(at);
                         break;
@@ -330,9 +369,13 @@ fn parse(html: &str) -> String {
             }
         }
         if i < j {
-            let escapable = cdata.as_ref().map_or(true, |c| c.1);
+            let escapable = cdata.as_ref().is_none_or(|c| c.1);
             let chunk = &html[i..j];
-            out.data(if escapable { unescape(chunk) } else { chunk.to_string() });
+            out.data(if escapable {
+                unescape(chunk)
+            } else {
+                chunk.to_string()
+            });
         }
         i = j;
         if i == n {
@@ -393,7 +436,12 @@ fn parse(html: &str) -> String {
     out.parts.concat()
 }
 
-fn parse_endtag(t: &Text, i: usize, out: &mut PageText, cdata: &mut Option<(String, bool)>) -> Option<usize> {
+fn parse_endtag(
+    t: &Text,
+    i: usize,
+    out: &mut PageText,
+    cdata: &mut Option<(String, bool)>,
+) -> Option<usize> {
     let html = t.s;
     html[i + 2..].find('>')?;
     if !t.at(i + 2).is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -447,9 +495,15 @@ pub fn html_to_text(html: &str) -> String {
     static AROUND_NL: OnceLock<Regex> = OnceLock::new();
     static MANY_NL: OnceLock<Regex> = OnceLock::new();
     let text = parse(html);
-    let text = SPACES.get_or_init(|| Regex::new("[ \t\r\x0c\x0b\u{a0}]+").unwrap()).replace_all(&text, " ");
-    let text = AROUND_NL.get_or_init(|| Regex::new(" *\n *").unwrap()).replace_all(&text, "\n");
-    let text = MANY_NL.get_or_init(|| Regex::new("\n{3,}").unwrap()).replace_all(&text, "\n\n");
+    let text = SPACES
+        .get_or_init(|| Regex::new("[ \t\r\x0c\x0b\u{a0}]+").unwrap())
+        .replace_all(&text, " ");
+    let text = AROUND_NL
+        .get_or_init(|| Regex::new(" *\n *").unwrap())
+        .replace_all(&text, "\n");
+    let text = MANY_NL
+        .get_or_init(|| Regex::new("\n{3,}").unwrap())
+        .replace_all(&text, "\n\n");
     crate::py::strip(&text).to_string()
 }
 
@@ -482,7 +536,10 @@ fn lookup_codec(name: &str) -> Option<&'static str> {
 /// bytes.decode(codec, errors="replace").
 fn decode_with(codec: &str, data: &[u8]) -> String {
     if let Some((_, table)) = SINGLE_BYTE_CODECS.iter().find(|(n, _)| *n == codec) {
-        return data.iter().map(|&b| char::from_u32(table[b as usize]).unwrap_or('\u{fffd}')).collect();
+        return data
+            .iter()
+            .map(|&b| char::from_u32(table[b as usize]).unwrap_or('\u{fffd}'))
+            .collect();
     }
     match codec {
         "utf_16" | "utf_16_le" | "utf_16_be" | "utf_32" => {
@@ -496,7 +553,20 @@ fn decode_with(codec: &str, data: &[u8]) -> String {
             if codec == "utf_32" {
                 return String::from_utf8_lossy(data).into_owned();
             }
-            let units: Vec<u16> = body.chunks(2).map(|c| if c.len() == 2 { if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) } } else { 0xFFFD }).collect();
+            let units: Vec<u16> = body
+                .chunks(2)
+                .map(|c| {
+                    if c.len() == 2 {
+                        if big {
+                            u16::from_be_bytes([c[0], c[1]])
+                        } else {
+                            u16::from_le_bytes([c[0], c[1]])
+                        }
+                    } else {
+                        0xFFFD
+                    }
+                })
+                .collect();
             String::from_utf16_lossy(&units)
         }
         _ => String::from_utf8_lossy(data).into_owned(),
@@ -507,10 +577,18 @@ fn decode_with(codec: &str, data: &[u8]) -> String {
 /// Order: the page's own declaration, the HTTP header's charset, then UTF-8.
 pub fn decode_page(content: &[u8], header_charset: Option<&str>) -> String {
     static DECLARED: OnceLock<Regex> = OnceLock::new();
-    let declared_re = DECLARED.get_or_init(|| Regex::new(r#"(?i)charset=["']?([A-Za-z0-9_-]+)"#).unwrap());
-    let head: String = content[..content.len().min(4096)].iter().filter(|b| b.is_ascii()).map(|&b| b as char).collect();
+    let declared_re =
+        DECLARED.get_or_init(|| Regex::new(r#"(?i)charset=["']?([A-Za-z0-9_-]+)"#).unwrap());
+    let head: String = content[..content.len().min(4096)]
+        .iter()
+        .filter(|b| b.is_ascii())
+        .map(|&b| b as char)
+        .collect();
     let declared = declared_re.captures(&head).map(|c| c[1].to_string());
-    for name in [declared.as_deref(), header_charset, Some("utf-8")].into_iter().flatten() {
+    for name in [declared.as_deref(), header_charset, Some("utf-8")]
+        .into_iter()
+        .flatten()
+    {
         if name.is_empty() {
             continue;
         }
@@ -527,7 +605,10 @@ mod tests {
 
     #[test]
     fn unescape_matches_python() {
-        assert_eq!(unescape("a &amp; b &lt;&gt; &#x5d0;&#1488; &notit; &copy &#128; &#0;"), "a & b <> אא ¬it; © € \u{fffd}");
+        assert_eq!(
+            unescape("a &amp; b &lt;&gt; &#x5d0;&#1488; &notit; &copy &#128; &#0;"),
+            "a & b <> אא ¬it; © € \u{fffd}"
+        );
         assert_eq!(unescape("&nbsp;x&bogus;"), "\u{a0}x&bogus;");
     }
 
@@ -535,9 +616,15 @@ mod tests {
     fn text_matches_python() {
         // Expected strings printed by the Python app's html_to_text
         let page1 = "<html><head><meta http-equiv='Content-Type' content='text/html; charset=windows-1255'><title>x</title><style>.a{}</style></head><body><div>שיר&nbsp;בדיקה</div><p>שורה ראשונה<br>שורה שניה</p><script>var x=1;</script><ul><li>a</li><li>b &amp; c</li></ul>\n\n\n\n<td> x </td></body></html>";
-        assert_eq!(html_to_text(page1), "שיר בדיקה\n\nשורה ראשונה\nשורה שניה\n\na\n\nb & c\n\nx");
+        assert_eq!(
+            html_to_text(page1),
+            "שיר בדיקה\n\nשורה ראשונה\nשורה שניה\n\na\n\nb & c\n\nx"
+        );
         let page2 = "<html><body><h1>Title</h1><p>Line one<br/>Line two</p><pre>  keep   spaces </pre></body></html>";
-        assert_eq!(html_to_text(page2), "Title\n\nLine one\n\nLine two\n\nkeep spaces");
+        assert_eq!(
+            html_to_text(page2),
+            "Title\n\nLine one\n\nLine two\n\nkeep spaces"
+        );
     }
 
     #[test]

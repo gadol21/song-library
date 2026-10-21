@@ -38,7 +38,12 @@ fn open(path: &Path) -> Result<Box<dyn FormatReader>, String> {
         hint.with_extension(ext);
     }
     symphonia::default::get_probe()
-        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
+        .probe(
+            &hint,
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
         .map_err(|e| format!("unsupported audio format ({})", e))
 }
 
@@ -46,9 +51,15 @@ fn open(path: &Path) -> Result<Box<dyn FormatReader>, String> {
 /// removed, as FFmpeg does, so the audio starts exactly at its first real sample.
 pub fn decode(path: &Path) -> Result<Pcm, String> {
     let mut format = open(path)?;
-    let track = format.default_track(TrackType::Audio).ok_or("no audio track")?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("no audio track")?;
     let track_id = track.id;
-    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("no audio track")?;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or("no audio track")?;
     let mut rate = params.sample_rate.unwrap_or(44100);
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
@@ -83,7 +94,9 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
         let frames = chunk.len() / ch.max(1);
         // Gapless trimming
         let start = (packet.trim_start.get() as usize).min(frames);
-        let end = frames.saturating_sub(packet.trim_end.get() as usize).max(start);
+        let end = frames
+            .saturating_sub(packet.trim_end.get() as usize)
+            .max(start);
         let data = &chunk[start * ch..end * ch];
         if ch == channels {
             samples.extend_from_slice(data);
@@ -99,7 +112,11 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
     if channels == 0 {
         return Err("the file has no audio".into());
     }
-    let mut pcm = Pcm { rate, channels, samples };
+    let mut pcm = Pcm {
+        rate,
+        channels,
+        samples,
+    };
     apply_mp4_edit_list(path, &mut pcm);
     Ok(pcm)
 }
@@ -107,13 +124,20 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
 /// MP4/M4A files say where the real audio starts and how long it is in an edit list (it hides the AAC encoder's
 /// priming samples). The decoder returns everything, so cut the audio the way FFmpeg does.
 fn apply_mp4_edit_list(path: &Path, pcm: &mut Pcm) {
-    let Ok(movie) = mp4::read_movie(path) else { return };
-    let Some(track) = movie.tracks.iter().find(|t| t.is_audio()) else { return };
-    let Some(&(segment, media_time)) = track.edits.iter().find(|e| e.1 >= 0) else { return };
+    let Ok(movie) = mp4::read_movie(path) else {
+        return;
+    };
+    let Some(track) = movie.tracks.iter().find(|t| t.is_audio()) else {
+        return;
+    };
+    let Some(&(segment, media_time)) = track.edits.iter().find(|e| e.1 >= 0) else {
+        return;
+    };
     if track.timescale == 0 {
         return;
     }
-    let to_frames = |ticks: u64, scale: u32| (ticks as u128 * pcm.rate as u128 / scale as u128) as usize;
+    let to_frames =
+        |ticks: u64, scale: u32| (ticks as u128 * pcm.rate as u128 / scale as u128) as usize;
     let skip = to_frames(media_time as u64, track.timescale).min(pcm.frames());
     let mut keep = pcm.frames() - skip;
     if segment > 0 && movie.timescale > 0 {
@@ -133,7 +157,11 @@ pub fn to_stereo_or_mono(pcm: Pcm) -> Pcm {
         samples.push(frame[0]);
         samples.push(frame[1]);
     }
-    Pcm { rate: pcm.rate, channels: 2, samples }
+    Pcm {
+        rate: pcm.rate,
+        channels: 2,
+        samples,
+    }
 }
 
 // ---------------------------------------------------------------- MP3
@@ -164,7 +192,11 @@ fn lame_bitrate(kbps: u32) -> mp3lame_encoder::Bitrate {
 /// the channels. Clean enough for source separation; a plain linear interpolation would fold high frequencies back as noise.
 pub fn resample(pcm: &Pcm, rate: u32) -> Pcm {
     if pcm.rate == rate || rate == 0 || pcm.samples.is_empty() {
-        return Pcm { rate: pcm.rate, channels: pcm.channels, samples: pcm.samples.clone() };
+        return Pcm {
+            rate: pcm.rate,
+            channels: pcm.channels,
+            samples: pcm.samples.clone(),
+        };
     }
     const PHASES: usize = 1024;
     const HALF: usize = 32;
@@ -214,7 +246,11 @@ pub fn resample(pcm: &Pcm, rate: u32) -> Pcm {
             samples[n * ch + c] = acc;
         }
     }
-    Pcm { rate, channels: pcm.channels, samples }
+    Pcm {
+        rate,
+        channels: pcm.channels,
+        samples,
+    }
 }
 
 /// Constant-bitrate MP3, with the LAME header (length, encoder delay and padding) like FFmpeg's libmp3lame wrote.
@@ -222,7 +258,9 @@ pub fn encode_mp3(pcm: &Pcm, kbps: u32) -> Result<Vec<u8>, String> {
     use mp3lame_encoder::{Builder, FlushGap, InterleavedPcm, MonoPcm};
     let err = |e: &dyn std::fmt::Debug| format!("MP3 encoding failed: {:?}", e);
     let mut builder = Builder::new().ok_or("MP3 encoder unavailable")?;
-    builder.set_num_channels(pcm.channels as u8).map_err(|e| err(&e))?;
+    builder
+        .set_num_channels(pcm.channels as u8)
+        .map_err(|e| err(&e))?;
     builder.set_sample_rate(pcm.rate).map_err(|e| err(&e))?;
     builder.set_brate(lame_bitrate(kbps)).map_err(|e| err(&e))?;
     builder.set_to_write_vbr_tag(true).map_err(|e| err(&e))?;
@@ -234,13 +272,19 @@ pub fn encode_mp3(pcm: &Pcm, kbps: u32) -> Result<Vec<u8>, String> {
         let frames = chunk.len() / pcm.channels;
         out.reserve(mp3lame_encoder::max_required_buffer_size(frames));
         if pcm.channels == 1 {
-            encoder.encode_to_vec(MonoPcm(chunk), &mut out).map_err(|e| err(&e))?;
+            encoder
+                .encode_to_vec(MonoPcm(chunk), &mut out)
+                .map_err(|e| err(&e))?;
         } else {
-            encoder.encode_to_vec(InterleavedPcm(chunk), &mut out).map_err(|e| err(&e))?;
+            encoder
+                .encode_to_vec(InterleavedPcm(chunk), &mut out)
+                .map_err(|e| err(&e))?;
         }
     }
     out.reserve(7200);
-    encoder.flush_to_vec::<FlushGap>(&mut out).map_err(|e| err(&e))?;
+    encoder
+        .flush_to_vec::<FlushGap>(&mut out)
+        .map_err(|e| err(&e))?;
     // LAME wrote an empty frame first; fill in the header now that the totals are known
     let mut tag = Vec::with_capacity(encoder.lame_tag_size().max(1));
     if encoder.lame_tag_encode_to_vec(&mut tag).is_some() && tag.len() <= out.len() {
@@ -284,15 +328,56 @@ impl AacEncoder {
         };
         unsafe {
             check(sys::aacEncOpen(&mut handle, 0, channels as u32), "open")?;
-                        check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_AOT, sys::AUDIO_OBJECT_TYPE_AOT_AAC_LC as u32), "AOT")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_SAMPLERATE, rate), "sample rate")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_CHANNELMODE, channels as u32), "channel mode")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_CHANNELORDER, 1), "channel order")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_BITRATEMODE, 0), "bitrate mode")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_BITRATE, bitrate), "bitrate")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_TRANSMUX, 0), "transport")?;
-            check(sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_AFTERBURNER, 1), "afterburner")?;
-            check(sys::aacEncEncode(handle, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null_mut()), "init")?;
+            check(
+                sys::aacEncoder_SetParam(
+                    handle,
+                    sys::AACENC_PARAM_AACENC_AOT,
+                    sys::AUDIO_OBJECT_TYPE_AOT_AAC_LC as u32,
+                ),
+                "AOT",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_SAMPLERATE, rate),
+                "sample rate",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(
+                    handle,
+                    sys::AACENC_PARAM_AACENC_CHANNELMODE,
+                    channels as u32,
+                ),
+                "channel mode",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_CHANNELORDER, 1),
+                "channel order",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_BITRATEMODE, 0),
+                "bitrate mode",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_BITRATE, bitrate),
+                "bitrate",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_TRANSMUX, 0),
+                "transport",
+            )?;
+            check(
+                sys::aacEncoder_SetParam(handle, sys::AACENC_PARAM_AACENC_AFTERBURNER, 1),
+                "afterburner",
+            )?;
+            check(
+                sys::aacEncEncode(
+                    handle,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                ),
+                "init",
+            )?;
             let mut info: sys::AACENC_InfoStruct = std::mem::zeroed();
             check(sys::aacEncInfo(handle, &mut info), "info")?;
             Ok(AacEncoder {
@@ -324,15 +409,36 @@ impl AacEncoder {
             let mut in_id: i32 = sys::AACENC_BufferIdentifier_IN_AUDIO_DATA as i32;
             let mut in_size: i32 = (remaining.len() * 2) as i32;
             let mut in_el: i32 = 2;
-            let in_desc = sys::AACENC_BufDesc { numBufs: 1, bufs: &mut in_ptr, bufferIdentifiers: &mut in_id, bufSizes: &mut in_size, bufElSizes: &mut in_el };
+            let in_desc = sys::AACENC_BufDesc {
+                numBufs: 1,
+                bufs: &mut in_ptr,
+                bufferIdentifiers: &mut in_id,
+                bufSizes: &mut in_size,
+                bufElSizes: &mut in_el,
+            };
             let mut out_ptr = out.as_mut_ptr() as *mut std::ffi::c_void;
             let mut out_id: i32 = sys::AACENC_BufferIdentifier_OUT_BITSTREAM_DATA as i32;
             let mut out_size: i32 = out.len() as i32;
             let mut out_el: i32 = 1;
-            let out_desc = sys::AACENC_BufDesc { numBufs: 1, bufs: &mut out_ptr, bufferIdentifiers: &mut out_id, bufSizes: &mut out_size, bufElSizes: &mut out_el };
-            let in_args = sys::AACENC_InArgs { numInSamples: if input.is_some() { remaining.len() as i32 } else { -1 }, numAncBytes: 0 };
+            let out_desc = sys::AACENC_BufDesc {
+                numBufs: 1,
+                bufs: &mut out_ptr,
+                bufferIdentifiers: &mut out_id,
+                bufSizes: &mut out_size,
+                bufElSizes: &mut out_el,
+            };
+            let in_args = sys::AACENC_InArgs {
+                numInSamples: if input.is_some() {
+                    remaining.len() as i32
+                } else {
+                    -1
+                },
+                numAncBytes: 0,
+            };
             let mut out_args: sys::AACENC_OutArgs = unsafe { std::mem::zeroed() };
-            let r = unsafe { sys::aacEncEncode(self.handle, &in_desc, &out_desc, &in_args, &mut out_args) };
+            let r = unsafe {
+                sys::aacEncEncode(self.handle, &in_desc, &out_desc, &in_args, &mut out_args)
+            };
             if r == sys::AACENC_ERROR_AACENC_ENCODE_EOF {
                 break;
             }
@@ -356,7 +462,10 @@ impl AacEncoder {
 
     /// Encode a whole signal: interleaved f32 samples in [-1, 1] -> AAC access units (1024 samples each).
     pub fn encode_all(&mut self, samples: &[f32]) -> Result<Vec<Vec<u8>>, String> {
-        let pcm16: Vec<i16> = samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect();
+        let pcm16: Vec<i16> = samples
+            .iter()
+            .map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect();
         let mut units = Vec::new();
         for chunk in pcm16.chunks(1024 * self.channels * 16) {
             units.extend(self.feed(Some(chunk))?);
@@ -382,11 +491,15 @@ fn microseconds(num: u128, den: u128) -> f64 {
         return 0.0;
     }
     let us = (num * 1_000_000 + den / 2) / den;
-    format!("{}.{:06}", us / 1_000_000, us % 1_000_000).parse().unwrap_or(0.0)
+    format!("{}.{:06}", us / 1_000_000, us % 1_000_000)
+        .parse()
+        .unwrap_or(0.0)
 }
 
 const MP3_BITRATES: [[u32; 15]; 2] = [
-    [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+    [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ],
     [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
 ];
 
@@ -430,7 +543,10 @@ fn parse_mp3_header(h: u32) -> Option<Mp3Header> {
 fn mp3_duration(d: &[u8]) -> Option<f64> {
     let mut start = 0usize;
     while d.len() >= start + 10 && &d[start..start + 3] == b"ID3" {
-        let size = ((d[start + 6] as usize & 0x7F) << 21) | ((d[start + 7] as usize & 0x7F) << 14) | ((d[start + 8] as usize & 0x7F) << 7) | (d[start + 9] as usize & 0x7F);
+        let size = ((d[start + 6] as usize & 0x7F) << 21)
+            | ((d[start + 7] as usize & 0x7F) << 14)
+            | ((d[start + 8] as usize & 0x7F) << 7)
+            | (d[start + 9] as usize & 0x7F);
         start += 10 + size + if d[start + 5] & 0x10 != 0 { 10 } else { 0 };
     }
     let data_offset = start;
@@ -452,7 +568,10 @@ fn mp3_duration(d: &[u8]) -> Option<f64> {
         (false, false) => 17,
         (false, true) => 9,
     };
-    let rd = |p: usize| d.get(p..p + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
+    let rd = |p: usize| {
+        d.get(p..p + 4)
+            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+    };
     let xing = at + 4 + side;
     let tag = d.get(xing..xing + 4);
     if tag == Some(b"Xing") || tag == Some(b"Info") {
@@ -476,7 +595,8 @@ fn mp3_duration(d: &[u8]) -> Option<f64> {
             let mut samples = frames as u128 * header.samples_per_frame as u128;
             // LAME / FFmpeg tag: 12-bit encoder delay and padding
             let encoder = d.get(p..p + 4).unwrap_or(&[]);
-            if encoder == b"LAME" || encoder == b"Lavf" || encoder == b"Lavc" || encoder == b"L3.9" {
+            if encoder == b"LAME" || encoder == b"Lavf" || encoder == b"Lavc" || encoder == b"L3.9"
+            {
                 if let Some(b) = d.get(p + 21..p + 24) {
                     let v = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
                     let (delay, padding) = ((v >> 12) as u128, (v & 0xFFF) as u128);
@@ -489,7 +609,10 @@ fn mp3_duration(d: &[u8]) -> Option<f64> {
     // VBRI header (Fraunhofer), always 32 bytes after the frame header
     if d.get(at + 36..at + 40) == Some(b"VBRI") {
         if let Some(frames) = rd(at + 36 + 14).filter(|f| *f > 0) {
-            return Some(microseconds(frames as u128 * header.samples_per_frame as u128, header.rate as u128));
+            return Some(microseconds(
+                frames as u128 * header.samples_per_frame as u128,
+                header.rate as u128,
+            ));
         }
     }
     // Constant bit rate: estimate from the size
@@ -506,7 +629,9 @@ fn looks_like_mp3(d: &[u8]) -> bool {
 
 /// Length of an audio or video file in seconds as ffprobe reported it; 0.0 if it can't be read.
 pub fn probe_duration(path: &Path) -> f64 {
-    let Ok(data) = std::fs::read(path) else { return 0.0 };
+    let Ok(data) = std::fs::read(path) else {
+        return 0.0;
+    };
     let seconds = if data.get(4..8) == Some(b"ftyp") || data.get(4..8) == Some(b"moov") {
         mp4::read_movie(path).ok().map(|m| {
             let s = mp4::duration_seconds(&m);
@@ -540,14 +665,18 @@ mod tests {
         let tone = |rate: u32, hz: f32, seconds: f32| Pcm {
             rate,
             channels: 1,
-            samples: (0..(rate as f32 * seconds) as usize).map(|n| (2.0 * std::f32::consts::PI * hz * n as f32 / rate as f32).sin() * 0.5).collect(),
+            samples: (0..(rate as f32 * seconds) as usize)
+                .map(|n| (2.0 * std::f32::consts::PI * hz * n as f32 / rate as f32).sin() * 0.5)
+                .collect(),
         };
         for (from, to) in [(48_000u32, 44_100u32), (22_050, 44_100), (44_100, 16_000)] {
             let out = resample(&tone(from, 1000.0, 2.0), to);
             assert_eq!(out.rate, to);
             assert!((out.frames() as f32 / to as f32 - 2.0).abs() < 0.001);
             let ideal = tone(to, 1000.0, 2.0);
-            let err = (4000..out.frames() - 4000).map(|i| (out.samples[i] - ideal.samples[i]).abs()).fold(0.0f32, f32::max);
+            let err = (4000..out.frames() - 4000)
+                .map(|i| (out.samples[i] - ideal.samples[i]).abs())
+                .fold(0.0f32, f32::max);
             assert!(err < 0.01, "{} -> {}: max error {}", from, to, err);
         }
     }

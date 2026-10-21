@@ -66,18 +66,37 @@ fn find_browser() -> Option<PathBuf> {
 /// One cookie as the DevTools protocol describes it, as the Netscape cookies.txt line yt-dlp reads
 fn netscape_line(c: &Value) -> Option<String> {
     let domain = c["domain"].as_str()?;
-    let (name, value, path) = (c["name"].as_str()?, c["value"].as_str()?, c["path"].as_str().unwrap_or("/"));
+    let (name, value, path) = (
+        c["name"].as_str()?,
+        c["value"].as_str()?,
+        c["path"].as_str().unwrap_or("/"),
+    );
     // Tabs and newlines would break the line
-    if [name, value, domain, path].iter().any(|s| s.contains(['\t', '\n', '\r'])) {
+    if [name, value, domain, path]
+        .iter()
+        .any(|s| s.contains(['\t', '\n', '\r']))
+    {
         return None;
     }
-    let expires = c["expires"].as_f64().filter(|e| *e > 0.0).map(|e| e as i64).unwrap_or(0);
+    let expires = c["expires"]
+        .as_f64()
+        .filter(|e| *e > 0.0)
+        .map(|e| e as i64)
+        .unwrap_or(0);
     Some(format!(
         "{}\t{}\t{}\t{}\t{}\t{}\t{}",
         domain,
-        if domain.starts_with('.') { "TRUE" } else { "FALSE" },
+        if domain.starts_with('.') {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
         path,
-        if c["secure"].as_bool().unwrap_or(false) { "TRUE" } else { "FALSE" },
+        if c["secure"].as_bool().unwrap_or(false) {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
         expires,
         name,
         value
@@ -86,16 +105,32 @@ fn netscape_line(c: &Value) -> Option<String> {
 
 fn wanted_domain(domain: &str) -> bool {
     let d = domain.trim_start_matches('.');
-    ["youtube.com", "google.com", "googleusercontent.com", "youtube-nocookie.com"].iter().any(|w| d == *w || d.ends_with(&format!(".{}", w)))
+    [
+        "youtube.com",
+        "google.com",
+        "googleusercontent.com",
+        "youtube-nocookie.com",
+    ]
+    .iter()
+    .any(|w| d == *w || d.ends_with(&format!(".{}", w)))
 }
 
 /// The cookies.txt for the cookies that matter to YouTube, or None when the sign-in cookies are not there yet
 fn cookies_txt(cookies: &[Value]) -> Option<String> {
-    let mine: Vec<&Value> = cookies.iter().filter(|c| c["domain"].as_str().is_some_and(wanted_domain)).collect();
-    if !mine.iter().any(|c| c["name"].as_str().is_some_and(|n| SIGN_IN_COOKIES.contains(&n))) {
+    let mine: Vec<&Value> = cookies
+        .iter()
+        .filter(|c| c["domain"].as_str().is_some_and(wanted_domain))
+        .collect();
+    if !mine.iter().any(|c| {
+        c["name"]
+            .as_str()
+            .is_some_and(|n| SIGN_IN_COOKIES.contains(&n))
+    }) {
         return None;
     }
-    let mut out = String::from("# Netscape HTTP Cookie File\n# Written by Sing-Along Studio after a sign-in to YouTube\n");
+    let mut out = String::from(
+        "# Netscape HTTP Cookie File\n# Written by Sing-Along Studio after a sign-in to YouTube\n",
+    );
     for line in mine.into_iter().filter_map(netscape_line) {
         out.push_str(&line);
         out.push('\n');
@@ -103,11 +138,16 @@ fn cookies_txt(cookies: &[Value]) -> Option<String> {
     Some(out)
 }
 
-type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// One DevTools command and its answer
 async fn call(ws: &mut Socket, id: u64, method: &str) -> Result<Value, String> {
-    ws.send(Message::text(json!({ "id": id, "method": method }).to_string())).await.map_err(|e| e.to_string())?;
+    ws.send(Message::text(
+        json!({ "id": id, "method": method }).to_string(),
+    ))
+    .await
+    .map_err(|e| e.to_string())?;
     while let Some(msg) = ws.next().await {
         if let Message::Text(text) = msg.map_err(|e| e.to_string())? {
             let v: Value = serde_json::from_str(text.as_str()).map_err(|e| e.to_string())?;
@@ -142,16 +182,25 @@ async fn devtools_url(profile: &Path, child: &mut tokio::process::Child) -> Resu
 
 /// Starts the browser on the sign-in profile. `debug` = headless with the DevTools port open (Google refuses a sign-in in
 /// such a browser, so the user never signs in there); otherwise an ordinary window.
-fn spawn_browser(browser: &Path, profile: &Path, debug: bool) -> Result<tokio::process::Child, String> {
+fn spawn_browser(
+    browser: &Path,
+    profile: &Path,
+    debug: bool,
+) -> Result<tokio::process::Child, String> {
     let mut cmd = tokio::process::Command::new(browser);
-    cmd.arg(format!("--user-data-dir={}", profile.display())).args(["--no-first-run", "--no-default-browser-check"]);
+    cmd.arg(format!("--user-data-dir={}", profile.display()))
+        .args(["--no-first-run", "--no-default-browser-check"]);
     if debug {
         cmd.args(["--headless=new", "--remote-debugging-port=0", "about:blank"]);
     } else {
         cmd.arg("--window-size=520,760").arg(START_URL);
     }
-    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
-    cmd.spawn().map_err(|e| format!("לא ניתן להפעיל את הדפדפן: {}", e))
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    cmd.spawn()
+        .map_err(|e| format!("לא ניתן להפעיל את הדפדפן: {}", e))
 }
 
 /// Two steps, because Google refuses to sign in a browser that is being controlled: (1) a plain Chrome window on the
@@ -176,10 +225,16 @@ async fn sign_in(browser: &Path, out_file: &Path) -> Result<(), String> {
     let mut reader = spawn_browser(browser, &profile, true)?;
     let result = async {
         let url = devtools_url(&profile, &mut reader).await?;
-        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| e.to_string())?;
-        let cookies = call(&mut ws, 1, "Storage.getCookies").await?["cookies"].as_array().cloned().unwrap_or_default();
+        let (mut ws, _) = tokio_tungstenite::connect_async(url)
+            .await
+            .map_err(|e| e.to_string())?;
+        let cookies = call(&mut ws, 1, "Storage.getCookies").await?["cookies"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let _ = call(&mut ws, 2, "Browser.close").await;
-        let text = cookies_txt(&cookies).ok_or("לא נמצאו עוגיות התחברות ליוטיוב (האם ההתחברות הושלמה לפני סגירת החלון?)")?;
+        let text = cookies_txt(&cookies)
+            .ok_or("לא נמצאו עוגיות התחברות ליוטיוב (האם ההתחברות הושלמה לפני סגירת החלון?)")?;
         std::fs::write(out_file, text).map_err(|e| e.to_string())
     }
     .await;
@@ -200,7 +255,10 @@ pub async fn capture_cookies(out_file: &Path) -> Result<PathBuf, String> {
         *last_failure = Some(Instant::now());
         return Err("לא נמצא Chrome או Edge (אפשר לקבוע את הנתיב ב-CHROME_PATH)".into());
     };
-    log::info(&format!("YouTube wants a sign-in: opening {} for the user to sign in", browser.display()));
+    log::info(&format!(
+        "YouTube wants a sign-in: opening {} for the user to sign in",
+        browser.display()
+    ));
     match sign_in(&browser, out_file).await {
         Ok(()) => {
             *last_failure = None;
@@ -225,9 +283,18 @@ mod tests {
 
     #[test]
     fn cookies_txt_needs_the_sign_in_cookies() {
-        assert!(cookies_txt(&[cookie(".youtube.com", "VISITOR_INFO1_LIVE"), cookie(".google.com", "NID")]).is_none());
+        assert!(cookies_txt(&[
+            cookie(".youtube.com", "VISITOR_INFO1_LIVE"),
+            cookie(".google.com", "NID")
+        ])
+        .is_none());
         // Cookies of other sites are not kept
-        let text = cookies_txt(&[cookie(".google.com", "SAPISID"), cookie(".youtube.com", "PREF"), cookie(".example.com", "x")]).unwrap();
+        let text = cookies_txt(&[
+            cookie(".google.com", "SAPISID"),
+            cookie(".youtube.com", "PREF"),
+            cookie(".example.com", "x"),
+        ])
+        .unwrap();
         assert!(text.starts_with("# Netscape HTTP Cookie File"));
         assert!(text.contains(".google.com\tTRUE\t/\tTRUE\t1900000000\tSAPISID\tv\n"));
         assert!(text.contains("PREF") && !text.contains("example.com"));
@@ -235,7 +302,11 @@ mod tests {
 
     #[test]
     fn domains() {
-        assert!(wanted_domain(".youtube.com") && wanted_domain("accounts.google.com") && wanted_domain("www.youtube.com"));
+        assert!(
+            wanted_domain(".youtube.com")
+                && wanted_domain("accounts.google.com")
+                && wanted_domain("www.youtube.com")
+        );
         assert!(!wanted_domain("notyoutube.com") && !wanted_domain(".evilgoogle.com"));
     }
 }

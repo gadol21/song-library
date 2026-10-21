@@ -24,10 +24,17 @@ pub struct VideoFile {
 /// Check that a file is an MP4 with H.264 video we can read, and describe it. The error is a Hebrew message for the user.
 pub fn probe(path: &Path) -> Result<VideoFile, String> {
     let movie = mp4::read_movie(path).map_err(|_| "הקובץ אינו קובץ MP4 תקין".to_string())?;
-    let video = movie.tracks.iter().find(|t| t.is_video()).ok_or("בקובץ אין וידאו")?;
+    let video = movie
+        .tracks
+        .iter()
+        .find(|t| t.is_video())
+        .ok_or("בקובץ אין וידאו")?;
     if video.avc_config().is_none() {
         let codec = String::from_utf8_lossy(&video.codec()).trim().to_string();
-        return Err(format!("הווידאו מקודד ב-{} ואפשר לייבא רק וידאו MP4 בקידוד H.264", codec));
+        return Err(format!(
+            "הווידאו מקודד ב-{} ואפשר לייבא רק וידאו MP4 בקידוד H.264",
+            codec
+        ));
     }
     if video.samples.is_empty() {
         return Err("בקובץ אין תמונות וידאו".into());
@@ -36,13 +43,26 @@ pub fn probe(path: &Path) -> Result<VideoFile, String> {
     if let Some(a) = audio {
         let codec = a.codec();
         if &codec != b"mp4a" {
-            return Err(format!("השמע מקודד ב-{} ואפשר לייבא רק שמע AAC או MP3", String::from_utf8_lossy(&codec).trim()));
+            return Err(format!(
+                "השמע מקודד ב-{} ואפשר לייבא רק שמע AAC או MP3",
+                String::from_utf8_lossy(&codec).trim()
+            ));
         }
     }
     let duration = mp4::duration_seconds(&movie);
     let video_secs = video.media_duration() as f64 / video.timescale.max(1) as f64;
-    let fps = if video_secs > 0.0 { video.samples.len() as f64 / video_secs } else { 25.0 };
-    Ok(VideoFile { width: video.width, height: video.height, fps, duration, has_audio: audio.is_some() })
+    let fps = if video_secs > 0.0 {
+        video.samples.len() as f64 / video_secs
+    } else {
+        25.0
+    };
+    Ok(VideoFile {
+        width: video.width,
+        height: video.height,
+        fps,
+        duration,
+        has_audio: audio.is_some(),
+    })
 }
 
 /// How the picture's numbers stand for colours, as the video says (or as players take it when it says nothing)
@@ -115,7 +135,11 @@ impl Bits<'_> {
     }
     fn se(&mut self) -> Option<i32> {
         let v = self.ue()?;
-        Some(if v % 2 == 1 { (v / 2 + 1) as i32 } else { -((v / 2) as i32) })
+        Some(if v % 2 == 1 {
+            (v / 2 + 1) as i32
+        } else {
+            -((v / 2) as i32)
+        })
     }
 }
 
@@ -136,7 +160,10 @@ fn parse_sps_colour(sps: &[u8]) -> Option<(Option<u8>, Option<bool>)> {
         zeros = if b == 0 { zeros + 1 } else { 0 };
         rbsp.push(b);
     }
-    let mut r = Bits { data: &rbsp, pos: 0 };
+    let mut r = Bits {
+        data: &rbsp,
+        pos: 0,
+    };
     let profile = r.bits(8)?;
     r.bits(16)?; // constraint flags, level
     r.ue()?; // sps id
@@ -217,13 +244,20 @@ fn parse_sps_colour(sps: &[u8]) -> Option<(Option<u8>, Option<bool>)> {
 
 /// The colours of a stream: what its SPS says, else the usual assumption that HD is BT.709 and SD is BT.601 (as players do).
 fn colour_of(config: &mp4::AvcConfig, height: usize) -> Color {
-    let (matrix, full_range) = config.sps.first().map(|s| sps_colour(s)).unwrap_or((None, None));
+    let (matrix, full_range) = config
+        .sps
+        .first()
+        .map(|s| sps_colour(s))
+        .unwrap_or((None, None));
     let bt709 = match matrix {
         Some(1) => true,
-        Some(5 | 6 | 7) => false,
+        Some(5..=7) => false,
         _ => height >= 720,
     };
-    Color { bt709, full_range: full_range.unwrap_or(false) }
+    Color {
+        bt709,
+        full_range: full_range.unwrap_or(false),
+    }
 }
 
 fn start_code_nals(config: &mp4::AvcConfig) -> Vec<u8> {
@@ -240,7 +274,9 @@ fn to_annex_b(sample: &[u8], length_size: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(sample.len() + 16);
     let mut at = 0;
     while at + length_size <= sample.len() {
-        let len = sample[at..at + length_size].iter().fold(0usize, |n, b| (n << 8) | *b as usize);
+        let len = sample[at..at + length_size]
+            .iter()
+            .fold(0usize, |n, b| (n << 8) | *b as usize);
         at += length_size;
         let nal = sample.get(at..at + len)?;
         out.extend_from_slice(&[0, 0, 0, 1]);
@@ -261,7 +297,11 @@ fn copy_plane(src: &[u8], stride: usize, width: usize, height: usize) -> Vec<u8>
 impl FrameReader {
     pub fn open(path: &Path) -> Result<FrameReader, String> {
         let movie = mp4::read_movie(path).map_err(|e| e.to_string())?;
-        let track: &Track = movie.tracks.iter().find(|t| t.is_video()).ok_or("בקובץ אין וידאו")?;
+        let track: &Track = movie
+            .tracks
+            .iter()
+            .find(|t| t.is_video())
+            .ok_or("בקובץ אין וידאו")?;
         let config = track.avc_config().ok_or("הווידאו אינו H.264")?;
         let scale = track.timescale.max(1) as f64;
         // Decode times accumulate the sample durations; the shown time adds each sample's composition offset
@@ -276,8 +316,13 @@ impl FrameReader {
         for t in times.iter_mut() {
             *t -= first;
         }
-        let decoder_config = openh264::decoder::DecoderConfig::new().flush_after_decode(openh264::decoder::Flush::NoFlush);
-        let decoder = openh264::decoder::Decoder::with_api_config(openh264::OpenH264API::from_source(), decoder_config).map_err(|e| e.to_string())?;
+        let decoder_config = openh264::decoder::DecoderConfig::new()
+            .flush_after_decode(openh264::decoder::Flush::NoFlush);
+        let decoder = openh264::decoder::Decoder::with_api_config(
+            openh264::OpenH264API::from_source(),
+            decoder_config,
+        )
+        .map_err(|e| e.to_string())?;
         Ok(FrameReader {
             file: File::open(path).map_err(|e| e.to_string())?,
             samples: track.samples.clone(),
@@ -301,7 +346,11 @@ impl FrameReader {
 
     /// The time the next picture that comes out of the decoder is shown at
     fn next_time(&mut self) -> f64 {
-        let time = self.times.get(self.produced).copied().unwrap_or_else(|| self.times.last().copied().unwrap_or(0.0));
+        let time = self
+            .times
+            .get(self.produced)
+            .copied()
+            .unwrap_or_else(|| self.times.last().copied().unwrap_or(0.0));
         self.produced += 1;
         time
     }
@@ -318,7 +367,13 @@ impl FrameReader {
             if self.next_sample >= self.samples.len() {
                 // All samples are in: the decoder still holds the pictures it is reordering
                 self.flushed = true;
-                let frames: Vec<SourceFrame> = self.decoder.flush_remaining().map_err(|e| e.to_string())?.iter().map(|d| to_frame(d, self.color)).collect();
+                let frames: Vec<SourceFrame> = self
+                    .decoder
+                    .flush_remaining()
+                    .map_err(|e| e.to_string())?
+                    .iter()
+                    .map(|d| to_frame(d, self.color))
+                    .collect();
                 for mut f in frames {
                     f.time = self.next_time();
                     self.pending.push_back(f);
@@ -328,7 +383,9 @@ impl FrameReader {
             let sample = self.samples[self.next_sample].clone();
             self.next_sample += 1;
             let data = mp4::read_sample(&mut self.file, &sample).map_err(|e| e.to_string())?;
-            let Some(mut packet) = to_annex_b(&data, self.nal_length_size) else { continue };
+            let Some(mut packet) = to_annex_b(&data, self.nal_length_size) else {
+                continue;
+            };
             if !self.started {
                 // The parameter sets come from the sample entry; send them before the first picture
                 self.started = true;
@@ -353,25 +410,49 @@ fn to_frame(d: &openh264::decoder::DecodedYUV, color: Color) -> SourceFrame {
     use openh264::formats::YUVSource;
     let (w, h) = d.dimensions();
     let (ys, us, _) = d.strides();
-    let (cw, ch) = ((w + 1) / 2, (h + 1) / 2);
-    SourceFrame { color, width: w, height: h, y: copy_plane(d.y(), ys, w, h), u: copy_plane(d.u(), us, cw, ch), v: copy_plane(d.v(), us, cw, ch), time: 0.0 }
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    SourceFrame {
+        color,
+        width: w,
+        height: h,
+        y: copy_plane(d.y(), ys, w, h),
+        u: copy_plane(d.u(), us, cw, ch),
+        v: copy_plane(d.v(), us, cw, ch),
+        time: 0.0,
+    }
 }
 
 // ---------------------------------------------------------------- fitting a picture onto the output canvas
 
 /// Where the picture goes on the canvas (even numbers, so the chroma planes line up): x, y, width, height
-fn placement(src_w: usize, src_h: usize, out_w: usize, out_h: usize) -> (usize, usize, usize, usize) {
+fn placement(
+    src_w: usize,
+    src_h: usize,
+    out_w: usize,
+    out_h: usize,
+) -> (usize, usize, usize, usize) {
     let scale = (out_w as f64 / src_w as f64).min(out_h as f64 / src_h as f64);
     let even = |v: f64| ((v.round() as usize).max(2)) & !1;
-    let (w, h) = (even(src_w as f64 * scale).min(out_w), even(src_h as f64 * scale).min(out_h));
+    let (w, h) = (
+        even(src_w as f64 * scale).min(out_w),
+        even(src_h as f64 * scale).min(out_h),
+    );
     (((out_w - w) / 2) & !1, ((out_h - h) / 2) & !1, w, h)
 }
 
 /// Bilinear resampling of one plane into a rectangle of the destination plane.
-fn resample_plane(src: &[u8], sw: usize, sh: usize, dst: &mut [u8], stride: usize, (x0, y0, dw, dh): (usize, usize, usize, usize)) {
+fn resample_plane(
+    src: &[u8],
+    sw: usize,
+    sh: usize,
+    dst: &mut [u8],
+    stride: usize,
+    (x0, y0, dw, dh): (usize, usize, usize, usize),
+) {
     if sw == dw && sh == dh {
         for row in 0..dh {
-            dst[(y0 + row) * stride + x0..(y0 + row) * stride + x0 + dw].copy_from_slice(&src[row * sw..row * sw + sw]);
+            dst[(y0 + row) * stride + x0..(y0 + row) * stride + x0 + dw]
+                .copy_from_slice(&src[row * sw..row * sw + sw]);
         }
         return;
     }
@@ -380,13 +461,15 @@ fn resample_plane(src: &[u8], sw: usize, sh: usize, dst: &mut [u8], stride: usiz
     let step_y = ((sh as u64) << 16) / dh as u64;
     let xs: Vec<(usize, usize, u32)> = (0..dw)
         .map(|x| {
-            let pos = (x as i64 * step_x as i64 + (step_x as i64 >> 1) - 0x8000).clamp(0, ((sw as i64 - 1) << 16).max(0));
+            let pos = (x as i64 * step_x as i64 + (step_x as i64 >> 1) - 0x8000)
+                .clamp(0, ((sw as i64 - 1) << 16).max(0));
             let i = (pos >> 16) as usize;
             (i, (i + 1).min(sw - 1), (pos & 0xFFFF) as u32)
         })
         .collect();
     for row in 0..dh {
-        let pos = (row as i64 * step_y as i64 + (step_y as i64 >> 1) - 0x8000).clamp(0, ((sh as i64 - 1) << 16).max(0));
+        let pos = (row as i64 * step_y as i64 + (step_y as i64 >> 1) - 0x8000)
+            .clamp(0, ((sh as i64 - 1) << 16).max(0));
         let j = (pos >> 16) as usize;
         let j1 = (j + 1).min(sh - 1);
         let fy = (pos & 0xFFFF) as u32;
@@ -435,15 +518,44 @@ pub fn fit_to_canvas(frame: &SourceFrame, out_w: usize, out_h: usize) -> Vec<u8>
     {
         let (y_plane, rest) = out.split_at_mut(y_len);
         let (u_plane, v_plane) = rest.split_at_mut(c_len);
-        let (cw, ch) = ((frame.width + 1) / 2, (frame.height + 1) / 2);
-        resample_plane(&frame.y, frame.width, frame.height, y_plane, out_w, (x0, y0, dw, dh));
-        resample_plane(&frame.u, cw, ch, u_plane, out_w / 2, (x0 / 2, y0 / 2, dw / 2, dh / 2));
-        resample_plane(&frame.v, cw, ch, v_plane, out_w / 2, (x0 / 2, y0 / 2, dw / 2, dh / 2));
+        let (cw, ch) = (frame.width.div_ceil(2), frame.height.div_ceil(2));
+        resample_plane(
+            &frame.y,
+            frame.width,
+            frame.height,
+            y_plane,
+            out_w,
+            (x0, y0, dw, dh),
+        );
+        resample_plane(
+            &frame.u,
+            cw,
+            ch,
+            u_plane,
+            out_w / 2,
+            (x0 / 2, y0 / 2, dw / 2, dh / 2),
+        );
+        resample_plane(
+            &frame.v,
+            cw,
+            ch,
+            v_plane,
+            out_w / 2,
+            (x0 / 2, y0 / 2, dw / 2, dh / 2),
+        );
         if frame.color.full_range {
             // 0-255 values squeezed into the 16-235 / 16-240 range the movie uses
             let (luma, chroma): (Vec<u8>, Vec<u8>) = (
-                (0..256).map(|v| (16.0 + v as f64 * 219.0 / 255.0).round() as u8).collect(),
-                (0..256).map(|v| (128.0 + (v as f64 - 128.0) * 224.0 / 255.0).round().clamp(0.0, 255.0) as u8).collect(),
+                (0..256)
+                    .map(|v| (16.0 + v as f64 * 219.0 / 255.0).round() as u8)
+                    .collect(),
+                (0..256)
+                    .map(|v| {
+                        (128.0 + (v as f64 - 128.0) * 224.0 / 255.0)
+                            .round()
+                            .clamp(0.0, 255.0) as u8
+                    })
+                    .collect(),
             );
             for row in y0..y0 + dh {
                 for p in &mut y_plane[row * out_w + x0..row * out_w + x0 + dw] {
@@ -451,7 +563,13 @@ pub fn fit_to_canvas(frame: &SourceFrame, out_w: usize, out_h: usize) -> Vec<u8>
                 }
             }
             for row in y0 / 2..(y0 + dh) / 2 {
-                for p in u_plane[row * (out_w / 2) + x0 / 2..row * (out_w / 2) + (x0 + dw) / 2].iter_mut().chain(v_plane[row * (out_w / 2) + x0 / 2..row * (out_w / 2) + (x0 + dw) / 2].iter_mut()) {
+                for p in u_plane[row * (out_w / 2) + x0 / 2..row * (out_w / 2) + (x0 + dw) / 2]
+                    .iter_mut()
+                    .chain(
+                        v_plane[row * (out_w / 2) + x0 / 2..row * (out_w / 2) + (x0 + dw) / 2]
+                            .iter_mut(),
+                    )
+                {
                     *p = chroma[*p as usize];
                 }
             }
@@ -459,7 +577,11 @@ pub fn fit_to_canvas(frame: &SourceFrame, out_w: usize, out_h: usize) -> Vec<u8>
         if frame.color.bt709 {
             let m = matrix_709_to_601();
             let fixed = |c: f64| (c * 65536.0).round() as i32;
-            let [[ayu, ayv], [auu, auv], [avu, avv]] = [[fixed(m[0][0]), fixed(m[0][1])], [fixed(m[1][0]), fixed(m[1][1])], [fixed(m[2][0]), fixed(m[2][1])]];
+            let [[ayu, ayv], [auu, auv], [avu, avv]] = [
+                [fixed(m[0][0]), fixed(m[0][1])],
+                [fixed(m[1][0]), fixed(m[1][1])],
+                [fixed(m[2][0]), fixed(m[2][1])],
+            ];
             let clamp = |v: i32| v.clamp(0, 255) as u8;
             // Luma first, with the chroma it is going to be changed by (the original values, so before the chroma is converted)
             for row in y0..y0 + dh {
@@ -505,7 +627,10 @@ pub fn poster_png(path: &Path, at: f64) -> Result<Vec<u8>, String> {
     for row in 0..H {
         for col in 0..W {
             let y = 1.164 * (y_plane[row * W + col] as f64 - 16.0);
-            let (u, v) = (u_plane[(row / 2) * (W / 2) + col / 2] as f64 - 128.0, v_plane[(row / 2) * (W / 2) + col / 2] as f64 - 128.0);
+            let (u, v) = (
+                u_plane[(row / 2) * (W / 2) + col / 2] as f64 - 128.0,
+                v_plane[(row / 2) * (W / 2) + col / 2] as f64 - 128.0,
+            );
             for c in [y + 1.596 * v, y - 0.392 * u - 0.813 * v, y + 2.017 * u] {
                 rgb.push(c.round().clamp(0.0, 255.0) as u8);
             }
@@ -552,20 +677,43 @@ mod tests {
     }
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     /// SPS of clips x264 made with different colour tags (from the avcC of each file)
     #[test]
     fn colour_description_is_read_from_the_sps() {
         // `-colorspace bt709 -color_range tv`
-        assert_eq!(sps_colour(&hex("67640028acd940780227e5c05a808080a0000003002000000641e30632c0")), (Some(1), Some(false)));
+        assert_eq!(
+            sps_colour(&hex(
+                "67640028acd940780227e5c05a808080a0000003002000000641e30632c0"
+            )),
+            (Some(1), Some(false))
+        );
         // `-colorspace smpte170m -color_range tv`
-        assert_eq!(sps_colour(&hex("67640028acd940780227e5c05a83030320000003002000000641e30632c0")), (Some(6), Some(false)));
+        assert_eq!(
+            sps_colour(&hex(
+                "67640028acd940780227e5c05a83030320000003002000000641e30632c0"
+            )),
+            (Some(6), Some(false))
+        );
         // `-colorspace bt709 -color_range pc`
-        assert_eq!(sps_colour(&hex("6764001facd9405005bb016e04040280000003008000001e078c18cb")), (Some(1), Some(true)));
+        assert_eq!(
+            sps_colour(&hex(
+                "6764001facd9405005bb016e04040280000003008000001e078c18cb"
+            )),
+            (Some(1), Some(true))
+        );
         // no colour tags at all: it says nothing and the picture's height decides
-        assert_eq!(sps_colour(&hex("67640028acd940780227e5c044000003000400000300c83c60c658")), (None, None));
+        assert_eq!(
+            sps_colour(&hex(
+                "67640028acd940780227e5c044000003000400000300c83c60c658"
+            )),
+            (None, None)
+        );
     }
 
     /// A clip made here: frames encoded by the movie's own encoder, written as an MP4, then probed and decoded again.
@@ -579,16 +727,27 @@ mod tests {
             let mut yuv = vec![128u8; OUTPUT_W * OUTPUT_H * 3 / 2];
             for row in 0..OUTPUT_H {
                 for col in 0..OUTPUT_W {
-                    yuv[row * OUTPUT_W + col] = 40 + (n as u8) * 15 + if col < OUTPUT_W / 2 { 0 } else { 60 };
+                    yuv[row * OUTPUT_W + col] =
+                        40 + (n as u8) * 15 + if col < OUTPUT_W / 2 { 0 } else { 60 };
                 }
             }
             let (data, sync) = encoder.encode(&yuv).unwrap();
-            samples.push(mp4::OutSample { data, duration: 40, cts: 0, sync });
+            samples.push(mp4::OutSample {
+                data,
+                duration: 40,
+                cts: 0,
+                sync,
+            });
         }
         let track = mp4::OutTrack {
             handler: *b"vide",
             timescale: 1000,
-            sample_entry: mp4::avc1_entry(OUTPUT_W as u16, OUTPUT_H as u16, &encoder.sps, &encoder.pps),
+            sample_entry: mp4::avc1_entry(
+                OUTPUT_W as u16,
+                OUTPUT_H as u16,
+                &encoder.sps,
+                &encoder.pps,
+            ),
             width: OUTPUT_W as u32,
             height: OUTPUT_H as u32,
             edits: Vec::new(),
@@ -599,8 +758,15 @@ mod tests {
         mp4::write_movie(&path, &[track]).unwrap();
 
         let info = probe(&path).unwrap();
-        assert_eq!((info.width, info.height, info.has_audio), (1920, 1080, false));
-        assert!((info.duration - 0.4).abs() < 0.01 && (info.fps - 25.0).abs() < 0.01, "{:?}", info);
+        assert_eq!(
+            (info.width, info.height, info.has_audio),
+            (1920, 1080, false)
+        );
+        assert!(
+            (info.duration - 0.4).abs() < 0.01 && (info.fps - 25.0).abs() < 0.01,
+            "{:?}",
+            info
+        );
 
         let mut reader = FrameReader::open(&path).unwrap();
         assert_eq!(reader.frame_count(), 10);
@@ -615,7 +781,10 @@ mod tests {
         assert!((times[9] - 0.36).abs() < 1e-9 && times.windows(2).all(|w| w[1] > w[0]));
         // the last picture: left half 40 + 9*15 = 175, right half 235
         let frame = last.unwrap();
-        assert!((frame.y[100 * 1920 + 400] as i32 - 175).abs() <= 3 && (frame.y[100 * 1920 + 1500] as i32 - 235).abs() <= 3);
+        assert!(
+            (frame.y[100 * 1920 + 400] as i32 - 175).abs() <= 3
+                && (frame.y[100 * 1920 + 1500] as i32 - 235).abs() <= 3
+        );
         // fitted onto a canvas of another shape the picture keeps its place and the bars are black
         let canvas = fit_to_canvas(&frame, 1280, 1080);
         assert_eq!(canvas.len(), 1280 * 1080 * 3 / 2);
@@ -634,7 +803,10 @@ mod tests {
     #[test]
     fn annex_b_conversion_replaces_the_length_prefixes() {
         let sample = [0, 0, 0, 2, 0x65, 0x88, 0, 0, 0, 1, 0x41];
-        assert_eq!(to_annex_b(&sample, 4).unwrap(), vec![0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41]);
+        assert_eq!(
+            to_annex_b(&sample, 4).unwrap(),
+            vec![0, 0, 0, 1, 0x65, 0x88, 0, 0, 0, 1, 0x41]
+        );
         assert!(to_annex_b(&[0, 0, 0, 9, 1], 4).is_none());
     }
 
@@ -645,7 +817,12 @@ mod tests {
     #[test]
     #[ignore]
     fn decoded_pictures_equal_ffmpegs() {
-        let (Ok(file), Ok(raw)) = (std::env::var("H264_TEST_FILE"), std::env::var("H264_TEST_RAW")) else { return };
+        let (Ok(file), Ok(raw)) = (
+            std::env::var("H264_TEST_FILE"),
+            std::env::var("H264_TEST_RAW"),
+        ) else {
+            return;
+        };
         let info = probe(Path::new(&file)).unwrap();
         println!("{:?}", info);
         let raw = std::fs::read(raw).unwrap();
@@ -656,14 +833,25 @@ mod tests {
         while let Some(f) = reader.next_frame().unwrap() {
             let size = f.width * f.height;
             let expected = &raw[n * size * 3 / 2..n * size * 3 / 2 + size];
-            let mean = f.y.iter().zip(expected).map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs() as u64).sum::<u64>() as f64 / size as f64;
+            let mean =
+                f.y.iter()
+                    .zip(expected)
+                    .map(|(a, b)| (*a as i32 - *b as i32).unsigned_abs() as u64)
+                    .sum::<u64>() as f64
+                    / size as f64;
             worst_mean = worst_mean.max(mean);
             assert!(f.time >= last_time, "pictures out of order at {}", n);
             last_time = f.time;
             n += 1;
         }
-        println!("{} pictures, worst mean luma difference {:.4}", n, worst_mean);
-        assert_eq!(n * info.width as usize * info.height as usize * 3 / 2, raw.len());
+        println!(
+            "{} pictures, worst mean luma difference {:.4}",
+            n, worst_mean
+        );
+        assert_eq!(
+            n * info.width as usize * info.height as usize * 3 / 2,
+            raw.len()
+        );
         assert!(worst_mean < 0.3);
     }
 }

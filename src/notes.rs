@@ -135,7 +135,12 @@ pub fn frame_notes() -> Vec<Vec<Part>> {
 
 /// Bounding box (left, top, right, bottom) of a note's points, control points included.
 pub fn bounds(parts: &[Part]) -> (f64, f64, f64, f64) {
-    let mut b = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut b = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
     let mut add = |x: f64, y: f64| b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
     for seg in parts.iter().flatten() {
         match *seg {
@@ -155,7 +160,12 @@ pub fn bounds(parts: &[Part]) -> (f64, f64, f64, f64) {
 pub fn note_color(theme: &Theme) -> String {
     let (t, b) = (hex_to_rgb(&theme.title_color), hex_to_rgb(&theme.bg_color));
     let mix = |t: u8, b: u8| (b as f64 + (t as f64 - b as f64) * OPACITY).round() as u8;
-    format!("#{:02X}{:02X}{:02X}", mix(t.0, b.0), mix(t.1, b.1), mix(t.2, b.2))
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        mix(t.0, b.0),
+        mix(t.1, b.1),
+        mix(t.2, b.2)
+    )
 }
 
 #[cfg(test)]
@@ -174,7 +184,11 @@ mod tests {
 
     #[test]
     fn color_mix() {
-        let theme = Theme { bg_color: "#000000".into(), text_color: "#FFFFFF".into(), title_color: "#FFFFFF".into() };
+        let theme = Theme {
+            bg_color: "#000000".into(),
+            text_color: "#FFFFFF".into(),
+            title_color: "#FFFFFF".into(),
+        };
         assert_eq!(note_color(&theme), "#737373");
     }
 }

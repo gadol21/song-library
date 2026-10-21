@@ -29,7 +29,15 @@ fn synth_mp3(chords: &[[f64; 3]], duration: f64) -> Vec<u8> {
         let ival = (val * 32767.0).clamp(-32767.0, 32767.0).trunc();
         samples.push((ival / 32768.0) as f32);
     }
-    audio::encode_mp3(&Pcm { rate, channels: 1, samples }, 128).unwrap_or_default()
+    audio::encode_mp3(
+        &Pcm {
+            rate,
+            channels: 1,
+            samples,
+        },
+        128,
+    )
+    .unwrap_or_default()
 }
 
 fn dict(v: Value) -> crate::py::Dict {
@@ -46,7 +54,12 @@ pub fn seed_sample_data_if_empty() {
     log::info("Seeding sample songs for Sing-Along Studio...");
 
     // Song 1: Hebrew classic
-    let hebrew = [[261.63, 329.63, 392.00], [220.00, 261.63, 329.63], [174.61, 220.00, 261.63], [196.00, 246.94, 293.66]];
+    let hebrew = [
+        [261.63, 329.63, 392.00],
+        [220.00, 261.63, 329.63],
+        [174.61, 220.00, 261.63],
+        [196.00, 246.94, 293.66],
+    ];
     let song1 = dict(json!({
         "id": "od-lo-tamu",
         "title": "עוד לא תמו כל פלאייך",
@@ -62,7 +75,12 @@ pub fn seed_sample_data_if_empty() {
     let _ = storage::save_song(song1, Some((&synth_mp3(&hebrew, 22.0), ".mp3")), None);
 
     // Song 2: English classic
-    let english = [[220.00, 261.63, 329.63], [174.61, 220.00, 261.63], [196.00, 246.94, 293.66], [261.63, 329.63, 392.00]];
+    let english = [
+        [220.00, 261.63, 329.63],
+        [174.61, 220.00, 261.63],
+        [196.00, 246.94, 293.66],
+        [261.63, 329.63, 392.00],
+    ];
     let song2 = dict(json!({
         "id": "stand-by-me",
         "title": "Stand By Me",

@@ -29,14 +29,19 @@ pub fn default_home(desktop: bool) -> PathBuf {
         return PathBuf::from(home);
     }
     if desktop {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(home_dir).unwrap_or_else(|| PathBuf::from("."));
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
         return base.join(APP_NAME);
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
 }
 
 /// Like Python's Path.resolve() for a path that may not exist: absolute, with "." and ".." removed.
@@ -81,7 +86,10 @@ pub fn parse_env_line(line: &str) -> Option<(String, String)> {
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+    let line = line
+        .strip_prefix("export ")
+        .map(str::trim_start)
+        .unwrap_or(line);
     let (key, rest) = line.split_once('=')?;
     let key = key.trim();
     if key.is_empty() || key.contains(char::is_whitespace) {
@@ -112,7 +120,10 @@ pub fn parse_env_line(line: &str) -> Option<(String, String)> {
         }
         out
     } else {
-        let end = rest.find(" #").or_else(|| rest.find("\t#")).unwrap_or(rest.len());
+        let end = rest
+            .find(" #")
+            .or_else(|| rest.find("\t#"))
+            .unwrap_or(rest.len());
         rest[..end].trim_end().to_string()
     };
     Some((key.to_string(), value))
@@ -120,8 +131,14 @@ pub fn parse_env_line(line: &str) -> Option<(String, String)> {
 
 /// Set variables from a .env file without overriding ones that are already set (like python-dotenv).
 fn load_env_file(path: &Path) {
-    let Ok(text) = std::fs::read_to_string(path) else { return };
-    for (key, value) in text.trim_start_matches('\u{feff}').lines().filter_map(parse_env_line) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for (key, value) in text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(parse_env_line)
+    {
         if std::env::var_os(&key).is_none() {
             std::env::set_var(key, value);
         }
@@ -159,7 +176,10 @@ pub fn api_key(vars: &[&str]) -> Option<String> {
             return Some(value.to_string());
         }
     }
-    let from_proxy = std::env::var("API_KEYS_FROM_PROXY").unwrap_or_default().trim().to_lowercase();
+    let from_proxy = std::env::var("API_KEYS_FROM_PROXY")
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     matches!(from_proxy.as_str(), "1" | "true" | "yes").then(|| PROXY_KEY_PLACEHOLDER.to_string())
 }
 
@@ -177,11 +197,21 @@ pub fn ensure_dirs() {
 pub fn clear_exports() {
     let p = paths();
     for (dir, ext) in [(&p.presentations, "pptx"), (&p.videos, "mp4")] {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         for path in entries.flatten().map(|e| e.path()) {
-            if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            if path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+            {
                 if let Err(e) = std::fs::remove_file(&path) {
-                    crate::log::warn(&format!("Could not delete old export {}: {}", path.display(), e));
+                    crate::log::warn(&format!(
+                        "Could not delete old export {}: {}",
+                        path.display(),
+                        e
+                    ));
                 }
             }
         }
@@ -198,12 +228,21 @@ mod tests {
 
     #[test]
     fn env_lines_like_python_dotenv() {
-        assert_eq!(p(r"SINGALONG_DATA_DIR=C:\Users\omerk\Downloads\Nurit\data"), Some(("SINGALONG_DATA_DIR".into(), r"C:\Users\omerk\Downloads\Nurit\data".into())));
+        assert_eq!(
+            p(r"SINGALONG_DATA_DIR=C:\Users\omerk\Downloads\Nurit\data"),
+            Some((
+                "SINGALONG_DATA_DIR".into(),
+                r"C:\Users\omerk\Downloads\Nurit\data".into()
+            ))
+        );
         assert_eq!(p("A='x y'  # c"), Some(("A".into(), "x y".into())));
         assert_eq!(p(r#"A="a\nb" # c"#), Some(("A".into(), "a\nb".into())));
         assert_eq!(p("export A=1 # c"), Some(("A".into(), "1".into())));
         assert_eq!(p("A="), Some(("A".into(), String::new())));
         assert_eq!(p("# A=1"), None);
-        assert_eq!(p("A=b#notcomment"), Some(("A".into(), "b#notcomment".into())));
+        assert_eq!(
+            p("A=b#notcomment"),
+            Some(("A".into(), "b#notcomment".into()))
+        );
     }
 }

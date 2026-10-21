@@ -20,7 +20,9 @@ const FALLBACK_LINE_HEIGHT: f64 = 1.15;
 const SAFETY: f64 = 0.95;
 
 pub fn bold_arial_candidates() -> Vec<PathBuf> {
-    let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let windir = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     vec![
         windir.join("Fonts").join("arialbd.ttf"),
         PathBuf::from("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
@@ -74,7 +76,8 @@ fn be16(d: &[u8], at: usize) -> Option<u16> {
 }
 
 fn be32(d: &[u8], at: usize) -> Option<u32> {
-    d.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    d.get(at..at + 4)
+        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 impl MeasureFont {
@@ -91,28 +94,47 @@ impl MeasureFont {
         let glyph_range = |g: u16| -> Option<(usize, usize)> {
             let loca = loca?;
             let (a, b) = if loca_long {
-                (be32(loca, g as usize * 4)? as usize, be32(loca, g as usize * 4 + 4)? as usize)
+                (
+                    be32(loca, g as usize * 4)? as usize,
+                    be32(loca, g as usize * 4 + 4)? as usize,
+                )
             } else {
-                (be16(loca, g as usize * 2)? as usize * 2, be16(loca, g as usize * 2 + 2)? as usize * 2)
+                (
+                    be16(loca, g as usize * 2)? as usize * 2,
+                    be16(loca, g as usize * 2 + 2)? as usize * 2,
+                )
             };
             Some((a, b))
         };
         let metrics_glyph = |mut g: u16| -> u16 {
             for _ in 0..8 {
-                let (Some(glyf), Some((start, end))) = (glyf, glyph_range(g)) else { return g };
+                let (Some(glyf), Some((start, end))) = (glyf, glyph_range(g)) else {
+                    return g;
+                };
                 if end <= start || be16(glyf, start).map(|n| n as i16) >= Some(0) {
                     return g;
                 }
                 let mut at = start + 10;
                 let mut next = None;
                 loop {
-                    let (Some(flags), Some(component)) = (be16(glyf, at), be16(glyf, at + 2)) else { break };
+                    let (Some(flags), Some(component)) = (be16(glyf, at), be16(glyf, at + 2))
+                    else {
+                        break;
+                    };
                     if flags & 0x0200 != 0 {
                         next = Some(component);
                         break;
                     }
                     at += 4 + if flags & 0x0001 != 0 { 4 } else { 2 };
-                    at += if flags & 0x0008 != 0 { 2 } else if flags & 0x0040 != 0 { 4 } else if flags & 0x0080 != 0 { 8 } else { 0 };
+                    at += if flags & 0x0008 != 0 {
+                        2
+                    } else if flags & 0x0040 != 0 {
+                        4
+                    } else if flags & 0x0080 != 0 {
+                        8
+                    } else {
+                        0
+                    };
                     if flags & 0x0020 == 0 {
                         break;
                     }
@@ -128,7 +150,9 @@ impl MeasureFont {
         let count = face.number_of_glyphs();
         let advance = (0..count)
             .map(|g| {
-                let units = face.glyph_hor_advance(ttf_parser::GlyphId(metrics_glyph(g))).unwrap_or(0) as i64;
+                let units = face
+                    .glyph_hor_advance(ttf_parser::GlyphId(metrics_glyph(g)))
+                    .unwrap_or(0) as i64;
                 pix_round(mul_fix(units, x_scale))
             })
             .collect();
@@ -150,7 +174,11 @@ impl MeasureFont {
         let mut kern = std::collections::HashMap::new();
         if let Some(table) = face.tables().kern {
             // FreeType's FT_Get_Kerning reads the first horizontal format-0 subtable
-            if let Some(sub) = table.subtables.into_iter().find(|s| s.horizontal && !s.variable) {
+            if let Some(sub) = table
+                .subtables
+                .into_iter()
+                .find(|s| s.horizontal && !s.variable)
+            {
                 if let ttf_parser::kern::Format::Format0(pairs) = sub.format {
                     for i in 0..pairs.pairs.len() {
                         if let Some(p) = pairs.pairs.get(i) {
@@ -165,7 +193,14 @@ impl MeasureFont {
         let hhea_desc = face.descender() as i64;
         let ascent = pix_ceil(mul_fix(hhea_asc, x_scale)) >> 6;
         let descent = -(pix_floor(mul_fix(hhea_desc, x_scale)) >> 6);
-        Some(MeasureFont { cmap, advance, kern, x_scale, ascent, descent })
+        Some(MeasureFont {
+            cmap,
+            advance,
+            kern,
+            x_scale,
+            ascent,
+            descent,
+        })
     }
 
     /// Pillow's ImageFont.getlength(line) at REF_SIZE.
@@ -222,13 +257,22 @@ pub fn line_height_em() -> f64 {
 ///
 /// Each block's widest line must fit box_width, and its lines stacked at line_height (in em) must fit
 /// box_height. Units are whatever the box uses (px, pt).
-pub fn fit_font_size(blocks: &[Vec<String>], box_width: f64, box_height: f64, line_height: f64, max_size: f64) -> f64 {
+pub fn fit_font_size(
+    blocks: &[Vec<String>],
+    box_width: f64,
+    box_height: f64,
+    line_height: f64,
+    max_size: f64,
+) -> f64 {
     let mut size = max_size;
     for lines in blocks {
         if lines.is_empty() {
             continue;
         }
-        let widest = lines.iter().map(|l| text_width_em(l)).fold(f64::NEG_INFINITY, f64::max);
+        let widest = lines
+            .iter()
+            .map(|l| text_width_em(l))
+            .fold(f64::NEG_INFINITY, f64::max);
         if widest > 0.0 {
             size = size.min(box_width * SAFETY / widest);
         }
@@ -251,7 +295,12 @@ mod tests {
         assert_eq!(text_width_em("AV") * 100.0, 138.890625);
         assert_eq!(text_width_em("A V") * 100.0, 166.9375);
         assert_eq!(text_width_em("שלום") * 100.0, 209.0);
-        assert_eq!(text_width_em("עוד לא תמו כל פלאייך, Hello AV To! 123 \u{200f}בית 3\u{200f} מתוך 7\u{200f}  •  ") * 100.0, 2463.71875);
+        assert_eq!(
+            text_width_em(
+                "עוד לא תמו כל פלאייך, Hello AV To! 123 \u{200f}בית 3\u{200f} מתוך 7\u{200f}  •  "
+            ) * 100.0,
+            2463.71875
+        );
         assert_eq!(line_height_em(), 1.13);
     }
 }

@@ -57,36 +57,56 @@ async fn search_pages(client: &Client, title: &str, artist: &str) -> Result<Foun
         "generationConfig": {"thinkingConfig": gemini::thinking_config()},
     });
     let response = client.generate_content(&body).await?;
-    let metadata = response.get("candidates").and_then(|c| c.get(0)).and_then(|c| c.get("groundingMetadata"));
+    let metadata = response
+        .get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("groundingMetadata"));
     let mut links = Vec::new();
     if let Some(Value::Array(chunks)) = metadata.and_then(|m| m.get("groundingChunks")) {
         for chunk in chunks {
             if let Some(web) = chunk.get("web") {
                 let uri = web.get("uri").and_then(Value::as_str).unwrap_or("");
                 if !uri.is_empty() {
-                    links.push((web.get("title").and_then(Value::as_str).unwrap_or("").to_string(), uri.to_string()));
+                    links.push((
+                        web.get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        uri.to_string(),
+                    ));
                 }
             }
         }
     }
     let queries = match metadata.and_then(|m| m.get("webSearchQueries")) {
-        Some(Value::Array(q)) => q.iter().filter_map(Value::as_str).map(String::from).collect(),
+        Some(Value::Array(q)) => q
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
         _ => Vec::new(),
     };
-    Ok(Found { links, queries, cost: gemini::compute_cost(response.get("usageMetadata").unwrap_or(&Value::Null)) })
+    Ok(Found {
+        links,
+        queries,
+        cost: gemini::compute_cost(response.get("usageMetadata").unwrap_or(&Value::Null)),
+    })
 }
 
 // ---------------------------------------------------------------- step 2: fetch
 
 fn is_skipped_host(host: &str) -> bool {
-    SKIPPED_HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{}", h)))
+    SKIPPED_HOSTS
+        .iter()
+        .any(|h| host == *h || host.ends_with(&format!(".{}", h)))
 }
 
 /// The charset parameter of a Content-Type header (as httpx's response.charset_encoding).
 fn header_charset(content_type: &str) -> Option<String> {
     content_type.split(';').skip(1).find_map(|p| {
         let (k, v) = p.split_once('=')?;
-        (k.trim().eq_ignore_ascii_case("charset")).then(|| v.trim().trim_matches('"').trim_matches('\'').to_lowercase())
+        (k.trim().eq_ignore_ascii_case("charset"))
+            .then(|| v.trim().trim_matches('"').trim_matches('\'').to_lowercase())
     })
 }
 
@@ -98,7 +118,10 @@ async fn fetch_page(http: &reqwest::Client, url: &str) -> Option<(String, String
     if response.status().as_u16() != 200 || is_skipped_host(&host) {
         return None;
     }
-    let content_type = response.headers().get("content-type").map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
     if !content_type.as_deref().unwrap_or("html").contains("html") {
         return None;
     }
@@ -117,7 +140,10 @@ async fn fetch_pages(links: &[(String, String)]) -> Vec<(String, String)> {
         .user_agent(USER_AGENT)
         .default_headers({
             let mut h = reqwest::header::HeaderMap::new();
-            h.insert("Accept-Language", reqwest::header::HeaderValue::from_static(ACCEPT_LANGUAGE));
+            h.insert(
+                "Accept-Language",
+                reqwest::header::HeaderValue::from_static(ACCEPT_LANGUAGE),
+            );
             h.insert("Accept", reqwest::header::HeaderValue::from_static("*/*"));
             h
         })
@@ -127,8 +153,14 @@ async fn fetch_pages(links: &[(String, String)]) -> Vec<(String, String)> {
         .read_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
         .build()
         .expect("HTTP client");
-    let candidates: Vec<&String> = links.iter().filter(|(site, _)| !is_skipped_host(site)).map(|(_, url)| url).take(MAX_PAGES * 2).collect();
-    let pages = futures_util::future::join_all(candidates.iter().map(|url| fetch_page(&http, url))).await;
+    let candidates: Vec<&String> = links
+        .iter()
+        .filter(|(site, _)| !is_skipped_host(site))
+        .map(|(_, url)| url)
+        .take(MAX_PAGES * 2)
+        .collect();
+    let pages =
+        futures_util::future::join_all(candidates.iter().map(|url| fetch_page(&http, url))).await;
     pages.into_iter().flatten().take(MAX_PAGES).collect()
 }
 
@@ -146,7 +178,18 @@ fn extract_schema() -> Value {
 }
 
 pub fn build_extract_prompt(title: &str, artist: &str, pages: &[(String, String)]) -> String {
-    let listing: Vec<String> = pages.iter().enumerate().map(|(i, (url, text))| format!("<page number=\"{}\" url=\"{}\">\n{}\n</page>", i + 1, url, text)).collect();
+    let listing: Vec<String> = pages
+        .iter()
+        .enumerate()
+        .map(|(i, (url, text))| {
+            format!(
+                "<page number=\"{}\" url=\"{}\">\n{}\n</page>",
+                i + 1,
+                url,
+                text
+            )
+        })
+        .collect();
     format!(
         "Below are web pages found for the song \"{}\" by {}. Pick the page with the most complete and \
 reliable lyrics of this song and copy its lyrics exactly as written there.
@@ -176,7 +219,11 @@ If none of the pages has the lyrics of this song, answer with page 0 and empty l
 /// Tidy line endings and blank lines.
 pub fn clean_lyrics(raw: &str) -> String {
     let normalized = raw.replace("\r\n", "\n");
-    let joined = normalized.split('\n').map(|l| l.trim_end_matches(py::is_space)).collect::<Vec<_>>().join("\n");
+    let joined = normalized
+        .split('\n')
+        .map(|l| l.trim_end_matches(py::is_space))
+        .collect::<Vec<_>>()
+        .join("\n");
     let re = regex::Regex::new(r"\n{3,}").unwrap();
     py::strip(&re.replace_all(&joined, "\n\n")).to_string()
 }
@@ -187,7 +234,12 @@ struct Extracted {
     cost: Map<String, Value>,
 }
 
-async fn extract_lyrics(client: &Client, title: &str, artist: &str, pages: &[(String, String)]) -> Result<Extracted, GeminiError> {
+async fn extract_lyrics(
+    client: &Client,
+    title: &str,
+    artist: &str,
+    pages: &[(String, String)],
+) -> Result<Extracted, GeminiError> {
     let body = json!({
         "contents": [{"parts": [{"text": build_extract_prompt(title, artist, pages)}], "role": "user"}],
         "generationConfig": {
@@ -200,16 +252,30 @@ async fn extract_lyrics(client: &Client, title: &str, artist: &str, pages: &[(St
     let cost = gemini::compute_cost(response.get("usageMetadata").unwrap_or(&Value::Null));
     let text = gemini::response_text(&response).filter(|t| !t.is_empty());
     let Some(text) = text else {
-        let reason = response.get("candidates").and_then(|c| c.get(0)).and_then(|c| c.get("finishReason")).and_then(Value::as_str).unwrap_or("None");
-        log::warn(&format!("find_lyrics: extraction for {:?} by {:?} gave no answer (finish reason {})", title, artist, reason));
-        return Err(GeminiError(format!("Gemini לא החזיר את המילים (סיבה: {}). אפשר להדביק אותן ידנית.", reason)));
+        let reason = response
+            .get("candidates")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("finishReason"))
+            .and_then(Value::as_str)
+            .unwrap_or("None");
+        log::warn(&format!(
+            "find_lyrics: extraction for {:?} by {:?} gave no answer (finish reason {})",
+            title, artist, reason
+        ));
+        return Err(GeminiError(format!(
+            "Gemini לא החזיר את המילים (סיבה: {}). אפשר להדביק אותן ידנית.",
+            reason
+        )));
     };
     let bad = || GeminiError("התשובה של Gemini לא הייתה בפורמט הצפוי. נסה שוב.".into());
     let answer: Value = serde_json::from_str(&text).map_err(|_| bad())?;
     let answer = answer.as_object().ok_or_else(bad)?;
     let page_number = match answer.get("page") {
         v if !py::truthy(v) => 0,
-        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)).ok_or_else(bad)?,
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
+            .ok_or_else(bad)?,
         Some(Value::String(s)) => py::strip(s).parse().map_err(|_| bad())?,
         Some(Value::Bool(b)) => *b as i64,
         _ => return Err(bad()),
@@ -219,8 +285,20 @@ async fn extract_lyrics(client: &Client, title: &str, artist: &str, pages: &[(St
         Some(Value::String(s)) => clean_lyrics(s),
         _ => return Err(bad()),
     };
-    let source = if page_number >= 1 && page_number as usize <= pages.len() { Some(pages[page_number as usize - 1].0.clone()) } else { None };
-    Ok(Extracted { lyrics: if source.is_some() { lyrics } else { String::new() }, source_url: source, cost })
+    let source = if page_number >= 1 && page_number as usize <= pages.len() {
+        Some(pages[page_number as usize - 1].0.clone())
+    } else {
+        None
+    };
+    Ok(Extracted {
+        lyrics: if source.is_some() {
+            lyrics
+        } else {
+            String::new()
+        },
+        source_url: source,
+        cost,
+    })
 }
 
 // ---------------------------------------------------------------- together
@@ -235,10 +313,14 @@ fn add_costs(mut total: Map<String, Value>, cost: &Map<String, Value>) -> Map<St
         let v = total[key].as_f64().unwrap_or(0.0) + cost[key].as_f64().unwrap_or(0.0);
         total.insert(key.into(), json!(v));
     }
-    let mut modalities = total["input_tokens_by_modality"].as_object().cloned().unwrap_or_default();
+    let mut modalities = total["input_tokens_by_modality"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     if let Some(m) = cost["input_tokens_by_modality"].as_object() {
         for (name, count) in m {
-            let v = modalities.get(name).and_then(Value::as_i64).unwrap_or(0) + count.as_i64().unwrap_or(0);
+            let v = modalities.get(name).and_then(Value::as_i64).unwrap_or(0)
+                + count.as_i64().unwrap_or(0);
             modalities.insert(name.clone(), json!(v));
         }
     }
@@ -250,7 +332,9 @@ fn add_costs(mut total: Map<String, Value>, cost: &Map<String, Value>) -> Map<St
 pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>, GeminiError> {
     let (title, artist) = (py::strip(title), py::strip(artist));
     if title.is_empty() || artist.is_empty() {
-        return Err(GeminiError("יש למלא גם שם שיר וגם שם אמן כדי לחפש מילים.".into()));
+        return Err(GeminiError(
+            "יש למלא גם שם שיר וגם שם אמן כדי לחפש מילים.".into(),
+        ));
     }
     let client = Client::new(gemini::api_key()?);
     let found = search_pages(&client, title, artist).await?;
@@ -264,11 +348,16 @@ pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>
         pages.iter().map(|p| p.0.as_str()).collect::<Vec<_>>()
     ));
     if pages.is_empty() {
-        return Err(GeminiError("לא נמצאו דפי מילים לשיר הזה. בדוק את שם השיר והאמן, או הדבק את המילים ידנית.".into()));
+        return Err(GeminiError(
+            "לא נמצאו דפי מילים לשיר הזה. בדוק את שם השיר והאמן, או הדבק את המילים ידנית.".into(),
+        ));
     }
     let result = extract_lyrics(&client, title, artist, &pages).await?;
     if result.lyrics.is_empty() {
-        return Err(GeminiError("לא נמצאו מילים לשיר הזה בדפים שנמצאו. בדוק את שם השיר והאמן, או הדבק את המילים ידנית.".into()));
+        return Err(GeminiError(
+            "לא נמצאו מילים לשיר הזה בדפים שנמצאו. בדוק את שם השיר והאמן, או הדבק את המילים ידנית."
+                .into(),
+        ));
     }
 
     let mut cost = add_costs(found.cost, &result.cost);
@@ -293,6 +382,9 @@ mod tests {
 
     #[test]
     fn lyrics_cleanup_matches_python() {
-        assert_eq!(clean_lyrics("שורה ראשונה  \r\nשורה שניה\n\n\n\nבית שני\n"), "שורה ראשונה\nשורה שניה\n\nבית שני");
+        assert_eq!(
+            clean_lyrics("שורה ראשונה  \r\nשורה שניה\n\n\n\nבית שני\n"),
+            "שורה ראשונה\nשורה שניה\n\nבית שני"
+        );
     }
 }

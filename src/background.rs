@@ -48,7 +48,13 @@ fn light_text(theme: &Theme) -> bool {
 fn stage_brightness(song: &Dict, theme: &Theme) -> f32 {
     match song.get("stage_brightness").and_then(py::float) {
         Some(v) if (0.0..=200.0).contains(&v) => v as f32,
-        _ => if light_text(theme) { 45.0 } else { 150.0 },
+        _ => {
+            if light_text(theme) {
+                45.0
+            } else {
+                150.0
+            }
+        }
     }
 }
 
@@ -73,12 +79,28 @@ pub struct Image {
 pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
     match kind_of(song) {
         Kind::Blank => None,
-        Kind::Aurora => Some(format!("aurora {} {} {}", theme.bg_color, glow_color(song, theme), theme.text_color)),
-        Kind::Spotlight => Some(format!("spotlight {} {} {} {}", theme.bg_color, light_color(song, theme), theme.text_color, stage_brightness(song, theme))),
+        Kind::Aurora => Some(format!(
+            "aurora {} {} {}",
+            theme.bg_color,
+            glow_color(song, theme),
+            theme.text_color
+        )),
+        Kind::Spotlight => Some(format!(
+            "spotlight {} {} {} {}",
+            theme.bg_color,
+            light_color(song, theme),
+            theme.text_color,
+            stage_brightness(song, theme)
+        )),
         Kind::Ai => {
             let id = py::get_str(song, "id", "");
             let file = ai_file(id);
-            let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            let stamp = std::fs::metadata(&file)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
             file.exists().then(|| format!("ai {} {}", id, stamp))
         }
     }
@@ -89,13 +111,21 @@ pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
-        Kind::Spotlight => Some(spotlight(theme, &light_color(song, theme), stage_brightness(song, theme))),
+        Kind::Spotlight => Some(spotlight(
+            theme,
+            &light_color(song, theme),
+            stage_brightness(song, theme),
+        )),
         Kind::Ai => {
             let bytes = std::fs::read(ai_file(py::get_str(song, "id", ""))).ok()?;
             match decode(&bytes).map(|(w, h, rgb)| fit_to_slide(w, h, &rgb)) {
                 Ok(rgb) => Some(Image { rgb }),
                 Err(e) => {
-                    crate::log::warn(&format!("The AI background of {} could not be read: {}", py::get_str(song, "id", ""), e));
+                    crate::log::warn(&format!(
+                        "The AI background of {} could not be read: {}",
+                        py::get_str(song, "id", ""),
+                        e
+                    ));
                     None
                 }
             }
@@ -112,7 +142,11 @@ fn to_f(c: (u8, u8, u8)) -> Rgb {
 }
 
 fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 fn luminance(c: Rgb) -> f32 {
@@ -131,7 +165,11 @@ fn rgb_to_hsl(c: Rgb) -> (f32, f32, f32) {
         return (0.0, 0.0, l);
     }
     let d = max - min;
-    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == c[0] {
         (c[1] - c[2]) / d + if c[1] < c[2] { 6.0 } else { 0.0 }
     } else if max == c[1] {
@@ -166,14 +204,21 @@ fn vivid(c: Rgb, shift: f32) -> Rgb {
 }
 
 fn to_bytes(c: Rgb) -> [u8; 3] {
-    [(c[0].clamp(0.0, 1.0) * 255.0).round() as u8, (c[1].clamp(0.0, 1.0) * 255.0).round() as u8, (c[2].clamp(0.0, 1.0) * 255.0).round() as u8]
+    [
+        (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
 }
 
 fn paint(f: impl Fn(f32, f32) -> Rgb) -> Image {
     let mut rgb = vec![0u8; WIDTH * HEIGHT * 3];
     for (i, px) in rgb.chunks_exact_mut(3).enumerate() {
         // Both coordinates are in units of the slide's width, so circles stay round
-        let (x, y) = ((i % WIDTH) as f32 / WIDTH as f32, (i / WIDTH) as f32 / WIDTH as f32);
+        let (x, y) = (
+            (i % WIDTH) as f32 / WIDTH as f32,
+            (i / WIDTH) as f32 / WIDTH as f32,
+        );
         px.copy_from_slice(&to_bytes(f(x, y)));
     }
     Image { rgb }
@@ -210,15 +255,27 @@ fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
     let title = to_f(hex_to_rgb(light));
     let light_text = light_text(theme);
     // The stage is the background color made darker or lighter by the brightness setting
-    let base = if brightness <= 100.0 { mix(bg, [0.0; 3], 1.0 - brightness / 100.0) } else { mix(bg, [1.0; 3], (brightness - 100.0) / 100.0) };
+    let base = if brightness <= 100.0 {
+        mix(bg, [0.0; 3], 1.0 - brightness / 100.0)
+    } else {
+        mix(bg, [1.0; 3], (brightness - 100.0) / 100.0)
+    };
     let warm = mix(vivid(title, 0.0), [1.0, 0.93, 0.76], 0.7);
-    let lit = if light_text { mix(base, vivid(title, 0.0), 0.28) } else { [1.0; 3] };
+    let lit = if light_text {
+        mix(base, vivid(title, 0.0), 0.28)
+    } else {
+        [1.0; 3]
+    };
     let aspect = HEIGHT as f32 / WIDTH as f32;
     paint(|x, y| {
         let mut c = base;
         // The haze around the top of the beam
         let (dx, dy) = ((x - 0.5) / 0.75, (y + 0.08) / 0.75);
-        c = mix(c, lit, 0.55 * (1.0 - smoothstep(0.0, 1.0, (dx * dx + dy * dy).sqrt())).powf(1.5));
+        c = mix(
+            c,
+            lit,
+            0.55 * (1.0 - smoothstep(0.0, 1.0, (dx * dx + dy * dy).sqrt())).powf(1.5),
+        );
         // The cone: apex just above the top edge, soft sides, fading with distance
         let (ax, ay) = (x - 0.5, y + 0.04 * aspect);
         let angle = ax.atan2(ay).abs().to_degrees();
@@ -231,7 +288,11 @@ fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
         // Vignette
         let (vx, vy) = ((x - 0.5) / 0.5, (y - 0.5 * aspect) / (0.5 * aspect));
         let edge = smoothstep(0.7, 1.45, (vx * vx + vy * vy).sqrt());
-        mix(c, if light_text { [0.0; 3] } else { base }, if light_text { 0.45 * edge } else { 0.0 })
+        mix(
+            c,
+            if light_text { [0.0; 3] } else { base },
+            if light_text { 0.45 * edge } else { 0.0 },
+        )
     })
 }
 
@@ -263,9 +324,15 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
         let (w, h) = (info.width as usize, info.height as usize);
         let rgb: Vec<u8> = match info.color_type {
             png::ColorType::Rgb => data.to_vec(),
-            png::ColorType::Rgba => data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect(),
+            png::ColorType::Rgba => data
+                .chunks_exact(4)
+                .flat_map(|p| [p[0], p[1], p[2]])
+                .collect(),
             png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g]).collect(),
-            png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0]]).collect(),
+            png::ColorType::GrayscaleAlpha => data
+                .chunks_exact(2)
+                .flat_map(|p| [p[0], p[0], p[0]])
+                .collect(),
             png::ColorType::Indexed => return Err("unexpected palette picture".into()),
         };
         return Ok((w, h, rgb));
@@ -291,7 +358,10 @@ pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     }
     // Cover: scale until both sides are filled, then take the middle
     let scale = (WIDTH as f32 / w as f32).max(HEIGHT as f32 / h as f32);
-    let (off_x, off_y) = ((w as f32 * scale - WIDTH as f32) / 2.0, (h as f32 * scale - HEIGHT as f32) / 2.0);
+    let (off_x, off_y) = (
+        (w as f32 * scale - WIDTH as f32) / 2.0,
+        (h as f32 * scale - HEIGHT as f32) / 2.0,
+    );
     let mut out = vec![0u8; WIDTH * HEIGHT * 3];
     for y in 0..HEIGHT {
         let sy = ((y as f32 + 0.5 + off_y) / scale - 0.5).clamp(0.0, (h - 1) as f32);
@@ -341,7 +411,10 @@ mod tests {
 
     #[test]
     fn procedural_backgrounds_keep_the_middle_calm_and_dark() {
-        for img in [aurora(&theme(), &theme().title_color), spotlight(&theme(), &theme().title_color, 45.0)] {
+        for img in [
+            aurora(&theme(), &theme().title_color),
+            spotlight(&theme(), &theme().title_color, 45.0),
+        ] {
             assert_eq!(img.rgb.len(), WIDTH * HEIGHT * 3);
             // Light text must stay readable: the middle of the slide is dark
             let mid = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 3;
@@ -352,10 +425,21 @@ mod tests {
 
     #[test]
     fn a_brighter_stage_is_brighter() {
-        let mean = |img: Image| img.rgb.iter().map(|&v| v as u64).sum::<u64>() / img.rgb.len() as u64;
+        let mean =
+            |img: Image| img.rgb.iter().map(|&v| v as u64).sum::<u64>() / img.rgb.len() as u64;
         let t = theme();
-        let (dim, normal, bright) = (mean(spotlight(&t, &t.title_color, 20.0)), mean(spotlight(&t, &t.title_color, 45.0)), mean(spotlight(&t, &t.title_color, 160.0)));
-        assert!(dim < normal && normal < bright, "{} {} {}", dim, normal, bright);
+        let (dim, normal, bright) = (
+            mean(spotlight(&t, &t.title_color, 20.0)),
+            mean(spotlight(&t, &t.title_color, 45.0)),
+            mean(spotlight(&t, &t.title_color, 160.0)),
+        );
+        assert!(
+            dim < normal && normal < bright,
+            "{} {} {}",
+            dim,
+            normal,
+            bright
+        );
         let mut song = Dict::new();
         assert_eq!(stage_brightness(&song, &theme()), 45.0);
         song.insert("stage_brightness".into(), 120.into());

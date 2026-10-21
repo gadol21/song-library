@@ -51,7 +51,10 @@ pub fn check_frame_rate(frame_rate: f64) -> Result<f64, String> {
     if (MIN_FRAME_RATE..=MAX_FRAME_RATE).contains(&frame_rate) {
         Ok(frame_rate)
     } else {
-        Err(format!("קצב הפריימים חייב להיות בין {} ל-{} פריימים לשנייה", MIN_FRAME_RATE as i64, MAX_FRAME_RATE as i64))
+        Err(format!(
+            "קצב הפריימים חייב להיות בין {} ל-{} פריימים לשנייה",
+            MIN_FRAME_RATE as i64, MAX_FRAME_RATE as i64
+        ))
     }
 }
 
@@ -85,24 +88,37 @@ fn ass_color(hex: &str, alpha: u8) -> String {
 
 fn verse_lines(verse: &Value) -> Vec<String> {
     let text = verse.get("text").and_then(Value::as_str).unwrap_or("");
-    py::strip(text).split('\n').map(py::strip).filter(|l| !l.is_empty()).map(String::from).collect()
+    py::strip(text)
+        .split('\n')
+        .map(py::strip)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 /// Largest ASS Fontsize at which every block of lines fits the box. libass treats Fontsize as the font's line
 /// height (ascent + descent), not its em size, so fit in em units and convert.
-fn fit_ass_font_size(blocks: &[Vec<String>], box_width: f64, box_height: f64, max_size: f64) -> i64 {
+fn fit_ass_font_size(
+    blocks: &[Vec<String>],
+    box_width: f64,
+    box_height: f64,
+    max_size: f64,
+) -> i64 {
     let lh = line_height_em();
     let em = fit_font_size(blocks, box_width, box_height, lh, max_size / lh);
     (em * lh) as i64
 }
 
 fn start_of(v: &Value) -> f64 {
-    v.get("start_time").filter(|t| py::truthy(Some(t))).and_then(py::float).unwrap_or(0.0)
+    v.get("start_time")
+        .filter(|t| py::truthy(Some(t)))
+        .and_then(py::float)
+        .unwrap_or(0.0)
 }
 
 /// Untimed verses (start_time missing or null) are not shown in the video.
 fn is_timed(v: &Value) -> bool {
-    v.get("start_time").map_or(false, |t| py::float(t).is_some())
+    v.get("start_time").is_some_and(|t| py::float(t).is_some())
 }
 
 /// The karaoke ramps of a verse that has timed lines (`lines`, as AI line timing stores them): per word (per line where
@@ -123,9 +139,18 @@ pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize
         if !same(line.get("text")?.as_str()?, text) {
             return None;
         }
-        let words = line.get("words").and_then(Value::as_array).filter(|w| !w.is_empty());
+        let words = line
+            .get("words")
+            .and_then(Value::as_array)
+            .filter(|w| !w.is_empty());
         // Compared without spaces: words of a language written without them (Japanese) are single characters
-        let words_match = words.is_some_and(|w| w.iter().filter_map(|x| x.get("text").and_then(Value::as_str)).flat_map(str::chars).filter(|c| !c.is_whitespace()).eq(text.chars().filter(|c| !c.is_whitespace())));
+        let words_match = words.is_some_and(|w| {
+            w.iter()
+                .filter_map(|x| x.get("text").and_then(Value::as_str))
+                .flat_map(str::chars)
+                .filter(|c| !c.is_whitespace())
+                .eq(text.chars().filter(|c| !c.is_whitespace()))
+        });
         if let (Some(words), true) = (words, words_match) {
             for w in words {
                 let n = letters(w.get("text")?.as_str()?);
@@ -147,8 +172,14 @@ pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize
 
 /// Letters colored at time t (fractional while a word is being sung).
 fn sung_at(steps: &[(f64, f64, usize, usize)], t: f64) -> f64 {
-    let Some(&(start, end, before, n)) = steps.iter().rev().find(|s| s.0 <= t) else { return 0.0 };
-    let done = if end > start { ((t - start) / (end - start)).clamp(0.0, 1.0) } else { 1.0 };
+    let Some(&(start, end, before, n)) = steps.iter().rev().find(|s| s.0 <= t) else {
+        return 0.0;
+    };
+    let done = if end > start {
+        ((t - start) / (end - start)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     before as f64 + n as f64 * done
 }
 
@@ -165,10 +196,20 @@ fn sung_until(v: &Value) -> Option<f64> {
     let start = start_of(v);
     let from_words = karaoke_steps(v).and_then(|_| {
         let line = v.get("lines")?.as_array()?.last()?;
-        let word = line.get("words").and_then(Value::as_array).and_then(|w| w.last()).and_then(|w| w.get("end_time"));
+        let word = line
+            .get("words")
+            .and_then(Value::as_array)
+            .and_then(|w| w.last())
+            .and_then(|w| w.get("end_time"));
         word.or_else(|| line.get("end_time")).and_then(py::float)
     });
-    from_words.or_else(|| v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float)).filter(|&e| e > start)
+    from_words
+        .or_else(|| {
+            v.get("end_time")
+                .filter(|t| py::truthy(Some(t)))
+                .and_then(py::float)
+        })
+        .filter(|&e| e > start)
 }
 
 /// When each slide appears, for verses sorted by start: up to `SLIDE_LEAD_SECONDS` before the verse's first word, but never
@@ -180,7 +221,9 @@ pub fn slide_starts(verses: &[Value]) -> Vec<f64> {
         let start = start_of(v).max(0.0);
         let earliest = match i {
             0 => 0.0,
-            _ => sung_until(&verses[i - 1]).map_or(start, |e| e + SLIDE_LEAD_MARGIN).max(shown[i - 1]),
+            _ => sung_until(&verses[i - 1])
+                .map_or(start, |e| e + SLIDE_LEAD_MARGIN)
+                .max(shown[i - 1]),
         };
         shown.push((start - SLIDE_LEAD_SECONDS).max(earliest).min(start));
     }
@@ -195,13 +238,31 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         Some(Value::Array(v)) => v.iter().filter(|v| is_timed(v)).cloned().collect(),
         _ => Vec::new(),
     };
-    verses.sort_by(|a, b| start_of(a).partial_cmp(&start_of(b)).unwrap_or(std::cmp::Ordering::Equal));
-    let header_text = if artist.is_empty() { title.to_string() } else { format!("{} - {}", title, artist) };
+    verses.sort_by(|a, b| {
+        start_of(a)
+            .partial_cmp(&start_of(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let header_text = if artist.is_empty() {
+        title.to_string()
+    } else {
+        format!("{} - {}", title, artist)
+    };
 
     // One font size for the whole song: the largest at which its longest verse still fits
-    let header_size = fit_ass_font_size(&[vec![header_text.clone()]], VIDEO_W - 2.0 * HEADER_MARGIN_X as f64, HEADER_HEIGHT, MAX_HEADER_SIZE);
+    let header_size = fit_ass_font_size(
+        &[vec![header_text.clone()]],
+        VIDEO_W - 2.0 * HEADER_MARGIN_X as f64,
+        HEADER_HEIGHT,
+        MAX_HEADER_SIZE,
+    );
     let blocks: Vec<Vec<String>> = verses.iter().map(verse_lines).collect();
-    let verse_size = MIN_VERSE_SIZE.max(fit_ass_font_size(&blocks, VIDEO_W - 2.0 * VERSE_MARGIN_X as f64, VERSE_HEIGHT, MAX_VERSE_SIZE));
+    let verse_size = MIN_VERSE_SIZE.max(fit_ass_font_size(
+        &blocks,
+        VIDEO_W - 2.0 * VERSE_MARGIN_X as f64,
+        VERSE_HEIGHT,
+        MAX_VERSE_SIZE,
+    ));
 
     let title_col = ass_color(&theme.title_color, 0);
     let highlight_col = ass_color(&crate::theme::highlight_color(song, &theme.text_color), 0);
@@ -211,7 +272,11 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
 
     // (outline color, outline width, shadow) per text color
     let look = |color: &str, outline: u32, shadow: u32| {
-        if is_dark(color) { ("&H00000000", 1, 0) } else { ("&H00000000", outline, shadow) }
+        if is_dark(color) {
+            ("&H00000000", 1, 0)
+        } else {
+            ("&H00000000", outline, shadow)
+        }
     };
     let (header_outline, header_border, header_shadow) = look(&theme.title_color, 2, 1);
     let (next_outline, next_border, next_shadow) = look(&theme.text_color, 2, 1);
@@ -246,20 +311,30 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         let start = start_of(v).max(0.0);
         let show = shown[idx];
         // End: until the next verse starts, or end_time, or start + 6s
-        let end_time = v.get("end_time").filter(|t| py::truthy(Some(t))).and_then(py::float);
+        let end_time = v
+            .get("end_time")
+            .filter(|t| py::truthy(Some(t)))
+            .and_then(py::float);
         let end = match end_time {
             // The last verse stays until the end of the song
             _ if idx + 1 == verses.len() && total_duration > start => total_duration,
             Some(e) if e > start => e,
             _ if idx + 1 < verses.len() => {
                 let next = &verses[idx + 1];
-                let next_start = next.get("start_time").filter(|t| py::truthy(Some(t))).and_then(py::float).unwrap_or(start + 5.0);
+                let next_start = next
+                    .get("start_time")
+                    .filter(|t| py::truthy(Some(t)))
+                    .and_then(py::float)
+                    .unwrap_or(start + 5.0);
                 (start + 1.0).max(next_start - 0.2)
             }
             _ => total_duration.min(start + 6.0),
         };
         // The next slide may appear before this verse's end: make room for it
-        let end = shown.get(idx + 1).map_or(end, |&next| end.min(next)).max(show);
+        let end = shown
+            .get(idx + 1)
+            .map_or(end, |&next| end.min(next))
+            .max(show);
         let formatted = verse_lines(v).join("\\N");
         let (start_s, end_s) = (format_ass_time(show), format_ass_time(end));
         match karaoke_steps(v) {
@@ -274,22 +349,44 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
                     // Frames showing the same thing are one event
                     if (value - current).abs() > 1e-9 {
                         if t > at + 0.005 {
-                            lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(t), current, formatted));
+                            lines.push(format!(
+                                "Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}",
+                                format_ass_time(at),
+                                format_ass_time(t),
+                                current,
+                                formatted
+                            ));
                             at = t;
                         }
                         current = value;
                     }
                     t = next;
                 }
-                lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}", format_ass_time(at), format_ass_time(end), current, formatted));
+                lines.push(format!(
+                    "Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}{}",
+                    format_ass_time(at),
+                    format_ass_time(end),
+                    current,
+                    formatted
+                ));
             }
-            None => lines.push(format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{}", start_s, end_s, formatted)),
+            None => lines.push(format!(
+                "Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{}",
+                start_s, end_s, formatted
+            )),
         }
         if idx + 1 < verses.len() {
             let next_lines = verse_lines(&verses[idx + 1]);
             let first_line = next_lines.first().cloned().unwrap_or_default();
-            let label = if detect_language(&first_line) == "he" { "הבא: " } else { "Next: " };
-            lines.push(format!("Dialogue: 0,{},{},NextVerse,,0,0,0,,{}{}", start_s, end_s, label, first_line));
+            let label = if detect_language(&first_line) == "he" {
+                "הבא: "
+            } else {
+                "Next: "
+            };
+            lines.push(format!(
+                "Dialogue: 0,{},{},NextVerse,,0,0,0,,{}{}",
+                start_s, end_s, label, first_line
+            ));
         }
     }
     lines.join("\n")
@@ -335,8 +432,14 @@ struct Event {
 }
 
 fn parse_color(s: &str) -> (u8, u8, u8, u8) {
-    let v = u32::from_str_radix(s.trim_start_matches("&H").trim_start_matches("&h"), 16).unwrap_or(0);
-    ((v & 0xFF) as u8, ((v >> 8) & 0xFF) as u8, ((v >> 16) & 0xFF) as u8, ((v >> 24) & 0xFF) as u8)
+    let v =
+        u32::from_str_radix(s.trim_start_matches("&H").trim_start_matches("&h"), 16).unwrap_or(0);
+    (
+        (v & 0xFF) as u8,
+        ((v >> 8) & 0xFF) as u8,
+        ((v >> 16) & 0xFF) as u8,
+        ((v >> 24) & 0xFF) as u8,
+    )
 }
 
 fn parse_script(script: &str) -> (Vec<Style>, Vec<Event>) {
@@ -437,12 +540,17 @@ impl Font {
         let data: &'static [u8] = Box::leak(std::fs::read(path).ok()?.into_boxed_slice());
         let face = ttf_parser::Face::parse(data, 0).ok()?;
         let (asc, desc) = match face.tables().os2 {
-            Some(os2) if os2.windows_ascender() as i32 + os2.windows_descender() as i32 != 0 => {
-                (os2.windows_ascender() as f64, os2.windows_descender().unsigned_abs() as f64)
-            }
+            Some(os2) if os2.windows_ascender() as i32 + os2.windows_descender() as i32 != 0 => (
+                os2.windows_ascender() as f64,
+                os2.windows_descender().unsigned_abs() as f64,
+            ),
             _ => (face.ascender() as f64, (face.descender() as f64).abs()),
         };
-        Some(Font { data, win_ascent: asc, win_descent: desc })
+        Some(Font {
+            data,
+            win_ascent: asc,
+            win_descent: desc,
+        })
     }
 
     fn face(&self) -> rustybuzz::Face<'static> {
@@ -454,7 +562,9 @@ fn font_candidates(bold: bool) -> Vec<PathBuf> {
     if bold {
         return crate::text_fit::bold_arial_candidates();
     }
-    let windir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let windir = std::env::var_os("WINDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     vec![
         windir.join("Fonts").join("arial.ttf"),
         PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf"),
@@ -503,10 +613,20 @@ fn shape_line(font: &Font, text: &str) -> ShapedLine {
     let mut buffer = rustybuzz::UnicodeBuffer::new();
     buffer.push_str(text);
     buffer.set_direction(rustybuzz::Direction::LeftToRight);
-    let kern_off = [rustybuzz::Feature::new(ttf_parser::Tag::from_bytes(b"kern"), 0, ..)];
+    let kern_off = [rustybuzz::Feature::new(
+        ttf_parser::Tag::from_bytes(b"kern"),
+        0,
+        ..,
+    )];
     let out = rustybuzz::shape(&face, &kern_off, buffer);
     for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
-        glyphs.push(Placed { glyph: info.glyph_id as u16, x: pen, dx: pos.x_offset as f64, dy: pos.y_offset as f64, cluster: info.cluster as usize });
+        glyphs.push(Placed {
+            glyph: info.glyph_id as u16,
+            x: pen,
+            dx: pos.x_offset as f64,
+            dy: pos.y_offset as f64,
+            cluster: info.cluster as usize,
+        });
         pen += pos.x_advance as f64;
     }
     ShapedLine { glyphs, width: pen }
@@ -564,7 +684,10 @@ fn wrap_line(font: &Font, text: &str, max_units: f64) -> Vec<String> {
     let mut bounds: Vec<usize> = vec![0];
     bounds.extend(&breaks);
     bounds.push(words.len());
-    bounds.windows(2).map(|w| words[w[0]..w[1]].join(" ")).collect()
+    bounds
+        .windows(2)
+        .map(|w| words[w[0]..w[1]].join(" "))
+        .collect()
 }
 
 // ---------------------------------------------------------------- drawing
@@ -578,13 +701,20 @@ struct PathSink<'a> {
 
 impl ttf_parser::OutlineBuilder for PathSink<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
-        self.pb.move_to(self.x + x * self.scale, self.y - y * self.scale);
+        self.pb
+            .move_to(self.x + x * self.scale, self.y - y * self.scale);
     }
     fn line_to(&mut self, x: f32, y: f32) {
-        self.pb.line_to(self.x + x * self.scale, self.y - y * self.scale);
+        self.pb
+            .line_to(self.x + x * self.scale, self.y - y * self.scale);
     }
     fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.pb.quad_to(self.x + x1 * self.scale, self.y - y1 * self.scale, self.x + x * self.scale, self.y - y * self.scale);
+        self.pb.quad_to(
+            self.x + x1 * self.scale,
+            self.y - y1 * self.scale,
+            self.x + x * self.scale,
+            self.y - y * self.scale,
+        );
     }
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
         self.pb.cubic_to(
@@ -617,7 +747,15 @@ impl Frame {
     }
 
     /// Blend a color through a coverage mask placed at (left, top).
-    fn blend(&mut self, mask: &[u8], mw: usize, mh: usize, left: i64, top: i64, color: (u8, u8, u8, u8)) {
+    fn blend(
+        &mut self,
+        mask: &[u8],
+        mw: usize,
+        mh: usize,
+        left: i64,
+        top: i64,
+        color: (u8, u8, u8, u8),
+    ) {
         let opacity = (255 - color.3 as u32) as f32 / 255.0;
         if opacity <= 0.0 {
             return;
@@ -648,13 +786,25 @@ impl Frame {
 }
 
 /// Coverage mask of a path (filled, or stroked with round joins) within a box.
-fn coverage(path: &tiny_skia::Path, stroke_width: Option<f32>, w: usize, h: usize, dx: f32, dy: f32) -> Vec<u8> {
+fn coverage(
+    path: &tiny_skia::Path,
+    stroke_width: Option<f32>,
+    w: usize,
+    h: usize,
+    dx: f32,
+    dy: f32,
+) -> Vec<u8> {
     let mut mask = tiny_skia::Mask::new(w as u32, h as u32).expect("mask size");
     let transform = tiny_skia::Transform::from_translate(dx, dy);
     match stroke_width {
         None => mask.fill_path(path, tiny_skia::FillRule::Winding, true, transform),
         Some(width) => {
-            let stroke = tiny_skia::Stroke { width, line_join: tiny_skia::LineJoin::Round, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+            let stroke = tiny_skia::Stroke {
+                width,
+                line_join: tiny_skia::LineJoin::Round,
+                line_cap: tiny_skia::LineCap::Round,
+                ..Default::default()
+            };
             if let Some(stroked) = path.stroke(&stroke, 1.0) {
                 mask.fill_path(&stroked, tiny_skia::FillRule::Winding, true, transform);
             }
@@ -666,7 +816,10 @@ fn coverage(path: &tiny_skia::Path, stroke_width: Option<f32>, w: usize, h: usiz
 /// The `{\hl N}` override at the start of an event's text: how many letters (spaces not counted) are already sung; the
 /// fraction is the part of the next letter that is colored so far (a word fills in gradually).
 fn sung_letters(text: &str) -> f64 {
-    text.strip_prefix("{\\hl").and_then(|rest| rest.split('}').next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0.0)
+    text.strip_prefix("{\\hl")
+        .and_then(|rest| rest.split('}').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0.0)
 }
 
 /// The text of an event without its leading `{\hl N}` override.
@@ -747,12 +900,17 @@ type Rect = (usize, usize, usize, usize);
 
 fn glyph_rect(g: &SungGlyph) -> Option<Rect> {
     let (l, t) = (g.left.max(0), g.top.max(0));
-    let (r, b) = ((g.left + g.w as i64).min(OUTPUT_W as i64), (g.top + g.h as i64).min(OUTPUT_H as i64));
+    let (r, b) = (
+        (g.left + g.w as i64).min(OUTPUT_W as i64),
+        (g.top + g.h as i64).min(OUTPUT_H as i64),
+    );
     (r > l && b > t).then_some((l as usize, t as usize, r as usize, b as usize))
 }
 
 fn union(a: Option<Rect>, b: Rect) -> Rect {
-    a.map_or(b, |a| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+    a.map_or(b, |a| {
+        (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+    })
 }
 
 /// Whether glyph `i` of a shaped line sits in a right-to-left stretch: the glyphs go left to right on screen, so there the
@@ -771,7 +929,11 @@ fn glyph_is_rtl(glyphs: &[Placed], i: usize, text: &str) -> bool {
 
 /// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text. A karaoke event is drawn
 /// without any sung part; its glyphs come back for `draw_sung`.
-fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<KaraokeGlyphs>, String> {
+fn draw_event(
+    frame: &mut Frame,
+    style: &Style,
+    text: &str,
+) -> Result<Option<KaraokeGlyphs>, String> {
     let collect = text.starts_with("{\\hl");
     let font = font(style.bold)?;
     let scale = OUTPUT_H as f64 / VIDEO_H; // ScaledBorderAndShadow: borders scale with the canvas too
@@ -835,13 +997,23 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
                 face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
                 if let Some(glyph_path) = glyph_pb.finish() {
                     let b = glyph_path.bounds();
-                    let (gl, gt) = ((b.left() as f64).floor() as i64 - 1, (b.top() as f64).floor() as i64 - 1);
+                    let (gl, gt) = (
+                        (b.left() as f64).floor() as i64 - 1,
+                        (b.top() as f64).floor() as i64 - 1,
+                    );
                     let gw = ((b.right() as f64).ceil() as i64 - gl + 1).max(1) as usize;
                     let gh = ((b.bottom() as f64).ceil() as i64 - gt + 1).max(1) as usize;
-                    let next = line.glyphs.iter().find(|n| n.x > g.x).map_or(line.width, |n| n.x);
+                    let next = line
+                        .glyphs
+                        .iter()
+                        .find(|n| n.x > g.x)
+                        .map_or(line.width, |n| n.x);
                     let rtl = glyph_is_rtl(&line.glyphs, gi, &lines[i]);
                     sung_glyphs.push(SungGlyph {
-                        index: letters_before + lines[i].get(..g.cluster).map_or(0, |head| head.chars().filter(|c| !c.is_whitespace()).count()),
+                        index: letters_before
+                            + lines[i].get(..g.cluster).map_or(0, |head| {
+                                head.chars().filter(|c| !c.is_whitespace()).count()
+                            }),
                         left: gl,
                         top: gt,
                         w: gw,
@@ -855,8 +1027,12 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
             }
         }
     }
-    let karaoke = collect.then(|| KaraokeGlyphs { glyphs: sung_glyphs });
-    let Some(path) = pb.finish() else { return Ok(karaoke) };
+    let karaoke = collect.then_some(KaraokeGlyphs {
+        glyphs: sung_glyphs,
+    });
+    let Some(path) = pb.finish() else {
+        return Ok(karaoke);
+    };
 
     let border = style.outline * scale;
     let shadow = style.shadow * scale;
@@ -880,7 +1056,14 @@ fn draw_event(frame: &mut Frame, style: &Style, text: &str) -> Result<Option<Kar
     if shadow > 0.0 && border > 0.0 {
         // Shadow: the outlined shape, offset
         let mut shadow_mask = coverage(&path, None, w, h, dx + shadow as f32, dy + shadow as f32);
-        let ring = coverage(&path, Some((2.0 * border) as f32), w, h, dx + shadow as f32, dy + shadow as f32);
+        let ring = coverage(
+            &path,
+            Some((2.0 * border) as f32),
+            w,
+            h,
+            dx + shadow as f32,
+            dy + shadow as f32,
+        );
         for (s, r) in shadow_mask.iter_mut().zip(ring) {
             *s = (*s).max(r);
         }
@@ -959,7 +1142,11 @@ impl ScreenPlan {
         times.sort_by(|a, b| a.partial_cmp(b).unwrap());
         times.dedup();
         events.sort_by_key(|e| (e.layer, e.order));
-        ScreenPlan { times, styles, events }
+        ScreenPlan {
+            times,
+            styles,
+            events,
+        }
     }
 
     pub fn count(&self) -> usize {
@@ -969,14 +1156,24 @@ impl ScreenPlan {
     /// Draw screen i (shown from times[i] to times[i + 1]) over the backdrop. Screens that differ only in how much of a
     /// karaoke verse is sung share one plainly drawn picture (kept in `cache`, so a caller should render consecutive
     /// screens with the same cache and always over the same backdrop); the sung part is added on top of it.
-    pub fn render(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Frame, String> {
+    pub fn render(
+        &self,
+        i: usize,
+        backdrop: &Frame,
+        cache: &mut ScreenCache,
+    ) -> Result<Frame, String> {
         let active = self.prepare(i, backdrop, cache)?;
         let mut frame = cache.base.clone().expect("base was just drawn");
         // Sung parts go over everything else; the only karaoke events are on the topmost layer
         let mut next = 0;
         for e in &active {
             if e.text.starts_with("{\\hl") {
-                draw_sung(&mut frame, &self.styles[e.style], &cache.karaoke[next], sung_letters(&e.text));
+                draw_sung(
+                    &mut frame,
+                    &self.styles[e.style],
+                    &cache.karaoke[next],
+                    sung_letters(&e.text),
+                );
                 next += 1;
             }
         }
@@ -985,15 +1182,27 @@ impl ScreenPlan {
 
     /// The same screen as `render`, as the YUV picture the encoder takes. Karaoke screens that follow each other change
     /// only around the letters sung since the previous one, so only that part is drawn and converted again.
-    pub fn render_yuv(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Vec<u8>, String> {
+    pub fn render_yuv(
+        &self,
+        i: usize,
+        backdrop: &Frame,
+        cache: &mut ScreenCache,
+    ) -> Result<Vec<u8>, String> {
         let active = self.prepare(i, backdrop, cache)?;
-        let karaoke_events: Vec<&&Event> = active.iter().filter(|e| e.text.starts_with("{\\hl")).collect();
+        let karaoke_events: Vec<&&Event> = active
+            .iter()
+            .filter(|e| e.text.starts_with("{\\hl"))
+            .collect();
         if cache.base_yuv.is_none() {
             cache.base_yuv = Some(to_yuv420(cache.base.as_ref().expect("base was just drawn")));
         }
         let base_yuv = cache.base_yuv.as_ref().expect("just made");
         let [event] = karaoke_events[..] else {
-            return if karaoke_events.is_empty() { Ok(base_yuv.clone()) } else { Ok(to_yuv420(&self.render(i, backdrop, cache)?)) };
+            return if karaoke_events.is_empty() {
+                Ok(base_yuv.clone())
+            } else {
+                Ok(to_yuv420(&self.render(i, backdrop, cache)?))
+            };
         };
         let style = &self.styles[event.style];
         let (whole, part) = {
@@ -1012,7 +1221,10 @@ impl ScreenPlan {
         let glyphs = &cache.karaoke[0].glyphs;
         // The letter sung part-way last time is reconverted too (it is put back to plain below)
         let mut dirty = cache.partial.take();
-        for g in glyphs.iter().filter(|g| g.index >= cache.applied && g.index < whole) {
+        for g in glyphs
+            .iter()
+            .filter(|g| g.index >= cache.applied && g.index < whole)
+        {
             draw_glyph(work, style, g, 1.0);
             if let Some(r) = glyph_rect(g) {
                 dirty = Some(union(dirty, r));
@@ -1022,8 +1234,13 @@ impl ScreenPlan {
         // The letter being sung now: drawn for this screen only, its plain pixels are kept to put back
         let mut saved: Option<(Rect, Vec<u8>)> = None;
         if part > 0.0 {
-            let partial_glyphs: Vec<&SungGlyph> = glyphs.iter().filter(|g| g.index == whole).collect();
-            if let Some(rect) = partial_glyphs.iter().filter_map(|g| glyph_rect(g)).fold(None, |acc, r| Some(union(acc, r))) {
+            let partial_glyphs: Vec<&SungGlyph> =
+                glyphs.iter().filter(|g| g.index == whole).collect();
+            if let Some(rect) = partial_glyphs
+                .iter()
+                .filter_map(|g| glyph_rect(g))
+                .fold(None, |acc, r| Some(union(acc, r)))
+            {
                 saved = Some((rect, copy_rect(&work.rgb, rect)));
                 for g in partial_glyphs {
                     draw_glyph(work, style, g, part);
@@ -1043,11 +1260,29 @@ impl ScreenPlan {
     }
 
     /// Make sure `cache` holds the plain picture of screen i, and return the events shown on it.
-    fn prepare(&self, i: usize, backdrop: &Frame, cache: &mut ScreenCache) -> Result<Vec<&Event>, String> {
+    fn prepare(
+        &self,
+        i: usize,
+        backdrop: &Frame,
+        cache: &mut ScreenCache,
+    ) -> Result<Vec<&Event>, String> {
         let t = self.times[i];
-        let active: Vec<&Event> = self.events.iter().filter(|e| e.start <= t && t < e.end).collect();
-        let key: Vec<(usize, &str)> = active.iter().map(|e| (e.style, without_hl(&e.text))).collect();
-        let cached = cache.base.is_some() && cache.key.len() == key.len() && cache.key.iter().zip(&key).all(|(a, b)| a.0 == b.0 && a.1 == b.1);
+        let active: Vec<&Event> = self
+            .events
+            .iter()
+            .filter(|e| e.start <= t && t < e.end)
+            .collect();
+        let key: Vec<(usize, &str)> = active
+            .iter()
+            .map(|e| (e.style, without_hl(&e.text)))
+            .collect();
+        let cached = cache.base.is_some()
+            && cache.key.len() == key.len()
+            && cache
+                .key
+                .iter()
+                .zip(&key)
+                .all(|(a, b)| a.0 == b.0 && a.1 == b.1);
         if !cached {
             let mut base = backdrop.clone();
             let mut karaoke = Vec::new();
@@ -1083,7 +1318,13 @@ pub struct ScreenCache {
 }
 
 fn copy_rect(rgb: &[u8], (x0, y0, x1, y1): Rect) -> Vec<u8> {
-    (y0..y1).flat_map(|y| rgb[(y * OUTPUT_W + x0) * 3..(y * OUTPUT_W + x1) * 3].iter().copied()).collect()
+    (y0..y1)
+        .flat_map(|y| {
+            rgb[(y * OUTPUT_W + x0) * 3..(y * OUTPUT_W + x1) * 3]
+                .iter()
+                .copied()
+        })
+        .collect()
 }
 
 fn paste_rect(rgb: &mut [u8], (x0, y0, x1, y1): Rect, rows: &[u8]) {
@@ -1106,14 +1347,21 @@ fn to_yuv420(frame: &Frame) -> Vec<u8> {
 /// rectangle grows to even coordinates, as a chroma sample covers 2x2 pixels.
 fn convert_region(rgb: &[u8], out: &mut [u8], (x0, y0, x1, y1): Rect) {
     let (w, h) = (OUTPUT_W, OUTPUT_H);
-    let (x0, y0, x1, y1) = (x0 & !1, y0 & !1, ((x1 + 1) & !1).min(w), ((y1 + 1) & !1).min(h));
+    let (x0, y0, x1, y1) = (
+        x0 & !1,
+        y0 & !1,
+        ((x1 + 1) & !1).min(w),
+        ((y1 + 1) & !1).min(h),
+    );
     let (y_plane, uv) = out.split_at_mut(w * h);
     let (u_plane, v_plane) = uv.split_at_mut(w * h / 4);
     for y in y0..y1 {
         for x in x0..x1 {
             let p = (y * w + x) * 3;
             let (r, g, b) = (rgb[p] as f32, rgb[p + 1] as f32, rgb[p + 2] as f32);
-            y_plane[y * w + x] = (16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0).round().clamp(0.0, 255.0) as u8;
+            y_plane[y * w + x] = (16.0 + (65.481 * r + 128.553 * g + 24.966 * b) / 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
         }
     }
     for cy in y0 / 2..y1 / 2 {
@@ -1126,8 +1374,12 @@ fn convert_region(rgb: &[u8], out: &mut [u8], (x0, y0, x1, y1): Rect) {
                 }
             }
             let (r, g, b) = (sum[0] / 4.0, sum[1] / 4.0, sum[2] / 4.0);
-            u_plane[cy * (w / 2) + cx] = (128.0 + (-37.797 * r - 74.203 * g + 112.0 * b) / 255.0).round().clamp(0.0, 255.0) as u8;
-            v_plane[cy * (w / 2) + cx] = (128.0 + (112.0 * r - 93.786 * g - 18.214 * b) / 255.0).round().clamp(0.0, 255.0) as u8;
+            u_plane[cy * (w / 2) + cx] = (128.0 + (-37.797 * r - 74.203 * g + 112.0 * b) / 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            v_plane[cy * (w / 2) + cx] = (128.0 + (112.0 * r - 93.786 * g - 18.214 * b) / 255.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
         }
     }
 }
@@ -1147,28 +1399,43 @@ impl VideoEncoder {
             .skip_frames(false)
             .rate_control_mode(RateControlMode::Quality)
             .bitrate(BitRate::from_bps(8_000_000))
-            .qp(if imported { QpRange::new(28, 36) } else { QpRange::new(18, 26) })
+            .qp(if imported {
+                QpRange::new(28, 36)
+            } else {
+                QpRange::new(18, 26)
+            })
             .usage_type(UsageType::CameraVideoRealTime) // ScreenContentRealTime gave the same picture and size, 3x slower
             .intra_frame_period(IntraFramePeriod::from_num_frames(keyframe_interval))
             .scene_change_detect(true)
             .adaptive_quantization(false)
             .background_detection(false)
             .vui(VuiConfig::bt601());
-        let mut encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| e.to_string())?;
+        let mut encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config)
+            .map_err(|e| e.to_string())?;
         // OpenH264 logs "bEnableFrameSkip = 0, bitrate can't be controlled..." while initializing (on the first
         // frame), before the crate applies its own quiet level. Frame skipping must stay off (every screen has to
         // appear on time), so silence the log first. 25 = ENCODER_OPTION_TRACE_LEVEL, 0 = WELS_LOG_QUIET.
         unsafe {
             let mut level: i32 = 0;
-            encoder.raw_api().set_option(25, std::ptr::addr_of_mut!(level).cast());
+            encoder
+                .raw_api()
+                .set_option(25, std::ptr::addr_of_mut!(level).cast());
         }
-        Ok(VideoEncoder { encoder, sps: Vec::new(), pps: Vec::new() })
+        Ok(VideoEncoder {
+            encoder,
+            sps: Vec::new(),
+            pps: Vec::new(),
+        })
     }
 
     /// Encode one frame; returns (length-prefixed NAL units, is keyframe).
     pub(crate) fn encode(&mut self, yuv: &[u8]) -> Result<(Vec<u8>, bool), String> {
         let src = openh264::formats::YUVSlices::new(
-            (&yuv[..OUTPUT_W * OUTPUT_H], &yuv[OUTPUT_W * OUTPUT_H..OUTPUT_W * OUTPUT_H * 5 / 4], &yuv[OUTPUT_W * OUTPUT_H * 5 / 4..]),
+            (
+                &yuv[..OUTPUT_W * OUTPUT_H],
+                &yuv[OUTPUT_W * OUTPUT_H..OUTPUT_W * OUTPUT_H * 5 / 4],
+                &yuv[OUTPUT_W * OUTPUT_H * 5 / 4..],
+            ),
             (OUTPUT_W, OUTPUT_H),
             (OUTPUT_W, OUTPUT_W / 2, OUTPUT_W / 2),
         );
@@ -1179,7 +1446,13 @@ impl VideoEncoder {
             let layer = bs.layer(l).unwrap();
             for n in 0..layer.nal_count() {
                 let nal = layer.nal_unit(n).unwrap();
-                let start = if nal.starts_with(&[0, 0, 0, 1]) { 4 } else if nal.starts_with(&[0, 0, 1]) { 3 } else { 0 };
+                let start = if nal.starts_with(&[0, 0, 0, 1]) {
+                    4
+                } else if nal.starts_with(&[0, 0, 1]) {
+                    3
+                } else {
+                    0
+                };
                 let body = &nal[start..];
                 if body.is_empty() {
                     continue;
@@ -1207,13 +1480,19 @@ const PICTURE_SHARE: f64 = 0.99;
 /// Like `report`, but never moves the bar back (several threads report at once and may arrive out of order).
 fn report_at_least(progress: &Option<Progress>, fraction: f64) {
     if let Some(p) = progress {
-        p.fetch_max((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+        p.fetch_max(
+            (fraction.clamp(0.0, 1.0) * 1000.0) as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 
 fn report(progress: &Option<Progress>, fraction: f64) {
     if let Some(p) = progress {
-        p.store((fraction.clamp(0.0, 1.0) * 1000.0) as u32, std::sync::atomic::Ordering::Relaxed);
+        p.store(
+            (fraction.clamp(0.0, 1.0) * 1000.0) as u32,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 }
 
@@ -1240,7 +1519,11 @@ enum Segment {
 /// What a group of pictures is made of
 enum Work<'a> {
     /// Frames `start..end` of a song's lyrics screens, drawn right before they are encoded
-    Lyrics { song: &'a LyricsSong, start: usize, end: usize },
+    Lyrics {
+        song: &'a LyricsSong,
+        start: usize,
+        end: usize,
+    },
     /// Pictures of an imported video, still to be fitted onto the canvas
     Video(Vec<std::sync::Arc<h264::SourceFrame>>),
 }
@@ -1261,7 +1544,12 @@ const FRAME_TICKS: u64 = 1000;
 
 /// Encode one group of pictures (the first of them a keyframe). The pictures are made one at a time and let go as soon as
 /// they are encoded, so the memory use does not depend on how long the movie is.
-fn encode_group(group: &Group, frames_done: &std::sync::atomic::AtomicUsize, total_frames: usize, progress: &Option<Progress>) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
+fn encode_group(
+    group: &Group,
+    frames_done: &std::sync::atomic::AtomicUsize,
+    total_frames: usize,
+    progress: &Option<Progress>,
+) -> Result<(Vec<OutSample>, Vec<u8>, Vec<u8>), String> {
     let mut encoder = VideoEncoder::new(group.keyframe_interval, group.imported)?;
     let mut samples: Vec<OutSample> = Vec::new();
     let mut encode_frame = |encoder: &mut VideoEncoder, yuv: &[u8]| -> Result<(), String> {
@@ -1269,11 +1557,19 @@ fn encode_group(group: &Group, frames_done: &std::sync::atomic::AtomicUsize, tot
         match samples.last_mut() {
             // A skipped frame: the previous picture just lasts longer
             Some(last) if data.is_empty() => last.duration += FRAME_TICKS as u32,
-            _ => samples.push(OutSample { data, duration: FRAME_TICKS as u32, cts: 0, sync }),
+            _ => samples.push(OutSample {
+                data,
+                duration: FRAME_TICKS as u32,
+                cts: 0,
+                sync,
+            }),
         }
         // Every frame counts, so the bar moves smoothly instead of once per group of pictures
         let finished = frames_done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        report_at_least(progress, PICTURE_SHARE * finished as f64 / total_frames as f64);
+        report_at_least(
+            progress,
+            PICTURE_SHARE * finished as f64 / total_frames as f64,
+        );
         Ok(())
     };
     match &group.work {
@@ -1289,7 +1585,11 @@ fn encode_group(group: &Group, frames_done: &std::sync::atomic::AtomicUsize, tot
                 }
                 let (screen, run_len) = song.runs[ri];
                 let take = (run_start + run_len - n).min(end - n);
-                let yuv = if screen == usize::MAX { to_yuv420(&song.backdrop) } else { song.plan.render_yuv(screen, &song.backdrop, &mut cache)? };
+                let yuv = if screen == usize::MAX {
+                    to_yuv420(&song.backdrop)
+                } else {
+                    song.plan.render_yuv(screen, &song.backdrop, &mut cache)?
+                };
                 for _ in 0..take {
                     encode_frame(&mut encoder, &yuv)?;
                 }
@@ -1300,8 +1600,12 @@ fn encode_group(group: &Group, frames_done: &std::sync::atomic::AtomicUsize, tot
             // Pictures of an imported video repeat when the movie runs at a higher rate: fit each one only once
             let mut fitted: Option<(*const h264::SourceFrame, Vec<u8>)> = None;
             for frame in frames {
-                if !matches!(&fitted, Some((seen, _)) if std::ptr::eq(*seen, std::sync::Arc::as_ptr(frame))) {
-                    fitted = Some((std::sync::Arc::as_ptr(frame), h264::fit_to_canvas(frame, OUTPUT_W, OUTPUT_H)));
+                if !matches!(&fitted, Some((seen, _)) if std::ptr::eq(*seen, std::sync::Arc::as_ptr(frame)))
+                {
+                    fitted = Some((
+                        std::sync::Arc::as_ptr(frame),
+                        h264::fit_to_canvas(frame, OUTPUT_W, OUTPUT_H),
+                    ));
                 }
                 if let Some((_, yuv)) = &fitted {
                     encode_frame(&mut encoder, yuv)?;
@@ -1328,7 +1632,12 @@ struct Movie {
 }
 
 impl Movie {
-    fn new(fps: f64, audio_rate: u32, audio_channels: usize, progress: Option<Progress>) -> Result<Movie, String> {
+    fn new(
+        fps: f64,
+        audio_rate: u32,
+        audio_channels: usize,
+        progress: Option<Progress>,
+    ) -> Result<Movie, String> {
         // x264's default keyframe interval
         let timescale = (fps * FRAME_TICKS as f64).round() as u32;
         Ok(Movie {
@@ -1361,44 +1670,60 @@ impl Movie {
             })
             .sum::<usize>()
             .max(1);
-        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .max(1);
         let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, Group)>(workers);
         let receiver = std::sync::Mutex::new(receiver);
         let failed = AtomicBool::new(false);
         let frames_done = AtomicUsize::new(0);
         type Done = (usize, Vec<OutSample>, Vec<u8>, Vec<u8>);
-        let (produced, results): (Result<(), String>, Vec<Result<Vec<Done>, String>>) = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers)
-                .map(|_| {
-                    scope.spawn(|| -> Result<Vec<Done>, String> {
-                        let mut done = Vec::new();
-                        let mut error: Option<String> = None;
-                        loop {
-                            let next = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                            let Ok((i, group)) = next else { break };
-                            if error.is_some() {
-                                continue; // keep emptying the channel so the feeding thread never blocks
-                            }
-                            match encode_group(&group, &frames_done, total_frames, &self.progress) {
-                                Ok((samples, sps, pps)) => done.push((i, samples, sps, pps)),
-                                Err(e) => {
-                                    failed.store(true, Ordering::Relaxed);
-                                    error = Some(e);
+        let (produced, results): (Result<(), String>, Vec<Result<Vec<Done>, String>>) =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|_| {
+                        scope.spawn(|| -> Result<Vec<Done>, String> {
+                            let mut done = Vec::new();
+                            let mut error: Option<String> = None;
+                            loop {
+                                let next =
+                                    receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                                let Ok((i, group)) = next else { break };
+                                if error.is_some() {
+                                    continue; // keep emptying the channel so the feeding thread never blocks
+                                }
+                                match encode_group(
+                                    &group,
+                                    &frames_done,
+                                    total_frames,
+                                    &self.progress,
+                                ) {
+                                    Ok((samples, sps, pps)) => done.push((i, samples, sps, pps)),
+                                    Err(e) => {
+                                        failed.store(true, Ordering::Relaxed);
+                                        error = Some(e);
+                                    }
                                 }
                             }
-                        }
-                        match error {
-                            Some(e) => Err(e),
-                            None => Ok(done),
-                        }
+                            match error {
+                                Some(e) => Err(e),
+                                None => Ok(done),
+                            }
+                        })
                     })
-                })
-                .collect();
-            let produced = self.feed_groups(keyint, &sender, &failed);
-            drop(sender);
-            let results = handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("video encoder thread failed".into()))).collect();
-            (produced, results)
-        });
+                    .collect();
+                let produced = self.feed_groups(keyint, &sender, &failed);
+                drop(sender);
+                let results = handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err("video encoder thread failed".into()))
+                    })
+                    .collect();
+                (produced, results)
+            });
         let mut all: Vec<Done> = Vec::new();
         for r in results {
             all.extend(r?);
@@ -1417,7 +1742,12 @@ impl Movie {
     }
 
     /// Hand the groups of pictures to the encoding threads, in order.
-    fn feed_groups<'a>(&'a self, keyint: usize, sender: &std::sync::mpsc::SyncSender<(usize, Group<'a>)>, failed: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    fn feed_groups<'a>(
+        &'a self,
+        keyint: usize,
+        sender: &std::sync::mpsc::SyncSender<(usize, Group<'a>)>,
+        failed: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         let mut index = 0;
         let mut send = |group: Group<'a>| -> bool {
@@ -1429,8 +1759,16 @@ impl Movie {
             match segment {
                 Segment::Lyrics(song) => {
                     for start in (0..song.frames).step_by(keyint) {
-                        let work = Work::Lyrics { song, start, end: (start + keyint).min(song.frames) };
-                        if !send(Group { work, keyframe_interval: keyint as u32, imported: false }) {
+                        let work = Work::Lyrics {
+                            song,
+                            start,
+                            end: (start + keyint).min(song.frames),
+                        };
+                        if !send(Group {
+                            work,
+                            keyframe_interval: keyint as u32,
+                            imported: false,
+                        }) {
                             return Ok(());
                         }
                     }
@@ -1443,16 +1781,31 @@ impl Movie {
                     for n in 0..*frames {
                         // The picture shown at this moment of the video: the last one that has started
                         let at = n as f64 / self.fps + 0.001;
-                        while upcoming.as_ref().is_some_and(|f| f.time <= at || current.is_none()) {
+                        while upcoming
+                            .as_ref()
+                            .is_some_and(|f| f.time <= at || current.is_none())
+                        {
                             current = upcoming.take().map(std::sync::Arc::new);
                             upcoming = reader.next_frame()?;
                         }
                         pictures.push(current.clone().ok_or("בסרטון אין תמונות")?);
-                        if pictures.len() >= IMPORT_GROUP && !send(Group { work: Work::Video(std::mem::take(&mut pictures)), keyframe_interval: IMPORT_GROUP as u32, imported: true }) {
+                        if pictures.len() >= IMPORT_GROUP
+                            && !send(Group {
+                                work: Work::Video(std::mem::take(&mut pictures)),
+                                keyframe_interval: IMPORT_GROUP as u32,
+                                imported: true,
+                            })
+                        {
                             return Ok(());
                         }
                     }
-                    if !pictures.is_empty() && !send(Group { work: Work::Video(pictures), keyframe_interval: IMPORT_GROUP as u32, imported: true }) {
+                    if !pictures.is_empty()
+                        && !send(Group {
+                            work: Work::Video(pictures),
+                            keyframe_interval: IMPORT_GROUP as u32,
+                            imported: true,
+                        })
+                    {
                         return Ok(());
                     }
                 }
@@ -1463,15 +1816,27 @@ impl Movie {
 
     /// Add one song: its screens for `length` seconds and its audio (padded or cut to the same length). Nothing is
     /// drawn yet; that happens in `encode_video`.
-    fn add_song(&mut self, plan: ScreenPlan, backdrop: Frame, length: f64, pcm: Option<&audio::Pcm>) -> Result<(), String> {
+    fn add_song(
+        &mut self,
+        plan: ScreenPlan,
+        backdrop: Frame,
+        length: f64,
+        pcm: Option<&audio::Pcm>,
+    ) -> Result<(), String> {
         let count = plan.count();
         let segment_start = self.video_time;
         let fps = self.fps;
         // Each change moves to the first frame at or after it, so every screen lasts whole frames
-        let first_frame: Vec<i64> = plan.times.iter().map(|t| (py::round_to(t * fps, 6)).ceil() as i64).collect();
+        let first_frame: Vec<i64> = plan
+            .times
+            .iter()
+            .map(|t| (py::round_to(t * fps, 6)).ceil() as i64)
+            .collect();
         let frames = ((length * fps) - 1e-9).ceil().max(1.0) as i64;
         // Runs of frames showing the same screen: (screen, frames)
-        let valid: Vec<usize> = (0..count).filter(|&i| first_frame[i + 1] > first_frame[i]).collect();
+        let valid: Vec<usize> = (0..count)
+            .filter(|&i| first_frame[i + 1] > first_frame[i])
+            .collect();
         let mut runs: Vec<(usize, usize)> = Vec::new();
         let mut at = 0;
         for n in 0..frames {
@@ -1489,17 +1854,30 @@ impl Movie {
             }
         }
         let frames = frames as usize;
-        self.segments.push(Segment::Lyrics(LyricsSong { plan, backdrop, runs, frames }));
+        self.segments.push(Segment::Lyrics(LyricsSong {
+            plan,
+            backdrop,
+            runs,
+            frames,
+        }));
         self.video_time += frames as u64 * FRAME_TICKS;
         self.add_audio(segment_start, pcm);
         Ok(())
     }
 
     /// Add a karaoke video as it is, for `length` seconds, with its own sound (padded or cut to the same length).
-    fn add_imported(&mut self, path: &Path, length: f64, pcm: Option<&audio::Pcm>) -> Result<(), String> {
+    fn add_imported(
+        &mut self,
+        path: &Path,
+        length: f64,
+        pcm: Option<&audio::Pcm>,
+    ) -> Result<(), String> {
         let segment_start = self.video_time;
         let frames = ((length * self.fps) - 1e-9).ceil().max(1.0) as usize;
-        self.segments.push(Segment::Imported { path: path.to_path_buf(), frames });
+        self.segments.push(Segment::Imported {
+            path: path.to_path_buf(),
+            frames,
+        });
         self.video_time += frames as u64 * FRAME_TICKS;
         self.add_audio(segment_start, pcm);
         Ok(())
@@ -1512,7 +1890,8 @@ impl Movie {
         let start = self.pcm.len();
         if let Some(p) = pcm {
             let converted = convert_pcm(p, self.audio_rate, self.audio_channels);
-            self.pcm.extend_from_slice(&converted[..converted.len().min(want)]);
+            self.pcm
+                .extend_from_slice(&converted[..converted.len().min(want)]);
         }
         self.pcm.resize(start + want, 0.0);
     }
@@ -1523,7 +1902,15 @@ impl Movie {
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
         let frames = self.pcm.len() / self.audio_channels;
         let units = aac.encode_all(&self.pcm)?;
-        let audio_samples: Vec<OutSample> = units.into_iter().map(|data| OutSample { data, duration: 1024, cts: 0, sync: true }).collect();
+        let audio_samples: Vec<OutSample> = units
+            .into_iter()
+            .map(|data| OutSample {
+                data,
+                duration: 1024,
+                cts: 0,
+                sync: true,
+            })
+            .collect();
         let video = OutTrack {
             handler: *b"vide",
             timescale: self.video_timescale,
@@ -1538,7 +1925,12 @@ impl Movie {
         let audio = OutTrack {
             handler: *b"soun",
             timescale: self.audio_rate,
-            sample_entry: mp4::mp4a_entry(self.audio_channels as u16, self.audio_rate, &aac.config, audio_bitrate),
+            sample_entry: mp4::mp4a_entry(
+                self.audio_channels as u16,
+                self.audio_rate,
+                &aac.config,
+                audio_bitrate,
+            ),
             width: 0,
             height: 0,
             edits: vec![(audio_ms, aac.delay as i64)],
@@ -1560,7 +1952,10 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
         if channels == p_channels {
             p.samples[base + ch]
         } else if channels == 1 {
-            (0..p_channels.min(2)).map(|c| p.samples[base + c]).sum::<f32>() / p_channels.min(2) as f32
+            (0..p_channels.min(2))
+                .map(|c| p.samples[base + c])
+                .sum::<f32>()
+                / p_channels.min(2) as f32
         } else {
             p.samples[base + ch.min(p_channels - 1)]
         }
@@ -1576,7 +1971,11 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
         let frac = (pos - i as f64) as f32;
         for ch in 0..channels {
             let a = if i < frames_in { pick(i, ch) } else { 0.0 };
-            let b = if i + 1 < frames_in { pick(i + 1, ch) } else { a };
+            let b = if i + 1 < frames_in {
+                pick(i + 1, ch)
+            } else {
+                a
+            };
             out.push(a + (b - a) * frac);
         }
     }
@@ -1587,8 +1986,16 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
 /// duration, else derived from the verses.
 fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
     // An imported karaoke video brings its own sound
-    let source = if storage::is_video_song(song) { "video_path" } else { "audio_path" };
-    let audio_path = song.get(source).and_then(Value::as_str).map(PathBuf::from).filter(|p| p.exists());
+    let source = if storage::is_video_song(song) {
+        "video_path"
+    } else {
+        "audio_path"
+    };
+    let audio_path = song
+        .get(source)
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .filter(|p| p.exists());
     let mut duration = song.get("duration").and_then(py::float).unwrap_or(0.0);
     let mut pcm = None;
     if let Some(path) = &audio_path {
@@ -1598,7 +2005,11 @@ fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
         }
         match audio::decode(path) {
             Ok(p) => pcm = Some(audio::to_stereo_or_mono(p)),
-            Err(e) => crate::log::warn(&format!("Audio of {} could not be decoded: {}", path.display(), e)),
+            Err(e) => crate::log::warn(&format!(
+                "Audio of {} could not be decoded: {}",
+                path.display(),
+                e
+            )),
         }
     }
     if duration <= 0.0 {
@@ -1611,7 +2022,12 @@ fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
         } else {
             verses
                 .iter()
-                .map(|v| v.get("end_time").filter(|e| py::truthy(Some(e))).and_then(py::float).unwrap_or_else(|| start_of(v) + 5.0))
+                .map(|v| {
+                    v.get("end_time")
+                        .filter(|e| py::truthy(Some(e)))
+                        .and_then(py::float)
+                        .unwrap_or_else(|| start_of(v) + 5.0)
+                })
                 .fold(f64::NEG_INFINITY, f64::max)
                 + 3.0
         };
@@ -1622,7 +2038,11 @@ fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
 fn output_path(prefix: &str) -> Result<PathBuf, String> {
     let dir = &paths().videos;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(format!("{}_{}.mp4", py::clean_prefix(prefix), py::time_now() as i64)))
+    Ok(dir.join(format!(
+        "{}_{}.mp4",
+        py::clean_prefix(prefix),
+        py::time_now() as i64
+    )))
 }
 
 /// Constant frame rate used at least for songs whose words are highlighted one by one: at low rates two words sung
@@ -1638,16 +2058,30 @@ fn imported_video(song: &Dict) -> Option<PathBuf> {
 }
 
 /// Render several songs one after another into one MP4.
-fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: f64, out_path: &Path, progress: Option<Progress>) -> Result<(), String> {
-    let frame_rate = if songs.iter().any(has_word_timing) { frame_rate.max(KARAOKE_FRAME_RATE) } else { frame_rate };
+fn render_songs(
+    songs: &[Dict],
+    theme: &Theme,
+    frame_rate: f64,
+    out_path: &Path,
+    progress: Option<Progress>,
+) -> Result<(), String> {
+    let frame_rate = if songs.iter().any(has_word_timing) {
+        frame_rate.max(KARAOKE_FRAME_RATE)
+    } else {
+        frame_rate
+    };
     // An imported video keeps its own smoothness: the movie runs at least at its rate (the whole movie has one rate)
     let mut frame_rate = frame_rate;
     for song in songs {
         if storage::is_video_song(song) && imported_video(song).is_none() {
-            return Err(format!("קובץ הסרטון של השיר \"{}\" חסר", py::get_str(song, "title", "")));
+            return Err(format!(
+                "קובץ הסרטון של השיר \"{}\" חסר",
+                py::get_str(song, "title", "")
+            ));
         }
         if let Some(path) = imported_video(song) {
-            let info = h264::probe(&path).map_err(|e| format!("{}: {}", py::get_str(song, "title", ""), e))?;
+            let info = h264::probe(&path)
+                .map_err(|e| format!("{}: {}", py::get_str(song, "title", ""), e))?;
             frame_rate = frame_rate.max(info.fps.round().min(MAX_FRAME_RATE));
         }
     }
@@ -1673,17 +2107,35 @@ fn render_songs(songs: &[Dict], theme: &Theme, frame_rate: f64, out_path: &Path,
 }
 
 /// Render a 1080p MP4 karaoke video for a song; returns its path.
-pub fn generate_karaoke_video(song: &Dict, filename_prefix: &str, theme: Option<&Dict>, frame_rate: f64, progress: Option<Progress>) -> Result<PathBuf, String> {
+pub fn generate_karaoke_video(
+    song: &Dict,
+    filename_prefix: &str,
+    theme: Option<&Dict>,
+    frame_rate: f64,
+    progress: Option<Progress>,
+) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     let theme = resolve_theme(theme);
     let id = py::get_str(song, "id", filename_prefix);
     let out = output_path(id)?;
-    render_songs(std::slice::from_ref(song), &theme, frame_rate, &out, progress)?;
+    render_songs(
+        std::slice::from_ref(song),
+        &theme,
+        frame_rate,
+        &out,
+        progress,
+    )?;
     Ok(out)
 }
 
 /// Render one MP4 with all songs of a performance, one after another; returns its path.
-pub fn generate_performance_video(songs: &[Dict], filename_prefix: &str, theme: Option<&Dict>, frame_rate: f64, progress: Option<Progress>) -> Result<PathBuf, String> {
+pub fn generate_performance_video(
+    songs: &[Dict],
+    filename_prefix: &str,
+    theme: Option<&Dict>,
+    frame_rate: f64,
+    progress: Option<Progress>,
+) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     if songs.is_empty() {
         return Err("No songs provided for performance video".into());
@@ -1720,7 +2172,10 @@ mod tests {
                 {"text": "No way", "start_time": 3.0, "end_time": 4.0, "words": []}]
         });
         // Per word: (start, end, letters before, letters): "Listen," 7, "baby" 4, then the whole line "No way" (5 letters)
-        assert_eq!(karaoke_steps(&verse), Some(vec![(1.0, 1.5, 0, 7), (1.5, 2.0, 7, 4), (3.0, 4.0, 11, 5)]));
+        assert_eq!(
+            karaoke_steps(&verse),
+            Some(vec![(1.0, 1.5, 0, 7), (1.5, 2.0, 7, 4), (3.0, 4.0, 11, 5)])
+        );
         let steps = karaoke_steps(&verse).unwrap();
         assert_eq!(sung_at(&steps, 0.5), 0.0);
         assert_eq!(sung_at(&steps, 1.25), 3.5);
@@ -1745,7 +2200,15 @@ mod tests {
                 {"text": "っ", "start_time": 1.6, "end_time": 1.8},
                 {"text": "て", "start_time": 1.8, "end_time": 2.0}]}]
         });
-        assert_eq!(karaoke_steps(&verse), Some(vec![(1.0, 1.4, 0, 4), (1.4, 1.6, 4, 1), (1.6, 1.8, 5, 1), (1.8, 2.0, 6, 1)]));
+        assert_eq!(
+            karaoke_steps(&verse),
+            Some(vec![
+                (1.0, 1.4, 0, 4),
+                (1.4, 1.6, 4, 1),
+                (1.6, 1.8, 5, 1),
+                (1.8, 2.0, 6, 1)
+            ])
+        );
     }
 
     #[test]
@@ -1766,19 +2229,32 @@ mod tests {
         let mut frames = Vec::new();
         for i in 0..plan.count() {
             let cached = plan.render(i, &backdrop, &mut shared).unwrap();
-            let fresh = plan.render(i, &backdrop, &mut ScreenCache::default()).unwrap();
-            assert!(cached.rgb == fresh.rgb, "screen {i} differs when the plain picture is reused");
+            let fresh = plan
+                .render(i, &backdrop, &mut ScreenCache::default())
+                .unwrap();
+            assert!(
+                cached.rgb == fresh.rgb,
+                "screen {i} differs when the plain picture is reused"
+            );
             frames.push(cached);
         }
         // More of the text is colored on every screen: the green sung color shows up and grows
-        let green = |f: &Frame| f.rgb.chunks_exact(3).filter(|p| p[1] > 200 && p[0] < 100).count();
+        let green = |f: &Frame| {
+            f.rgb
+                .chunks_exact(3)
+                .filter(|p| p[1] > 200 && p[0] < 100)
+                .count()
+        };
         assert_eq!(green(&frames[0]), 0);
         assert!(green(&frames[1]) > 0 && green(&frames[2]) > green(&frames[1]));
         // The incremental YUV pictures equal a full conversion, going forward and then back again
         let mut yuv_cache = ScreenCache::default();
         for i in (0..plan.count()).chain((0..plan.count()).rev()) {
             let yuv = plan.render_yuv(i, &backdrop, &mut yuv_cache).unwrap();
-            assert!(yuv == to_yuv420(&frames[i]), "yuv of screen {i} differs from a full conversion");
+            assert!(
+                yuv == to_yuv420(&frames[i]),
+                "yuv of screen {i} differs from a full conversion"
+            );
         }
     }
 
@@ -1787,27 +2263,43 @@ mod tests {
         if font(true).is_err() {
             return;
         }
-        let script = |text: &str| format!("[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+        let script = |text: &str| {
+            format!("[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
             Style: ActiveVerse,Arial,200,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,0,0,5,50,50,0,1\n\n[Events]\n\
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
-            Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{{\\hl 0.500}}{text}\n");
+            Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,{{\\hl 0.500}}{text}\n")
+        };
         // The x range of the colored and of the uncolored part of a lone letter sung to its middle
         let ranges = |text: &str| {
             let plan = ScreenPlan::new(&script(text));
-            let frame = plan.render(0, &Frame::new((0, 0, 0)), &mut ScreenCache::default()).unwrap();
+            let frame = plan
+                .render(0, &Frame::new((0, 0, 0)), &mut ScreenCache::default())
+                .unwrap();
             let (mut green, mut white) = ((usize::MAX, 0), (usize::MAX, 0));
             for (i, p) in frame.rgb.chunks_exact(3).enumerate() {
                 let x = i % OUTPUT_W;
-                let range = if p[1] > 200 && p[0] < 100 { &mut green } else if p[0] > 200 && p[2] > 200 { &mut white } else { continue };
+                let range = if p[1] > 200 && p[0] < 100 {
+                    &mut green
+                } else if p[0] > 200 && p[2] > 200 {
+                    &mut white
+                } else {
+                    continue;
+                };
                 *range = (range.0.min(x), range.1.max(x));
             }
             (green, white)
         };
         let (green, white) = ranges("a");
-        assert!(green.1 <= white.0 + 6, "Latin letter: sung part on the left, got {green:?} {white:?}");
+        assert!(
+            green.1 <= white.0 + 6,
+            "Latin letter: sung part on the left, got {green:?} {white:?}"
+        );
         let (green, white) = ranges("ש");
-        assert!(white.1 <= green.0 + 6, "Hebrew letter: sung part on the right, got {green:?} {white:?}");
+        assert!(
+            white.1 <= green.0 + 6,
+            "Hebrew letter: sung part on the right, got {green:?} {white:?}"
+        );
     }
 
     #[test]
@@ -1827,7 +2319,10 @@ mod tests {
         let (mut a, mut b) = (ScreenCache::default(), ScreenCache::default());
         for i in 0..plan.count() {
             let full = to_yuv420(&plan.render(i, &backdrop, &mut a).unwrap());
-            assert!(plan.render_yuv(i, &backdrop, &mut b).unwrap() == full, "screen {i}");
+            assert!(
+                plan.render_yuv(i, &backdrop, &mut b).unwrap() == full,
+                "screen {i}"
+            );
         }
     }
 
@@ -1854,18 +2349,27 @@ mod tests {
         for i in 1..plan.count() {
             frames.push(plan.render(i, &backdrop, &mut cache).unwrap());
         }
-        println!("per further screen render: {:?}", t.elapsed() / frames.len() as u32);
+        println!(
+            "per further screen render: {:?}",
+            t.elapsed() / frames.len() as u32
+        );
         let t = std::time::Instant::now();
         for f in &frames {
             std::hint::black_box(to_yuv420(f));
         }
-        println!("per screen to_yuv420: {:?}", t.elapsed() / frames.len() as u32);
+        println!(
+            "per screen to_yuv420: {:?}",
+            t.elapsed() / frames.len() as u32
+        );
         let mut cache = ScreenCache::default();
         let t = std::time::Instant::now();
         for i in 0..plan.count() {
             std::hint::black_box(plan.render_yuv(i, &backdrop, &mut cache).unwrap());
         }
-        println!("per screen render_yuv (whole path, incl. the first): {:?}", t.elapsed() / plan.count() as u32);
+        println!(
+            "per screen render_yuv (whole path, incl. the first): {:?}",
+            t.elapsed() / plan.count() as u32
+        );
         std::hint::black_box(first);
     }
 
@@ -1878,14 +2382,25 @@ mod tests {
                     {"text": "ab", "start_time": a, "end_time": b - 0.5}, {"text": "cd", "start_time": b - 0.5, "end_time": b}]}]})
         };
         // Big silence: the full 3 s. Smaller silence: right after the last word (ends 32.0) + margin. No silence: at its start.
-        let verses = vec![words(10.0, 12.0), words(30.0, 32.0), words(33.0, 35.0), words(35.1, 36.0)];
-        let rounded: Vec<f64> = slide_starts(&verses).iter().map(|t| (t * 100.0).round() / 100.0).collect();
+        let verses = vec![
+            words(10.0, 12.0),
+            words(30.0, 32.0),
+            words(33.0, 35.0),
+            words(35.1, 36.0),
+        ];
+        let rounded: Vec<f64> = slide_starts(&verses)
+            .iter()
+            .map(|t| (t * 100.0).round() / 100.0)
+            .collect();
         assert_eq!(rounded, vec![7.0, 27.0, 32.15, 35.1]);
         // Verse ending unknown: no lead, since we can't tell when the voice is done
         let verses = vec![verse("a", 10.0, Value::Null), verse("b", 20.0, Value::Null)];
         assert_eq!(slide_starts(&verses), vec![7.0, 20.0]);
         // Near the song's start the slide cannot appear before 0
-        assert_eq!(slide_starts(&[verse("a", 1.0, serde_json::json!(5.0))]), vec![0.0]);
+        assert_eq!(
+            slide_starts(&[verse("a", 1.0, serde_json::json!(5.0))]),
+            vec![0.0]
+        );
     }
 
     #[test]

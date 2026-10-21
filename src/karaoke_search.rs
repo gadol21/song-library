@@ -31,8 +31,12 @@ const QUOTA_MESSAGE: &str = "נגמרה המכסה היומית של YouTube Dat
 const BAD_KEY_MESSAGE: &str = "מפתח ה-API של YouTube לא תקין. בדוק את הערך ב-.env.";
 
 pub fn api_key() -> Result<String, GeminiError> {
-    crate::config::api_key(&API_KEY_VARS)
-        .ok_or_else(|| GeminiError(format!("לא נמצא מפתח API של YouTube Data API. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0])))
+    crate::config::api_key(&API_KEY_VARS).ok_or_else(|| {
+        GeminiError(format!(
+            "לא נמצא מפתח API של YouTube Data API. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.",
+            API_KEY_VARS[0]
+        ))
+    })
 }
 
 /// Is this search error one that every other search would hit too (a bad key), so a batch should stop? (No quota left is
@@ -47,7 +51,9 @@ static QUOTA_OUT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 const QUOTA_RETRY_SECONDS: u64 = 3600;
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn quota_recently_out() -> bool {
@@ -105,7 +111,10 @@ pub fn search_queries(title: &str, artist: &str) -> Vec<String> {
 
 /// The search queries for the original singer's music video of a song (no "karaoke" in them).
 pub fn singer_queries(title: &str, artist: &str) -> Vec<String> {
-    let mut queries = vec![format!("{} {}", artist, title), format!("{} {} official music video", artist, title)];
+    let mut queries = vec![
+        format!("{} {}", artist, title),
+        format!("{} {} official music video", artist, title),
+    ];
     if has_hebrew(title) || has_hebrew(artist) {
         queries.insert(0, format!("{} {}", title, artist));
     }
@@ -151,40 +160,90 @@ struct YouTube {
 impl YouTube {
     fn new(key: String) -> YouTube {
         // YOUTUBE_API_BASE_URL points the app at a stand-in server for tests (like GOOGLE_GEMINI_BASE_URL)
-        let base = std::env::var("YOUTUBE_API_BASE_URL").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "https://youtube.googleapis.com".into());
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(TIMEOUT_SECONDS)).build().expect("HTTP client");
-        YouTube { http, key, base: base.trim_end_matches('/').to_string() }
+        let base = std::env::var("YOUTUBE_API_BASE_URL")
+            .ok()
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| "https://youtube.googleapis.com".into());
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(TIMEOUT_SECONDS))
+            .build()
+            .expect("HTTP client");
+        YouTube {
+            http,
+            key,
+            base: base.trim_end_matches('/').to_string(),
+        }
     }
 
     /// GET an endpoint. The key goes in the x-goog-api-key header rather than ?key=, so it never shows up in a logged
     /// URL (and a proxy that injects keys replaces the header).
     async fn get(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<Value, GeminiError> {
-        let url = reqwest::Url::parse_with_params(&format!("{}/youtube/v3/{}", self.base, endpoint), params)
-            .map_err(|e| GeminiError(format!("כתובת YouTube API לא תקינה: {}", e)))?;
+        let url = reqwest::Url::parse_with_params(
+            &format!("{}/youtube/v3/{}", self.base, endpoint),
+            params,
+        )
+        .map_err(|e| GeminiError(format!("כתובת YouTube API לא תקינה: {}", e)))?;
         let response = self
             .http
             .get(url)
             .header("x-goog-api-key", &self.key)
             .send()
             .await
-            .map_err(|e| GeminiError(format!("לא ניתן להתחבר ל-YouTube: {}", e.to_string().replace(&self.key, "***"))))?;
+            .map_err(|e| {
+                GeminiError(format!(
+                    "לא ניתן להתחבר ל-YouTube: {}",
+                    e.to_string().replace(&self.key, "***")
+                ))
+            })?;
         let code = response.status().as_u16();
-        let body: Value = serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or(Value::Null);
+        let body: Value =
+            serde_json::from_str(&response.text().await.unwrap_or_default()).unwrap_or(Value::Null);
         if (200..300).contains(&code) {
             return Ok(body);
         }
         let error = body.get("error");
-        let message = error.and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or("").replace(&self.key, "***");
-        let reason = error.and_then(|e| e.get("errors")).and_then(|e| e.get(0)).and_then(|e| e.get("reason")).and_then(Value::as_str).unwrap_or("");
-        let status = error.and_then(|e| e.get("status")).and_then(Value::as_str).unwrap_or("");
-        log::warn(&format!("karaoke search: YouTube API {} answered {} {} {}: {}", endpoint, code, status, reason, message));
-        Err(GeminiError(api_error_message(code, reason, status, &message)))
+        let message = error
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .replace(&self.key, "***");
+        let reason = error
+            .and_then(|e| e.get("errors"))
+            .and_then(|e| e.get(0))
+            .and_then(|e| e.get("reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let status = error
+            .and_then(|e| e.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        log::warn(&format!(
+            "karaoke search: YouTube API {} answered {} {} {}: {}",
+            endpoint, code, status, reason, message
+        ));
+        Err(GeminiError(api_error_message(
+            code, reason, status, &message,
+        )))
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Candidate>, GeminiError> {
         let max = RESULTS_PER_QUERY.to_string();
-        let body = self.get("search", &[("part", "snippet"), ("type", "video"), ("maxResults", &max), ("q", query)]).await?;
-        let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+        let body = self
+            .get(
+                "search",
+                &[
+                    ("part", "snippet"),
+                    ("type", "video"),
+                    ("maxResults", &max),
+                    ("q", query),
+                ],
+            )
+            .await?;
+        let items = body
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         Ok(items
             .iter()
             .filter_map(|item| {
@@ -192,7 +251,10 @@ impl YouTube {
                 let s = item.get("snippet")?;
                 let text = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 // Upcoming and live broadcasts can't be downloaded as a song
-                if !matches!(s.get("liveBroadcastContent").and_then(Value::as_str), None | Some("none")) {
+                if !matches!(
+                    s.get("liveBroadcastContent").and_then(Value::as_str),
+                    None | Some("none")
+                ) {
                     return None;
                 }
                 Some(Candidate {
@@ -209,13 +271,37 @@ impl YouTube {
     /// Fill in each video's length and view count (one request for up to 50 videos).
     async fn add_details(&self, candidates: &mut [Candidate]) -> Result<(), GeminiError> {
         for chunk in candidates.chunks_mut(50) {
-            let ids = chunk.iter().map(|c| c.video_id.as_str()).collect::<Vec<_>>().join(",");
-            let body = self.get("videos", &[("part", "contentDetails,statistics"), ("id", &ids)]).await?;
-            for item in body.get("items").and_then(Value::as_array).cloned().unwrap_or_default() {
-                let Some(id) = item.get("id").and_then(Value::as_str) else { continue };
+            let ids = chunk
+                .iter()
+                .map(|c| c.video_id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let body = self
+                .get(
+                    "videos",
+                    &[("part", "contentDetails,statistics"), ("id", &ids)],
+                )
+                .await?;
+            for item in body
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+            {
+                let Some(id) = item.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
                 if let Some(c) = chunk.iter_mut().find(|c| c.video_id == id) {
-                    c.duration = item.get("contentDetails").and_then(|d| d.get("duration")).and_then(Value::as_str).and_then(parse_duration);
-                    c.views = item.get("statistics").and_then(|s| s.get("viewCount")).and_then(Value::as_str).and_then(|v| v.parse().ok());
+                    c.duration = item
+                        .get("contentDetails")
+                        .and_then(|d| d.get("duration"))
+                        .and_then(Value::as_str)
+                        .and_then(parse_duration);
+                    c.views = item
+                        .get("statistics")
+                        .and_then(|s| s.get("viewCount"))
+                        .and_then(Value::as_str)
+                        .and_then(|v| v.parse().ok());
                 }
             }
         }
@@ -228,7 +314,10 @@ impl YouTube {
 fn api_error_message(code: u16, reason: &str, status: &str, message: &str) -> String {
     let out_of_quota = code == 429
         || status == "RESOURCE_EXHAUSTED"
-        || matches!(reason, "quotaExceeded" | "dailyLimitExceeded" | "rateLimitExceeded" | "userRateLimitExceeded")
+        || matches!(
+            reason,
+            "quotaExceeded" | "dailyLimitExceeded" | "rateLimitExceeded" | "userRateLimitExceeded"
+        )
         || message.to_lowercase().contains("quota");
     if out_of_quota {
         QUOTA_MESSAGE.into()
@@ -243,11 +332,18 @@ fn api_error_message(code: u16, reason: &str, status: &str, message: &str) -> St
 
 /// search.list titles come HTML-escaped ("Rock &amp; Roll", "&#39;")
 fn html_unescape(s: &str) -> String {
-    s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
 }
 
 /// Step 1 and 2: the results of all queries, without duplicates, with their details.
-async fn search_candidates(youtube: &YouTube, queries: &[String]) -> Result<Vec<Candidate>, GeminiError> {
+async fn search_candidates(
+    youtube: &YouTube,
+    queries: &[String],
+) -> Result<Vec<Candidate>, GeminiError> {
     let results = futures_util::future::join_all(queries.iter().map(|q| youtube.search(q))).await;
     let mut candidates: Vec<Candidate> = Vec::new();
     for result in results {
@@ -259,7 +355,10 @@ async fn search_candidates(youtube: &YouTube, queries: &[String]) -> Result<Vec<
     }
     youtube.add_details(&mut candidates).await?;
     // Videos that are gone, or too long to be one song (the download would refuse them anyway)
-    candidates.retain(|c| c.duration.is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS));
+    candidates.retain(|c| {
+        c.duration
+            .is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS)
+    });
     Ok(candidates)
 }
 
@@ -279,21 +378,35 @@ async fn search_candidates_ytdlp(queries: &[String]) -> Result<Vec<Candidate>, G
     }
     let mut candidates: Vec<Candidate> = Vec::new();
     for item in results.into_iter().flatten().flatten() {
-        let text = |k: &str| item.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let text = |k: &str| {
+            item.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         let id = text("id");
         // Live and upcoming broadcasts can't be downloaded as a song
-        if id.is_empty() || matches!(text("live_status").as_str(), "is_live" | "is_upcoming") || candidates.iter().any(|o| o.video_id == id) {
+        if id.is_empty()
+            || matches!(text("live_status").as_str(), "is_live" | "is_upcoming")
+            || candidates.iter().any(|o| o.video_id == id)
+        {
             continue;
         }
         candidates.push(Candidate {
             video_id: id,
             title: text("title"),
             channel: text("channel"),
-            duration: item.get("duration").and_then(Value::as_f64).map(|d| d as u64),
+            duration: item
+                .get("duration")
+                .and_then(Value::as_f64)
+                .map(|d| d as u64),
             views: item.get("view_count").and_then(Value::as_u64),
         });
     }
-    candidates.retain(|c| c.duration.is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS));
+    candidates.retain(|c| {
+        c.duration
+            .is_some_and(|d| d > 0 && d <= MAX_DURATION_SECONDS)
+    });
     Ok(candidates)
 }
 
@@ -304,7 +417,9 @@ async fn gather(queries: &[String]) -> Result<(Vec<Candidate>, bool), GeminiErro
         let youtube = YouTube::new(api_key()?);
         match search_candidates(&youtube, queries).await {
             Err(e) if e.0 == QUOTA_MESSAGE => {
-                log::warn("karaoke search: the YouTube API quota is used up, searching through yt-dlp");
+                log::warn(
+                    "karaoke search: the YouTube API quota is used up, searching through yt-dlp",
+                );
                 QUOTA_OUT_AT.store(unix_now(), std::sync::atomic::Ordering::Relaxed);
             }
             other => return other.map(|c| (c, false)),
@@ -322,13 +437,19 @@ fn is_niqqud(c: char) -> bool {
 
 /// A name in lowercase letters and digits only (no spaces, punctuation or Hebrew niqqud), for "contains" checks.
 pub(crate) fn compact(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric() && !is_niqqud(*c)).flat_map(char::to_lowercase).collect()
+    s.chars()
+        .filter(|c| c.is_alphanumeric() && !is_niqqud(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// The words of a name, lowercase, without niqqud.
 fn words(s: &str) -> Vec<String> {
     let s: String = s.chars().filter(|c| !is_niqqud(*c)).collect();
-    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 /// Spellings of "karaoke" (English, with accents, and Hebrew) in a video's name
@@ -342,17 +463,57 @@ fn mentions_karaoke(name: &str) -> bool {
 /// Words that make a result a different kind of recording than the one wanted (a cover, a live show, a lesson...). A
 /// word of the song's own title or artist, or of the user's request, doesn't count ("Live and Let Die").
 const UNWANTED_WORDS: &[&str] = &[
-    "cover", "live", "remix", "medley", "lesson", "tutorial", "reaction", "piano", "guitar", "acoustic", "nightcore", "sped", "slowed", "8d",
-    "קאבר", "הופעה", "רמיקס", "מחרוזת", "שיעור", "פסנתר", "גיטרה", "אקוסטי", "אקוסטית", "בהופעה", "בלייב", "ריאקשן", "מדריך", "לייב", "קאוור",
+    "cover",
+    "live",
+    "remix",
+    "medley",
+    "lesson",
+    "tutorial",
+    "reaction",
+    "piano",
+    "guitar",
+    "acoustic",
+    "nightcore",
+    "sped",
+    "slowed",
+    "8d",
+    "קאבר",
+    "הופעה",
+    "רמיקס",
+    "מחרוזת",
+    "שיעור",
+    "פסנתר",
+    "גיטרה",
+    "אקוסטי",
+    "אקוסטית",
+    "בהופעה",
+    "בלייב",
+    "ריאקשן",
+    "מדריך",
+    "לייב",
+    "קאוור",
 ];
 /// More unwanted words for the singer's version: it must not be a karaoke or instrumental version
-const NOT_THE_SINGER_WORDS: &[&str] = &["instrumental", "backing", "minus", "אינסטרומנטלי", "פלייבק", "מינוס"];
+const NOT_THE_SINGER_WORDS: &[&str] = &[
+    "instrumental",
+    "backing",
+    "minus",
+    "אינסטרומנטלי",
+    "פלייבק",
+    "מינוס",
+];
 
 /// The results fitting `kind`, best first: the name has the song's title in it, for a karaoke version also "karaoke"
 /// (and for the singer's version not), and no word of an unwanted kind of recording (a cover, a live show...); then
 /// the words of the user's `request` found in the name come first, for the singer's version also the artist's name
 /// in the name or the channel, and among those the most viewed.
-pub fn rank(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[Candidate]) -> Vec<Candidate> {
+pub fn rank(
+    kind: Kind,
+    title: &str,
+    artist: &str,
+    request: &str,
+    candidates: &[Candidate],
+) -> Vec<Candidate> {
     let wanted_title = compact(title);
     let wanted_artist = compact(artist);
     let request_words: Vec<String> = words(request);
@@ -360,7 +521,8 @@ pub fn rank(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[
     let allowed: Vec<String> = [words(title), words(artist), request_words.clone()].concat();
     let unwanted = |word: &String| {
         !allowed.contains(word)
-            && (UNWANTED_WORDS.contains(&word.as_str()) || (kind == Kind::Singer && NOT_THE_SINGER_WORDS.contains(&word.as_str())))
+            && (UNWANTED_WORDS.contains(&word.as_str())
+                || (kind == Kind::Singer && NOT_THE_SINGER_WORDS.contains(&word.as_str())))
     };
 
     let mut fitting: Vec<(bool, bool, u64, &Candidate)> = candidates
@@ -376,8 +538,11 @@ pub fn rank(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[
         })
         .map(|c| {
             let name = compact(&c.title);
-            let in_request = !request_words.is_empty() && request_words.iter().all(|w| name.contains(w));
-            let by_artist = kind == Kind::Singer && !wanted_artist.is_empty() && (name.contains(&wanted_artist) || compact(&c.channel).contains(&wanted_artist));
+            let in_request =
+                !request_words.is_empty() && request_words.iter().all(|w| name.contains(w));
+            let by_artist = kind == Kind::Singer
+                && !wanted_artist.is_empty()
+                && (name.contains(&wanted_artist) || compact(&c.channel).contains(&wanted_artist));
             (in_request, by_artist, c.views.unwrap_or(0), c)
         })
         .collect();
@@ -390,23 +555,39 @@ pub fn rank(kind: Kind, title: &str, artist: &str, request: &str, candidates: &[
 
 /// Find a karaoke version of a song on YouTube. `request` is the user's optional special request (e.g. "acoustic").
 /// Returns {"video": {...}, "alternatives": [...], "reason", "search_queries", "candidate_count"}.
-pub async fn find_karaoke(title: &str, artist: &str, request: &str) -> Result<Map<String, Value>, GeminiError> {
+pub async fn find_karaoke(
+    title: &str,
+    artist: &str,
+    request: &str,
+) -> Result<Map<String, Value>, GeminiError> {
     find(Kind::Karaoke, title, artist, request).await
 }
 
 /// Find the original recording (with the singer) of a song on YouTube; the same result as `find_karaoke`.
-pub async fn find_singer(title: &str, artist: &str, request: &str) -> Result<Map<String, Value>, GeminiError> {
+pub async fn find_singer(
+    title: &str,
+    artist: &str,
+    request: &str,
+) -> Result<Map<String, Value>, GeminiError> {
     find(Kind::Singer, title, artist, request).await
 }
 
-async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Map<String, Value>, GeminiError> {
+async fn find(
+    kind: Kind,
+    title: &str,
+    artist: &str,
+    request: &str,
+) -> Result<Map<String, Value>, GeminiError> {
     let (title, artist, request) = (py::strip(title), py::strip(artist), py::strip(request));
     let what = match kind {
         Kind::Karaoke => "גרסת קריוקי",
         Kind::Singer => "הקלטה עם זמר",
     };
     if title.is_empty() || artist.is_empty() {
-        return Err(GeminiError(format!("יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.", what)));
+        return Err(GeminiError(format!(
+            "יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.",
+            what
+        )));
     }
     let mut queries = match kind {
         Kind::Karaoke => search_queries(title, artist),
@@ -420,27 +601,62 @@ async fn find(kind: Kind, title: &str, artist: &str, request: &str) -> Result<Ma
         });
     }
     let (candidates, by_ytdlp) = gather(&queries).await?;
-    log::info(&format!("find {:?}: {:?} by {:?}: {} results for {:?}", kind, title, artist, candidates.len(), queries));
+    log::info(&format!(
+        "find {:?}: {:?} by {:?}: {} results for {:?}",
+        kind,
+        title,
+        artist,
+        candidates.len(),
+        queries
+    ));
     if candidates.is_empty() {
-        return Err(GeminiError("החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".into()));
+        return Err(GeminiError(
+            "החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".into(),
+        ));
     }
 
     let ranked = rank(kind, title, artist, request, &candidates);
     let Some(chosen) = ranked.first() else {
-        return Err(GeminiError(format!("לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.", what, candidates.len())));
+        return Err(GeminiError(format!(
+            "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.",
+            what,
+            candidates.len()
+        )));
     };
-    log::info(&format!("find {:?}: picked {} {:?} ({} fitting)", kind, chosen.video_id, chosen.title, ranked.len()));
+    log::info(&format!(
+        "find {:?}: picked {} {:?} ({} fitting)",
+        kind,
+        chosen.video_id,
+        chosen.title,
+        ranked.len()
+    ));
 
     let mut reason = match kind {
-        Kind::Karaoke => format!("מבין {} תוצאות שמופיע בשמן \"קריוקי\", נבחרה זו עם הכי הרבה צפיות.", ranked.len()),
-        Kind::Singer => format!("מבין {} תוצאות מתאימות, נבחרה זו עם הכי הרבה צפיות (קודם כל של האמן עצמו).", ranked.len()),
+        Kind::Karaoke => format!(
+            "מבין {} תוצאות שמופיע בשמן \"קריוקי\", נבחרה זו עם הכי הרבה צפיות.",
+            ranked.len()
+        ),
+        Kind::Singer => format!(
+            "מבין {} תוצאות מתאימות, נבחרה זו עם הכי הרבה צפיות (קודם כל של האמן עצמו).",
+            ranked.len()
+        ),
     };
     if by_ytdlp {
         reason.push_str(" (מכסת ה-API של YouTube נגמרה להיום, אז החיפוש נעשה דרך yt-dlp.)");
     }
     let mut out = Map::new();
     out.insert("video".into(), chosen.to_json());
-    out.insert("alternatives".into(), Value::Array(ranked.iter().skip(1).take(MAX_ALTERNATIVES).map(Candidate::to_json).collect()));
+    out.insert(
+        "alternatives".into(),
+        Value::Array(
+            ranked
+                .iter()
+                .skip(1)
+                .take(MAX_ALTERNATIVES)
+                .map(Candidate::to_json)
+                .collect(),
+        ),
+    );
     out.insert("reason".into(), json!(reason));
     out.insert("search_queries".into(), json!(queries));
     out.insert("candidate_count".into(), json!(candidates.len()));
@@ -464,31 +680,82 @@ mod tests {
 
     #[test]
     fn every_kind_of_out_of_quota_answer_is_the_quota_message() {
-        assert_eq!(api_error_message(403, "quotaExceeded", "PERMISSION_DENIED", "x"), QUOTA_MESSAGE);
-        assert_eq!(api_error_message(429, "", "RESOURCE_EXHAUSTED", "Resource has been exhausted"), QUOTA_MESSAGE);
+        assert_eq!(
+            api_error_message(403, "quotaExceeded", "PERMISSION_DENIED", "x"),
+            QUOTA_MESSAGE
+        );
+        assert_eq!(
+            api_error_message(429, "", "RESOURCE_EXHAUSTED", "Resource has been exhausted"),
+            QUOTA_MESSAGE
+        );
         assert_eq!(api_error_message(429, "", "", ""), QUOTA_MESSAGE);
-        assert_eq!(api_error_message(403, "rateLimitExceeded", "", "x"), QUOTA_MESSAGE);
-        assert_eq!(api_error_message(403, "", "", "The request cannot be completed because you have exceeded your quota."), QUOTA_MESSAGE);
+        assert_eq!(
+            api_error_message(403, "rateLimitExceeded", "", "x"),
+            QUOTA_MESSAGE
+        );
+        assert_eq!(
+            api_error_message(
+                403,
+                "",
+                "",
+                "The request cannot be completed because you have exceeded your quota."
+            ),
+            QUOTA_MESSAGE
+        );
         // Not quota
-        assert_eq!(api_error_message(400, "badRequest", "", "API key not valid. Please pass a valid API key."), BAD_KEY_MESSAGE);
+        assert_eq!(
+            api_error_message(
+                400,
+                "badRequest",
+                "",
+                "API key not valid. Please pass a valid API key."
+            ),
+            BAD_KEY_MESSAGE
+        );
         assert!(api_error_message(500, "", "", "boom").contains("500"));
     }
 
     #[test]
     fn queries_add_hebrew_for_hebrew_songs() {
-        assert_eq!(search_queries("Yesterday", "The Beatles"), vec!["The Beatles Yesterday karaoke"]);
-        assert_eq!(search_queries("ארצנו הקטנטונת", "נעמי שמר"), vec!["ארצנו הקטנטונת נעמי שמר קריוקי", "נעמי שמר ארצנו הקטנטונת karaoke"]);
+        assert_eq!(
+            search_queries("Yesterday", "The Beatles"),
+            vec!["The Beatles Yesterday karaoke"]
+        );
+        assert_eq!(
+            search_queries("ארצנו הקטנטונת", "נעמי שמר"),
+            vec![
+                "ארצנו הקטנטונת נעמי שמר קריוקי",
+                "נעמי שמר ארצנו הקטנטונת karaoke"
+            ]
+        );
     }
 
     #[test]
     fn the_singer_search_is_for_the_original_recording() {
-        assert_eq!(singer_queries("Yesterday", "The Beatles"), vec!["The Beatles Yesterday", "The Beatles Yesterday official music video"]);
-        assert!(singer_queries("Yesterday", "The Beatles").iter().all(|q| !q.to_lowercase().contains("karaoke")));
-        assert_eq!(singer_queries("ארצנו הקטנטונת", "נעמי שמר")[0], "ארצנו הקטנטונת נעמי שמר");
+        assert_eq!(
+            singer_queries("Yesterday", "The Beatles"),
+            vec![
+                "The Beatles Yesterday",
+                "The Beatles Yesterday official music video"
+            ]
+        );
+        assert!(singer_queries("Yesterday", "The Beatles")
+            .iter()
+            .all(|q| !q.to_lowercase().contains("karaoke")));
+        assert_eq!(
+            singer_queries("ארצנו הקטנטונת", "נעמי שמר")[0],
+            "ארצנו הקטנטונת נעמי שמר"
+        );
     }
 
     fn video(id: &str, title: &str, channel: &str, views: u64) -> Candidate {
-        Candidate { video_id: id.into(), title: title.into(), channel: channel.into(), duration: Some(200), views: Some(views) }
+        Candidate {
+            video_id: id.into(),
+            title: title.into(),
+            channel: channel.into(),
+            duration: Some(200),
+            views: Some(views),
+        }
     }
 
     fn ids(ranked: Vec<Candidate>) -> Vec<String> {
@@ -498,8 +765,18 @@ mod tests {
     #[test]
     fn karaoke_is_the_most_viewed_with_karaoke_in_the_name() {
         let candidates = vec![
-            video("official", "The Beatles - Yesterday (Official Video)", "The Beatles", 900),
-            video("small", "Yesterday - The Beatles (Karaoke Version)", "Sing King", 50),
+            video(
+                "official",
+                "The Beatles - Yesterday (Official Video)",
+                "The Beatles",
+                900,
+            ),
+            video(
+                "small",
+                "Yesterday - The Beatles (Karaoke Version)",
+                "Sing King",
+                50,
+            ),
             video("big", "Yesterday KARAOKE with lyrics", "Karaoke Hits", 700),
             video("other", "Hey Jude - Karaoke", "Sing King", 5000),
             video("piano", "Yesterday piano karaoke", "Pianist", 6000),
@@ -511,29 +788,88 @@ mod tests {
 
     #[test]
     fn hebrew_karaoke_names_and_niqqud() {
-        let candidates = vec![video("a", "ארצנו הקטנטונת - קריוקי", "ערוץ", 10), video("b", "ארצנו הקטנטונת קראוקי", "ערוץ", 20), video("c", "ארצנו הקטנטונת", "ערוץ", 99)];
-        assert_eq!(ids(rank(Kind::Karaoke, "אַרְצֵנוּ הַקְּטַנְטוֹנֶת", "נעמי שמר", "", &candidates)), vec!["b", "a"]);
+        let candidates = vec![
+            video("a", "ארצנו הקטנטונת - קריוקי", "ערוץ", 10),
+            video("b", "ארצנו הקטנטונת קראוקי", "ערוץ", 20),
+            video("c", "ארצנו הקטנטונת", "ערוץ", 99),
+        ];
+        assert_eq!(
+            ids(rank(
+                Kind::Karaoke,
+                "אַרְצֵנוּ הַקְּטַנְטוֹנֶת",
+                "נעמי שמר",
+                "",
+                &candidates
+            )),
+            vec!["b", "a"]
+        );
     }
 
     #[test]
     fn words_of_the_song_and_the_request_are_not_unwanted() {
-        let candidates = vec![video("a", "Live and Let Die karaoke", "K", 5), video("b", "Live and Let Die acoustic karaoke", "K", 9), video("c", "Live and Let Die karaoke", "K", 7)];
-        assert_eq!(ids(rank(Kind::Karaoke, "Live and Let Die", "Wings", "", &candidates)), vec!["c", "a"]);
+        let candidates = vec![
+            video("a", "Live and Let Die karaoke", "K", 5),
+            video("b", "Live and Let Die acoustic karaoke", "K", 9),
+            video("c", "Live and Let Die karaoke", "K", 7),
+        ];
+        assert_eq!(
+            ids(rank(
+                Kind::Karaoke,
+                "Live and Let Die",
+                "Wings",
+                "",
+                &candidates
+            )),
+            vec!["c", "a"]
+        );
         // "acoustic" is asked for: it is allowed, and results with it come first
-        assert_eq!(ids(rank(Kind::Karaoke, "Live and Let Die", "Wings", "acoustic", &candidates)), vec!["b", "c", "a"]);
+        assert_eq!(
+            ids(rank(
+                Kind::Karaoke,
+                "Live and Let Die",
+                "Wings",
+                "acoustic",
+                &candidates
+            )),
+            vec!["b", "c", "a"]
+        );
     }
 
     #[test]
     fn the_singer_is_the_artists_own_most_viewed_non_karaoke_video() {
         let candidates = vec![
-            video("karaoke", "Yesterday - The Beatles Karaoke", "Sing King", 9000),
+            video(
+                "karaoke",
+                "Yesterday - The Beatles Karaoke",
+                "Sing King",
+                9000,
+            ),
             video("instrumental", "Yesterday instrumental", "X", 9000),
             video("cover", "Yesterday - Beatles cover", "Y", 9000),
             video("copy", "Yesterday (lyrics)", "Random", 3000),
             video("topic", "Yesterday", "The Beatles - Topic", 1000),
-            video("official", "The Beatles - Yesterday (Remastered)", "The Beatles", 2000),
-            video("live", "Yesterday (live at the Apollo)", "The Beatles", 9000),
+            video(
+                "official",
+                "The Beatles - Yesterday (Remastered)",
+                "The Beatles",
+                2000,
+            ),
+            video(
+                "live",
+                "Yesterday (live at the Apollo)",
+                "The Beatles",
+                9000,
+            ),
         ];
-        assert_eq!(ids(rank(Kind::Singer, "Yesterday", "The Beatles", "", &candidates)), vec!["official", "topic", "copy"]);
+        assert_eq!(
+            ids(rank(
+                Kind::Singer,
+                "Yesterday",
+                "The Beatles",
+                "",
+                &candidates
+            )),
+            vec!["official", "topic", "copy"]
+        );
     }
 }

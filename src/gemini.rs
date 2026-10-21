@@ -20,7 +20,10 @@ const THINKING_LEVEL_DEFAULT: &str = "low";
 const THINKING_LEVELS: [&str; 3] = ["low", "medium", "high"];
 
 pub fn thinking_level() -> String {
-    let level = std::env::var("GEMINI_THINKING_LEVEL").unwrap_or_default().trim().to_lowercase();
+    let level = std::env::var("GEMINI_THINKING_LEVEL")
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     if THINKING_LEVELS.contains(&level.as_str()) {
         level
     } else {
@@ -35,7 +38,8 @@ pub fn thinking_config() -> Value {
 
 /// Paid-tier price in USD per 1M tokens: (valid through this date, input, output). Output includes
 /// thinking tokens. Source: https://ai.google.dev/gemini-api/docs/pricing (introductory price until the end of 2026).
-const PRICE_SCHEDULE: [(Option<(i32, u32, u32)>, f64, f64); 2] = [(Some((2026, 12, 31)), 0.75, 3.75), (None, 1.50, 7.50)];
+const PRICE_SCHEDULE: [(Option<(i32, u32, u32)>, f64, f64); 2] =
+    [(Some((2026, 12, 31)), 0.75, 3.75), (None, 1.50, 7.50)];
 
 /// Env var holding the key (first one set wins)
 pub const API_KEY_VARS: [&str; 3] = ["GOOGLE_AI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
@@ -104,7 +108,11 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
     let mut by_modality = Map::new();
     if let Some(Value::Array(details)) = usage.get("promptTokensDetails") {
         for d in details {
-            let name = d.get("modality").and_then(Value::as_str).unwrap_or("None").to_lowercase();
+            let name = d
+                .get("modality")
+                .and_then(Value::as_str)
+                .unwrap_or("None")
+                .to_lowercase();
             let count = int_field(d, "tokenCount");
             let prev = by_modality.get(&name).and_then(Value::as_i64).unwrap_or(0);
             by_modality.insert(name, json!(prev + count));
@@ -115,12 +123,23 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
     let mut cost = Map::new();
     cost.insert("model".into(), json!(GEMINI_MODEL));
     cost.insert("input_tokens".into(), json!(input_tokens));
-    cost.insert("input_tokens_by_modality".into(), Value::Object(by_modality));
-    cost.insert("output_tokens".into(), json!(output_tokens - thinking_tokens));
+    cost.insert(
+        "input_tokens_by_modality".into(),
+        Value::Object(by_modality),
+    );
+    cost.insert(
+        "output_tokens".into(),
+        json!(output_tokens - thinking_tokens),
+    );
     cost.insert("thinking_tokens".into(), json!(thinking_tokens));
     cost.insert("input_price_per_million".into(), json!(input_price));
     cost.insert("output_price_per_million".into(), json!(output_price));
-    cost.insert("price_valid_through".into(), through.map_or(Value::Null, |(y, m, d)| json!(format!("{:04}-{:02}-{:02}", y, m, d))));
+    cost.insert(
+        "price_valid_through".into(),
+        through.map_or(Value::Null, |(y, m, d)| {
+            json!(format!("{:04}-{:02}-{:02}", y, m, d))
+        }),
+    );
     cost.insert("input_cost_usd".into(), json!(input_cost));
     cost.insert("output_cost_usd".into(), json!(output_cost));
     cost.insert("total_cost_usd".into(), json!(input_cost + output_cost));
@@ -131,14 +150,19 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
 
 pub fn api_key() -> Result<String, GeminiError> {
     crate::config::api_key(&API_KEY_VARS).ok_or_else(|| {
-        GeminiError(format!("לא נמצא מפתח API של Gemini. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.", API_KEY_VARS[0]))
+        GeminiError(format!(
+            "לא נמצא מפתח API של Gemini. הוסף את {} לקובץ .env והפעל מחדש את האפליקציה.",
+            API_KEY_VARS[0]
+        ))
     })
 }
 
 /// "Please retry in 12h7m28.7s" from Google's quota error, as Hebrew text ("12 שעות ו-7 דקות"); "" if absent.
 fn retry_hint(detail: &str) -> String {
     let re = regex::Regex::new(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:[\d.]+s)?").unwrap();
-    let Some(c) = re.captures(detail) else { return String::new() };
+    let Some(c) = re.captures(detail) else {
+        return String::new();
+    };
     if c.get(1).is_none() && c.get(2).is_none() {
         return String::new();
     }
@@ -162,15 +186,30 @@ pub fn friendly_api_error(error: &ApiError, key: &str) -> GeminiError {
         return GeminiError("מפתח ה-API של Gemini לא תקין. בדוק את הערך ב-.env.".into());
     }
     if code == 403 {
-        return GeminiError(format!("אין הרשאה לשימוש ב-Gemini עם המפתח הזה: {}", detail));
+        return GeminiError(format!(
+            "אין הרשאה לשימוש ב-Gemini עם המפתח הזה: {}",
+            detail
+        ));
     }
     if code == 429 {
         let retry = retry_hint(&detail);
-        let again = if retry.is_empty() { " נסה שוב מאוחר יותר.".to_string() } else { format!(" אפשר לנסות שוב בעוד {}.", retry) };
-        let limit = regex::Regex::new(r"limit: (\d+)").unwrap().captures(&detail).map(|c| c[1].to_string());
+        let again = if retry.is_empty() {
+            " נסה שוב מאוחר יותר.".to_string()
+        } else {
+            format!(" אפשר לנסות שוב בעוד {}.", retry)
+        };
+        let limit = regex::Regex::new(r"limit: (\d+)")
+            .unwrap()
+            .captures(&detail)
+            .map(|c| c[1].to_string());
         if detail.contains("free_tier") {
-            let quota = limit.map(|l| format!(" ({} בקשות ביום למודל)", l)).unwrap_or_default();
-            return GeminiError(format!("חרגת ממכסת הבקשות של החשבון החינמי ב-Google AI Studio{}.{}", quota, again));
+            let quota = limit
+                .map(|l| format!(" ({} בקשות ביום למודל)", l))
+                .unwrap_or_default();
+            return GeminiError(format!(
+                "חרגת ממכסת הבקשות של החשבון החינמי ב-Google AI Studio{}.{}",
+                quota, again
+            ));
         }
         return GeminiError(format!("חריגה ממכסת השימוש של Gemini.{}", again));
     }
@@ -182,7 +221,10 @@ pub fn friendly_api_error(error: &ApiError, key: &str) -> GeminiError {
 
 /// Network failures (no HTTP answer) reported the same way.
 fn network_error(e: reqwest::Error, key: &str) -> GeminiError {
-    GeminiError(format!("לא ניתן להתחבר ל-Gemini: {}", e.to_string().replace(key, "***")))
+    GeminiError(format!(
+        "לא ניתן להתחבר ל-Gemini: {}",
+        e.to_string().replace(key, "***")
+    ))
 }
 
 // ---------------------------------------------------------------- mime types (Python's mimetypes.guess_type)
@@ -207,7 +249,10 @@ pub fn guess_mime_type(file_name: &str) -> Option<&'static str> {
         let (b, e) = splitext(&path);
         (b.to_string(), e.to_string())
     };
-    while let Some((_, to)) = MIME_SUFFIX_MAP.iter().find(|(from, _)| *from == ext.to_lowercase()) {
+    while let Some((_, to)) = MIME_SUFFIX_MAP
+        .iter()
+        .find(|(from, _)| *from == ext.to_lowercase())
+    {
         path = format!("{}{}", base, to);
         let (b, e) = splitext(&path);
         base = b.to_string();
@@ -244,9 +289,19 @@ fn user_agent() -> String {
 impl Client {
     pub fn new(key: String) -> Client {
         // GOOGLE_GEMINI_BASE_URL is honored as the SDK did (used to test against a stand-in server)
-        let base = std::env::var("GOOGLE_GEMINI_BASE_URL").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "https://generativelanguage.googleapis.com".into());
-        let http = reqwest::Client::builder().user_agent(user_agent()).build().expect("HTTP client");
-        Client { http, key, base: base.trim_end_matches('/').to_string() }
+        let base = std::env::var("GOOGLE_GEMINI_BASE_URL")
+            .ok()
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| "https://generativelanguage.googleapis.com".into());
+        let http = reqwest::Client::builder()
+            .user_agent(user_agent())
+            .build()
+            .expect("HTTP client");
+        Client {
+            http,
+            key,
+            base: base.trim_end_matches('/').to_string(),
+        }
     }
 
     pub fn key(&self) -> &str {
@@ -255,18 +310,46 @@ impl Client {
 
     async fn api_error(response: reqwest::Response) -> ApiError {
         let code = response.status().as_u16();
-        let status_text = response.status().canonical_reason().unwrap_or("").to_string();
+        let status_text = response
+            .status()
+            .canonical_reason()
+            .unwrap_or("")
+            .to_string();
         let body = response.text().await.unwrap_or_default();
         let parsed: Option<Value> = serde_json::from_str(&body).ok();
-        let err = parsed.as_ref().and_then(|v| v.get("error")).cloned().or(parsed.clone());
-        let message = err.as_ref().and_then(|e| e.get("message")).and_then(Value::as_str).map(String::from);
-        let status = err.as_ref().and_then(|e| e.get("status")).and_then(Value::as_str).unwrap_or(&status_text).to_string();
-        let message = message.filter(|m| !m.is_empty()).unwrap_or_else(|| format!("{} {}. {}", code, status, body));
+        let err = parsed
+            .as_ref()
+            .and_then(|v| v.get("error"))
+            .cloned()
+            .or(parsed.clone());
+        let message = err
+            .as_ref()
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .map(String::from);
+        let status = err
+            .as_ref()
+            .and_then(|e| e.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or(&status_text)
+            .to_string();
+        let message = message
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| format!("{} {}. {}", code, status, body));
         ApiError { code, message }
     }
 
-    async fn send_json(&self, method: reqwest::Method, url: &str, body: Option<&Value>) -> Result<Result<Value, ApiError>, reqwest::Error> {
-        let mut req = self.http.request(method, url).header("x-goog-api-key", &self.key).header("Content-Type", "application/json");
+    async fn send_json(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Result<Value, ApiError>, reqwest::Error> {
+        let mut req = self
+            .http
+            .request(method, url)
+            .header("x-goog-api-key", &self.key)
+            .header("Content-Type", "application/json");
         if let Some(b) = body {
             req = req.body(py::json_dumps(b));
         }
@@ -284,15 +367,25 @@ impl Client {
     }
 
     /// The same for another model (the image model).
-    pub async fn generate_content_with(&self, model: &str, body: &Value) -> Result<Value, GeminiError> {
+    pub async fn generate_content_with(
+        &self,
+        model: &str,
+        body: &Value,
+    ) -> Result<Value, GeminiError> {
         let url = format!("{}/v1beta/models/{}:generateContent", self.base, model);
         let mut attempt = 0;
         loop {
-            match self.send_json(reqwest::Method::POST, &url, Some(body)).await {
+            match self
+                .send_json(reqwest::Method::POST, &url, Some(body))
+                .await
+            {
                 Err(e) => return Err(network_error(e, &self.key)),
                 Ok(Ok(v)) => return Ok(v),
                 Ok(Err(api)) if api.code >= 500 && attempt < BUSY_RETRIES => {
-                    tokio::time::sleep(Duration::from_secs(BUSY_RETRY_DELAY_SECONDS * (attempt as u64 + 1))).await;
+                    tokio::time::sleep(Duration::from_secs(
+                        BUSY_RETRY_DELAY_SECONDS * (attempt as u64 + 1),
+                    ))
+                    .await;
                     attempt += 1;
                 }
                 Ok(Err(api)) => return Err(friendly_api_error(&api, &self.key)),
@@ -303,14 +396,24 @@ impl Client {
     fn file_info(v: &Value) -> UploadedFile {
         let f = v.get("file").unwrap_or(v);
         let s = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-        UploadedFile { name: s("name"), uri: s("uri"), mime_type: s("mimeType"), state: f.get("state").and_then(Value::as_str).map(String::from) }
+        UploadedFile {
+            name: s("name"),
+            uri: s("uri"),
+            mime_type: s("mimeType"),
+            state: f.get("state").and_then(Value::as_str).map(String::from),
+        }
     }
 
     /// Upload a file with the resumable protocol, in 8 MB chunks (as files.upload did).
     pub async fn upload(&self, path: &Path, mime_type: &str) -> Result<UploadedFile, GeminiError> {
-        let data = tokio::fs::read(path).await.map_err(|e| GeminiError(e.to_string()))?;
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|e| GeminiError(e.to_string()))?;
         let size = data.len();
-        let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let headers = |req: reqwest::RequestBuilder| {
             req.header("x-goog-api-key", &self.key)
                 .header("Content-Type", "application/json")
@@ -327,7 +430,10 @@ impl Client {
             .await
             .map_err(|e| network_error(e, &self.key))?;
         if !response.status().is_success() {
-            return Err(friendly_api_error(&Self::api_error(response).await, &self.key));
+            return Err(friendly_api_error(
+                &Self::api_error(response).await,
+                &self.key,
+            ));
         }
         let upload_url = response
             .headers()
@@ -340,7 +446,11 @@ impl Client {
         let mut last: reqwest::Response;
         loop {
             let chunk = &data[offset..(offset + UPLOAD_CHUNK).min(size)];
-            let command = if offset + chunk.len() >= size { "upload, finalize" } else { "upload" };
+            let command = if offset + chunk.len() >= size {
+                "upload, finalize"
+            } else {
+                "upload"
+            };
             let mut tries = 0;
             let response = loop {
                 let r = headers(self.http.post(&upload_url))
@@ -357,7 +467,12 @@ impl Client {
                 tokio::time::sleep(Duration::from_secs(1 << tries)).await;
             };
             offset += chunk.len();
-            let status = response.headers().get("x-goog-upload-status").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let status = response
+                .headers()
+                .get("x-goog-upload-status")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
             last = response;
             if status != "active" || offset >= size {
                 break;
@@ -365,19 +480,39 @@ impl Client {
         }
         let response = last;
         if !response.status().is_success() {
-            return Err(friendly_api_error(&Self::api_error(response).await, &self.key));
+            return Err(friendly_api_error(
+                &Self::api_error(response).await,
+                &self.key,
+            ));
         }
-        let status = response.headers().get("x-goog-upload-status").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let status = response
+            .headers()
+            .get("x-goog-upload-status")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         if status != "final" {
-            return Err(GeminiError("Failed to upload file: Upload status is not finalized.".into()));
+            return Err(GeminiError(
+                "Failed to upload file: Upload status is not finalized.".into(),
+            ));
         }
-        let text = response.text().await.map_err(|e| network_error(e, &self.key))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|e| network_error(e, &self.key))?;
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         Ok(Self::file_info(&v))
     }
 
     pub async fn get_file(&self, name: &str) -> Result<UploadedFile, GeminiError> {
-        match self.send_json(reqwest::Method::GET, &format!("{}/v1beta/{}", self.base, name), None).await {
+        match self
+            .send_json(
+                reqwest::Method::GET,
+                &format!("{}/v1beta/{}", self.base, name),
+                None,
+            )
+            .await
+        {
             Err(e) => Err(network_error(e, &self.key)),
             Ok(Err(api)) => Err(friendly_api_error(&api, &self.key)),
             Ok(Ok(v)) => Ok(Self::file_info(&v)),
@@ -385,15 +520,27 @@ impl Client {
     }
 
     pub async fn delete_file(&self, name: &str) {
-        let _ = self.send_json(reqwest::Method::DELETE, &format!("{}/v1beta/{}", self.base, name), None).await;
+        let _ = self
+            .send_json(
+                reqwest::Method::DELETE,
+                &format!("{}/v1beta/{}", self.base, name),
+                None,
+            )
+            .await;
     }
 
     /// Google processes an uploaded file before it can be used; poll until it is ready.
-    pub async fn wait_until_active(&self, mut file: UploadedFile) -> Result<UploadedFile, GeminiError> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(FILE_PROCESSING_TIMEOUT_SECONDS);
+    pub async fn wait_until_active(
+        &self,
+        mut file: UploadedFile,
+    ) -> Result<UploadedFile, GeminiError> {
+        let deadline =
+            std::time::Instant::now() + Duration::from_secs(FILE_PROCESSING_TIMEOUT_SECONDS);
         while file.state.as_deref() == Some("PROCESSING") {
             if std::time::Instant::now() > deadline {
-                return Err(GeminiError("Google לא סיים לעבד את הקובץ בזמן. נסה שוב.".into()));
+                return Err(GeminiError(
+                    "Google לא סיים לעבד את הקובץ בזמן. נסה שוב.".into(),
+                ));
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
             file = self.get_file(&file.name).await?;
@@ -407,7 +554,12 @@ impl Client {
 
 /// The answer's text, as the SDK's response.text: all text parts of the first candidate except thoughts; None if none.
 pub fn response_text(response: &Value) -> Option<String> {
-    let parts = response.get("candidates")?.get(0)?.get("content")?.get("parts")?.as_array()?;
+    let parts = response
+        .get("candidates")?
+        .get(0)?
+        .get("content")?
+        .get("parts")?
+        .as_array()?;
     let mut text = String::new();
     let mut any = false;
     for p in parts {
@@ -456,7 +608,10 @@ mod tests {
 
     #[test]
     fn retry_hint_matches_python() {
-        assert_eq!(retry_hint("Please retry in 12h7m28.7s."), "12 שעות ו-7 דקות");
+        assert_eq!(
+            retry_hint("Please retry in 12h7m28.7s."),
+            "12 שעות ו-7 דקות"
+        );
         assert_eq!(retry_hint("Please retry in 28.7s."), "");
     }
 }
