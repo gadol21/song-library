@@ -103,6 +103,80 @@ nav {
   box-shadow: 0 0 15px rgba(56, 189, 248, 0.3);
 }
 
+/* Desktop app: no Windows title bar, the header takes its place (see setupWindowChrome) */
+html.desktop-window header {
+  /* room for the buttons at the physical right, where Windows has them */
+  padding-right: calc(2rem + 140px);
+  min-height: 3.5rem;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html.desktop-window .header-container {
+  max-width: none;
+}
+
+.window-controls {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  display: flex;
+  direction: ltr;
+}
+
+.window-control {
+  width: 46px;
+  height: 100%;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: default;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.window-control svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.window-control:hover {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.window-control.window-close:hover {
+  background-color: #c42b1c;
+  color: #fff;
+}
+
+/* Thin strips along the window edges that start a native resize */
+.resize-edge {
+  position: fixed;
+  z-index: 9999;
+}
+
+html.window-maximized .resize-edge {
+  display: none;
+}
+
+.resize-n, .resize-s { left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
+.resize-e, .resize-w { top: 8px; bottom: 8px; width: 4px; cursor: ew-resize; }
+.resize-n { top: 0; }
+.resize-s { bottom: 0; }
+.resize-e { right: 0; }
+.resize-w { left: 0; }
+.resize-ne, .resize-nw, .resize-se, .resize-sw { width: 8px; height: 8px; }
+.resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+.resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+.resize-se { bottom: 0; right: 0; cursor: nwse-resize; }
+
 /* Main Container */
 main {
   flex: 1;

@@ -30,7 +30,37 @@ window.pywebview = { api: {
     return data.path;
   }
 } };
+// The window has no title bar of its own: the page draws the buttons and sends these commands (see run)
+window.desktopWindow = { send: cmd => window.ipc.postMessage(cmd) };
 "#;
+
+/// Window commands sent by the page (`window.desktopWindow.send`), handled on the event loop's thread.
+fn window_command(window: &tao::window::Window, command: &str) -> bool {
+    use tao::window::ResizeDirection as Dir;
+    match command {
+        "drag" => {
+            let _ = window.drag_window();
+        }
+        "minimize" => window.set_minimized(true),
+        "maximize" => window.set_maximized(!window.is_maximized()),
+        "close" => return true,
+        _ => {
+            let direction = match command.strip_prefix("resize:") {
+                Some("n") => Dir::North,
+                Some("s") => Dir::South,
+                Some("e") => Dir::East,
+                Some("w") => Dir::West,
+                Some("ne") => Dir::NorthEast,
+                Some("nw") => Dir::NorthWest,
+                Some("se") => Dir::SouthEast,
+                Some("sw") => Dir::SouthWest,
+                _ => return false,
+            };
+            let _ = window.drag_resize_window(direction);
+        }
+    }
+    false
+}
 
 /// Open an Explorer window with the saved file selected. Failure is not worth reporting: the file is already saved.
 fn reveal_in_explorer(path: &Path) {
@@ -171,8 +201,11 @@ pub fn run() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 
-    let event_loop = EventLoopBuilder::new().build();
+    let event_loop = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    // No Windows title bar: the page's own header is the title bar (drag area and minimize/maximize/close buttons)
     let window = WindowBuilder::new()
+        .with_decorations(false)
         .with_title(format!("{} | אולפן שירה בציבור וקריוקי", APP_NAME))
         .with_window_icon(window_icon())
         .with_inner_size(LogicalSize::new(1400.0, 900.0))
@@ -181,9 +214,12 @@ pub fn run() {
         .expect("window");
     // WebView2's own files stay with the app's data, so nothing is left elsewhere
     let mut context = WebContext::new(Some(home.join("webview")));
-    let _webview = WebViewBuilder::new_with_web_context(&mut context)
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(format!("http://127.0.0.1:{}/", port))
         .with_initialization_script(SHIM)
+        .with_ipc_handler(move |request| {
+            let _ = proxy.send_event(request.into_body());
+        })
         .with_new_window_req_handler(|url, _| {
             open_in_browser(&url);
             wry::NewWindowResponse::Deny
@@ -197,12 +233,27 @@ pub fn run() {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            // The maximize button shows "restore" while maximized
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                let _ = webview.evaluate_script(&format!(
+                    "window.setWindowMaximized && window.setWindowMaximized({})",
+                    window.is_maximized()
+                ));
+            }
+            Event::UserEvent(command) => {
+                if window_command(&window, &command) {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            _ => {}
         }
     });
 }
