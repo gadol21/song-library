@@ -59,7 +59,11 @@ fn build_web_ui() {
     let _ = std::fs::remove_dir_all(&out);
     run(
         Command::new("node")
-            .args(["node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"])
+            .args([
+                "node_modules/typescript/bin/tsc",
+                "-p",
+                "tsconfig.build.json",
+            ])
             .args(["--noEmit", "false", "--outDir"])
             .arg(&out),
         "the web UI (app/ts) does not compile",
@@ -67,8 +71,15 @@ fn build_web_ui() {
 }
 
 fn node_modules_are_stale() -> bool {
-    let modified = |p: &str| std::fs::metadata(Path::new(p)).and_then(|m| m.modified()).ok();
-    match (modified("node_modules/.package-lock.json"), modified("package-lock.json")) {
+    let modified = |p: &str| {
+        std::fs::metadata(Path::new(p))
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    match (
+        modified("node_modules/.package-lock.json"),
+        modified("package-lock.json"),
+    ) {
         (Some(installed), Some(wanted)) => installed < wanted,
         _ => true,
     }

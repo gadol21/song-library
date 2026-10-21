@@ -1508,3 +1508,54 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     axum::serve(listener, router(extra)).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(path: &str) -> String {
+        let file = static_asset(path).unwrap_or_else(|| panic!("/static/{} is not served", path));
+        String::from_utf8(file.data.into_owned()).unwrap()
+    }
+
+    #[test]
+    fn the_page_loads_the_compiled_entry_script() {
+        let page = text("index.html");
+        assert!(page.contains(r#"<script type="module" src="/static/js/main.js"></script>"#));
+        assert!(text("css/style.css").contains("--bg"));
+        assert!(text("js/main.js").contains("DOMContentLoaded"));
+        assert!(static_asset("js/nope.js").is_none());
+    }
+
+    /// A module that imports a file the build did not produce would leave the page blank
+    #[test]
+    fn every_script_the_page_imports_is_served() {
+        let mut seen = vec!["main.js".to_string()];
+        let mut next = 0;
+        while next < seen.len() {
+            let name = seen[next].clone();
+            next += 1;
+            let script = text(&format!("js/{}", name));
+            for line in script.lines().filter(|l| l.starts_with("import ")) {
+                let Some(from) = line.rsplit(" from ").next() else {
+                    continue;
+                };
+                let path = from.trim().trim_end_matches(';').trim_matches('"');
+                let Some(module) = path.strip_prefix("./") else {
+                    continue;
+                };
+                assert!(
+                    static_asset(&format!("js/{}", module)).is_some(),
+                    "{} imports ./{}, which is not served",
+                    name,
+                    module
+                );
+                if !seen.iter().any(|s| s == module) {
+                    seen.push(module.to_string());
+                }
+            }
+        }
+        // The page is made of many small modules
+        assert!(seen.len() > 20, "{:?}", seen);
+    }
+}

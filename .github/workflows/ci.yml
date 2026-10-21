@@ -1,6 +1,7 @@
-# Runs rustfmt, clippy and the unit tests on every pull request, as three jobs that run in parallel.
+# Runs rustfmt, clippy and the unit tests on every pull request, as parallel jobs, and checks the web UI.
 # Windows, like the release build: the app targets Windows and the text-measuring tests need Arial Bold,
 # which the runner has (they fail on Linux, which only has Liberation Sans).
+# Building needs Node.js: build.rs compiles the web UI (app/ts) with the TypeScript compiler from npm.
 name: CI
 
 on:
@@ -25,6 +26,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
 
@@ -33,5 +37,37 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --lib
+
+  # The exporters and the storage must keep making what they made (tests/golden). The expected files were made with
+  # Liberation Sans as the measuring font, so this runs where that font is.
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get install -y fonts-liberation
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --test golden
+
+  # The web UI: types, formatting and its unit tests (no Rust needed)
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: node scripts/gen-dom-ids.mjs --check
+      - run: npm run check
+      - run: npm run format:check
+      - run: npm test

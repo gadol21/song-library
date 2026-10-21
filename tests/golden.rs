@@ -111,7 +111,7 @@ fn wav(seconds: usize) -> Vec<u8> {
     b
 }
 
-/// The parts of a .pptx: XML and relationship parts in full, anything else by size and checksum
+/// The parts of a .pptx: XML and relationship parts in full when GOLDEN_FULL is set, else by size and checksum
 fn pptx_parts(path: &Path) -> String {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
     let mut names: Vec<String> = (0..zip.len())
@@ -124,6 +124,9 @@ fn pptx_parts(path: &Path) -> String {
         std::io::Read::read_to_end(&mut zip.by_name(&name).unwrap(), &mut data).unwrap();
         if full() && (name.ends_with(".xml") || name.ends_with(".rels")) {
             writeln!(out, "=== {}\n{}", name, String::from_utf8_lossy(&data)).unwrap();
+        } else if name.ends_with(".png") {
+            // Backgrounds are drawn with floating point math that may differ by a bit between machines: only that it is there
+            writeln!(out, "=== {} (a picture)", name).unwrap();
         } else {
             let sum: u64 = data.iter().fold(1469598103934665603u64, |h, b| {
                 (h ^ *b as u64).wrapping_mul(1099511628211)

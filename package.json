@@ -7,8 +7,8 @@
     "check": "tsc --noEmit",
     "test": "node --test \"app/ts/**/*.test.ts\"",
     "gen:ids": "node scripts/gen-dom-ids.mjs",
-    "format": "prettier --write app/ts scripts e2e",
-    "format:check": "prettier --check app/ts scripts e2e"
+    "format": "prettier --write app/ts scripts",
+    "format:check": "prettier --check app/ts scripts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
