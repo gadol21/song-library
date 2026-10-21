@@ -1,0 +1,157 @@
+// The shapes of what the server sends and the page keeps.
+
+export interface Word {
+  text: string;
+  start_time: number;
+  end_time: number;
+}
+
+export interface Line {
+  text: string;
+  start_time: number;
+  end_time: number;
+  words: Word[];
+}
+
+export interface Verse {
+  id: number;
+  text: string;
+  /** null (or missing): not timed yet */
+  start_time: number | null;
+  end_time: number | null;
+  /** The lines with their words' times; only while they still match `text` */
+  lines?: Line[];
+}
+
+export type SongTheme = "blank" | "aurora" | "spotlight" | "ai";
+export type AudioMode = "singer_only" | "two_versions";
+export type ColorKey = "bg_color" | "text_color" | "title_color" | "glow_color" | "light_color";
+
+/** The song's own colors (#rrggbb); null = the default */
+export type SongColors = Record<ColorKey, string | null>;
+
+export interface Song {
+  id: string;
+  title: string;
+  artist?: string;
+  duration?: number;
+  verses: Verse[];
+  /** a number, null (none found) or missing (not detected yet) */
+  bpm?: number | null;
+  /** "video": a karaoke video imported as it is */
+  source?: string;
+  theme?: string;
+  theme_prompt?: string;
+  bg_color?: string;
+  text_color?: string;
+  title_color?: string;
+  glow_color?: string;
+  light_color?: string;
+  highlight_color?: string;
+  stage_brightness?: number;
+  background_text_color?: string;
+  youtube_url?: string;
+  singer_youtube_url?: string;
+  audio_mode?: string;
+  karaoke_from_singer?: boolean;
+  updated_at?: number;
+  has_audio?: boolean;
+  has_background?: boolean;
+  has_singer?: boolean;
+  has_transcript?: boolean;
+  has_video?: boolean;
+  audio_filename?: string;
+}
+
+export interface Performance {
+  id: string | null;
+  title: string;
+  date: string;
+  song_ids: string[];
+  // Older performances carry the show's colors (see performanceColors)
+  bg_color?: string;
+  text_color?: string;
+  title_color?: string;
+}
+
+export interface UiSettings {
+  theme?: string;
+  video_export?: { fps: number };
+}
+
+/** The progress of a background job on the server (/api/jobs/<id>) */
+export interface JobStatus {
+  state: "running" | "done" | "failed";
+  stage?: string;
+  progress: number | null;
+  elapsed_seconds: number;
+  error?: string;
+  cancelling?: boolean;
+  detail?: CsvJobDetail;
+}
+
+export interface CsvJobDetail {
+  total?: number;
+  index?: number;
+  current?: string;
+  imported?: number;
+  skipped?: number;
+  failed?: number;
+  recent_failures?: { title: string; artist?: string; reason: string }[];
+}
+
+export interface CsvRowReport {
+  title: string;
+  artist?: string;
+  line?: number;
+  reason?: string;
+}
+
+export interface CsvResult {
+  imported: CsvRowReport[];
+  skipped: CsvRowReport[];
+  failed: CsvRowReport[];
+  not_processed: number;
+  cancelled: boolean;
+  stopped: string;
+}
+
+/** What an AI call costs, as the server computed it (dollars) */
+export interface AiCost {
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens?: number;
+  input_tokens_by_modality?: Record<string, number>;
+  input_price_per_million: number;
+  output_price_per_million: number;
+  input_cost_usd: number;
+  output_cost_usd: number;
+  total_cost_usd: number;
+  price_valid_through?: string;
+  search_query_count?: number;
+  search_price_per_1000?: number;
+  search_free_per_month?: number;
+  search_cost_usd?: number;
+}
+
+export interface TranscriptionUsage {
+  audio_seconds: number;
+  price_per_hour: number;
+  cost_usd: number;
+}
+
+export interface FoundVideo {
+  url: string;
+  title: string;
+  channel?: string;
+  duration?: number;
+  views?: number;
+}
+
+/** A word of a verse being edited: its place (line, word in the line) and the word itself */
+export interface WordRef {
+  li: number;
+  wi: number;
+  word: Word;
+}

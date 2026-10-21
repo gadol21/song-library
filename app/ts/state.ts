@@ -1,0 +1,73 @@
+import { DEFAULT_PERF_COLORS, noColors } from "./colors.ts";
+import type { AudioMode, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
+
+// What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
+
+export type TabId = "library" | "studio" | "setlist";
+
+export const app = {
+  songs: [] as Song[],
+  activeTab: "library" as TabId,
+  uiSettings: {} as UiSettings,
+};
+
+/** The AI picture of the song being edited: base64 is set only for a picture not saved yet */
+export interface StudioBackground {
+  url: string;
+  base64?: string;
+  textColor: string | null;
+}
+
+/** The song in the studio */
+export const studio = {
+  /** The song being edited (null: a new one) */
+  song: null as Song | null,
+  verses: [] as Verse[],
+  nextUntimedIndex: 0,
+  /** the karaoke version (or the one made from the singer version) */
+  karaokeFile: null as File | null,
+  /** the version with the singer */
+  singerFile: null as File | null,
+  /** "singer_only" (karaoke made from the singer version, the default) or "two_versions" (karaoke + singer) */
+  audioMode: "singer_only" as AudioMode,
+  /** the karaoke audio was made from the singer version, so both share one timeline */
+  karaokeDerived: false,
+  /** ...but the singer version was replaced since */
+  karaokeStale: false,
+  /** link the singer version came from */
+  singerUrl: null as string | null,
+  /** the karaoke version is being made from the singer version */
+  deriveBusy: false,
+  /** the song's background: blank, aurora, spotlight or ai */
+  theme: "blank" as SongTheme,
+  /** Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default */
+  brightness: null as number | null,
+  /** the song's own colors (#rrggbb); null = the default */
+  colors: noColors(),
+  /** the raw speech-to-text response of the last automatic timing, sent with the next save */
+  transcript: null as unknown,
+  background: null as StudioBackground | null,
+  /** set when the song's audio came from a YouTube link (enables AI timing) */
+  youtubeUrl: null as string | null,
+  /** the studio is turning an imported karaoke video into a song of this app */
+  convertingVideoSong: false,
+  /** the verse whose words are open for editing (one at a time) */
+  expandedVerseId: null as number | null,
+  /** the word being edited: { verseId, li, wi } */
+  selectedWord: null as { verseId: number; li: number; wi: number } | null,
+};
+
+export type SelectedWord = NonNullable<typeof studio.selectedWord>;
+export type { WordRef };
+
+/** The setlist tab: saved performances and the one being edited */
+export const perfState = {
+  all: [] as Performance[],
+  current: {
+    id: null,
+    title: "ערב שירה בציבור",
+    date: new Date().toISOString().split("T")[0]!,
+    song_ids: [],
+    ...DEFAULT_PERF_COLORS,
+  } as Performance,
+};

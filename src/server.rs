@@ -22,9 +22,23 @@ use crate::{
     karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
 };
 
+/// The page and its styles
 #[derive(RustEmbed)]
 #[folder = "app/static"]
 struct Assets;
+
+/// The web UI's scripts, compiled from app/ts by build.rs
+#[derive(RustEmbed)]
+#[folder = "$OUT_DIR/js"]
+struct Scripts;
+
+/// A file served under /static: `js/...` is a compiled script, anything else is in app/static.
+fn static_asset(path: &str) -> Option<rust_embed::EmbeddedFile> {
+    match path.strip_prefix("js/") {
+        Some(script) => Scripts::get(script),
+        None => Assets::get(path),
+    }
+}
 
 /// A FastAPI-style error: {"detail": message}.
 pub struct ApiError(StatusCode, String);
@@ -1329,7 +1343,7 @@ fn no_cache(mut response: Response) -> Response {
 }
 
 async fn static_file(UrlPath(path): UrlPath<String>) -> Response {
-    match Assets::get(&path) {
+    match static_asset(&path) {
         Some(file) => no_cache(
             (
                 [(header::CONTENT_TYPE, mime_for(&path))],
@@ -1381,8 +1395,8 @@ async fn index() -> Response {
         1,
     );
     // Put each asset's last-modified time in its address, so a changed file is always fetched fresh
-    for asset in ["css/style.css", "js/app.js"] {
-        let version = Assets::get(asset)
+    for asset in ["css/style.css", "js/main.js"] {
+        let version = static_asset(asset)
             .and_then(|f| f.metadata.last_modified())
             .unwrap_or(0);
         html = html.replace(

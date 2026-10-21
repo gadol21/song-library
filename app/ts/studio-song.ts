@@ -1,0 +1,199 @@
+// The song in the studio as a whole: saving it, opening a saved one, starting a new one.
+import { $ } from "./dom.ts";
+import { noColors, validBrightness, validHex } from "./colors.ts";
+import { switchTab } from "./navigation.ts";
+import { songTheme } from "./songs.ts";
+import { studio } from "./state.ts";
+import { updateAiLyricsButton } from "./studio-ai.ts";
+import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
+import { syncFilePicker } from "./studio.ts";
+import { updateSongThemeUi } from "./studio-theme.ts";
+import { renderVersesList } from "./studio-verses.ts";
+import { showToast } from "./toast.ts";
+import type { ColorKey, Song } from "./types.ts";
+import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
+import { updateConvertBanner } from "./video-import.ts";
+
+const COLOR_KEYS: ColorKey[] = ["bg_color", "text_color", "title_color", "glow_color", "light_color"];
+
+/** Checks that the song can be saved; says what is wrong (and returns false) when it cannot */
+function songIsReadyToSave(title: string): boolean {
+  if (!title) {
+    showToast("נא להזין שם שיר", "error");
+    return false;
+  }
+  if (studio.verses.length === 0) {
+    showToast("נא לפצל את המילים לבתים", "error");
+    return false;
+  }
+  if (studio.theme === "ai" && !studio.background) {
+    showToast("בחרת רקע AI. צור רקע, או בחר עיצוב אחר.", "error");
+    return false;
+  }
+  if (studio.audioMode === "singer_only" && studioHasSinger() && !studioHasKaraoke()) {
+    showToast('יש לך גרסת זמר אבל עוד לא נוצרה גרסת קריוקי. לחץ "הסר שירה" בחלק של השמע.', "error");
+    return false;
+  }
+  if (studio.audioMode === "singer_only" && studio.karaokeStale) {
+    showToast('גרסת הקריוקי נוצרה מהקלטה קודמת. לחץ "הסר שירה מחדש" לפני השמירה.', "error");
+    return false;
+  }
+  return true;
+}
+
+/** The song as the studio sends it (what is left undefined is not sent) */
+function songToSave(title: string, artist: string): Record<string, unknown> {
+  return {
+    id: studio.song ? studio.song.id : undefined,
+    title,
+    artist,
+    theme: studio.theme,
+    bg_color: studio.colors.bg_color || undefined,
+    text_color: studio.colors.text_color || undefined,
+    title_color: studio.colors.title_color || undefined,
+    glow_color: studio.theme === "aurora" ? studio.colors.glow_color || undefined : undefined,
+    light_color: studio.theme === "spotlight" ? studio.colors.light_color || undefined : undefined,
+    stage_brightness: studio.theme === "spotlight" && studio.brightness !== null ? studio.brightness : undefined,
+    background_text_color: studio.theme === "ai" && studio.background && studio.background.textColor ? studio.background.textColor : undefined,
+    theme_prompt: $("theme-prompt").value.trim() || undefined,
+    youtube_url: studio.youtubeUrl || undefined,
+    singer_youtube_url: studio.singerUrl || undefined,
+    audio_mode: studio.audioMode,
+    karaoke_from_singer: studio.karaokeDerived || undefined,
+    convert_from_video: studio.convertingVideoSong || undefined,
+    duration: $("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0,
+    verses: studio.verses,
+  };
+}
+
+export async function saveCurrentSong(redirect = true): Promise<Song | null> {
+  syncVersesFromLyrics(); // apply any edit still waiting for the delay
+  const title = $("song-title").value.trim();
+  const artist = $("song-artist").value.trim();
+  if (!songIsReadyToSave(title)) return null;
+
+  const formData = new FormData();
+  formData.append("song_json", JSON.stringify(songToSave(title, artist)));
+  if (studio.karaokeFile) {
+    formData.append("audio_file", studio.karaokeFile);
+  }
+  // The singer version is always kept with the song, so it need not be found again when editing
+  if (studio.singerFile) {
+    formData.append("singer_file", studio.singerFile);
+  }
+  if (studio.theme === "ai" && studio.background && studio.background.base64) {
+    formData.append("background_png", studio.background.base64);
+  }
+  if (studio.transcript) {
+    formData.append("transcript_json", JSON.stringify(studio.transcript));
+  }
+
+  showToast("שומר שיר במאגר הקבצים...", "info");
+  try {
+    const res = await fetch("/api/songs", {
+      method: "POST",
+      body: formData,
+    });
+    const saved: Song & { background_text_color?: string } = await res.json();
+    studio.song = saved;
+    if (studio.convertingVideoSong) {
+      studio.convertingVideoSong = false; // the video was replaced by this song
+      updateConvertBanner();
+    }
+    studio.transcript = null; // stored on the server now
+    updateAudioUi();
+    // The picture is on the server now
+    studio.background = saved.has_background
+      ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null }
+      : null;
+    updateSongThemeUi();
+    showToast(`השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
+    if (redirect) {
+      resetStudio();
+      switchTab("library");
+    }
+    return saved;
+  } catch (err) {
+    showToast("שגיאה בשמירת השיר", "error");
+    console.error(err);
+    return null;
+  }
+}
+
+export function loadSongIntoStudio(song: Song & { background_text_color?: string }): void {
+  resetStudio();
+  studio.song = song;
+  studio.youtubeUrl = song.youtube_url || null;
+  studio.singerUrl = song.singer_youtube_url || null;
+  studio.audioMode = song.audio_mode === "singer_only" ? "singer_only" : "two_versions";
+  studio.karaokeDerived = !!song.karaoke_from_singer;
+  $("karaoke-url").value = studio.youtubeUrl || "";
+  $("singer-url").value = studio.singerUrl || "";
+  $("song-title").value = song.title || "";
+  $("song-artist").value = song.artist || "";
+  studio.theme = songTheme(song.theme);
+  studio.brightness = validBrightness(song.stage_brightness);
+  for (const key of COLOR_KEYS) {
+    studio.colors[key] = validHex(song[key]);
+  }
+  studio.background = song.has_background
+    ? { url: `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}`, textColor: song.background_text_color || null }
+    : null;
+  $("theme-prompt").value = song.theme_prompt || "";
+  updateAiLyricsButton();
+
+  // Join verses into raw text
+  const rawText = song.verses.map((v) => v.text).join("\n\n");
+  $("song-raw-lyrics").value = rawText;
+  updateSongThemeUi();
+
+  studio.verses = JSON.parse(JSON.stringify(song.verses || []));
+  studio.nextUntimedIndex = studio.verses.length;
+  $("verse-count-badge").innerText = `זוהו ${studio.verses.length} בתים`;
+  renderVersesList();
+
+  const audio = $("studio-audio");
+  audio.src = `/api/songs/${song.id}/audio`;
+  audio.load();
+  updateAudioUi();
+
+  switchTab("studio");
+  showToast(`נטען השיר: ${song.title}`, "info");
+}
+
+export function resetStudio(): void {
+  studio.song = null;
+  studio.convertingVideoSong = false;
+  updateConvertBanner();
+  studio.karaokeFile = null;
+  studio.singerFile = null;
+  studio.youtubeUrl = null;
+  studio.singerUrl = null;
+  studio.audioMode = "singer_only";
+  studio.karaokeDerived = false;
+  studio.karaokeStale = false;
+  studio.verses = [];
+  forgetRemovedVerses();
+  studio.nextUntimedIndex = 0;
+  $("song-title").value = "";
+  $("song-artist").value = "";
+  updateAiLyricsButton();
+  $("song-raw-lyrics").value = "";
+  for (const id of ["karaoke-file", "singer-file", "karaoke-url", "singer-url", "karaoke-request", "singer-request"] as const) $(id).value = "";
+  document.querySelectorAll<HTMLInputElement>(".file-picker input[type=file]").forEach(syncFilePicker);
+  showSourceTab("source-karaoke", "file");
+  showSourceTab("source-singer", "file");
+  studio.theme = "blank";
+  studio.colors = noColors();
+  studio.brightness = null;
+  studio.background = null;
+  studio.transcript = null;
+  $("theme-prompt").value = "";
+  updateSongThemeUi();
+  $("verse-count-badge").innerText = "זוהו 0 בתים";
+  const audio = $("studio-audio");
+  audio.pause();
+  audio.src = "";
+  renderVersesList();
+  updateAudioUi();
+}

@@ -8,3 +8,4 @@ target
 .playwright-mcp/
 __pycache__
 *.pyc
+node_modules

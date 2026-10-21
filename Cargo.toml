@@ -21,7 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 indexmap = "2"
 regex = "1"
-rust-embed = { version = "8", default-features = false }
+rust-embed = { version = "8", default-features = false, features = ["interpolate-folder-path"] }
 percent-encoding = "2"
 tempfile = "3"
 sha2 = "0.11"
