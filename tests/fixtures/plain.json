@@ -1,0 +1,25 @@
+{
+  "id": "plain",
+  "title": "Plain Song",
+  "artist": "Some Artist",
+  "duration": 30,
+  "verses": [
+    {
+      "id": 1,
+      "start_time": 1.5,
+      "end_time": 6.8,
+      "text": "When the night has come\nAnd the land is dark"
+    },
+    {
+      "id": 2,
+      "start_time": 7.2,
+      "end_time": 12.8,
+      "text": "No I won't be afraid\n\nOh, I won't be afraid"
+    },
+    {
+      "id": 3,
+      "start_time": 13.2,
+      "text": "So darling, darling, stand by me"
+    }
+  ]
+}

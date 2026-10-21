@@ -1,0 +1,58 @@
+{
+  "id": "japanese",
+  "title": "日本語",
+  "artist": "歌手",
+  "duration": 12,
+  "verses": [
+    {
+      "id": 1,
+      "start_time": 1,
+      "end_time": 6,
+      "text": "ありがとう 世界",
+      "lines": [
+        {
+          "text": "ありがとう 世界",
+          "start_time": 1,
+          "end_time": 6,
+          "words": [
+            {
+              "text": "あ",
+              "start_time": 1,
+              "end_time": 1.4
+            },
+            {
+              "text": "り",
+              "start_time": 1.4,
+              "end_time": 1.8
+            },
+            {
+              "text": "が",
+              "start_time": 1.8,
+              "end_time": 2.2
+            },
+            {
+              "text": "と",
+              "start_time": 2.2,
+              "end_time": 2.6
+            },
+            {
+              "text": "う",
+              "start_time": 2.6,
+              "end_time": 3
+            },
+            {
+              "text": "世",
+              "start_time": 3.5,
+              "end_time": 4.2
+            },
+            {
+              "text": "界",
+              "start_time": 4.2,
+              "end_time": 6
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

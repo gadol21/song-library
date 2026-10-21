@@ -1,0 +1,39 @@
+{
+  "id": 7,
+  "title": "Stringy numbers",
+  "artist": "X",
+  "duration": "25",
+  "verses": [
+    {
+      "id": "a",
+      "start_time": "2.5",
+      "end_time": "6",
+      "text": "string times"
+    },
+    {
+      "id": "b",
+      "start_time": 8,
+      "end_time": null,
+      "text": "second",
+      "lines": [
+        {
+          "text": "second",
+          "start_time": "8",
+          "end_time": "9",
+          "words": [
+            {
+              "text": "second",
+              "start_time": "8",
+              "end_time": "9"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "start_time": "abc",
+      "text": "bad time"
+    }
+  ]
+}

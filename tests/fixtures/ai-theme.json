@@ -1,0 +1,18 @@
+{
+  "id": "ai-theme",
+  "title": "AI Theme",
+  "artist": "B",
+  "duration": 10,
+  "theme": "ai",
+  "text_color": "#111111",
+  "stage_brightness": 170,
+  "light_color": "#aabbcc",
+  "verses": [
+    {
+      "id": 1,
+      "start_time": 1,
+      "end_time": 4,
+      "text": "dark text on light"
+    }
+  ]
+}

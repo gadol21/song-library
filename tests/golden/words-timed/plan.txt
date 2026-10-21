@@ -1,0 +1,4 @@
+plan 0: title 2.0 verses [7.15, 5.0, 3.8499999999999996] audio_on_title true appears [2.0, 9.15, 14.15]
+plan 5: title 2.0 verses [7.15, 5.0, 3.8499999999999996] audio_on_title true appears [2.0, 9.15, 14.15]
+plan 40: title 2.0 verses [7.15, 5.0, 25.85] audio_on_title true appears [2.0, 9.15, 14.15]
+sizes: title 81.34943661971832 header 40.0 verse 96.14863636363637

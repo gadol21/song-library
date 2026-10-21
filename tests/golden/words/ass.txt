@@ -1,0 +1,996 @@
+--- ass theme 0 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00FFCC33,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,154,&H00FEFEFE,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FEFEFE,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Words & <Things> - Tester
+Dialogue: 1,0:00:01.00,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 0.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 0.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 0.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 0.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 1.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 1.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 1.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 2.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 2.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 2.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 3.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 3.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 3.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 4.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 4.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 4.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 5.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 5.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 5.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 5.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 5.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 7.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 7.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 7.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 7.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 7.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 8.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 8.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 8.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 8.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 9.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 9.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 9.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 9.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 10.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 10.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 10.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 10.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 11.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 11.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 11.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 11.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 12.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 12.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 12.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 12.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.00,0:00:06.04,ActiveVerse,,0,0,0,,{\hl 13.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.04,0:00:06.08,ActiveVerse,,0,0,0,,{\hl 13.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.08,0:00:06.12,ActiveVerse,,0,0,0,,{\hl 14.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.12,0:00:06.16,ActiveVerse,,0,0,0,,{\hl 14.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.16,0:00:06.20,ActiveVerse,,0,0,0,,{\hl 14.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.20,0:00:06.24,ActiveVerse,,0,0,0,,{\hl 15.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.24,0:00:06.28,ActiveVerse,,0,0,0,,{\hl 15.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.28,0:00:06.32,ActiveVerse,,0,0,0,,{\hl 16.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.32,0:00:06.36,ActiveVerse,,0,0,0,,{\hl 16.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.36,0:00:06.40,ActiveVerse,,0,0,0,,{\hl 16.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.40,0:00:06.44,ActiveVerse,,0,0,0,,{\hl 17.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.44,0:00:06.48,ActiveVerse,,0,0,0,,{\hl 17.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.48,0:00:06.52,ActiveVerse,,0,0,0,,{\hl 18.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.52,0:00:06.56,ActiveVerse,,0,0,0,,{\hl 18.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.56,0:00:06.60,ActiveVerse,,0,0,0,,{\hl 18.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.60,0:00:06.64,ActiveVerse,,0,0,0,,{\hl 19.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.64,0:00:06.68,ActiveVerse,,0,0,0,,{\hl 19.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.68,0:00:06.72,ActiveVerse,,0,0,0,,{\hl 19.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.72,0:00:06.76,ActiveVerse,,0,0,0,,{\hl 19.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.76,0:00:06.80,ActiveVerse,,0,0,0,,{\hl 20.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.80,0:00:06.84,ActiveVerse,,0,0,0,,{\hl 20.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.84,0:00:06.88,ActiveVerse,,0,0,0,,{\hl 20.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.88,0:00:06.92,ActiveVerse,,0,0,0,,{\hl 21.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.92,0:00:06.96,ActiveVerse,,0,0,0,,{\hl 21.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.96,0:00:07.00,ActiveVerse,,0,0,0,,{\hl 21.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.00,0:00:07.04,ActiveVerse,,0,0,0,,{\hl 21.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.04,0:00:07.08,ActiveVerse,,0,0,0,,{\hl 22.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.08,0:00:07.12,ActiveVerse,,0,0,0,,{\hl 22.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.12,0:00:07.16,ActiveVerse,,0,0,0,,{\hl 22.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.16,0:00:07.20,ActiveVerse,,0,0,0,,{\hl 22.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.20,0:00:07.24,ActiveVerse,,0,0,0,,{\hl 23.044}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.24,0:00:07.28,ActiveVerse,,0,0,0,,{\hl 23.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.28,0:00:07.32,ActiveVerse,,0,0,0,,{\hl 23.222}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.32,0:00:07.36,ActiveVerse,,0,0,0,,{\hl 23.311}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.36,0:00:07.40,ActiveVerse,,0,0,0,,{\hl 23.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.40,0:00:07.44,ActiveVerse,,0,0,0,,{\hl 23.489}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.44,0:00:07.48,ActiveVerse,,0,0,0,,{\hl 23.578}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.48,0:00:07.52,ActiveVerse,,0,0,0,,{\hl 23.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.52,0:00:07.56,ActiveVerse,,0,0,0,,{\hl 23.756}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.56,0:00:07.60,ActiveVerse,,0,0,0,,{\hl 23.844}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.60,0:00:07.64,ActiveVerse,,0,0,0,,{\hl 23.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.64,0:00:07.68,ActiveVerse,,0,0,0,,{\hl 24.022}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.68,0:00:07.72,ActiveVerse,,0,0,0,,{\hl 24.111}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.72,0:00:07.76,ActiveVerse,,0,0,0,,{\hl 24.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.76,0:00:07.80,ActiveVerse,,0,0,0,,{\hl 24.289}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.80,0:00:07.84,ActiveVerse,,0,0,0,,{\hl 24.378}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.84,0:00:07.88,ActiveVerse,,0,0,0,,{\hl 24.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.88,0:00:07.92,ActiveVerse,,0,0,0,,{\hl 24.556}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.92,0:00:07.96,ActiveVerse,,0,0,0,,{\hl 24.644}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.96,0:00:08.00,ActiveVerse,,0,0,0,,{\hl 24.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.00,0:00:08.04,ActiveVerse,,0,0,0,,{\hl 24.822}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.04,0:00:08.08,ActiveVerse,,0,0,0,,{\hl 24.911}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.08,0:00:08.12,ActiveVerse,,0,0,0,,{\hl 25.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.12,0:00:08.16,ActiveVerse,,0,0,0,,{\hl 25.089}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.16,0:00:08.20,ActiveVerse,,0,0,0,,{\hl 25.178}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.20,0:00:08.24,ActiveVerse,,0,0,0,,{\hl 25.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.24,0:00:08.28,ActiveVerse,,0,0,0,,{\hl 25.356}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.28,0:00:08.32,ActiveVerse,,0,0,0,,{\hl 25.444}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.32,0:00:08.36,ActiveVerse,,0,0,0,,{\hl 25.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.36,0:00:08.40,ActiveVerse,,0,0,0,,{\hl 25.622}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.40,0:00:08.44,ActiveVerse,,0,0,0,,{\hl 25.711}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.44,0:00:08.48,ActiveVerse,,0,0,0,,{\hl 25.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.48,0:00:08.52,ActiveVerse,,0,0,0,,{\hl 25.889}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.52,0:00:08.56,ActiveVerse,,0,0,0,,{\hl 25.978}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.56,0:00:08.60,ActiveVerse,,0,0,0,,{\hl 26.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.60,0:00:08.64,ActiveVerse,,0,0,0,,{\hl 26.156}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.64,0:00:08.68,ActiveVerse,,0,0,0,,{\hl 26.244}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.68,0:00:08.72,ActiveVerse,,0,0,0,,{\hl 26.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.72,0:00:08.76,ActiveVerse,,0,0,0,,{\hl 26.422}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.76,0:00:08.80,ActiveVerse,,0,0,0,,{\hl 26.511}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.80,0:00:08.84,ActiveVerse,,0,0,0,,{\hl 26.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.84,0:00:08.88,ActiveVerse,,0,0,0,,{\hl 26.689}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.88,0:00:08.92,ActiveVerse,,0,0,0,,{\hl 26.778}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.92,0:00:08.96,ActiveVerse,,0,0,0,,{\hl 26.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.96,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 26.956}hello big world\Nsecond line here
+Dialogue: 0,0:00:01.00,0:00:09.00,NextVerse,,0,0,0,,הבא: שלום עולם
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 0.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 1.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 2.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 2.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 3.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 3.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 3.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.057}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 4.286}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 4.514}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 4.743}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 4.971}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 5.200}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 5.429}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 5.657}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 5.886}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 6.114}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 6.343}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 6.571}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 6.800}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.029}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 7.257}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 7.486}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 7.714}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 7.943}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 8.129}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 8.300}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 8.471}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 8.643}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 8.814}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 8.986}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 9.157}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 9.329}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 9.500}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 9.671}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 9.843}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 10.014}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.99,0:00:12.03,ActiveVerse,,0,0,0,,{\hl 10.186}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.03,0:00:12.07,ActiveVerse,,0,0,0,,{\hl 10.357}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.07,0:00:12.11,ActiveVerse,,0,0,0,,{\hl 10.529}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.11,0:00:12.15,ActiveVerse,,0,0,0,,{\hl 10.700}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.15,0:00:12.19,ActiveVerse,,0,0,0,,{\hl 10.871}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.19,0:00:12.23,ActiveVerse,,0,0,0,,{\hl 11.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.23,0:00:12.27,ActiveVerse,,0,0,0,,{\hl 11.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.27,0:00:12.31,ActiveVerse,,0,0,0,,{\hl 11.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.31,0:00:12.35,ActiveVerse,,0,0,0,,{\hl 11.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.35,0:00:12.39,ActiveVerse,,0,0,0,,{\hl 11.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.39,0:00:12.43,ActiveVerse,,0,0,0,,{\hl 11.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.43,0:00:12.47,ActiveVerse,,0,0,0,,{\hl 11.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.47,0:00:12.51,ActiveVerse,,0,0,0,,{\hl 11.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.51,0:00:12.55,ActiveVerse,,0,0,0,,{\hl 11.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.55,0:00:12.59,ActiveVerse,,0,0,0,,{\hl 11.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.59,0:00:12.63,ActiveVerse,,0,0,0,,{\hl 11.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.63,0:00:12.67,ActiveVerse,,0,0,0,,{\hl 11.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.67,0:00:12.71,ActiveVerse,,0,0,0,,{\hl 11.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.71,0:00:12.75,ActiveVerse,,0,0,0,,{\hl 11.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.75,0:00:12.79,ActiveVerse,,0,0,0,,{\hl 11.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.79,0:00:12.83,ActiveVerse,,0,0,0,,{\hl 12.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.83,0:00:12.87,ActiveVerse,,0,0,0,,{\hl 12.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.87,0:00:12.91,ActiveVerse,,0,0,0,,{\hl 12.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.91,0:00:12.95,ActiveVerse,,0,0,0,,{\hl 12.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.95,0:00:12.99,ActiveVerse,,0,0,0,,{\hl 12.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.99,0:00:13.03,ActiveVerse,,0,0,0,,{\hl 12.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.03,0:00:13.07,ActiveVerse,,0,0,0,,{\hl 12.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.07,0:00:13.11,ActiveVerse,,0,0,0,,{\hl 12.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.11,0:00:13.15,ActiveVerse,,0,0,0,,{\hl 12.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.15,0:00:13.19,ActiveVerse,,0,0,0,,{\hl 12.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.19,0:00:13.23,ActiveVerse,,0,0,0,,{\hl 12.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.23,0:00:13.27,ActiveVerse,,0,0,0,,{\hl 12.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.27,0:00:13.31,ActiveVerse,,0,0,0,,{\hl 12.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.31,0:00:13.35,ActiveVerse,,0,0,0,,{\hl 12.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.35,0:00:13.39,ActiveVerse,,0,0,0,,{\hl 12.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.39,0:00:13.43,ActiveVerse,,0,0,0,,{\hl 13.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.43,0:00:13.47,ActiveVerse,,0,0,0,,{\hl 13.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.47,0:00:13.51,ActiveVerse,,0,0,0,,{\hl 13.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.51,0:00:13.55,ActiveVerse,,0,0,0,,{\hl 13.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.55,0:00:13.59,ActiveVerse,,0,0,0,,{\hl 13.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.59,0:00:13.63,ActiveVerse,,0,0,0,,{\hl 13.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.63,0:00:13.67,ActiveVerse,,0,0,0,,{\hl 13.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.67,0:00:13.71,ActiveVerse,,0,0,0,,{\hl 13.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.71,0:00:13.75,ActiveVerse,,0,0,0,,{\hl 13.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.75,0:00:13.79,ActiveVerse,,0,0,0,,{\hl 13.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.79,0:00:13.83,ActiveVerse,,0,0,0,,{\hl 13.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.83,0:00:13.87,ActiveVerse,,0,0,0,,{\hl 13.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.87,0:00:13.91,ActiveVerse,,0,0,0,,{\hl 13.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.91,0:00:13.95,ActiveVerse,,0,0,0,,{\hl 13.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.95,0:00:13.99,ActiveVerse,,0,0,0,,{\hl 13.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.99,0:00:14.00,ActiveVerse,,0,0,0,,{\hl 13.992}שלום עולם\Nשיר שני
+Dialogue: 0,0:00:09.15,0:00:14.00,NextVerse,,0,0,0,,Next: plain verse
+Dialogue: 1,0:00:14.15,0:00:18.00,ActiveVerse,,0,0,0,,plain verse\Nwithout words
+--- ass theme 0 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00FFCC33,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,154,&H00FEFEFE,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FEFEFE,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Words & <Things> - Tester
+Dialogue: 1,0:00:01.00,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 0.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 0.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 0.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 0.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 1.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 1.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 1.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 2.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 2.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 2.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 3.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 3.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 3.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 4.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 4.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 4.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 5.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 5.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 5.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 5.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 5.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 7.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 7.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 7.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 7.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 7.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 8.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 8.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 8.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 8.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 9.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 9.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 9.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 9.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 10.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 10.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 10.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 10.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 11.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 11.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 11.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 11.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 12.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 12.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 12.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 12.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.00,0:00:06.04,ActiveVerse,,0,0,0,,{\hl 13.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.04,0:00:06.08,ActiveVerse,,0,0,0,,{\hl 13.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.08,0:00:06.12,ActiveVerse,,0,0,0,,{\hl 14.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.12,0:00:06.16,ActiveVerse,,0,0,0,,{\hl 14.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.16,0:00:06.20,ActiveVerse,,0,0,0,,{\hl 14.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.20,0:00:06.24,ActiveVerse,,0,0,0,,{\hl 15.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.24,0:00:06.28,ActiveVerse,,0,0,0,,{\hl 15.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.28,0:00:06.32,ActiveVerse,,0,0,0,,{\hl 16.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.32,0:00:06.36,ActiveVerse,,0,0,0,,{\hl 16.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.36,0:00:06.40,ActiveVerse,,0,0,0,,{\hl 16.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.40,0:00:06.44,ActiveVerse,,0,0,0,,{\hl 17.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.44,0:00:06.48,ActiveVerse,,0,0,0,,{\hl 17.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.48,0:00:06.52,ActiveVerse,,0,0,0,,{\hl 18.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.52,0:00:06.56,ActiveVerse,,0,0,0,,{\hl 18.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.56,0:00:06.60,ActiveVerse,,0,0,0,,{\hl 18.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.60,0:00:06.64,ActiveVerse,,0,0,0,,{\hl 19.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.64,0:00:06.68,ActiveVerse,,0,0,0,,{\hl 19.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.68,0:00:06.72,ActiveVerse,,0,0,0,,{\hl 19.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.72,0:00:06.76,ActiveVerse,,0,0,0,,{\hl 19.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.76,0:00:06.80,ActiveVerse,,0,0,0,,{\hl 20.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.80,0:00:06.84,ActiveVerse,,0,0,0,,{\hl 20.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.84,0:00:06.88,ActiveVerse,,0,0,0,,{\hl 20.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.88,0:00:06.92,ActiveVerse,,0,0,0,,{\hl 21.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.92,0:00:06.96,ActiveVerse,,0,0,0,,{\hl 21.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.96,0:00:07.00,ActiveVerse,,0,0,0,,{\hl 21.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.00,0:00:07.04,ActiveVerse,,0,0,0,,{\hl 21.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.04,0:00:07.08,ActiveVerse,,0,0,0,,{\hl 22.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.08,0:00:07.12,ActiveVerse,,0,0,0,,{\hl 22.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.12,0:00:07.16,ActiveVerse,,0,0,0,,{\hl 22.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.16,0:00:07.20,ActiveVerse,,0,0,0,,{\hl 22.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.20,0:00:07.24,ActiveVerse,,0,0,0,,{\hl 23.044}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.24,0:00:07.28,ActiveVerse,,0,0,0,,{\hl 23.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.28,0:00:07.32,ActiveVerse,,0,0,0,,{\hl 23.222}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.32,0:00:07.36,ActiveVerse,,0,0,0,,{\hl 23.311}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.36,0:00:07.40,ActiveVerse,,0,0,0,,{\hl 23.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.40,0:00:07.44,ActiveVerse,,0,0,0,,{\hl 23.489}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.44,0:00:07.48,ActiveVerse,,0,0,0,,{\hl 23.578}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.48,0:00:07.52,ActiveVerse,,0,0,0,,{\hl 23.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.52,0:00:07.56,ActiveVerse,,0,0,0,,{\hl 23.756}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.56,0:00:07.60,ActiveVerse,,0,0,0,,{\hl 23.844}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.60,0:00:07.64,ActiveVerse,,0,0,0,,{\hl 23.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.64,0:00:07.68,ActiveVerse,,0,0,0,,{\hl 24.022}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.68,0:00:07.72,ActiveVerse,,0,0,0,,{\hl 24.111}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.72,0:00:07.76,ActiveVerse,,0,0,0,,{\hl 24.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.76,0:00:07.80,ActiveVerse,,0,0,0,,{\hl 24.289}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.80,0:00:07.84,ActiveVerse,,0,0,0,,{\hl 24.378}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.84,0:00:07.88,ActiveVerse,,0,0,0,,{\hl 24.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.88,0:00:07.92,ActiveVerse,,0,0,0,,{\hl 24.556}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.92,0:00:07.96,ActiveVerse,,0,0,0,,{\hl 24.644}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.96,0:00:08.00,ActiveVerse,,0,0,0,,{\hl 24.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.00,0:00:08.04,ActiveVerse,,0,0,0,,{\hl 24.822}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.04,0:00:08.08,ActiveVerse,,0,0,0,,{\hl 24.911}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.08,0:00:08.12,ActiveVerse,,0,0,0,,{\hl 25.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.12,0:00:08.16,ActiveVerse,,0,0,0,,{\hl 25.089}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.16,0:00:08.20,ActiveVerse,,0,0,0,,{\hl 25.178}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.20,0:00:08.24,ActiveVerse,,0,0,0,,{\hl 25.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.24,0:00:08.28,ActiveVerse,,0,0,0,,{\hl 25.356}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.28,0:00:08.32,ActiveVerse,,0,0,0,,{\hl 25.444}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.32,0:00:08.36,ActiveVerse,,0,0,0,,{\hl 25.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.36,0:00:08.40,ActiveVerse,,0,0,0,,{\hl 25.622}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.40,0:00:08.44,ActiveVerse,,0,0,0,,{\hl 25.711}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.44,0:00:08.48,ActiveVerse,,0,0,0,,{\hl 25.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.48,0:00:08.52,ActiveVerse,,0,0,0,,{\hl 25.889}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.52,0:00:08.56,ActiveVerse,,0,0,0,,{\hl 25.978}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.56,0:00:08.60,ActiveVerse,,0,0,0,,{\hl 26.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.60,0:00:08.64,ActiveVerse,,0,0,0,,{\hl 26.156}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.64,0:00:08.68,ActiveVerse,,0,0,0,,{\hl 26.244}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.68,0:00:08.72,ActiveVerse,,0,0,0,,{\hl 26.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.72,0:00:08.76,ActiveVerse,,0,0,0,,{\hl 26.422}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.76,0:00:08.80,ActiveVerse,,0,0,0,,{\hl 26.511}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.80,0:00:08.84,ActiveVerse,,0,0,0,,{\hl 26.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.84,0:00:08.88,ActiveVerse,,0,0,0,,{\hl 26.689}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.88,0:00:08.92,ActiveVerse,,0,0,0,,{\hl 26.778}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.92,0:00:08.96,ActiveVerse,,0,0,0,,{\hl 26.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.96,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 26.956}hello big world\Nsecond line here
+Dialogue: 0,0:00:01.00,0:00:09.00,NextVerse,,0,0,0,,הבא: שלום עולם
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 0.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 1.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 2.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 2.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 3.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 3.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 3.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.057}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 4.286}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 4.514}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 4.743}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 4.971}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 5.200}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 5.429}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 5.657}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 5.886}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 6.114}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 6.343}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 6.571}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 6.800}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.029}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 7.257}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 7.486}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 7.714}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 7.943}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 8.129}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 8.300}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 8.471}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 8.643}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 8.814}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 8.986}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 9.157}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 9.329}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 9.500}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 9.671}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 9.843}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 10.014}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.99,0:00:12.03,ActiveVerse,,0,0,0,,{\hl 10.186}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.03,0:00:12.07,ActiveVerse,,0,0,0,,{\hl 10.357}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.07,0:00:12.11,ActiveVerse,,0,0,0,,{\hl 10.529}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.11,0:00:12.15,ActiveVerse,,0,0,0,,{\hl 10.700}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.15,0:00:12.19,ActiveVerse,,0,0,0,,{\hl 10.871}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.19,0:00:12.23,ActiveVerse,,0,0,0,,{\hl 11.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.23,0:00:12.27,ActiveVerse,,0,0,0,,{\hl 11.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.27,0:00:12.31,ActiveVerse,,0,0,0,,{\hl 11.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.31,0:00:12.35,ActiveVerse,,0,0,0,,{\hl 11.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.35,0:00:12.39,ActiveVerse,,0,0,0,,{\hl 11.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.39,0:00:12.43,ActiveVerse,,0,0,0,,{\hl 11.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.43,0:00:12.47,ActiveVerse,,0,0,0,,{\hl 11.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.47,0:00:12.51,ActiveVerse,,0,0,0,,{\hl 11.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.51,0:00:12.55,ActiveVerse,,0,0,0,,{\hl 11.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.55,0:00:12.59,ActiveVerse,,0,0,0,,{\hl 11.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.59,0:00:12.63,ActiveVerse,,0,0,0,,{\hl 11.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.63,0:00:12.67,ActiveVerse,,0,0,0,,{\hl 11.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.67,0:00:12.71,ActiveVerse,,0,0,0,,{\hl 11.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.71,0:00:12.75,ActiveVerse,,0,0,0,,{\hl 11.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.75,0:00:12.79,ActiveVerse,,0,0,0,,{\hl 11.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.79,0:00:12.83,ActiveVerse,,0,0,0,,{\hl 12.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.83,0:00:12.87,ActiveVerse,,0,0,0,,{\hl 12.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.87,0:00:12.91,ActiveVerse,,0,0,0,,{\hl 12.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.91,0:00:12.95,ActiveVerse,,0,0,0,,{\hl 12.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.95,0:00:12.99,ActiveVerse,,0,0,0,,{\hl 12.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.99,0:00:13.03,ActiveVerse,,0,0,0,,{\hl 12.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.03,0:00:13.07,ActiveVerse,,0,0,0,,{\hl 12.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.07,0:00:13.11,ActiveVerse,,0,0,0,,{\hl 12.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.11,0:00:13.15,ActiveVerse,,0,0,0,,{\hl 12.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.15,0:00:13.19,ActiveVerse,,0,0,0,,{\hl 12.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.19,0:00:13.23,ActiveVerse,,0,0,0,,{\hl 12.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.23,0:00:13.27,ActiveVerse,,0,0,0,,{\hl 12.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.27,0:00:13.31,ActiveVerse,,0,0,0,,{\hl 12.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.31,0:00:13.35,ActiveVerse,,0,0,0,,{\hl 12.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.35,0:00:13.39,ActiveVerse,,0,0,0,,{\hl 12.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.39,0:00:13.43,ActiveVerse,,0,0,0,,{\hl 13.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.43,0:00:13.47,ActiveVerse,,0,0,0,,{\hl 13.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.47,0:00:13.51,ActiveVerse,,0,0,0,,{\hl 13.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.51,0:00:13.55,ActiveVerse,,0,0,0,,{\hl 13.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.55,0:00:13.59,ActiveVerse,,0,0,0,,{\hl 13.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.59,0:00:13.63,ActiveVerse,,0,0,0,,{\hl 13.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.63,0:00:13.67,ActiveVerse,,0,0,0,,{\hl 13.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.67,0:00:13.71,ActiveVerse,,0,0,0,,{\hl 13.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.71,0:00:13.75,ActiveVerse,,0,0,0,,{\hl 13.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.75,0:00:13.79,ActiveVerse,,0,0,0,,{\hl 13.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.79,0:00:13.83,ActiveVerse,,0,0,0,,{\hl 13.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.83,0:00:13.87,ActiveVerse,,0,0,0,,{\hl 13.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.87,0:00:13.91,ActiveVerse,,0,0,0,,{\hl 13.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.91,0:00:13.95,ActiveVerse,,0,0,0,,{\hl 13.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.95,0:00:13.99,ActiveVerse,,0,0,0,,{\hl 13.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.99,0:00:14.00,ActiveVerse,,0,0,0,,{\hl 13.992}שלום עולם\Nשיר שני
+Dialogue: 0,0:00:09.15,0:00:14.00,NextVerse,,0,0,0,,Next: plain verse
+Dialogue: 1,0:00:14.15,0:00:30.00,ActiveVerse,,0,0,0,,plain verse\Nwithout words
+--- ass theme 1 duration 0
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00FFCC33,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,154,&H00FEFEFE,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FEFEFE,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.00,Header,,0,0,0,,Words & <Things> - Tester
+Dialogue: 1,0:00:01.00,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 0.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 0.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 0.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 0.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 1.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 1.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 1.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 2.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 2.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 2.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 3.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 3.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 3.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 4.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 4.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 4.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 5.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 5.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 5.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 5.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 5.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 7.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 7.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 7.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 7.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 7.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 8.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 8.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 8.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 8.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 9.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 9.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 9.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 9.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 10.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 10.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 10.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 10.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 11.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 11.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 11.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 11.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 12.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 12.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 12.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 12.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.00,0:00:06.04,ActiveVerse,,0,0,0,,{\hl 13.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.04,0:00:06.08,ActiveVerse,,0,0,0,,{\hl 13.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.08,0:00:06.12,ActiveVerse,,0,0,0,,{\hl 14.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.12,0:00:06.16,ActiveVerse,,0,0,0,,{\hl 14.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.16,0:00:06.20,ActiveVerse,,0,0,0,,{\hl 14.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.20,0:00:06.24,ActiveVerse,,0,0,0,,{\hl 15.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.24,0:00:06.28,ActiveVerse,,0,0,0,,{\hl 15.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.28,0:00:06.32,ActiveVerse,,0,0,0,,{\hl 16.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.32,0:00:06.36,ActiveVerse,,0,0,0,,{\hl 16.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.36,0:00:06.40,ActiveVerse,,0,0,0,,{\hl 16.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.40,0:00:06.44,ActiveVerse,,0,0,0,,{\hl 17.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.44,0:00:06.48,ActiveVerse,,0,0,0,,{\hl 17.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.48,0:00:06.52,ActiveVerse,,0,0,0,,{\hl 18.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.52,0:00:06.56,ActiveVerse,,0,0,0,,{\hl 18.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.56,0:00:06.60,ActiveVerse,,0,0,0,,{\hl 18.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.60,0:00:06.64,ActiveVerse,,0,0,0,,{\hl 19.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.64,0:00:06.68,ActiveVerse,,0,0,0,,{\hl 19.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.68,0:00:06.72,ActiveVerse,,0,0,0,,{\hl 19.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.72,0:00:06.76,ActiveVerse,,0,0,0,,{\hl 19.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.76,0:00:06.80,ActiveVerse,,0,0,0,,{\hl 20.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.80,0:00:06.84,ActiveVerse,,0,0,0,,{\hl 20.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.84,0:00:06.88,ActiveVerse,,0,0,0,,{\hl 20.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.88,0:00:06.92,ActiveVerse,,0,0,0,,{\hl 21.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.92,0:00:06.96,ActiveVerse,,0,0,0,,{\hl 21.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.96,0:00:07.00,ActiveVerse,,0,0,0,,{\hl 21.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.00,0:00:07.04,ActiveVerse,,0,0,0,,{\hl 21.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.04,0:00:07.08,ActiveVerse,,0,0,0,,{\hl 22.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.08,0:00:07.12,ActiveVerse,,0,0,0,,{\hl 22.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.12,0:00:07.16,ActiveVerse,,0,0,0,,{\hl 22.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.16,0:00:07.20,ActiveVerse,,0,0,0,,{\hl 22.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.20,0:00:07.24,ActiveVerse,,0,0,0,,{\hl 23.044}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.24,0:00:07.28,ActiveVerse,,0,0,0,,{\hl 23.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.28,0:00:07.32,ActiveVerse,,0,0,0,,{\hl 23.222}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.32,0:00:07.36,ActiveVerse,,0,0,0,,{\hl 23.311}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.36,0:00:07.40,ActiveVerse,,0,0,0,,{\hl 23.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.40,0:00:07.44,ActiveVerse,,0,0,0,,{\hl 23.489}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.44,0:00:07.48,ActiveVerse,,0,0,0,,{\hl 23.578}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.48,0:00:07.52,ActiveVerse,,0,0,0,,{\hl 23.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.52,0:00:07.56,ActiveVerse,,0,0,0,,{\hl 23.756}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.56,0:00:07.60,ActiveVerse,,0,0,0,,{\hl 23.844}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.60,0:00:07.64,ActiveVerse,,0,0,0,,{\hl 23.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.64,0:00:07.68,ActiveVerse,,0,0,0,,{\hl 24.022}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.68,0:00:07.72,ActiveVerse,,0,0,0,,{\hl 24.111}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.72,0:00:07.76,ActiveVerse,,0,0,0,,{\hl 24.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.76,0:00:07.80,ActiveVerse,,0,0,0,,{\hl 24.289}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.80,0:00:07.84,ActiveVerse,,0,0,0,,{\hl 24.378}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.84,0:00:07.88,ActiveVerse,,0,0,0,,{\hl 24.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.88,0:00:07.92,ActiveVerse,,0,0,0,,{\hl 24.556}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.92,0:00:07.96,ActiveVerse,,0,0,0,,{\hl 24.644}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.96,0:00:08.00,ActiveVerse,,0,0,0,,{\hl 24.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.00,0:00:08.04,ActiveVerse,,0,0,0,,{\hl 24.822}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.04,0:00:08.08,ActiveVerse,,0,0,0,,{\hl 24.911}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.08,0:00:08.12,ActiveVerse,,0,0,0,,{\hl 25.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.12,0:00:08.16,ActiveVerse,,0,0,0,,{\hl 25.089}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.16,0:00:08.20,ActiveVerse,,0,0,0,,{\hl 25.178}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.20,0:00:08.24,ActiveVerse,,0,0,0,,{\hl 25.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.24,0:00:08.28,ActiveVerse,,0,0,0,,{\hl 25.356}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.28,0:00:08.32,ActiveVerse,,0,0,0,,{\hl 25.444}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.32,0:00:08.36,ActiveVerse,,0,0,0,,{\hl 25.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.36,0:00:08.40,ActiveVerse,,0,0,0,,{\hl 25.622}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.40,0:00:08.44,ActiveVerse,,0,0,0,,{\hl 25.711}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.44,0:00:08.48,ActiveVerse,,0,0,0,,{\hl 25.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.48,0:00:08.52,ActiveVerse,,0,0,0,,{\hl 25.889}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.52,0:00:08.56,ActiveVerse,,0,0,0,,{\hl 25.978}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.56,0:00:08.60,ActiveVerse,,0,0,0,,{\hl 26.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.60,0:00:08.64,ActiveVerse,,0,0,0,,{\hl 26.156}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.64,0:00:08.68,ActiveVerse,,0,0,0,,{\hl 26.244}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.68,0:00:08.72,ActiveVerse,,0,0,0,,{\hl 26.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.72,0:00:08.76,ActiveVerse,,0,0,0,,{\hl 26.422}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.76,0:00:08.80,ActiveVerse,,0,0,0,,{\hl 26.511}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.80,0:00:08.84,ActiveVerse,,0,0,0,,{\hl 26.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.84,0:00:08.88,ActiveVerse,,0,0,0,,{\hl 26.689}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.88,0:00:08.92,ActiveVerse,,0,0,0,,{\hl 26.778}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.92,0:00:08.96,ActiveVerse,,0,0,0,,{\hl 26.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.96,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 26.956}hello big world\Nsecond line here
+Dialogue: 0,0:00:01.00,0:00:09.00,NextVerse,,0,0,0,,הבא: שלום עולם
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 0.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 1.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 2.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 2.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 3.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 3.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 3.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.057}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 4.286}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 4.514}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 4.743}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 4.971}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 5.200}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 5.429}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 5.657}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 5.886}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 6.114}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 6.343}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 6.571}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 6.800}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.029}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 7.257}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 7.486}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 7.714}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 7.943}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 8.129}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 8.300}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 8.471}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 8.643}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 8.814}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 8.986}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 9.157}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 9.329}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 9.500}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 9.671}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 9.843}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 10.014}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.99,0:00:12.03,ActiveVerse,,0,0,0,,{\hl 10.186}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.03,0:00:12.07,ActiveVerse,,0,0,0,,{\hl 10.357}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.07,0:00:12.11,ActiveVerse,,0,0,0,,{\hl 10.529}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.11,0:00:12.15,ActiveVerse,,0,0,0,,{\hl 10.700}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.15,0:00:12.19,ActiveVerse,,0,0,0,,{\hl 10.871}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.19,0:00:12.23,ActiveVerse,,0,0,0,,{\hl 11.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.23,0:00:12.27,ActiveVerse,,0,0,0,,{\hl 11.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.27,0:00:12.31,ActiveVerse,,0,0,0,,{\hl 11.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.31,0:00:12.35,ActiveVerse,,0,0,0,,{\hl 11.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.35,0:00:12.39,ActiveVerse,,0,0,0,,{\hl 11.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.39,0:00:12.43,ActiveVerse,,0,0,0,,{\hl 11.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.43,0:00:12.47,ActiveVerse,,0,0,0,,{\hl 11.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.47,0:00:12.51,ActiveVerse,,0,0,0,,{\hl 11.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.51,0:00:12.55,ActiveVerse,,0,0,0,,{\hl 11.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.55,0:00:12.59,ActiveVerse,,0,0,0,,{\hl 11.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.59,0:00:12.63,ActiveVerse,,0,0,0,,{\hl 11.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.63,0:00:12.67,ActiveVerse,,0,0,0,,{\hl 11.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.67,0:00:12.71,ActiveVerse,,0,0,0,,{\hl 11.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.71,0:00:12.75,ActiveVerse,,0,0,0,,{\hl 11.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.75,0:00:12.79,ActiveVerse,,0,0,0,,{\hl 11.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.79,0:00:12.83,ActiveVerse,,0,0,0,,{\hl 12.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.83,0:00:12.87,ActiveVerse,,0,0,0,,{\hl 12.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.87,0:00:12.91,ActiveVerse,,0,0,0,,{\hl 12.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.91,0:00:12.95,ActiveVerse,,0,0,0,,{\hl 12.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.95,0:00:12.99,ActiveVerse,,0,0,0,,{\hl 12.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.99,0:00:13.03,ActiveVerse,,0,0,0,,{\hl 12.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.03,0:00:13.07,ActiveVerse,,0,0,0,,{\hl 12.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.07,0:00:13.11,ActiveVerse,,0,0,0,,{\hl 12.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.11,0:00:13.15,ActiveVerse,,0,0,0,,{\hl 12.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.15,0:00:13.19,ActiveVerse,,0,0,0,,{\hl 12.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.19,0:00:13.23,ActiveVerse,,0,0,0,,{\hl 12.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.23,0:00:13.27,ActiveVerse,,0,0,0,,{\hl 12.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.27,0:00:13.31,ActiveVerse,,0,0,0,,{\hl 12.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.31,0:00:13.35,ActiveVerse,,0,0,0,,{\hl 12.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.35,0:00:13.39,ActiveVerse,,0,0,0,,{\hl 12.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.39,0:00:13.43,ActiveVerse,,0,0,0,,{\hl 13.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.43,0:00:13.47,ActiveVerse,,0,0,0,,{\hl 13.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.47,0:00:13.51,ActiveVerse,,0,0,0,,{\hl 13.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.51,0:00:13.55,ActiveVerse,,0,0,0,,{\hl 13.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.55,0:00:13.59,ActiveVerse,,0,0,0,,{\hl 13.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.59,0:00:13.63,ActiveVerse,,0,0,0,,{\hl 13.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.63,0:00:13.67,ActiveVerse,,0,0,0,,{\hl 13.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.67,0:00:13.71,ActiveVerse,,0,0,0,,{\hl 13.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.71,0:00:13.75,ActiveVerse,,0,0,0,,{\hl 13.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.75,0:00:13.79,ActiveVerse,,0,0,0,,{\hl 13.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.79,0:00:13.83,ActiveVerse,,0,0,0,,{\hl 13.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.83,0:00:13.87,ActiveVerse,,0,0,0,,{\hl 13.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.87,0:00:13.91,ActiveVerse,,0,0,0,,{\hl 13.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.91,0:00:13.95,ActiveVerse,,0,0,0,,{\hl 13.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.95,0:00:13.99,ActiveVerse,,0,0,0,,{\hl 13.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.99,0:00:14.00,ActiveVerse,,0,0,0,,{\hl 13.992}שלום עולם\Nשיר שני
+Dialogue: 0,0:00:09.15,0:00:14.00,NextVerse,,0,0,0,,Next: plain verse
+Dialogue: 1,0:00:14.15,0:00:18.00,ActiveVerse,,0,0,0,,plain verse\Nwithout words
+--- ass theme 1 duration 30
+[Script Info]
+Title: Karaoke Video
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Header,Arial,72,&H00FFCC33,&H00000000,&H00000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,8,40,40,30,1
+Style: ActiveVerse,Arial,154,&H00FEFEFE,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,70,70,0,1
+Style: NextVerse,Arial,30,&H70FEFEFE,&H00000000,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,2,1,2,70,70,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:30.00,Header,,0,0,0,,Words & <Things> - Tester
+Dialogue: 1,0:00:01.00,0:00:04.00,ActiveVerse,,0,0,0,,{\hl 0.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.00,0:00:04.04,ActiveVerse,,0,0,0,,{\hl 0.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.04,0:00:04.08,ActiveVerse,,0,0,0,,{\hl 0.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.08,0:00:04.12,ActiveVerse,,0,0,0,,{\hl 0.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.12,0:00:04.16,ActiveVerse,,0,0,0,,{\hl 1.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.16,0:00:04.20,ActiveVerse,,0,0,0,,{\hl 1.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.20,0:00:04.24,ActiveVerse,,0,0,0,,{\hl 1.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.24,0:00:04.28,ActiveVerse,,0,0,0,,{\hl 2.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.28,0:00:04.32,ActiveVerse,,0,0,0,,{\hl 2.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.32,0:00:04.36,ActiveVerse,,0,0,0,,{\hl 2.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.36,0:00:04.40,ActiveVerse,,0,0,0,,{\hl 3.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.40,0:00:04.44,ActiveVerse,,0,0,0,,{\hl 3.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.44,0:00:04.48,ActiveVerse,,0,0,0,,{\hl 3.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.48,0:00:04.52,ActiveVerse,,0,0,0,,{\hl 4.167}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.52,0:00:04.56,ActiveVerse,,0,0,0,,{\hl 4.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.56,0:00:04.60,ActiveVerse,,0,0,0,,{\hl 4.833}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.60,0:00:04.64,ActiveVerse,,0,0,0,,{\hl 5.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.64,0:00:04.68,ActiveVerse,,0,0,0,,{\hl 5.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.68,0:00:04.72,ActiveVerse,,0,0,0,,{\hl 5.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.72,0:00:04.76,ActiveVerse,,0,0,0,,{\hl 5.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.76,0:00:04.80,ActiveVerse,,0,0,0,,{\hl 5.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.80,0:00:04.84,ActiveVerse,,0,0,0,,{\hl 6.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.84,0:00:04.88,ActiveVerse,,0,0,0,,{\hl 6.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.88,0:00:04.92,ActiveVerse,,0,0,0,,{\hl 6.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.92,0:00:04.96,ActiveVerse,,0,0,0,,{\hl 6.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:04.96,0:00:05.00,ActiveVerse,,0,0,0,,{\hl 6.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.00,0:00:05.04,ActiveVerse,,0,0,0,,{\hl 7.100}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.04,0:00:05.08,ActiveVerse,,0,0,0,,{\hl 7.300}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.08,0:00:05.12,ActiveVerse,,0,0,0,,{\hl 7.500}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.12,0:00:05.16,ActiveVerse,,0,0,0,,{\hl 7.700}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.16,0:00:05.20,ActiveVerse,,0,0,0,,{\hl 7.900}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.20,0:00:05.24,ActiveVerse,,0,0,0,,{\hl 8.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.24,0:00:05.28,ActiveVerse,,0,0,0,,{\hl 8.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.28,0:00:05.32,ActiveVerse,,0,0,0,,{\hl 8.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.32,0:00:05.36,ActiveVerse,,0,0,0,,{\hl 8.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.36,0:00:05.40,ActiveVerse,,0,0,0,,{\hl 9.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.40,0:00:05.44,ActiveVerse,,0,0,0,,{\hl 9.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.44,0:00:05.48,ActiveVerse,,0,0,0,,{\hl 9.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.48,0:00:05.52,ActiveVerse,,0,0,0,,{\hl 9.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.52,0:00:05.56,ActiveVerse,,0,0,0,,{\hl 10.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.56,0:00:05.60,ActiveVerse,,0,0,0,,{\hl 10.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.60,0:00:05.64,ActiveVerse,,0,0,0,,{\hl 10.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.64,0:00:05.68,ActiveVerse,,0,0,0,,{\hl 10.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.68,0:00:05.72,ActiveVerse,,0,0,0,,{\hl 11.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.72,0:00:05.76,ActiveVerse,,0,0,0,,{\hl 11.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.76,0:00:05.80,ActiveVerse,,0,0,0,,{\hl 11.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.80,0:00:05.84,ActiveVerse,,0,0,0,,{\hl 11.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.84,0:00:05.88,ActiveVerse,,0,0,0,,{\hl 12.125}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.88,0:00:05.92,ActiveVerse,,0,0,0,,{\hl 12.375}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.92,0:00:05.96,ActiveVerse,,0,0,0,,{\hl 12.625}hello big world\Nsecond line here
+Dialogue: 1,0:00:05.96,0:00:06.00,ActiveVerse,,0,0,0,,{\hl 12.875}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.00,0:00:06.04,ActiveVerse,,0,0,0,,{\hl 13.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.04,0:00:06.08,ActiveVerse,,0,0,0,,{\hl 13.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.08,0:00:06.12,ActiveVerse,,0,0,0,,{\hl 14.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.12,0:00:06.16,ActiveVerse,,0,0,0,,{\hl 14.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.16,0:00:06.20,ActiveVerse,,0,0,0,,{\hl 14.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.20,0:00:06.24,ActiveVerse,,0,0,0,,{\hl 15.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.24,0:00:06.28,ActiveVerse,,0,0,0,,{\hl 15.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.28,0:00:06.32,ActiveVerse,,0,0,0,,{\hl 16.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.32,0:00:06.36,ActiveVerse,,0,0,0,,{\hl 16.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.36,0:00:06.40,ActiveVerse,,0,0,0,,{\hl 16.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.40,0:00:06.44,ActiveVerse,,0,0,0,,{\hl 17.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.44,0:00:06.48,ActiveVerse,,0,0,0,,{\hl 17.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.48,0:00:06.52,ActiveVerse,,0,0,0,,{\hl 18.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.52,0:00:06.56,ActiveVerse,,0,0,0,,{\hl 18.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.56,0:00:06.60,ActiveVerse,,0,0,0,,{\hl 18.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.60,0:00:06.64,ActiveVerse,,0,0,0,,{\hl 19.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.64,0:00:06.68,ActiveVerse,,0,0,0,,{\hl 19.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.68,0:00:06.72,ActiveVerse,,0,0,0,,{\hl 19.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.72,0:00:06.76,ActiveVerse,,0,0,0,,{\hl 19.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.76,0:00:06.80,ActiveVerse,,0,0,0,,{\hl 20.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.80,0:00:06.84,ActiveVerse,,0,0,0,,{\hl 20.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.84,0:00:06.88,ActiveVerse,,0,0,0,,{\hl 20.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.88,0:00:06.92,ActiveVerse,,0,0,0,,{\hl 21.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.92,0:00:06.96,ActiveVerse,,0,0,0,,{\hl 21.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:06.96,0:00:07.00,ActiveVerse,,0,0,0,,{\hl 21.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.00,0:00:07.04,ActiveVerse,,0,0,0,,{\hl 21.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.04,0:00:07.08,ActiveVerse,,0,0,0,,{\hl 22.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.08,0:00:07.12,ActiveVerse,,0,0,0,,{\hl 22.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.12,0:00:07.16,ActiveVerse,,0,0,0,,{\hl 22.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.16,0:00:07.20,ActiveVerse,,0,0,0,,{\hl 22.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.20,0:00:07.24,ActiveVerse,,0,0,0,,{\hl 23.044}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.24,0:00:07.28,ActiveVerse,,0,0,0,,{\hl 23.133}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.28,0:00:07.32,ActiveVerse,,0,0,0,,{\hl 23.222}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.32,0:00:07.36,ActiveVerse,,0,0,0,,{\hl 23.311}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.36,0:00:07.40,ActiveVerse,,0,0,0,,{\hl 23.400}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.40,0:00:07.44,ActiveVerse,,0,0,0,,{\hl 23.489}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.44,0:00:07.48,ActiveVerse,,0,0,0,,{\hl 23.578}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.48,0:00:07.52,ActiveVerse,,0,0,0,,{\hl 23.667}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.52,0:00:07.56,ActiveVerse,,0,0,0,,{\hl 23.756}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.56,0:00:07.60,ActiveVerse,,0,0,0,,{\hl 23.844}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.60,0:00:07.64,ActiveVerse,,0,0,0,,{\hl 23.933}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.64,0:00:07.68,ActiveVerse,,0,0,0,,{\hl 24.022}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.68,0:00:07.72,ActiveVerse,,0,0,0,,{\hl 24.111}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.72,0:00:07.76,ActiveVerse,,0,0,0,,{\hl 24.200}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.76,0:00:07.80,ActiveVerse,,0,0,0,,{\hl 24.289}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.80,0:00:07.84,ActiveVerse,,0,0,0,,{\hl 24.378}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.84,0:00:07.88,ActiveVerse,,0,0,0,,{\hl 24.467}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.88,0:00:07.92,ActiveVerse,,0,0,0,,{\hl 24.556}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.92,0:00:07.96,ActiveVerse,,0,0,0,,{\hl 24.644}hello big world\Nsecond line here
+Dialogue: 1,0:00:07.96,0:00:08.00,ActiveVerse,,0,0,0,,{\hl 24.733}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.00,0:00:08.04,ActiveVerse,,0,0,0,,{\hl 24.822}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.04,0:00:08.08,ActiveVerse,,0,0,0,,{\hl 24.911}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.08,0:00:08.12,ActiveVerse,,0,0,0,,{\hl 25.000}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.12,0:00:08.16,ActiveVerse,,0,0,0,,{\hl 25.089}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.16,0:00:08.20,ActiveVerse,,0,0,0,,{\hl 25.178}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.20,0:00:08.24,ActiveVerse,,0,0,0,,{\hl 25.267}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.24,0:00:08.28,ActiveVerse,,0,0,0,,{\hl 25.356}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.28,0:00:08.32,ActiveVerse,,0,0,0,,{\hl 25.444}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.32,0:00:08.36,ActiveVerse,,0,0,0,,{\hl 25.533}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.36,0:00:08.40,ActiveVerse,,0,0,0,,{\hl 25.622}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.40,0:00:08.44,ActiveVerse,,0,0,0,,{\hl 25.711}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.44,0:00:08.48,ActiveVerse,,0,0,0,,{\hl 25.800}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.48,0:00:08.52,ActiveVerse,,0,0,0,,{\hl 25.889}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.52,0:00:08.56,ActiveVerse,,0,0,0,,{\hl 25.978}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.56,0:00:08.60,ActiveVerse,,0,0,0,,{\hl 26.067}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.60,0:00:08.64,ActiveVerse,,0,0,0,,{\hl 26.156}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.64,0:00:08.68,ActiveVerse,,0,0,0,,{\hl 26.244}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.68,0:00:08.72,ActiveVerse,,0,0,0,,{\hl 26.333}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.72,0:00:08.76,ActiveVerse,,0,0,0,,{\hl 26.422}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.76,0:00:08.80,ActiveVerse,,0,0,0,,{\hl 26.511}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.80,0:00:08.84,ActiveVerse,,0,0,0,,{\hl 26.600}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.84,0:00:08.88,ActiveVerse,,0,0,0,,{\hl 26.689}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.88,0:00:08.92,ActiveVerse,,0,0,0,,{\hl 26.778}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.92,0:00:08.96,ActiveVerse,,0,0,0,,{\hl 26.867}hello big world\Nsecond line here
+Dialogue: 1,0:00:08.96,0:00:09.00,ActiveVerse,,0,0,0,,{\hl 26.956}hello big world\Nsecond line here
+Dialogue: 0,0:00:01.00,0:00:09.00,NextVerse,,0,0,0,,הבא: שלום עולם
+Dialogue: 1,0:00:09.15,0:00:09.99,ActiveVerse,,0,0,0,,{\hl 0.000}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:09.99,0:00:10.03,ActiveVerse,,0,0,0,,{\hl 0.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.03,0:00:10.07,ActiveVerse,,0,0,0,,{\hl 0.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.07,0:00:10.11,ActiveVerse,,0,0,0,,{\hl 0.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.11,0:00:10.15,ActiveVerse,,0,0,0,,{\hl 0.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.15,0:00:10.19,ActiveVerse,,0,0,0,,{\hl 0.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.19,0:00:10.23,ActiveVerse,,0,0,0,,{\hl 1.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.23,0:00:10.27,ActiveVerse,,0,0,0,,{\hl 1.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.27,0:00:10.31,ActiveVerse,,0,0,0,,{\hl 1.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.31,0:00:10.35,ActiveVerse,,0,0,0,,{\hl 1.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.35,0:00:10.39,ActiveVerse,,0,0,0,,{\hl 1.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.39,0:00:10.43,ActiveVerse,,0,0,0,,{\hl 2.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.43,0:00:10.47,ActiveVerse,,0,0,0,,{\hl 2.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.47,0:00:10.51,ActiveVerse,,0,0,0,,{\hl 2.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.51,0:00:10.55,ActiveVerse,,0,0,0,,{\hl 2.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.55,0:00:10.59,ActiveVerse,,0,0,0,,{\hl 2.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.59,0:00:10.63,ActiveVerse,,0,0,0,,{\hl 3.050}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.63,0:00:10.67,ActiveVerse,,0,0,0,,{\hl 3.250}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.67,0:00:10.71,ActiveVerse,,0,0,0,,{\hl 3.450}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.71,0:00:10.75,ActiveVerse,,0,0,0,,{\hl 3.650}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.75,0:00:10.79,ActiveVerse,,0,0,0,,{\hl 3.850}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.79,0:00:10.83,ActiveVerse,,0,0,0,,{\hl 4.057}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.83,0:00:10.87,ActiveVerse,,0,0,0,,{\hl 4.286}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.87,0:00:10.91,ActiveVerse,,0,0,0,,{\hl 4.514}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.91,0:00:10.95,ActiveVerse,,0,0,0,,{\hl 4.743}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.95,0:00:10.99,ActiveVerse,,0,0,0,,{\hl 4.971}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:10.99,0:00:11.03,ActiveVerse,,0,0,0,,{\hl 5.200}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.03,0:00:11.07,ActiveVerse,,0,0,0,,{\hl 5.429}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.07,0:00:11.11,ActiveVerse,,0,0,0,,{\hl 5.657}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.11,0:00:11.15,ActiveVerse,,0,0,0,,{\hl 5.886}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.15,0:00:11.19,ActiveVerse,,0,0,0,,{\hl 6.114}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.19,0:00:11.23,ActiveVerse,,0,0,0,,{\hl 6.343}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.23,0:00:11.27,ActiveVerse,,0,0,0,,{\hl 6.571}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.27,0:00:11.31,ActiveVerse,,0,0,0,,{\hl 6.800}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.31,0:00:11.35,ActiveVerse,,0,0,0,,{\hl 7.029}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.35,0:00:11.39,ActiveVerse,,0,0,0,,{\hl 7.257}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.39,0:00:11.43,ActiveVerse,,0,0,0,,{\hl 7.486}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.43,0:00:11.47,ActiveVerse,,0,0,0,,{\hl 7.714}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.47,0:00:11.51,ActiveVerse,,0,0,0,,{\hl 7.943}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.51,0:00:11.55,ActiveVerse,,0,0,0,,{\hl 8.129}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.55,0:00:11.59,ActiveVerse,,0,0,0,,{\hl 8.300}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.59,0:00:11.63,ActiveVerse,,0,0,0,,{\hl 8.471}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.63,0:00:11.67,ActiveVerse,,0,0,0,,{\hl 8.643}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.67,0:00:11.71,ActiveVerse,,0,0,0,,{\hl 8.814}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.71,0:00:11.75,ActiveVerse,,0,0,0,,{\hl 8.986}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.75,0:00:11.79,ActiveVerse,,0,0,0,,{\hl 9.157}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.79,0:00:11.83,ActiveVerse,,0,0,0,,{\hl 9.329}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.83,0:00:11.87,ActiveVerse,,0,0,0,,{\hl 9.500}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.87,0:00:11.91,ActiveVerse,,0,0,0,,{\hl 9.671}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.91,0:00:11.95,ActiveVerse,,0,0,0,,{\hl 9.843}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.95,0:00:11.99,ActiveVerse,,0,0,0,,{\hl 10.014}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:11.99,0:00:12.03,ActiveVerse,,0,0,0,,{\hl 10.186}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.03,0:00:12.07,ActiveVerse,,0,0,0,,{\hl 10.357}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.07,0:00:12.11,ActiveVerse,,0,0,0,,{\hl 10.529}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.11,0:00:12.15,ActiveVerse,,0,0,0,,{\hl 10.700}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.15,0:00:12.19,ActiveVerse,,0,0,0,,{\hl 10.871}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.19,0:00:12.23,ActiveVerse,,0,0,0,,{\hl 11.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.23,0:00:12.27,ActiveVerse,,0,0,0,,{\hl 11.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.27,0:00:12.31,ActiveVerse,,0,0,0,,{\hl 11.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.31,0:00:12.35,ActiveVerse,,0,0,0,,{\hl 11.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.35,0:00:12.39,ActiveVerse,,0,0,0,,{\hl 11.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.39,0:00:12.43,ActiveVerse,,0,0,0,,{\hl 11.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.43,0:00:12.47,ActiveVerse,,0,0,0,,{\hl 11.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.47,0:00:12.51,ActiveVerse,,0,0,0,,{\hl 11.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.51,0:00:12.55,ActiveVerse,,0,0,0,,{\hl 11.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.55,0:00:12.59,ActiveVerse,,0,0,0,,{\hl 11.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.59,0:00:12.63,ActiveVerse,,0,0,0,,{\hl 11.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.63,0:00:12.67,ActiveVerse,,0,0,0,,{\hl 11.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.67,0:00:12.71,ActiveVerse,,0,0,0,,{\hl 11.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.71,0:00:12.75,ActiveVerse,,0,0,0,,{\hl 11.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.75,0:00:12.79,ActiveVerse,,0,0,0,,{\hl 11.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.79,0:00:12.83,ActiveVerse,,0,0,0,,{\hl 12.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.83,0:00:12.87,ActiveVerse,,0,0,0,,{\hl 12.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.87,0:00:12.91,ActiveVerse,,0,0,0,,{\hl 12.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.91,0:00:12.95,ActiveVerse,,0,0,0,,{\hl 12.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.95,0:00:12.99,ActiveVerse,,0,0,0,,{\hl 12.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:12.99,0:00:13.03,ActiveVerse,,0,0,0,,{\hl 12.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.03,0:00:13.07,ActiveVerse,,0,0,0,,{\hl 12.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.07,0:00:13.11,ActiveVerse,,0,0,0,,{\hl 12.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.11,0:00:13.15,ActiveVerse,,0,0,0,,{\hl 12.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.15,0:00:13.19,ActiveVerse,,0,0,0,,{\hl 12.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.19,0:00:13.23,ActiveVerse,,0,0,0,,{\hl 12.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.23,0:00:13.27,ActiveVerse,,0,0,0,,{\hl 12.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.27,0:00:13.31,ActiveVerse,,0,0,0,,{\hl 12.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.31,0:00:13.35,ActiveVerse,,0,0,0,,{\hl 12.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.35,0:00:13.39,ActiveVerse,,0,0,0,,{\hl 12.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.39,0:00:13.43,ActiveVerse,,0,0,0,,{\hl 13.017}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.43,0:00:13.47,ActiveVerse,,0,0,0,,{\hl 13.083}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.47,0:00:13.51,ActiveVerse,,0,0,0,,{\hl 13.150}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.51,0:00:13.55,ActiveVerse,,0,0,0,,{\hl 13.217}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.55,0:00:13.59,ActiveVerse,,0,0,0,,{\hl 13.283}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.59,0:00:13.63,ActiveVerse,,0,0,0,,{\hl 13.350}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.63,0:00:13.67,ActiveVerse,,0,0,0,,{\hl 13.417}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.67,0:00:13.71,ActiveVerse,,0,0,0,,{\hl 13.483}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.71,0:00:13.75,ActiveVerse,,0,0,0,,{\hl 13.550}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.75,0:00:13.79,ActiveVerse,,0,0,0,,{\hl 13.617}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.79,0:00:13.83,ActiveVerse,,0,0,0,,{\hl 13.683}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.83,0:00:13.87,ActiveVerse,,0,0,0,,{\hl 13.750}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.87,0:00:13.91,ActiveVerse,,0,0,0,,{\hl 13.817}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.91,0:00:13.95,ActiveVerse,,0,0,0,,{\hl 13.883}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.95,0:00:13.99,ActiveVerse,,0,0,0,,{\hl 13.950}שלום עולם\Nשיר שני
+Dialogue: 1,0:00:13.99,0:00:14.00,ActiveVerse,,0,0,0,,{\hl 13.992}שלום עולם\Nשיר שני
+Dialogue: 0,0:00:09.15,0:00:14.00,NextVerse,,0,0,0,,Next: plain verse
+Dialogue: 1,0:00:14.15,0:00:30.00,ActiveVerse,,0,0,0,,plain verse\Nwithout words
