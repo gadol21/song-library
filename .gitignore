@@ -1,6 +1,8 @@
 data
 exports
 .env
+ui-settings.json
+ui-settings.json.tmp
 target
 .venv
 .playwright-mcp/
