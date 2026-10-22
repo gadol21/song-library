@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::audio::{self, Pcm};
 use crate::log;
+use crate::song::Song;
 use crate::storage;
 
 /// A clean, pleasant harmonic backing track for demos (mono, 44.1 kHz), as the Python app synthesized it.
@@ -60,7 +61,7 @@ pub fn seed_sample_data_if_empty() {
         [174.61, 220.00, 261.63],
         [196.00, 246.94, 293.66],
     ];
-    let song1 = dict(json!({
+    let song1 = Song::from_value(json!({
         "id": "od-lo-tamu",
         "title": "עוד לא תמו כל פלאייך",
         "artist": "רמי קלינשטיין / נעמי שמר",
@@ -81,7 +82,7 @@ pub fn seed_sample_data_if_empty() {
         [196.00, 246.94, 293.66],
         [261.63, 329.63, 392.00],
     ];
-    let song2 = dict(json!({
+    let song2 = Song::from_value(json!({
         "id": "stand-by-me",
         "title": "Stand By Me",
         "artist": "Ben E. King",

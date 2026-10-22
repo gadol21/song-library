@@ -13,8 +13,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use serde_json::Value;
-
 use crate::audio::{self, AacEncoder};
 use crate::background;
 use crate::config::paths;
@@ -22,7 +20,8 @@ use crate::h264;
 use crate::mp4::{self, OutSample, OutTrack};
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
-use crate::storage::{self, detect_language};
+use crate::song::{Song, Verse};
+use crate::storage::detect_language;
 use crate::text_fit::{fit_font_size, line_height_em};
 use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
@@ -86,16 +85,6 @@ fn ass_color(hex: &str, alpha: u8) -> String {
     format!("&H{:02X}{:02X}{:02X}{:02X}", alpha, b, g, r)
 }
 
-fn verse_lines(verse: &Value) -> Vec<String> {
-    let text = verse.get("text").and_then(Value::as_str).unwrap_or("");
-    py::strip(text)
-        .split('\n')
-        .map(py::strip)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect()
-}
-
 /// Largest ASS Fontsize at which every block of lines fits the box. libass treats Fontsize as the font's line
 /// height (ascent + descent), not its em size, so fit in em units and convert.
 fn fit_ass_font_size(
@@ -109,25 +98,13 @@ fn fit_ass_font_size(
     (em * lh) as i64
 }
 
-fn start_of(v: &Value) -> f64 {
-    v.get("start_time")
-        .filter(|t| py::truthy(Some(t)))
-        .and_then(py::float)
-        .unwrap_or(0.0)
-}
-
-/// Untimed verses (start_time missing or null) are not shown in the video.
-fn is_timed(v: &Value) -> bool {
-    v.get("start_time").is_some_and(|t| py::float(t).is_some())
-}
-
 /// The karaoke ramps of a verse that has timed lines (`lines`, as AI line timing stores them): per word (per line where
 /// words are not timed) (start, end, letters before it, its letters). The word is colored letter by letter from its start
 /// to its end. None when the verse has no usable line timing: it must match the verse's current text line by line, so a
 /// verse whose text was edited afterwards is shown plainly.
-pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize)>> {
-    let timed = verse.get("lines")?.as_array()?;
-    let shown = verse_lines(verse);
+pub(crate) fn karaoke_steps(verse: &Verse) -> Option<Vec<(f64, f64, usize, usize)>> {
+    let timed = verse.lines.as_ref()?;
+    let shown = verse.text_lines();
     if timed.len() != shown.len() || timed.is_empty() {
         return None;
     }
@@ -136,33 +113,30 @@ pub(crate) fn karaoke_steps(verse: &Value) -> Option<Vec<(f64, f64, usize, usize
     let mut steps: Vec<(f64, f64, usize, usize)> = Vec::new();
     let mut total = 0;
     for (line, text) in timed.iter().zip(&shown) {
-        if !same(line.get("text")?.as_str()?, text) {
+        if !same(line.text.as_deref()?, text) {
             return None;
         }
-        let words = line
-            .get("words")
-            .and_then(Value::as_array)
-            .filter(|w| !w.is_empty());
+        let words = line.words.as_ref().filter(|w| !w.is_empty());
         // Compared without spaces: words of a language written without them (Japanese) are single characters
         let words_match = words.is_some_and(|w| {
             w.iter()
-                .filter_map(|x| x.get("text").and_then(Value::as_str))
+                .filter_map(|x| x.text.as_deref())
                 .flat_map(str::chars)
                 .filter(|c| !c.is_whitespace())
                 .eq(text.chars().filter(|c| !c.is_whitespace()))
         });
         if let (Some(words), true) = (words, words_match) {
             for w in words {
-                let n = letters(w.get("text")?.as_str()?);
-                let start = w.get("start_time").and_then(py::float)?;
-                let end = w.get("end_time").and_then(py::float).unwrap_or(start);
+                let n = letters(w.text.as_deref()?);
+                let start = w.start_time?;
+                let end = w.end_time.unwrap_or(start);
                 steps.push((start, end.max(start), total, n));
                 total += n;
             }
         } else {
             let n = letters(text);
-            let start = line.get("start_time").and_then(py::float)?;
-            let end = line.get("end_time").and_then(py::float).unwrap_or(start);
+            let start = line.start_time?;
+            let end = line.end_time.unwrap_or(start);
             steps.push((start, end.max(start), total, n));
             total += n;
         }
@@ -192,33 +166,27 @@ pub const SLIDE_LEAD_SECONDS: f64 = 3.0;
 const SLIDE_LEAD_MARGIN: f64 = 0.15;
 
 /// When the voice is done with a verse: the end of its last timed word (or line), else its `end_time`.
-fn sung_until(v: &Value) -> Option<f64> {
-    let start = start_of(v);
+fn sung_until(v: &Verse) -> Option<f64> {
+    let start = v.start();
     let from_words = karaoke_steps(v).and_then(|_| {
-        let line = v.get("lines")?.as_array()?.last()?;
+        let line = v.lines.as_ref()?.last()?;
         let word = line
-            .get("words")
-            .and_then(Value::as_array)
+            .words
+            .as_ref()
             .and_then(|w| w.last())
-            .and_then(|w| w.get("end_time"));
-        word.or_else(|| line.get("end_time")).and_then(py::float)
+            .and_then(|w| w.end_time);
+        word.or(line.end_time)
     });
-    from_words
-        .or_else(|| {
-            v.get("end_time")
-                .filter(|t| py::truthy(Some(t)))
-                .and_then(py::float)
-        })
-        .filter(|&e| e > start)
+    from_words.or_else(|| v.end()).filter(|&e| e > start)
 }
 
 /// When each slide appears, for verses sorted by start: up to `SLIDE_LEAD_SECONDS` before the verse's first word, but never
 /// before the previous verse has been sung out (plus a small margin). A verse that follows one whose end is unknown
 /// appears exactly at its start.
-pub fn slide_starts(verses: &[Value]) -> Vec<f64> {
+pub fn slide_starts(verses: &[Verse]) -> Vec<f64> {
     let mut shown: Vec<f64> = Vec::with_capacity(verses.len());
     for (i, v) in verses.iter().enumerate() {
-        let start = start_of(v).max(0.0);
+        let start = v.start().max(0.0);
         let earliest = match i {
             0 => 0.0,
             _ => sung_until(&verses[i - 1])
@@ -231,16 +199,18 @@ pub fn slide_starts(verses: &[Value]) -> Vec<f64> {
 }
 
 /// The Advanced SubStation Alpha script describing the whole song.
-pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -> String {
-    let title = py::get_str(song, "title", "");
-    let artist = py::get_str(song, "artist", "");
-    let mut verses: Vec<Value> = match song.get("verses") {
-        Some(Value::Array(v)) => v.iter().filter(|v| is_timed(v)).cloned().collect(),
-        _ => Vec::new(),
-    };
+pub fn generate_ass_subtitles(song: &Song, total_duration: f64, theme: &Theme) -> String {
+    let title = song.title();
+    let artist = song.artist();
+    let mut verses: Vec<Verse> = song
+        .verses
+        .iter()
+        .filter(|v| v.is_timed())
+        .cloned()
+        .collect();
     verses.sort_by(|a, b| {
-        start_of(a)
-            .partial_cmp(&start_of(b))
+        a.start()
+            .partial_cmp(&b.start())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let header_text = if artist.is_empty() {
@@ -256,7 +226,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
         HEADER_HEIGHT,
         MAX_HEADER_SIZE,
     );
-    let blocks: Vec<Vec<String>> = verses.iter().map(verse_lines).collect();
+    let blocks: Vec<Vec<String>> = verses.iter().map(Verse::text_lines).collect();
     let verse_size = MIN_VERSE_SIZE.max(fit_ass_font_size(
         &blocks,
         VIDEO_W - 2.0 * VERSE_MARGIN_X as f64,
@@ -308,24 +278,17 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
 
     let shown = slide_starts(&verses);
     for (idx, v) in verses.iter().enumerate() {
-        let start = start_of(v).max(0.0);
+        let start = v.start().max(0.0);
         let show = shown[idx];
         // End: until the next verse starts, or end_time, or start + 6s
-        let end_time = v
-            .get("end_time")
-            .filter(|t| py::truthy(Some(t)))
-            .and_then(py::float);
+        let end_time = v.end();
         let end = match end_time {
             // The last verse stays until the end of the song
             _ if idx + 1 == verses.len() && total_duration > start => total_duration,
             Some(e) if e > start => e,
             _ if idx + 1 < verses.len() => {
                 let next = &verses[idx + 1];
-                let next_start = next
-                    .get("start_time")
-                    .filter(|t| py::truthy(Some(t)))
-                    .and_then(py::float)
-                    .unwrap_or(start + 5.0);
+                let next_start = next.start_time.filter(|t| *t != 0.0).unwrap_or(start + 5.0);
                 (start + 1.0).max(next_start - 0.2)
             }
             _ => total_duration.min(start + 6.0),
@@ -335,7 +298,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
             .get(idx + 1)
             .map_or(end, |&next| end.min(next))
             .max(show);
-        let formatted = verse_lines(v).join("\\N");
+        let formatted = v.text_lines().join("\\N");
         let (start_s, end_s) = (format_ass_time(show), format_ass_time(end));
         match karaoke_steps(v) {
             // Karaoke: the verse is shown in steps of one frame, the sung part growing letter by letter inside each word
@@ -376,7 +339,7 @@ pub fn generate_ass_subtitles(song: &Dict, total_duration: f64, theme: &Theme) -
             )),
         }
         if idx + 1 < verses.len() {
-            let next_lines = verse_lines(&verses[idx + 1]);
+            let next_lines = verses[idx + 1].text_lines();
             let first_line = next_lines.first().cloned().unwrap_or_default();
             let label = if detect_language(&first_line) == "he" {
                 "הבא: "
@@ -1980,19 +1943,15 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
 
 /// A song's audio (decoded) and length: the audio file's length as ffprobe reported it, else the song's stored
 /// duration, else derived from the verses.
-fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
+fn song_audio(song: &Song) -> (Option<audio::Pcm>, f64) {
     // An imported karaoke video brings its own sound
-    let source = if storage::is_video_song(song) {
-        "video_path"
+    let source = if song.is_video() {
+        &song.video_path
     } else {
-        "audio_path"
+        &song.audio_path
     };
-    let audio_path = song
-        .get(source)
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .filter(|p| p.exists());
-    let mut duration = song.get("duration").and_then(py::float).unwrap_or(0.0);
+    let audio_path = source.as_deref().map(PathBuf::from).filter(|p| p.exists());
+    let mut duration = song.duration.unwrap_or(0.0);
     let mut pcm = None;
     if let Some(path) = &audio_path {
         let probed = audio::probe_duration(path);
@@ -2009,21 +1968,13 @@ fn song_audio(song: &Dict) -> (Option<audio::Pcm>, f64) {
         }
     }
     if duration <= 0.0 {
-        let verses = match song.get("verses") {
-            Some(Value::Array(v)) => v.iter().filter(|v| is_timed(v)).cloned().collect(),
-            _ => Vec::new(),
-        };
+        let verses: Vec<&Verse> = song.verses.iter().filter(|v| v.is_timed()).collect();
         duration = if verses.is_empty() {
             15.0
         } else {
             verses
                 .iter()
-                .map(|v| {
-                    v.get("end_time")
-                        .filter(|e| py::truthy(Some(e)))
-                        .and_then(py::float)
-                        .unwrap_or_else(|| start_of(v) + 5.0)
-                })
+                .map(|v| v.end().unwrap_or_else(|| v.start() + 5.0))
                 .fold(f64::NEG_INFINITY, f64::max)
                 + 3.0
         };
@@ -2045,17 +1996,17 @@ fn output_path(prefix: &str) -> Result<PathBuf, String> {
 /// within a few frames of each other would light up on the same frame.
 pub const KARAOKE_FRAME_RATE: f64 = 25.0;
 
-fn has_word_timing(song: &Dict) -> bool {
-    matches!(song.get("verses"), Some(Value::Array(vs)) if vs.iter().any(|v| karaoke_steps(v).is_some()))
+fn has_word_timing(song: &Song) -> bool {
+    song.verses.iter().any(|v| karaoke_steps(v).is_some())
 }
 
-fn imported_video(song: &Dict) -> Option<PathBuf> {
-    storage::imported_video_path(song)
+fn imported_video(song: &Song) -> Option<PathBuf> {
+    song.imported_video_path()
 }
 
 /// Render several songs one after another into one MP4.
 fn render_songs(
-    songs: &[Dict],
+    songs: &[Song],
     theme: &Theme,
     frame_rate: f64,
     out_path: &Path,
@@ -2069,15 +2020,11 @@ fn render_songs(
     // An imported video keeps its own smoothness: the movie runs at least at its rate (the whole movie has one rate)
     let mut frame_rate = frame_rate;
     for song in songs {
-        if storage::is_video_song(song) && imported_video(song).is_none() {
-            return Err(format!(
-                "קובץ הסרטון של השיר \"{}\" חסר",
-                py::get_str(song, "title", "")
-            ));
+        if song.is_video() && imported_video(song).is_none() {
+            return Err(format!("קובץ הסרטון של השיר \"{}\" חסר", song.title()));
         }
         if let Some(path) = imported_video(song) {
-            let info = h264::probe(&path)
-                .map_err(|e| format!("{}: {}", py::get_str(song, "title", ""), e))?;
+            let info = h264::probe(&path).map_err(|e| format!("{}: {}", song.title(), e))?;
             frame_rate = frame_rate.max(info.fps.round().min(MAX_FRAME_RATE));
         }
     }
@@ -2104,7 +2051,7 @@ fn render_songs(
 
 /// Render a 1080p MP4 karaoke video for a song; returns its path.
 pub fn generate_karaoke_video(
-    song: &Dict,
+    song: &Song,
     filename_prefix: &str,
     theme: Option<&Dict>,
     frame_rate: f64,
@@ -2112,7 +2059,11 @@ pub fn generate_karaoke_video(
 ) -> Result<PathBuf, String> {
     let frame_rate = check_frame_rate(frame_rate)?;
     let theme = resolve_theme(theme);
-    let id = py::get_str(song, "id", filename_prefix);
+    let id = if song.id.is_empty() {
+        filename_prefix
+    } else {
+        &song.id
+    };
     let out = output_path(id)?;
     render_songs(
         std::slice::from_ref(song),
@@ -2126,7 +2077,7 @@ pub fn generate_karaoke_video(
 
 /// Render one MP4 with all songs of a performance, one after another; returns its path.
 pub fn generate_performance_video(
-    songs: &[Dict],
+    songs: &[Song],
     filename_prefix: &str,
     theme: Option<&Dict>,
     frame_rate: f64,
@@ -2157,6 +2108,14 @@ mod tests {
         assert_eq!(parse_ass_time("0:01:13.40"), 73.4);
     }
 
+    fn steps_of(verse: &serde_json::Value) -> Option<Vec<(f64, f64, usize, usize)>> {
+        karaoke_steps(&Verse::from_value(verse.clone()))
+    }
+
+    fn verses_of(values: Vec<serde_json::Value>) -> Vec<Verse> {
+        values.into_iter().map(Verse::from_value).collect()
+    }
+
     #[test]
     fn karaoke_steps_follow_the_words_and_ignore_stale_lines() {
         let verse = serde_json::json!({
@@ -2169,17 +2128,17 @@ mod tests {
         });
         // Per word: (start, end, letters before, letters): "Listen," 7, "baby" 4, then the whole line "No way" (5 letters)
         assert_eq!(
-            karaoke_steps(&verse),
+            steps_of(&verse),
             Some(vec![(1.0, 1.5, 0, 7), (1.5, 2.0, 7, 4), (3.0, 4.0, 11, 5)])
         );
-        let steps = karaoke_steps(&verse).unwrap();
+        let steps = steps_of(&verse).unwrap();
         assert_eq!(sung_at(&steps, 0.5), 0.0);
         assert_eq!(sung_at(&steps, 1.25), 3.5);
         assert_eq!(sung_at(&steps, 2.5), 11.0);
         assert_eq!(sung_at(&steps, 3.5), 13.5);
         let mut edited = verse.clone();
         edited["text"] = serde_json::json!("Listen, baby\nNo way out");
-        assert_eq!(karaoke_steps(&edited), None);
+        assert_eq!(steps_of(&edited), None);
         assert_eq!(sung_letters("{\\hl 7.5}Listen, baby"), 7.5);
         assert_eq!(sung_letters("Listen"), 0.0);
     }
@@ -2197,7 +2156,7 @@ mod tests {
                 {"text": "て", "start_time": 1.8, "end_time": 2.0}]}]
         });
         assert_eq!(
-            karaoke_steps(&verse),
+            steps_of(&verse),
             Some(vec![
                 (1.0, 1.4, 0, 4),
                 (1.4, 1.6, 4, 1),
@@ -2373,30 +2332,33 @@ mod tests {
 
     #[test]
     fn slides_appear_up_to_three_seconds_early_but_not_before_the_previous_verse_is_sung() {
-        let verse = |text: &str, start: f64, end: Value| serde_json::json!({"text": text, "start_time": start, "end_time": end});
+        let verse = |text: &str, start: f64, end: serde_json::Value| serde_json::json!({"text": text, "start_time": start, "end_time": end});
         let words = |a: f64, b: f64| {
             serde_json::json!({"text": "ab cd", "start_time": a, "end_time": b + 0.8, "lines": [
                 {"text": "ab cd", "start_time": a, "end_time": b, "words": [
                     {"text": "ab", "start_time": a, "end_time": b - 0.5}, {"text": "cd", "start_time": b - 0.5, "end_time": b}]}]})
         };
         // Big silence: the full 3 s. Smaller silence: right after the last word (ends 32.0) + margin. No silence: at its start.
-        let verses = vec![
+        let verses = verses_of(vec![
             words(10.0, 12.0),
             words(30.0, 32.0),
             words(33.0, 35.0),
             words(35.1, 36.0),
-        ];
+        ]);
         let rounded: Vec<f64> = slide_starts(&verses)
             .iter()
             .map(|t| (t * 100.0).round() / 100.0)
             .collect();
         assert_eq!(rounded, vec![7.0, 27.0, 32.15, 35.1]);
         // Verse ending unknown: no lead, since we can't tell when the voice is done
-        let verses = vec![verse("a", 10.0, Value::Null), verse("b", 20.0, Value::Null)];
+        let verses = verses_of(vec![
+            verse("a", 10.0, serde_json::Value::Null),
+            verse("b", 20.0, serde_json::Value::Null),
+        ]);
         assert_eq!(slide_starts(&verses), vec![7.0, 20.0]);
         // Near the song's start the slide cannot appear before 0
         assert_eq!(
-            slide_starts(&[verse("a", 1.0, serde_json::json!(5.0))]),
+            slide_starts(&verses_of(vec![verse("a", 1.0, serde_json::json!(5.0))])),
             vec![0.0]
         );
     }

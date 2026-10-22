@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::py::{self, Dict};
+use crate::song::Song;
 use crate::theme::{hex_to_rgb, Theme};
 
 pub const WIDTH: usize = 1920;
@@ -22,8 +22,8 @@ pub enum Kind {
 }
 
 /// The song's chosen theme (the `theme` field); anything unknown or missing is blank.
-pub fn kind_of(song: &Dict) -> Kind {
-    match py::get_str(song, "theme", "blank") {
+pub fn kind_of(song: &Song) -> Kind {
+    match song.theme.as_deref().unwrap_or("blank") {
         "aurora" => Kind::Aurora,
         "spotlight" => Kind::Spotlight,
         "ai" => Kind::Ai,
@@ -32,8 +32,8 @@ pub fn kind_of(song: &Dict) -> Kind {
 }
 
 /// The color Aurora Glow's clouds are made from: the song's own `glow_color`, else its title color.
-fn glow_color(song: &Dict, theme: &Theme) -> String {
-    match song.get("glow_color").and_then(|v| v.as_str()) {
+fn glow_color(song: &Song, theme: &Theme) -> String {
+    match song.glow_color.as_deref() {
         Some(c) if crate::theme::is_hex_color(c) => c.to_uppercase(),
         _ => theme.title_color.clone(),
     }
@@ -45,8 +45,8 @@ fn light_text(theme: &Theme) -> bool {
 
 /// How bright Spotlight Stage's stage is, in percent of the background color: 100 is the color itself, less is darker
 /// (toward black), more is lighter (toward white). Unset it is 45 for light text and 150 for dark text.
-fn stage_brightness(song: &Dict, theme: &Theme) -> f32 {
-    match song.get("stage_brightness").and_then(py::float) {
+fn stage_brightness(song: &Song, theme: &Theme) -> f32 {
+    match song.stage_brightness {
         Some(v) if (0.0..=200.0).contains(&v) => v as f32,
         _ => {
             if light_text(theme) {
@@ -59,8 +59,8 @@ fn stage_brightness(song: &Dict, theme: &Theme) -> f32 {
 }
 
 /// The color Spotlight Stage's light is made from: the song's own `light_color`, else its title color.
-fn light_color(song: &Dict, theme: &Theme) -> String {
-    match song.get("light_color").and_then(|v| v.as_str()) {
+fn light_color(song: &Song, theme: &Theme) -> String {
+    match song.light_color.as_deref() {
         Some(c) if crate::theme::is_hex_color(c) => c.to_uppercase(),
         _ => theme.title_color.clone(),
     }
@@ -76,7 +76,7 @@ pub struct Image {
 }
 
 /// A key that is equal for songs whose backgrounds are identical (a deck embeds each picture once).
-pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
+pub fn cache_key(song: &Song, theme: &Theme) -> Option<String> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(format!(
@@ -93,7 +93,7 @@ pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
             stage_brightness(song, theme)
         )),
         Kind::Ai => {
-            let id = py::get_str(song, "id", "");
+            let id = song.id.as_str();
             let file = ai_file(id);
             let stamp = std::fs::metadata(&file)
                 .and_then(|m| m.modified())
@@ -107,7 +107,7 @@ pub fn cache_key(song: &Dict, theme: &Theme) -> Option<String> {
 }
 
 /// The background picture for a song, or None for a blank one (or an AI one that has no picture).
-pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
+pub fn render(song: &Song, theme: &Theme) -> Option<Image> {
     match kind_of(song) {
         Kind::Blank => None,
         Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
@@ -117,14 +117,13 @@ pub fn render(song: &Dict, theme: &Theme) -> Option<Image> {
             stage_brightness(song, theme),
         )),
         Kind::Ai => {
-            let bytes = std::fs::read(ai_file(py::get_str(song, "id", ""))).ok()?;
+            let bytes = std::fs::read(ai_file(&song.id)).ok()?;
             match decode(&bytes).map(|(w, h, rgb)| fit_to_slide(w, h, &rgb)) {
                 Ok(rgb) => Some(Image { rgb }),
                 Err(e) => {
                     crate::log::warn(&format!(
                         "The AI background of {} could not be read: {}",
-                        py::get_str(song, "id", ""),
-                        e
+                        song.id, e
                     ));
                     None
                 }
@@ -405,11 +404,11 @@ mod tests {
 
     #[test]
     fn unknown_themes_are_blank() {
-        let mut song = Dict::new();
+        let mut song = Song::default();
         assert_eq!(kind_of(&song), Kind::Blank);
-        song.insert("theme".into(), "aurora".into());
+        song.theme = Some("aurora".into());
         assert_eq!(kind_of(&song), Kind::Aurora);
-        song.insert("theme".into(), "nonsense".into());
+        song.theme = Some("nonsense".into());
         assert_eq!(kind_of(&song), Kind::Blank);
     }
 
@@ -444,29 +443,29 @@ mod tests {
             normal,
             bright
         );
-        let mut song = Dict::new();
+        let mut song = Song::default();
         assert_eq!(stage_brightness(&song, &theme()), 45.0);
-        song.insert("stage_brightness".into(), 120.into());
+        song.stage_brightness = Some(120.0);
         assert_eq!(stage_brightness(&song, &theme()), 120.0);
-        song.insert("stage_brightness".into(), 900.into());
+        song.stage_brightness = Some(900.0);
         assert_eq!(stage_brightness(&song, &theme()), 45.0);
     }
 
     #[test]
     fn spotlight_light_follows_its_own_color_else_the_title() {
-        let mut song = Dict::new();
+        let mut song = Song::default();
         assert_eq!(light_color(&song, &theme()), theme().title_color);
-        song.insert("light_color".into(), "#ffcc00".into());
+        song.light_color = Some("#ffcc00".into());
         assert_eq!(light_color(&song, &theme()), "#FFCC00");
     }
 
     #[test]
     fn aurora_glow_follows_its_own_color_else_the_title() {
-        let mut song = Dict::new();
+        let mut song = Song::default();
         assert_eq!(glow_color(&song, &theme()), theme().title_color);
-        song.insert("glow_color".into(), "#ff00aa".into());
+        song.glow_color = Some("#ff00aa".into());
         assert_eq!(glow_color(&song, &theme()), "#FF00AA");
-        song.insert("glow_color".into(), "nope".into());
+        song.glow_color = Some("nope".into());
         assert_eq!(glow_color(&song, &theme()), theme().title_color);
     }
 

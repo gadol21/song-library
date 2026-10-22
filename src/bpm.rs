@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use serde_json::Value;
-
+use crate::song::Song;
 use crate::{audio, log, storage, sync};
 
 struct Queue {
@@ -32,10 +31,11 @@ pub fn detect(path: &Path) -> Option<f64> {
 }
 
 /// The file a song's tempo is read from: its karaoke audio, or for an imported video its sound.
-fn source_of(song: &crate::py::Dict) -> Option<PathBuf> {
-    song.get("audio_path")
-        .or_else(|| song.get("video_path"))
-        .and_then(Value::as_str)
+fn source_of(song: &Song) -> Option<PathBuf> {
+    song.audio_path
+        .as_ref()
+        .or(song.video_path.as_ref())
+        .map(String::as_str)
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .filter(|p| p.exists())
@@ -63,18 +63,11 @@ pub fn enqueue(song_id: &str) {
 /// Queue every song that has sound but no `bpm` yet (the songs saved before the tempo was kept).
 pub fn enqueue_missing() {
     for song in storage::list_songs(None) {
-        let has_sound = song
-            .get("has_audio")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-            || song
-                .get("has_video")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-        if has_sound && !song.contains_key("bpm") {
-            if let Some(id) = song.get("id").and_then(Value::as_str) {
-                enqueue(id);
-            }
+        if (song.has_audio() || song.has_video())
+            && song.bpm.is_not_detected()
+            && !song.id.is_empty()
+        {
+            enqueue(&song.id);
         }
     }
 }
@@ -99,7 +92,7 @@ fn process(id: &str) {
     let Some(song) = storage::get_song(id) else {
         return;
     };
-    if song.contains_key("bpm") {
+    if !song.bpm.is_not_detected() {
         return;
     }
     let Some(path) = source_of(&song) else { return };
