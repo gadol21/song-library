@@ -438,7 +438,9 @@ pub fn finish_previous_update() -> bool {
     } else {
         false
     };
-    let Some(exe) = exe_path() else { return updated };
+    let Some(exe) = exe_path() else {
+        return updated;
+    };
     std::thread::spawn(move || {
         for attempt in 0..20 {
             if remove_leftovers(&exe) {
