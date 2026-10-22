@@ -327,26 +327,11 @@ fn relaunch(exe: &Path) -> Result<(), String> {
     command
         .args(std::env::args_os().skip(1))
         .env(PREVIOUS_PID_VAR, std::process::id().to_string());
-    let child = command
+    command
         .spawn()
         .map_err(|e| format!("אי אפשר להפעיל את הגרסה החדשה: {}", e))?;
-    // Windows keeps a new process's window in the background unless the foreground process (this one) allows it
-    allow_foreground(child.id());
     Ok(())
 }
-
-#[cfg(windows)]
-fn allow_foreground(pid: u32) {
-    extern "system" {
-        fn AllowSetForegroundWindow(process_id: u32) -> i32;
-    }
-    unsafe {
-        AllowSetForegroundWindow(pid);
-    }
-}
-
-#[cfg(not(windows))]
-fn allow_foreground(_pid: u32) {}
 
 async fn install() {
     let Some(exe) = exe_path() else { return };
