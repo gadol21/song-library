@@ -5,7 +5,7 @@
 === docProps/thumbnail.jpeg (4067 bytes, eaa4baca898c7a26)
 === ppt/_rels/presentation.xml.rels (1270 bytes, 2eed6b541c6febd5)
 === ppt/media/audio1.wav (48044 bytes, 370fafa117248859)
-=== ppt/media/image1.png (71 bytes, 97c742174f630222)
+=== ppt/media/image1.png (a picture)
 === ppt/presProps.xml (649 bytes, 1b1593381d956581)
 === ppt/presentation.xml (3284 bytes, 00407c8f946345db)
 === ppt/printerSettings/printerSettings1.bin (9395 bytes, 136f88e54b4753d0)

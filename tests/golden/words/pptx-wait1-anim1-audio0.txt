@@ -4,7 +4,7 @@
 === docProps/core.xml (731 bytes, 227b07267d018b05)
 === docProps/thumbnail.jpeg (4067 bytes, eaa4baca898c7a26)
 === ppt/_rels/presentation.xml.rels (1671 bytes, aeca077299b1ad0d)
-=== ppt/media/background1.png (266471 bytes, 0752d82789d97a9a)
+=== ppt/media/background1.png (a picture)
 === ppt/presProps.xml (649 bytes, 1b1593381d956581)
 === ppt/presentation.xml (3379 bytes, 02ce9374c8153f76)
 === ppt/printerSettings/printerSettings1.bin (9395 bytes, 136f88e54b4753d0)
