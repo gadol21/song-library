@@ -412,13 +412,14 @@ pub fn routes() -> Router {
 /// Call first thing at startup. After an update: wait for the previous process (it started this one and is leaving).
 /// Then remove what an update leaves behind, `<exe>.old` and a half-downloaded `<exe>.new`, in the background: the old
 /// exe can stay locked for a moment.
-pub fn finish_previous_update() {
+/// Returns true when this process was started by an update (its window should come to the front).
+pub fn finish_previous_update() -> bool {
     log::info(&format!(
         "[update {}] Process {} started",
         stamp(),
         std::process::id()
     ));
-    if let Some(pid) = std::env::var(PREVIOUS_PID_VAR)
+    let updated = if let Some(pid) = std::env::var(PREVIOUS_PID_VAR)
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())
     {
@@ -433,8 +434,13 @@ pub fn finish_previous_update() {
             "[update {}] The previous process has ended",
             stamp()
         ));
-    }
-    let Some(exe) = exe_path() else { return };
+        true
+    } else {
+        false
+    };
+    let Some(exe) = exe_path() else {
+        return updated;
+    };
     std::thread::spawn(move || {
         for attempt in 0..20 {
             if remove_leftovers(&exe) {
@@ -448,6 +454,7 @@ pub fn finish_previous_update() {
         }
         log::warn("Could not remove the previous version's leftover files");
     });
+    updated
 }
 
 /// Delete `<exe>.old` and `<exe>.new`. True when neither is left.

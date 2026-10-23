@@ -171,7 +171,7 @@ pub fn run() {
     // Sets up the log file first, so the update's lines below reach app.log
     prepare_home(&home);
     // After a self-update: let the old process end and clear its leftovers before anything else starts
-    update::finish_previous_update();
+    let after_update = update::finish_previous_update();
     config::init(home.clone());
 
     // Serve on a free local port, in a thread of its own
@@ -230,6 +230,12 @@ pub fn run() {
         "[update {}] The window is created",
         chrono::Local::now().format("%H:%M:%S%.3f")
     ));
+
+    // After an update the old window is gone and the new one would otherwise open behind other windows
+    if after_update {
+        window.set_focus();
+        webview.focus().ok();
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
