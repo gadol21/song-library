@@ -1,0 +1,52 @@
+// Sing-Along Studio: the page's entry point. Every tab and dialog sets itself up here, then the library and the
+// performances are loaded.
+import { setupCsvImport } from "./csv-import.ts";
+import { loadSongs, setupLibrary } from "./library.ts";
+import { setupNavigation } from "./navigation.ts";
+import { setupPreviewModal } from "./preview-modal.ts";
+import { loadPerformances, setupSetlist } from "./setlist.ts";
+import { setupFullscreenStage } from "./stage.ts";
+import { setupAiLyrics, setupAutoTiming } from "./studio-ai.ts";
+import { setupSongTheme } from "./studio-theme.ts";
+import { setupStudio } from "./studio.ts";
+import { setupThemeSelector } from "./theme-selector.ts";
+import { loadUiSettings } from "./ui-settings.ts";
+import { setupUpdateCheck } from "./update-check.ts";
+import { setupVideoImport } from "./video-import.ts";
+import { setupWindowChrome } from "./window-chrome.ts";
+
+// Only one player at a time: the studio, library preview and live stage each have their own
+// <audio> or <video>, and starting one must silence the rest (otherwise two songs play mixed together).
+function setupSingleAudioPlayback(): void {
+  // "play" doesn't bubble, so listen in the capture phase
+  document.addEventListener(
+    "play",
+    (e) => {
+      document.querySelectorAll<HTMLMediaElement>("audio, video").forEach((other) => {
+        if (other !== e.target && !other.paused) other.pause();
+      });
+    },
+    true,
+  );
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  setupSingleAudioPlayback();
+  loadUiSettings();
+  setupThemeSelector();
+  setupNavigation();
+  setupLibrary();
+  setupPreviewModal();
+  setupVideoImport();
+  setupCsvImport();
+  setupStudio();
+  setupAutoTiming();
+  setupAiLyrics();
+  setupSongTheme();
+  setupSetlist();
+  setupFullscreenStage();
+  setupUpdateCheck();
+  setupWindowChrome();
+  loadSongs();
+  loadPerformances();
+});

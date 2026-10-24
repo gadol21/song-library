@@ -1,8 +1,8 @@
 //! Songs and performances stored as files (the Python app's database.py).
 //!
 //! DATA_DIR/songs/<id>/ holds song.json, audio.* and a generated lyrics.lrc; DATA_DIR/performances/<id>.json
-//! holds a setlist. Song and performance dicts are kept as JSON objects in their original key order, so any
-//! field the page sends is stored as is.
+//! holds a setlist. A song is a `Song` (see `song.rs`): the fields the server reads are typed, and any other field the
+//! page sends is stored as is. Performances are loose JSON objects.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use crate::config::{ensure_dirs, paths};
 use crate::log;
 use crate::py::{self, Dict};
+use crate::song::{Bpm, Song, Verse};
 
 pub fn detect_language(text: &str) -> &'static str {
     if text.chars().any(|c| ('\u{0590}'..='\u{05FF}').contains(&c)) {
@@ -59,47 +60,28 @@ pub fn format_lrc_time(seconds: f64) -> String {
     format!("[{:02}:{:05.2}]", mins as i64, secs)
 }
 
-/// Start time of a verse; untimed verses (missing or null) count as 0.
-fn verse_start(verse: &Value) -> f64 {
-    match verse.get("start_time") {
-        None | Some(Value::Null) => 0.0,
-        Some(v) => py::float(v).unwrap_or(0.0),
-    }
-}
-
-/// End time of a verse; falls back to start + 5s when missing or null.
-fn verse_end(verse: &Value) -> f64 {
-    match verse.get("end_time") {
-        None | Some(Value::Null) => verse_start(verse) + 5.0,
-        Some(v) => py::float(v).unwrap_or_else(|| verse_start(verse) + 5.0),
-    }
-}
-
-fn verses_of(d: &Dict) -> Vec<Value> {
-    match d.get("verses") {
-        Some(Value::Array(v)) => v.clone(),
-        _ => Vec::new(),
-    }
+/// End time of a verse; falls back to start + 5s when it has none.
+fn verse_end(verse: &Verse) -> f64 {
+    verse.end_time.unwrap_or_else(|| verse.start() + 5.0)
 }
 
 /// The verses as LRC text.
-pub fn generate_lrc(verses: &[Value], title: &str, artist: &str) -> String {
+pub fn generate_lrc(verses: &[Verse], title: &str, artist: &str) -> String {
     let mut lines = vec![
         format!("[ti:{}]", title),
         format!("[ar:{}]", artist),
         "[by:Sing-Along Studio]".into(),
         String::new(),
     ];
-    let mut sorted: Vec<&Value> = verses.iter().collect();
+    let mut sorted: Vec<&Verse> = verses.iter().collect();
     sorted.sort_by(|a, b| {
-        verse_start(a)
-            .partial_cmp(&verse_start(b))
+        a.start()
+            .partial_cmp(&b.start())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     for verse in sorted {
-        let tag = format_lrc_time(verse_start(verse));
-        let text = verse.get("text").and_then(Value::as_str).unwrap_or("");
-        for (idx, line) in py::strip(text).split('\n').enumerate() {
+        let tag = format_lrc_time(verse.start());
+        for (idx, line) in py::strip(verse.text()).split('\n').enumerate() {
             let line = py::strip(line);
             if !line.is_empty() {
                 if idx == 0 {
@@ -200,33 +182,16 @@ pub fn video_path(song_id: &str) -> Option<PathBuf> {
     video_files(&paths().songs.join(song_id)).into_iter().next()
 }
 
-/// A song that is just an imported karaoke video (`source` "video"): shown and exported as it is, with no lyrics or timing.
-/// Converting it to a regular song removes the mark and the video.
-pub fn is_video_song(song: &Dict) -> bool {
-    py::get_str(song, "source", "") == "video"
-        && song
-            .get("video_path")
-            .and_then(Value::as_str)
-            .is_some_and(|p| !p.is_empty())
-}
-
-/// The file of an imported karaoke video, when the song is one and the file is there
-pub fn imported_video_path(song: &Dict) -> Option<PathBuf> {
-    if !is_video_song(song) {
-        return None;
-    }
-    song.get("video_path")
-        .and_then(Value::as_str)
-        .map(PathBuf::from)
-        .filter(|p| p.exists())
-}
-
 fn read_json(path: &Path) -> Result<Dict, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     match serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())? {
         Value::Object(map) => Ok(map),
         _ => Err("not a JSON object".into()),
     }
+}
+
+fn read_song(path: &Path) -> Result<Song, String> {
+    read_json(path).map(Song::from_dict)
 }
 
 fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
@@ -239,7 +204,7 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
+pub fn list_songs(search: Option<&str>) -> Vec<Song> {
     ensure_dirs();
     let mut songs = Vec::new();
     let Ok(entries) = std::fs::read_dir(&paths().songs) else {
@@ -251,7 +216,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
         if !folder.is_dir() || !json_file.exists() {
             continue;
         }
-        let mut data = match read_json(&json_file) {
+        let mut data = match read_song(&json_file) {
             Ok(d) => d,
             Err(e) => {
                 log::error(&format!("Error reading {}: {}", json_file.display(), e));
@@ -259,69 +224,54 @@ pub fn list_songs(search: Option<&str>) -> Vec<Dict> {
             }
         };
         let audio = audio_files(&folder);
-        data.insert("has_audio".into(), json!(!audio.is_empty()));
-        data.insert(
-            "has_background".into(),
-            json!(folder.join(BACKGROUND_FILE).exists()),
-        );
-        data.insert(
-            "has_singer".into(),
-            json!(!singer_files(&folder).is_empty()),
-        );
-        data.insert(
-            "has_transcript".into(),
-            json!(folder.join(TRANSCRIPT_FILE).exists()),
-        );
-        data.insert("has_video".into(), json!(!video_files(&folder).is_empty()));
+        data.has_audio = Some(!audio.is_empty());
+        data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
+        data.has_singer = Some(!singer_files(&folder).is_empty());
+        data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
+        data.has_video = Some(!video_files(&folder).is_empty());
         if let Some(first) = audio.first() {
-            data.insert("audio_filename".into(), json!(file_name(first)));
+            data.audio_filename = Some(file_name(first));
         }
         if let Some(s) = search.filter(|s| !s.is_empty()) {
             let s = py::lower(s);
-            let title = py::lower(py::get_str(&data, "title", ""));
-            let artist = py::lower(py::get_str(&data, "artist", ""));
+            let title = py::lower(data.title());
+            let artist = py::lower(data.artist());
             if !title.contains(&s) && !artist.contains(&s) {
                 continue;
             }
         }
         songs.push(data);
     }
-    songs.sort_by_key(|s| py::lower(py::get_str(s, "title", "")));
+    songs.sort_by_key(|s| py::lower(s.title()));
     songs
 }
 
-pub fn get_song(song_id: &str) -> Option<Dict> {
+pub fn get_song(song_id: &str) -> Option<Song> {
     ensure_dirs();
     let folder = paths().songs.join(song_id);
     let json_file = folder.join("song.json");
     if !json_file.exists() {
         return None;
     }
-    match read_json(&json_file) {
+    match read_song(&json_file) {
         Ok(mut data) => {
             let audio = audio_files(&folder);
-            data.insert("has_audio".into(), json!(!audio.is_empty()));
-            data.insert(
-                "has_background".into(),
-                json!(folder.join(BACKGROUND_FILE).exists()),
-            );
+            data.has_audio = Some(!audio.is_empty());
+            data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
             let singer = singer_files(&folder);
-            data.insert("has_singer".into(), json!(!singer.is_empty()));
-            data.insert(
-                "has_transcript".into(),
-                json!(folder.join(TRANSCRIPT_FILE).exists()),
-            );
+            data.has_singer = Some(!singer.is_empty());
+            data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
             let video = video_files(&folder);
-            data.insert("has_video".into(), json!(!video.is_empty()));
+            data.has_video = Some(!video.is_empty());
             if let Some(first) = video.first() {
-                data.insert("video_path".into(), json!(first.to_string_lossy()));
+                data.video_path = Some(first.to_string_lossy().into_owned());
             }
             if let Some(first) = singer.first() {
-                data.insert("singer_path".into(), json!(first.to_string_lossy()));
+                data.singer_path = Some(first.to_string_lossy().into_owned());
             }
             if let Some(first) = audio.first() {
-                data.insert("audio_filename".into(), json!(file_name(first)));
-                data.insert("audio_path".into(), json!(first.to_string_lossy()));
+                data.audio_filename = Some(file_name(first));
+                data.audio_path = Some(first.to_string_lossy().into_owned());
             }
             Some(data)
         }
@@ -355,17 +305,14 @@ pub fn set_bpm_if_absent(song_id: &str, bpm: Option<f64>) -> std::io::Result<boo
 fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Result<bool> {
     let json_file = paths().songs.join(song_id).join("song.json");
     let _guard = song_file_lock();
-    let Ok(mut data) = read_json(&json_file) else {
+    let Ok(mut data) = read_song(&json_file) else {
         return Ok(false);
     };
-    if !overwrite && data.contains_key("bpm") {
+    if !overwrite && !data.bpm.is_not_detected() {
         return Ok(false);
     }
-    data.insert(
-        "bpm".into(),
-        bpm.map_or(Value::Null, |b| json!(py::round_to(b, 1))),
-    );
-    write_text(&json_file, &py::json_pretty(&Value::Object(data)))?;
+    data.bpm = Bpm::known(bpm);
+    write_text(&json_file, &py::json_pretty(&data.to_value()))?;
     Ok(true)
 }
 
@@ -375,61 +322,47 @@ fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Resu
 /// `bpm` is not part of what the studio sends: a song saved without one keeps the tempo it has, except when new audio
 /// comes with it (the old tempo belongs to the old recording, so it is dropped and detected again).
 pub fn save_song(
-    mut song: Dict,
+    mut song: Song,
     audio: Option<(&[u8], &str)>,
     singer: Option<(&[u8], &str)>,
-) -> std::io::Result<Dict> {
+) -> std::io::Result<Song> {
     ensure_dirs();
     let _guard = song_file_lock();
-    let song_id = match song.get("id") {
-        v if py::truthy(v) => match v.unwrap() {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        },
-        _ => slugify(py::get_str(&song, "title", "untitled")),
-    };
-    song.insert("id".into(), json!(song_id));
+    if song.id.is_empty() {
+        song.id = slugify(song.title.as_deref().unwrap_or("untitled"));
+    }
+    let song_id = song.id.clone();
 
-    let verses = verses_of(&song);
     // Duration covers the verses (3 s after the last one ends)
-    if !verses.is_empty() {
-        let max_end = verses
+    if !song.verses.is_empty() {
+        let max_end = song
+            .verses
             .iter()
             .map(verse_end)
             .fold(f64::NEG_INFINITY, f64::max);
-        let duration = song.get("duration");
-        let too_short =
-            !py::truthy(duration) || duration.and_then(py::float).is_some_and(|d| d < max_end);
-        if too_short {
-            song.insert("duration".into(), json!(py::round_to(max_end + 3.0, 1)));
+        if song.duration.is_none_or(|d| d == 0.0 || d < max_end) {
+            song.duration = Some(py::round_to(max_end + 3.0, 1));
         }
     }
 
     let folder = paths().songs.join(&song_id);
     std::fs::create_dir_all(&folder)?;
 
-    if song
-        .get("bpm")
-        .is_some_and(|b| !b.is_number() && !b.is_null())
-    {
-        song.remove("bpm");
-    }
+    // The studio never sends the tempo: the song keeps the one it has, unless new audio comes with it
     let new_audio = audio.is_some_and(|(b, _)| !b.is_empty());
-    if !song.contains_key("bpm") && !new_audio {
-        if let Some(bpm) = read_json(&folder.join("song.json"))
-            .ok()
-            .and_then(|old| old.get("bpm").cloned())
-        {
-            song.insert("bpm".into(), bpm);
+    if song.bpm.is_not_detected() && !new_audio {
+        if let Ok(old) = read_song(&folder.join("song.json")) {
+            song.bpm = old.bpm;
         }
     }
 
     // An imported karaoke video turned into a regular song: the video and its mark go
     if song
+        .extra
         .remove("convert_from_video")
         .is_some_and(|v| py::truthy(Some(&v)))
     {
-        song.remove("source");
+        song.source = None;
         for old in video_files(&folder) {
             let _ = std::fs::remove_file(old);
         }
@@ -441,9 +374,9 @@ pub fn save_song(
         }
         let target = folder.join(format!("audio{}", ext));
         std::fs::write(&target, bytes)?;
-        song.insert("has_audio".into(), json!(true));
-        song.insert("audio_filename".into(), json!(file_name(&target)));
-        song.insert("audio_path".into(), json!(target.to_string_lossy()));
+        song.has_audio = Some(true);
+        song.audio_filename = Some(file_name(&target));
+        song.audio_path = Some(target.to_string_lossy().into_owned());
     }
 
     if let Some((bytes, ext)) = singer.filter(|(b, _)| !b.is_empty()) {
@@ -453,26 +386,19 @@ pub fn save_song(
         std::fs::write(folder.join(format!("singer{}", ext)), bytes)?;
     }
     // Older studios sent `drop_singer` when the singer version was not kept; it is always kept now
-    song.remove("drop_singer");
-    song.insert(
-        "has_singer".into(),
-        json!(!singer_files(&folder).is_empty()),
-    );
+    song.extra.remove("drop_singer");
+    song.has_singer = Some(!singer_files(&folder).is_empty());
 
-    song.insert("updated_at".into(), json!(py::time_now()));
+    song.updated_at = Some(py::time_now());
     write_text(
         &folder.join("song.json"),
-        &py::json_pretty(&Value::Object(song.clone())),
+        &py::json_pretty(&song.to_value()),
     )?;
-    if py::get_str(&song, "source", "") == "video" {
+    if song.source.as_deref() == Some("video") {
         // A video shown as it is has no lyrics of its own
         let _ = std::fs::remove_file(folder.join("lyrics.lrc"));
     } else {
-        let lrc = generate_lrc(
-            &verses,
-            py::get_str(&song, "title", ""),
-            py::get_str(&song, "artist", ""),
-        );
+        let lrc = generate_lrc(&song.verses, song.title(), song.artist());
         write_text(&folder.join("lyrics.lrc"), &lrc)?;
     }
     Ok(song)
@@ -486,7 +412,7 @@ pub fn import_video_song(
     duration: f64,
     bpm: Option<f64>,
     video: &Path,
-) -> Result<Dict, String> {
+) -> Result<Song, String> {
     ensure_dirs();
     let _guard = song_file_lock();
     let id = slugify(title);
@@ -504,24 +430,20 @@ pub fn import_video_song(
         // Another disk (the download folder is a temporary one)
         std::fs::copy(video, &target).map_err(|e| e.to_string())?;
     }
-    let mut song = Dict::new();
-    song.insert("id".into(), json!(id));
-    song.insert("title".into(), json!(title));
-    song.insert("artist".into(), json!(artist));
-    song.insert("source".into(), json!("video"));
-    song.insert("duration".into(), json!(py::round_to(duration, 1)));
-    song.insert(
-        "bpm".into(),
-        bpm.map_or(Value::Null, |b| json!(py::round_to(b, 1))),
-    );
-    if !youtube_url.is_empty() {
-        song.insert("youtube_url".into(), json!(youtube_url));
-    }
-    song.insert("verses".into(), json!([]));
-    song.insert("updated_at".into(), json!(py::time_now()));
+    let song = Song {
+        id: id.clone(),
+        title: Some(title.to_string()),
+        artist: Some(artist.to_string()),
+        source: Some("video".into()),
+        duration: Some(py::round_to(duration, 1)),
+        bpm: Bpm::known(bpm),
+        youtube_url: (!youtube_url.is_empty()).then(|| youtube_url.to_string()),
+        updated_at: Some(py::time_now()),
+        ..Song::default()
+    };
     write_text(
         &folder.join("song.json"),
-        &py::json_pretty(&Value::Object(song)),
+        &py::json_pretty(&song.to_value()),
     )
     .map_err(|e| e.to_string())?;
     get_song(&id).ok_or_else(|| "השמירה נכשלה".to_string())
@@ -589,8 +511,8 @@ pub fn get_performance(perf_id: &str) -> Option<Dict> {
         for id in ids {
             let Some(id) = id.as_str() else { continue };
             if let Some(song) = get_song(id) {
-                total += song.get("duration").and_then(py::float).unwrap_or(0.0);
-                songs.push(Value::Object(song));
+                total += song.duration.unwrap_or(0.0);
+                songs.push(song.to_value());
             }
         }
     }
@@ -639,11 +561,12 @@ pub fn delete_performance(perf_id: &str) -> bool {
 }
 
 /// The songs of a performance dict (as returned by get_performance).
-pub fn performance_songs(perf: &Dict) -> Vec<Dict> {
+pub fn performance_songs(perf: &Dict) -> Vec<Song> {
     match perf.get("songs") {
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(|v| v.as_object().cloned())
+            .map(Song::from_dict)
             .collect(),
         _ => Vec::new(),
     }

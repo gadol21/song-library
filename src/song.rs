@@ -1,0 +1,599 @@
+//! A song as it is stored in song.json and exchanged with the page.
+//!
+//! Songs used to be loose JSON objects, so the page could add a field and it would persist with no backend change. That
+//! still holds: whatever the types below do not name is kept in `extra` and written back as it came. What they do name is
+//! read as leniently as the loose objects were read (a value of the wrong type counts as missing, numbers may be written
+//! as text), because a library must open whatever an older version or the page wrote.
+
+use std::path::PathBuf;
+
+use serde::de::{DeserializeOwned, Deserializer};
+use serde::ser::Serializer;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::py;
+
+/// What is known about a song's tempo. It is detected once, in the background (see `bpm`), so the song first has no
+/// answer at all, and then either a tempo or the fact that none was found. The three differ in `song.json`: the key is
+/// missing, `null`, or a number.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Bpm {
+    /// Not looked at yet: no `bpm` key
+    #[default]
+    NotDetected,
+    /// Looked at and none found, or removed by the user: `"bpm": null`
+    NoneFound,
+    Value(f64),
+}
+
+impl Bpm {
+    /// The tempo as stored after a detection or a correction: `None` means "none found".
+    pub fn known(tempo: Option<f64>) -> Bpm {
+        tempo.map_or(Bpm::NoneFound, |b| Bpm::Value(py::round_to(b, 1)))
+    }
+
+    pub fn is_not_detected(&self) -> bool {
+        *self == Bpm::NotDetected
+    }
+
+    pub fn value(&self) -> Option<f64> {
+        match self {
+            Bpm::Value(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Bpm {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Bpm::Value(b) => s.serialize_f64(*b),
+            _ => s.serialize_none(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Bpm {
+    /// `null` is a song with no tempo, a number its tempo; anything else (text, a list) is taken as not detected yet, so
+    /// the tempo is looked for again.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Bpm, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Null => Bpm::NoneFound,
+            Value::Number(n) => n.as_f64().map_or(Bpm::NotDetected, Bpm::Value),
+            _ => Bpm::NotDetected,
+        })
+    }
+}
+
+/// Readers for values that may have any type; a wrong type is "missing", as `Value::as_str` and friends made it.
+mod lenient {
+    use super::*;
+
+    pub fn string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::String(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    pub fn boolean<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+        Ok(Value::deserialize(d)?.as_bool())
+    }
+
+    /// Python's `float(value)`: numbers, booleans and numeric text
+    pub fn float<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+        Ok(py::float(&Value::deserialize(d)?))
+    }
+
+    /// The id is text; a number is its digits, and a missing, empty or zero id is no id
+    pub fn id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::String(s) => s,
+            v @ Value::Number(_) if py::truthy(Some(&v)) => v.to_string(),
+            _ => String::new(),
+        })
+    }
+
+    /// A list whose items that are not what they should be count as empty items; anything but a list is no list
+    pub fn list<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: DeserializeOwned + Default,
+    {
+        Ok(match Value::deserialize(d)? {
+            Value::Array(items) => Some(
+                items
+                    .into_iter()
+                    .map(|v| serde_json::from_value(v).unwrap_or_default())
+                    .collect(),
+            ),
+            _ => None,
+        })
+    }
+
+    pub fn verses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Verse>, D::Error> {
+        Ok(list(d)?.unwrap_or_default())
+    }
+}
+
+/// One word of a verse with word timing: when it starts and when it ends being sung.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Word {
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_time: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub end_time: Option<f64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One line of a verse with word timing (`words` is empty or missing when only the line is timed).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_time: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub end_time: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub words: Option<Vec<Word>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A verse: its text and when it is sung. A verse without a `start_time` is not timed yet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Verse {
+    /// The page numbers its verses; the server never reads it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_time: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub end_time: Option<f64>,
+    /// The verse's lines with their words' times (automatic word timing)
+    #[serde(
+        default,
+        deserialize_with = "lenient::list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lines: Option<Vec<Line>>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Verse {
+    /// A verse from JSON, as lenient as a song's
+    pub fn from_value(value: Value) -> Verse {
+        serde_json::from_value(value).unwrap_or_default()
+    }
+
+    pub fn text(&self) -> &str {
+        self.text.as_deref().unwrap_or("")
+    }
+
+    /// The text's lines as shown on a slide: trimmed, without the empty ones
+    pub fn text_lines(&self) -> Vec<String> {
+        py::strip(self.text())
+            .split('\n')
+            .map(py::strip)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    /// Untimed verses (no `start_time`) are not shown in a video or timed in a deck.
+    pub fn is_timed(&self) -> bool {
+        self.start_time.is_some()
+    }
+
+    /// The start, 0 when the verse is not timed
+    pub fn start(&self) -> f64 {
+        self.start_time.unwrap_or(0.0)
+    }
+
+    /// The end when the verse has one that means something (a missing or zero `end_time` is "until the next verse")
+    pub fn end(&self) -> Option<f64> {
+        self.end_time.filter(|e| *e != 0.0)
+    }
+}
+
+/// A song. Everything not named here is in `extra` and goes back to the file untouched.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Song {
+    #[serde(
+        default,
+        deserialize_with = "lenient::id",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub id: String,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub artist: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub duration: Option<f64>,
+    #[serde(default, deserialize_with = "lenient::verses")]
+    pub verses: Vec<Verse>,
+    #[serde(default, skip_serializing_if = "Bpm::is_not_detected")]
+    pub bpm: Bpm,
+    /// "video" for a karaoke video imported as it is
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub youtube_url: Option<String>,
+
+    // How the song looks: `blank`, `aurora`, `spotlight` or `ai`, and its colors (#rrggbb; a missing or invalid one is the
+    // show's)
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub theme: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bg_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub glow_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub light_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub highlight_color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub stage_brightness: Option<f64>,
+
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub updated_at: Option<f64>,
+
+    // What the storage finds in the song's folder (and writes into song.json as well)
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_audio: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_background: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_singer: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_transcript: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_video: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_filename: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_path: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub singer_path: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub video_path: Option<String>,
+
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Song {
+    /// A song from JSON as the page sent it or a file holds it. It never fails: what is not a song is an empty one.
+    pub fn from_value(value: Value) -> Song {
+        serde_json::from_value(value).unwrap_or_default()
+    }
+
+    pub fn from_dict(dict: Map<String, Value>) -> Song {
+        Song::from_value(Value::Object(dict))
+    }
+
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    pub fn title(&self) -> &str {
+        self.title.as_deref().unwrap_or("")
+    }
+
+    pub fn artist(&self) -> &str {
+        self.artist.as_deref().unwrap_or("")
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.has_audio.unwrap_or(false)
+    }
+
+    pub fn has_video(&self) -> bool {
+        self.has_video.unwrap_or(false)
+    }
+
+    /// A karaoke video imported as it is (`source` "video" and the file found): shown and exported as it is, with no
+    /// lyrics or timing.
+    pub fn is_video(&self) -> bool {
+        self.source.as_deref() == Some("video")
+            && self.video_path.as_deref().is_some_and(|p| !p.is_empty())
+    }
+
+    /// The file of the imported video, when the song is one and the file is there
+    pub fn imported_video_path(&self) -> Option<PathBuf> {
+        if !self.is_video() {
+            return None;
+        }
+        self.video_path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+    }
+
+    /// The song's karaoke audio, when its file is there
+    pub fn audio_file(&self) -> Option<PathBuf> {
+        self.audio_path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn song(v: Value) -> Song {
+        Song::from_value(v)
+    }
+
+    #[test]
+    fn bpm_is_missing_null_or_a_number() {
+        assert_eq!(song(json!({})).bpm, Bpm::NotDetected);
+        assert_eq!(song(json!({"bpm": null})).bpm, Bpm::NoneFound);
+        assert_eq!(song(json!({"bpm": 120})).bpm, Bpm::Value(120.0));
+        assert_eq!(song(json!({"bpm": 98.5})).bpm, Bpm::Value(98.5));
+        // anything else is not a tempo: it is looked for again
+        assert_eq!(song(json!({"bpm": "fast"})).bpm, Bpm::NotDetected);
+        assert_eq!(song(json!({"bpm": [1]})).bpm, Bpm::NotDetected);
+        assert_eq!(song(json!({"bpm": true})).bpm, Bpm::NotDetected);
+    }
+
+    #[test]
+    fn bpm_is_written_back_as_it_was_read() {
+        for text in [
+            r#"{"title":"a","verses":[]}"#,
+            r#"{"title":"a","verses":[],"bpm":null}"#,
+            r#"{"title":"a","verses":[],"bpm":97.5}"#,
+        ] {
+            let value: Value = serde_json::from_str(text).unwrap();
+            let back = song(value.clone()).to_value();
+            assert_eq!(back.get("bpm"), value.get("bpm"), "{}", text);
+            assert_eq!(
+                back.as_object().unwrap().contains_key("bpm"),
+                value.as_object().unwrap().contains_key("bpm")
+            );
+        }
+    }
+
+    #[test]
+    fn a_tempo_set_by_the_program_is_rounded_to_a_tenth() {
+        assert_eq!(Bpm::known(Some(101.23)), Bpm::Value(101.2));
+        assert_eq!(Bpm::known(None), Bpm::NoneFound);
+        assert_eq!(Bpm::Value(5.0).value(), Some(5.0));
+        assert_eq!(Bpm::NoneFound.value(), None);
+    }
+
+    #[test]
+    fn fields_the_types_do_not_name_survive() {
+        let input = json!({
+            "id": "a", "title": "T", "verses": [{"id": 1, "text": "x", "start_time": 1.5, "mood": "sad",
+                "lines": [{"text": "x", "words": [{"text": "x", "start_time": 1.5, "end_time": 2, "color": "red"}], "note": 1}]}],
+            "tags": ["Classics"], "karaoke_from_singer": true, "future_field": {"nested": [1, 2]}
+        });
+        let back = song(input.clone()).to_value();
+        assert_eq!(back["tags"], input["tags"]);
+        assert_eq!(back["karaoke_from_singer"], json!(true));
+        assert_eq!(back["future_field"], input["future_field"]);
+        assert_eq!(back["verses"][0]["mood"], json!("sad"));
+        assert_eq!(back["verses"][0]["lines"][0]["note"], json!(1));
+        assert_eq!(
+            back["verses"][0]["lines"][0]["words"][0]["color"],
+            json!("red")
+        );
+        assert_eq!(back["verses"][0]["id"], json!(1));
+    }
+
+    #[test]
+    fn values_of_the_wrong_type_count_as_missing() {
+        let s = song(
+            json!({"id": ["x"], "title": 5, "artist": null, "duration": "abc", "theme": false, "has_audio": "yes",
+            "verses": [{"text": 3, "start_time": "later"}, "not a verse", 7]}),
+        );
+        assert_eq!(s.id, "");
+        assert_eq!(s.title, None);
+        assert_eq!(s.title(), "");
+        assert_eq!(s.duration, None);
+        assert_eq!(s.theme, None);
+        assert_eq!(s.has_audio, None);
+        assert_eq!(s.verses.len(), 3);
+        assert!(s.verses.iter().all(|v| v.text.is_none() && !v.is_timed()));
+        assert_eq!(song(json!({"verses": "none"})).verses.len(), 0);
+        assert_eq!(song(json!([1, 2])), Song::default());
+    }
+
+    #[test]
+    fn numbers_may_be_written_as_text_as_python_read_them() {
+        let s = song(
+            json!({"duration": "25", "verses": [{"start_time": "2.5", "end_time": true, "lines": [{"start_time": "8", "words": [{"start_time": 1, "end_time": "1.5"}]}]}]}),
+        );
+        assert_eq!(s.duration, Some(25.0));
+        let v = &s.verses[0];
+        assert_eq!((v.start_time, v.end_time), (Some(2.5), Some(1.0)));
+        let word = &v.lines.as_ref().unwrap()[0].words.as_ref().unwrap()[0];
+        assert_eq!((word.start_time, word.end_time), (Some(1.0), Some(1.5)));
+    }
+
+    #[test]
+    fn the_id_is_text() {
+        assert_eq!(song(json!({"id": "abc"})).id, "abc");
+        assert_eq!(song(json!({"id": 7})).id, "7");
+        assert_eq!(song(json!({"id": 0})).id, "");
+        assert_eq!(song(json!({"id": ""})).id, "");
+        assert_eq!(song(json!({})).id, "");
+        // no id is not written
+        assert!(song(json!({"title": "x"})).to_value().get("id").is_none());
+    }
+
+    #[test]
+    fn a_verse_knows_whether_it_is_timed_and_where_it_ends() {
+        let v: Verse = serde_json::from_value(json!({"start_time": 4, "end_time": 0})).unwrap();
+        assert!(v.is_timed());
+        assert_eq!(v.start(), 4.0);
+        assert_eq!(v.end(), None);
+        let v: Verse = serde_json::from_value(json!({"end_time": 9.5})).unwrap();
+        assert!(!v.is_timed());
+        assert_eq!(v.start(), 0.0);
+        assert_eq!(v.end(), Some(9.5));
+        // a start of 0 is a start
+        let v: Verse = serde_json::from_value(json!({"start_time": 0})).unwrap();
+        assert!(v.is_timed());
+    }
+
+    #[test]
+    fn video_songs_need_their_file() {
+        let s = song(json!({"source": "video", "video_path": "/somewhere/video.mp4"}));
+        assert!(s.is_video());
+        assert!(s.imported_video_path().is_none());
+        assert!(!song(json!({"source": "video"})).is_video());
+        assert!(!song(json!({"video_path": "/x.mp4"})).is_video());
+        assert!(!song(json!({"source": "video", "video_path": ""})).is_video());
+    }
+}

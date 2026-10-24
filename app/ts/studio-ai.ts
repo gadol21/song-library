@@ -1,0 +1,347 @@
+import {
+  AI_DIALOG_KARAOKE,
+  AI_DIALOG_LYRICS,
+  AI_DIALOG_SINGER,
+  AI_DIALOG_TIMING,
+  renderAiCost,
+  renderAiWarnings,
+  renderTranscriptionUsage,
+  setAiDialogText,
+  showAiError,
+  showAiProgress,
+  showAiResult,
+} from "./ai-dialog.ts";
+import { errorDetail, sendJson } from "./api.ts";
+import { $, icon } from "./dom.ts";
+import { formatTime, formatVideoLength } from "./format.ts";
+import { SafeHtml, html } from "./html.ts";
+import { studio } from "./state.ts";
+import { WORD_LEAD_SECONDS, showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi, updateTimingHint } from "./studio-audio.ts";
+import { updateLivePreview } from "./studio-preview.ts";
+import { updateSongThemeUi } from "./studio-theme.ts";
+import { renderVersesList } from "./studio-verses.ts";
+import { applyRetiming, applyTimings, positionAfterInsertions } from "./timing-results.ts";
+import type { VerseTiming } from "./timing-results.ts";
+import { showToast } from "./toast.ts";
+import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
+import { syncVersesFromLyrics } from "./verse-sync.ts";
+import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
+import { importVideo } from "./video-import.ts";
+
+// The studio's AI and search features: automatic word timing, finding lyrics, finding a karaoke or singer version on YouTube.
+
+/** What /api/ai/time-words answers */
+interface TimingResponse {
+  detail?: string;
+  timings: VerseTiming[];
+  lines?: (Line[] | null)[];
+  warnings: string[];
+  /** The verse texts after repeats the lyrics leave out were added */
+  verses?: string[];
+  inserted?: { index: number }[];
+  transcript?: unknown;
+  usage?: TranscriptionUsage;
+  cost?: AiCost;
+}
+
+// Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
+// sendRequest(verseTexts) must return the fetch Response of the option's API call.
+async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: string[]) => Promise<Response>): Promise<void> {
+  syncVersesFromLyrics(); // apply any edit still waiting for the delay
+  if (studio.verses.length === 0) {
+    showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
+    return;
+  }
+  if (studio.verses.some(isVerseTimed) && !confirm("התזמונים הקיימים יוחלפו בתזמון האוטומטי. להמשיך?")) {
+    return;
+  }
+
+  const sentTexts = studio.verses.map((v) => v.text);
+  setAiDialogText(AI_DIALOG_TIMING);
+  showAiProgress(progressMessage);
+  try {
+    const res = await sendRequest(sentTexts);
+    const data: TimingResponse = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
+
+    if (data.transcript) studio.transcript = data.transcript;
+    // Passages sung again that the lyrics leave out come back as extra verses (copies of the verse that repeats): the
+    // lyrics get them, then every verse gets its times by position
+    const notes = [...data.warnings];
+    const verseTexts = data.verses || sentTexts;
+    const unchanged = studio.verses.length === sentTexts.length && studio.verses.every((v, i) => v.text === sentTexts[i]);
+    if (verseTexts.length !== sentTexts.length && unchanged) {
+      $("song-raw-lyrics").value = verseTexts.join("\n\n");
+      syncVersesFromLyrics();
+    }
+    const edited = studio.verses.length !== verseTexts.length || studio.verses.some((v, i) => v.text !== verseTexts[i]);
+    let timed = 0;
+    if (!edited) {
+      timed = applyTimings(studio.verses, data.timings, data.lines);
+    } else {
+      notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
+    }
+    studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+    renderVersesList();
+    updateLivePreview($("studio-audio").currentTime);
+    const added = verseTexts.length - sentTexts.length;
+
+    showAiResult(html`
+      <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
+      ${renderAiWarnings(notes)}
+      <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
+    `);
+  } catch (err) {
+    showAiError(err);
+  }
+}
+
+// ---------- Automatic timing of the words ----------
+export function setupAutoTiming(): void {
+  $("btn-ai-timing").addEventListener("click", autoTimeWords);
+  $("song-raw-lyrics").addEventListener("input", updateTimingHint);
+  // The dialog shared by every AI feature
+  $("ai-modal-close").addEventListener("click", () => $("ai-timing-modal").classList.remove("active"));
+  updateAudioUi();
+}
+
+/** Says why the words cannot be timed yet (and shows it), or that they can */
+function timingPrerequisitesMissing(): boolean {
+  if (!studioHasSinger()) {
+    showToast("חסרה גרסה עם זמר. הוסף אותה בחלק של השמע.", "error");
+    return true;
+  }
+  if (studio.audioMode === "two_versions" && !studioHasKaraoke()) {
+    showToast('חסרה גרסת קריוקי. הוסף אותה, או עבור ל"גרסת זמר בלבד".', "error");
+    return true;
+  }
+  return false;
+}
+
+function autoTimeWords(): Promise<void> | undefined {
+  syncVersesFromLyrics(); // apply any edit still waiting for the delay
+  if (studio.verses.length === 0) {
+    showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
+    return;
+  }
+  if (timingPrerequisitesMissing()) return;
+  return runAiTiming("מתמלל את גרסת הזמר ומתזמן כל מילה...", (verseTexts) => {
+    const form = new FormData();
+    form.append("verses", JSON.stringify(verseTexts));
+    appendTimingAudio(form);
+    return fetch("/api/ai/time-words", { method: "POST", body: form });
+  });
+}
+
+// The recordings the server times from: the singer version, and the karaoke version it is lined up with
+function appendTimingAudio(form: FormData): void {
+  if (studio.singerFile) form.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
+  // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
+  if (studio.audioMode === "singer_only" && (studio.karaokeDerived || !studioHasKaraoke())) {
+    form.append("karaoke_from_singer", "1");
+  } else if (studio.karaokeFile) {
+    form.append("karaoke_audio", studio.karaokeFile, studio.karaokeFile.name || "karaoke.mp3");
+  }
+  if (studio.song && studio.song.id) form.append("song_id", studio.song.id); // the saved recordings
+}
+
+// Time one verse's words again. Only the piece of the recording around the verse is transcribed (the verse's own
+// time, or the gap between its timed neighbours when it has none), so it is quick and costs a few seconds of audio.
+const RETIME_PADDING_SECONDS = 1.5;
+let retimeBusy = false;
+export async function retimeVerseWithAi(verse: Verse): Promise<void> {
+  if (retimeBusy) return;
+  syncVersesFromLyrics(); // apply any edit still waiting for the delay
+  if (!studio.verses.includes(verse)) return;
+  if (timingPrerequisitesMissing()) return;
+  const idx = studio.verses.indexOf(verse);
+  const audio = $("studio-audio");
+  const prev = studio.verses.slice(0, idx).reverse().find(isVerseTimed);
+  const next = studio.verses.slice(idx + 1).find(isVerseTimed);
+  let from: number, to: number;
+  if (isVerseTimed(verse)) {
+    from = verse.start_time! - RETIME_PADDING_SECONDS;
+    to = (typeof verse.end_time === "number" ? verse.end_time : verse.start_time! + 10) + RETIME_PADDING_SECONDS;
+  } else {
+    from = prev ? (typeof prev.end_time === "number" ? prev.end_time : prev.start_time!) : 0;
+    to = next ? next.start_time! + RETIME_PADDING_SECONDS : Number.isFinite(audio.duration) ? audio.duration : NaN;
+  }
+  const windowed = Number.isFinite(from) && Number.isFinite(to) && to > from;
+  const sentText = verse.text;
+
+  retimeBusy = true;
+  setAiDialogText(AI_DIALOG_TIMING);
+  showAiProgress(`מתמלל ומתזמן מחדש את בית ${idx + 1}...`);
+  try {
+    const form = new FormData();
+    // Without a usable window the whole song is timed and this verse's share is taken
+    form.append("verses", JSON.stringify(windowed ? [sentText] : studio.verses.map((v) => v.text)));
+    if (windowed) {
+      form.append("window_start", String(Math.max(0, from)));
+      form.append("window_end", String(to));
+    }
+    appendTimingAudio(form);
+    const res = await fetch("/api/ai/time-words", { method: "POST", body: form });
+    const data: TimingResponse = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
+
+    // Repeats the lyrics leave out come back as extra verses; this verse is further down by the ones inserted before it
+    const at = windowed ? 0 : positionAfterInsertions(idx, data.inserted || []);
+    const timing = data.timings[at];
+    const notes = [...data.warnings];
+    const current = studio.verses.indexOf(verse);
+    if (current < 0 || verse.text !== sentText) {
+      notes.push("הבית שונה בזמן התזמון, ולכן התוצאה לא הוחלה");
+    } else if (!timing || timing.start_time === null) {
+      notes.push(`לא נמצאו מילים של בית ${idx + 1} בהקלטת הזמר, ולכן התזמון שלו לא שונה`);
+    } else {
+      applyRetiming(studio.verses, verse, { start_time: timing.start_time, end_time: timing.end_time }, data.lines && data.lines[at]);
+      if (studio.selectedWord && studio.selectedWord.verseId === verse.id) studio.selectedWord = null;
+      studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+      renderVersesList();
+      updateLivePreview(audio.currentTime);
+      notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
+    }
+    showAiResult(html`
+      ${renderAiWarnings(notes)}
+      ${renderTranscriptionUsage(data.usage)}
+    `);
+  } catch (err) {
+    showAiError(err);
+  } finally {
+    retimeBusy = false;
+  }
+}
+
+// ---------- AI lyrics search (Gemini + Google Search) ----------
+export function updateAiLyricsButton(): void {
+  const ready = !!($("song-title").value.trim() && $("song-artist").value.trim());
+  $("btn-ai-lyrics").disabled = !ready;
+  $("ai-lyrics-hint").hidden = ready;
+  $("btn-ai-karaoke").disabled = !ready;
+  $("ai-karaoke-hint").hidden = ready;
+  $("btn-ai-singer").disabled = !ready;
+  $("ai-singer-hint").hidden = ready;
+}
+
+/** The searches for a version of the song: its button and its box for a special request */
+const VERSION_SEARCHES = {
+  karaoke: { button: "btn-ai-karaoke", request: "karaoke-request", link: "karaoke-url", linkButton: "btn-karaoke-url", box: "source-karaoke" },
+  singer: { button: "btn-ai-singer", request: "singer-request", link: "singer-url", linkButton: "btn-singer-url", box: "source-singer" },
+} as const;
+
+export function setupAiLyrics(): void {
+  for (const id of ["song-title", "song-artist"] as const) {
+    $(id).addEventListener("input", updateAiLyricsButton);
+  }
+  $("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
+  for (const target of ["karaoke", "singer"] as const) {
+    const search = VERSION_SEARCHES[target];
+    $(search.button).addEventListener("click", () => findVersion(target));
+    $(search.request).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (!$(search.button).disabled) findVersion(target);
+      }
+    });
+  }
+  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it
+  $("ai-modal-result").addEventListener("click", (e) => {
+    const btn = (e.target as Element).closest<HTMLElement>("[data-source-url]");
+    if (!btn) return;
+    const target = btn.dataset.sourceTarget as SearchTarget;
+    const url = btn.dataset.sourceUrl!;
+    if (target === "import") {
+      $("ai-timing-modal").classList.remove("active");
+      $("import-url").value = url;
+      showSourceTab("source-import", "link");
+      importVideo({ url });
+      return;
+    }
+    const search = VERSION_SEARCHES[target];
+    $(search.link).value = url;
+    $("ai-timing-modal").classList.remove("active");
+    showSourceTab(search.box, "link");
+    $(search.linkButton).click();
+  });
+  updateAiLyricsButton();
+}
+
+/** What a found video's download button feeds: the audio box "karaoke" or "singer", or "import" (a whole video) */
+export type SearchTarget = "karaoke" | "singer" | "import";
+
+function renderKaraokeChoice(video: FoundVideo, primary: boolean, target: SearchTarget): SafeHtml {
+  const label = target === "import" ? "ייבא" : "הורד";
+  const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  return html`
+    <div class="karaoke-choice">
+      <div>
+        <a href="${video.url}" target="_blank" rel="noopener" dir="auto">${video.title}</a>
+        <small dir="auto">${details}</small>
+      </div>
+      <button type="button" class="btn btn-sm ${primary ? "btn-primary" : "btn-secondary"}" data-source-url="${video.url}" data-source-target="${target}">${icon("download")}<span>${label}</span></button>
+    </div>`;
+}
+
+// Searches YouTube (no AI, by name and views) for the karaoke version ("karaoke") or the original recording with the singer
+// ("singer"), or for a video to import as it is ("import")
+export async function findVersion(target: SearchTarget): Promise<void> {
+  const importing = target === "import";
+  const title = $(importing ? "import-title" : "song-title").value.trim();
+  const artist = $(importing ? "import-artist" : "song-artist").value.trim();
+  if (!title || !artist) return;
+  const singer = target === "singer";
+  const request = $(importing ? "import-request" : singer ? "singer-request" : "karaoke-request").value.trim();
+
+  setAiDialogText(singer ? AI_DIALOG_SINGER : AI_DIALOG_KARAOKE);
+  showAiProgress(`מחפש ביוטיוב ${singer ? "את הקליפ של הזמר המקורי" : "גרסת קריוקי"} של "${title}" של ${artist}...`);
+  try {
+    const res = await sendJson(singer ? "/api/ai/find-singer" : "/api/ai/find-karaoke", "POST", { title, artist, request });
+    if (!res.ok) throw new Error(await errorDetail(res, "החיפוש נכשל"));
+    const data: { video: FoundVideo; alternatives: FoundVideo[]; reason?: string; candidate_count: number } = await res.json();
+
+    const others = data.alternatives.length
+      ? html`<p class="ai-note">גרסאות נוספות שמתאימות:</p>${data.alternatives.map((v) => renderKaraokeChoice(v, false, target))}`
+      : "";
+    showAiResult(html`
+      <p class="result-status success">${icon("check-circle")} ${singer ? "נמצא הקליפ של הזמר המקורי" : "נמצאה גרסת קריוקי"}</p>
+      ${renderKaraokeChoice(data.video, true, target)}
+      ${data.reason ? html`<p class="ai-note">${data.reason}</p>` : ""}
+      ${others}
+      <p class="ai-note">נבדקו ${data.candidate_count} תוצאות חיפוש ביוטיוב. החיפוש חינם.</p>
+    `);
+  } catch (err) {
+    showAiError(err);
+  }
+}
+
+async function findLyricsWithAi(): Promise<void> {
+  const title = $("song-title").value.trim();
+  const artist = $("song-artist").value.trim();
+  if (!title || !artist) return;
+  const box = $("song-raw-lyrics");
+  if (box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
+
+  setAiDialogText(AI_DIALOG_LYRICS);
+  showAiProgress(`מחפש ב-Google את המילים של "${title}" של ${artist}...`);
+  try {
+    const res = await sendJson("/api/ai/find-lyrics", "POST", { title, artist });
+    if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
+    const data: { lyrics: string; source_url?: string; cost: AiCost } = await res.json();
+
+    box.value = data.lyrics;
+    syncVersesFromLyrics();
+    updateSongThemeUi();
+    showAiResult(html`
+      <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
+      ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}
+      <p class="ai-note">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
+      ${renderAiCost(data.cost)}
+    `);
+  } catch (err) {
+    showAiError(err);
+  }
+}
