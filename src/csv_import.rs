@@ -194,7 +194,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Row>, String> {
 }
 
 /// Is the library song (`have_title` by `have_artist`) the one this row asks for? The same artist, and the title either as
-/// written or with the artist added (how `library_title` names a song whose title another artist's song already has).
+/// written or with the artist added (how earlier versions named a song whose title another artist's song already had).
 pub fn is_same_song(title: &str, artist: &str, have_title: &str, have_artist: &str) -> bool {
     compact(artist) == compact(have_artist)
         && [compact(title), compact(&with_artist(title, artist))].contains(&compact(have_title))
@@ -202,16 +202,6 @@ pub fn is_same_song(title: &str, artist: &str, have_title: &str, have_artist: &s
 
 fn with_artist(title: &str, artist: &str) -> String {
     format!("{} ({})", title, artist)
-}
-
-/// The title to save a song under: its own, or with the artist added when a song of that name exists (`taken`), as
-/// several artists have songs with the same name ("Jump", "Stay").
-pub fn library_title(title: &str, artist: &str, taken: impl Fn(&str) -> bool) -> String {
-    if artist.is_empty() || !taken(title) {
-        title.to_string()
-    } else {
-        with_artist(title, artist)
-    }
 }
 
 #[cfg(test)]
@@ -299,12 +289,6 @@ mod tests {
 
     #[test]
     fn songs_with_the_same_name_by_different_artists() {
-        let taken = |t: &str| t == "Jump";
-        assert_eq!(
-            library_title("Jump", "Van Halen", taken),
-            "Jump (Van Halen)"
-        );
-        assert_eq!(library_title("Stay", "Zedd", taken), "Stay");
         // A song already in the library, under either name
         assert!(is_same_song("Jump", "Van Halen", "Jump", "van halen"));
         assert!(is_same_song(
