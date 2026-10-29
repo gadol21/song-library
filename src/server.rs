@@ -577,11 +577,8 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     if upload.is_none() && url.is_empty() {
         return Err(bad_request("בחר קובץ וידאו או הדבק קישור"));
     }
-    if !title.is_empty() && storage::get_song(&storage::slugify(&title)).is_some() {
-        return Err(bad_request(format!(
-            "כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.",
-            title
-        )));
+    if !title.is_empty() && storage::has_song_by(&title, &artist) {
+        return Err(bad_request(storage::duplicate_song_message(&title)));
     }
     let work = tempfile::Builder::new()
         .prefix("singalong-import-")
@@ -889,9 +886,7 @@ async fn import_csv_row(step: &(dyn Fn(&str) + Sync), row: &csv_import::Row) -> 
     {
         return RowOutcome::Skipped("הסרטון כבר בספרייה".into());
     }
-    let title = csv_import::library_title(&row.title, &row.artist, |t| {
-        storage::get_song(&storage::slugify(t)).is_some()
-    });
+    let title = row.title.clone();
     let work = match tempfile::Builder::new()
         .prefix("singalong-import-")
         .tempdir()

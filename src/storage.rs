@@ -316,6 +316,35 @@ fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Resu
     Ok(true)
 }
 
+/// Does the library have a song with this title by this artist (the same name by another artist does not count)?
+pub fn has_song_by(title: &str, artist: &str) -> bool {
+    let same = |a: &str, b: &str| py::lower(a.trim()) == py::lower(b.trim());
+    list_songs(None)
+        .iter()
+        .any(|s| same(s.title(), title) && same(s.artist(), artist))
+}
+
+pub fn duplicate_song_message(title: &str) -> String {
+    format!(
+        "כבר יש שיר בשם \"{}\" מאת אותו אמן בספרייה. בחר שם אחר.",
+        title
+    )
+}
+
+/// The id for a new song titled `title`: its slug, or `slug-2`, `slug-3`... when that folder is taken, so a song with the
+/// same title as another (by another artist) never takes over the older one's files.
+fn unused_song_id(title: &str) -> String {
+    let base = slugify(title);
+    let taken = |id: &str| paths().songs.join(id).join("song.json").exists();
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{}-{}", base, n))
+        .find(|id| !taken(id))
+        .unwrap()
+}
+
 /// Save or update a song; returns the stored dict (with the audio fields when audio was given). `singer` is the recording
 /// with the singer's voice, kept next to the karaoke audio so the words can be timed from it later.
 ///
@@ -329,7 +358,7 @@ pub fn save_song(
     ensure_dirs();
     let _guard = song_file_lock();
     if song.id.is_empty() {
-        song.id = slugify(song.title.as_deref().unwrap_or("untitled"));
+        song.id = unused_song_id(song.title.as_deref().unwrap_or("untitled"));
     }
     let song_id = song.id.clone();
 
@@ -404,7 +433,8 @@ pub fn save_song(
     Ok(song)
 }
 
-/// Add a karaoke video as a song of its own: the file is stored as it is. Fails if a song with the title's id exists.
+/// Add a karaoke video as a song of its own: the file is stored as it is. Fails if the library already has a song with this
+/// title and artist; a song with the same title by another artist gets an id of its own.
 pub fn import_video_song(
     title: &str,
     artist: &str,
@@ -415,11 +445,11 @@ pub fn import_video_song(
 ) -> Result<Song, String> {
     ensure_dirs();
     let _guard = song_file_lock();
-    let id = slugify(title);
-    let folder = paths().songs.join(&id);
-    if folder.join("song.json").exists() {
-        return Err(format!("כבר יש שיר בשם \"{}\" בספרייה. בחר שם אחר.", title));
+    if has_song_by(title, artist) {
+        return Err(duplicate_song_message(title));
     }
+    let id = unused_song_id(title);
+    let folder = paths().songs.join(&id);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let ext = video
         .extension()
