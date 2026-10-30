@@ -1,4 +1,4 @@
-import { validHex } from "./colors.ts";
+import { songHighlightColor, validHex } from "./colors.ts";
 import { $, $one, setIcon } from "./dom.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
 import { formatTime, textDirection } from "./format.ts";
@@ -6,9 +6,12 @@ import { performanceColors } from "./performances.ts";
 import { currentSetlistSongs } from "./setlist.ts";
 import { isVideoSong } from "./songs.ts";
 import { perfState } from "./state.ts";
+import { renderWordFill } from "./studio-preview.ts";
+import type { WordFillCache } from "./studio-preview.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
 import { playingVerseIndex } from "./verses.ts";
+import { verseHasWords } from "./words.ts";
 
 // The fullscreen live stage and music player: the performance's songs one after another, a verse at a time.
 let fsSongs: Song[] = [];
@@ -18,6 +21,9 @@ let fsAutoSync = true;
 let fsAutohideTimer: ReturnType<typeof setTimeout> | undefined;
 // Font sizes (px) for the current song on the live stage, fitted to its longest title/verse
 let fsSongSizes = { header: 22, title: 60, verse: 51 };
+// The word elements of the verse on the stage, whose fill follows the audio, and the animation frame that redraws them
+const fsWordCache: WordFillCache = { key: null, els: [] };
+let fsWordFrame: number | null = null;
 
 function computeStageSizes(song: Song): void {
   const stage = $("fullscreen-stage");
@@ -52,6 +58,7 @@ function applyStageColors(song: Song): void {
   stage.style.background = pick("bg_color");
   stage.style.setProperty("--stage-text-color", pick("text_color"));
   stage.style.setProperty("--stage-title-color", pick("title_color"));
+  stage.style.setProperty("--prev-highlight", songHighlightColor(song, pick("text_color")));
 }
 
 export function setupFullscreenStage(): void {
@@ -76,9 +83,16 @@ export function setupFullscreenStage(): void {
     }
   });
 
+  // timeupdate fires only ~4 times a second, so a word's fill is driven by animation frames while playing
+  const wordTick = () => {
+    renderStageWords();
+    fsWordFrame = audio.paused ? null : requestAnimationFrame(wordTick);
+  };
   audio.addEventListener("play", () => {
     setIcon(playBtn, "pause");
+    if (fsWordFrame === null) fsWordFrame = requestAnimationFrame(wordTick);
   });
+  audio.addEventListener("seeked", renderStageWords);
 
   audio.addEventListener("pause", () => {
     setIcon(playBtn, "play");
@@ -286,10 +300,14 @@ function displayStageVerse(verseIdx: number): void {
   titleEl.innerText = song.title;
   indexEl.innerText = `בית ${verseIdx + 1} מתוך ${song.verses.length}`;
 
-  lyricsEl.innerText = stageVerseLines(verse).join("\n");
   lyricsEl.style.fontSize = `${fsSongSizes.verse}px`;
   lyricsEl.style.color = "var(--stage-text-color)";
   lyricsEl.setAttribute("dir", textDirection(verse.text));
+  if (verseHasWords(verse)) {
+    renderStageWords();
+  } else {
+    lyricsEl.innerText = stageVerseLines(verse).join("\n");
+  }
 
   if (verseIdx + 1 < song.verses.length) {
     const nextV = song.verses[verseIdx + 1]!;
@@ -302,6 +320,13 @@ function displayStageVerse(verseIdx: number): void {
       nextEl.innerText = "סוף השיר";
     }
   }
+}
+
+// A verse with word timing: the words fill in as they are sung, like the exported video
+function renderStageWords(): void {
+  const verse = fsSongs[fsCurrentSongIndex]?.verses?.[fsCurrentVerseIndex];
+  if (!verse || !verseHasWords(verse)) return;
+  renderWordFill($("fs-lyrics-text"), verse, $("fs-audio").currentTime, fsWordCache);
 }
 
 function advanceLiveStageVerse(direction: number): void {

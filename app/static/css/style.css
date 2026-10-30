@@ -2282,16 +2282,19 @@ main {
 }
 
 /* Word-by-word highlight in the preview: started words take the highlight colour the video will use */
-.stage-preview-lyrics .pw.sung {
+.stage-preview-lyrics .pw.sung,
+.fs-lyrics .pw.sung {
   color: var(--prev-highlight, #ffd84d);
 }
 
 /* The word being sung fills in from its reading side (right for Hebrew) */
-.stage-preview-lyrics[dir="rtl"] .pw.singing {
+.stage-preview-lyrics[dir="rtl"] .pw.singing,
+.fs-lyrics[dir="rtl"] .pw.singing {
   background-image: linear-gradient(to left, var(--prev-highlight, #ffd84d) var(--fill, 0%), currentColor var(--fill, 0%));
 }
 
-.stage-preview-lyrics .pw.singing {
+.stage-preview-lyrics .pw.singing,
+.fs-lyrics .pw.singing {
   background: linear-gradient(to right, var(--prev-highlight, #ffd84d) var(--fill, 0%), currentColor var(--fill, 0%));
   -webkit-background-clip: text;
   background-clip: text;
