@@ -4,14 +4,18 @@
 # Building needs Node.js: build.rs compiles the web UI (app/ts) with the TypeScript compiler from npm.
 name: CI
 
+# Runs on main too, only to save the Rust build caches there: a pull request can restore caches from its own ref and
+# from its base branch, not from other pull requests, so without this every new pull request would start cold.
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
-# A new push to the same pull request replaces the run that is still going
+# A new push to the same pull request replaces the run that is still going (a run on main finishes, to save its caches)
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fmt:
