@@ -473,7 +473,17 @@
                 <span>תזמון מילים אוטומטי</span>
               </button>
               <small class="ai-timing-hint" id="ai-timing-hint"></small>
+              <button type="button" class="btn btn-sm" id="btn-review-transcript" hidden title="השוואת מה שהתמלול שמע למילים שכתבת, ותיקון מילים בלי לשנות את הזמנים">
+                <svg class="icon"><use href="#i-check"/></svg>
+                <span>בדיקת תמלול</span>
+              </button>
             </div>
+          </div>
+
+          <!-- The transcript heard words that differ from the lyrics -->
+          <div class="transcript-banner" id="transcript-banner" hidden>
+            <p id="transcript-banner-text"></p>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-banner-review">בדיקת התמלול</button>
           </div>
 
           <!-- Transport -->
@@ -992,6 +1002,28 @@
 
       <div class="modal-footer">
         <button class="btn btn-secondary" id="ai-modal-close" hidden>סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Checking the transcript against the lyrics -->
+  <div class="modal-overlay" id="transcript-modal">
+    <div class="modal-content tr-modal">
+      <div class="modal-header">
+        <h3 class="modal-title">בדיקת תמלול</h3>
+        <span id="tr-summary" class="tr-summary"></span>
+        <button type="button" class="btn btn-sm btn-secondary" id="tr-close" aria-label="סגור">✕</button>
+      </div>
+      <p class="tr-legend">
+        <span><i class="tr-dot tr-dot-ok"></i>מה ששמענו זהה למילה בשיר</span>
+        <span><i class="tr-dot tr-dot-fix"></i>שונה, ומתחתיו המילה מהשיר</span>
+        <span>לחיצה על מילה פותחת תיבה לתיקון. הזמנים לא משתנים.</span>
+      </p>
+      <div id="tr-body" class="tr-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="tr-accept-all">קבל את כל ההצעות</button>
+        <button type="button" class="btn btn-secondary" id="tr-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="tr-apply">החל על השיר</button>
       </div>
     </div>
   </div>

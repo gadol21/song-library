@@ -9,6 +9,7 @@ import { setupFullscreenStage } from "./stage.ts";
 import { setupAiLyrics, setupAutoTiming } from "./studio-ai.ts";
 import { setupSongTheme } from "./studio-theme.ts";
 import { setupStudio } from "./studio.ts";
+import { setupTranscriptReview } from "./transcript-review-dialog.ts";
 import { setupThemeSelector } from "./theme-selector.ts";
 import { loadUiSettings } from "./ui-settings.ts";
 import { setupUpdateCheck } from "./update-check.ts";
@@ -42,6 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupStudio();
   setupAutoTiming();
   setupAiLyrics();
+  setupTranscriptReview();
   setupSongTheme();
   setupSetlist();
   setupFullscreenStage();
