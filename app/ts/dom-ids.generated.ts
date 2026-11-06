@@ -28,6 +28,7 @@ export interface DomIds {
   "btn-ai-singer": HTMLButtonElement;
   "btn-ai-timing": HTMLButtonElement;
   "btn-back-performances": HTMLButtonElement;
+  "btn-banner-review": HTMLButtonElement;
   "btn-cancel-convert": HTMLButtonElement;
   "btn-clear-setlist-queue": HTMLButtonElement;
   "btn-clear-timings": HTMLButtonElement;
@@ -48,6 +49,7 @@ export interface DomIds {
   "btn-order-by-bpm": HTMLButtonElement;
   "btn-play-pause": HTMLButtonElement;
   "btn-reset-colors": HTMLButtonElement;
+  "btn-review-transcript": HTMLButtonElement;
   "btn-save-song": HTMLButtonElement;
   "btn-singer-url": HTMLButtonElement;
   "btn-stop": HTMLButtonElement;
@@ -178,6 +180,15 @@ export interface DomIds {
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
   "toast-container": HTMLDivElement;
+  "tr-accept-all": HTMLButtonElement;
+  "tr-apply": HTMLButtonElement;
+  "tr-body": HTMLDivElement;
+  "tr-cancel": HTMLButtonElement;
+  "tr-close": HTMLButtonElement;
+  "tr-summary": HTMLSpanElement;
+  "transcript-banner": HTMLDivElement;
+  "transcript-banner-text": HTMLParagraphElement;
+  "transcript-modal": HTMLDivElement;
   "update-dismiss": HTMLButtonElement;
   "update-error": HTMLParagraphElement;
   "update-install": HTMLButtonElement;

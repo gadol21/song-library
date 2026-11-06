@@ -20,6 +20,7 @@ import { WORD_LEAD_SECONDS, showSourceTab, studioHasKaraoke, studioHasSinger, up
 import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { applyRetiming, applyTimings, positionAfterInsertions } from "./timing-results.ts";
 import type { VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
@@ -84,6 +85,7 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
+    void refreshTranscriptReview(true);
     const added = verseTexts.length - sentTexts.length;
 
     showAiResult(html`

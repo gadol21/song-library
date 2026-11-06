@@ -12,6 +12,7 @@ import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
+import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { updateConvertBanner } from "./video-import.ts";
 
 const COLOR_KEYS: ColorKey[] = ["bg_color", "text_color", "title_color", "glow_color", "light_color"];
@@ -101,6 +102,7 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
       updateConvertBanner();
     }
     studio.transcript = null; // stored on the server now
+    void refreshTranscriptReview(true);
     updateAudioUi();
     // The picture is on the server now
     studio.background = saved.has_background
@@ -157,6 +159,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   audio.load();
   updateAudioUi();
 
+  void refreshTranscriptReview(true);
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
 }
@@ -196,4 +199,5 @@ export function resetStudio(): void {
   audio.src = "";
   renderVersesList();
   updateAudioUi();
+  void refreshTranscriptReview(true);
 }
