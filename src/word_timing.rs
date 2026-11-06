@@ -34,6 +34,10 @@ const MIN_EXTRA_CHARACTERS: usize = 12;
 const MIN_REPEAT_SIMILARITY: f64 = 0.75;
 /// A heard stretch that starts within this long of the verse before it is taken to be the rest of that verse
 const TAIL_GAP_SECONDS: f64 = 1.5;
+/// Fewest heard words (characters in unspaced scripts) that count as the last lines of a verse sung again: much lower than
+/// `MIN_EXTRA_WORDS`, because matching the end of the verse just before is strong evidence by itself
+const MIN_ENDING_WORDS: usize = 3;
+const MIN_ENDING_CHARACTERS: usize = 6;
 /// Below this share of the lyrics' words found in the recording, the recording is probably not this song
 const MIN_MATCH_SHARE: f64 = 0.6;
 
@@ -311,6 +315,8 @@ pub struct Timed {
 pub enum ExtraKind {
     /// Sung again from this verse of the lyrics (or from a passage that starts like it)
     Repeat(usize),
+    /// The last lines of this verse (from this line on) sung again
+    RepeatEnd { verse: usize, from_line: usize },
     /// Follows a verse straight away: the lines the author left out of it
     Tail,
     /// Anything else (an ad-lib, a bridge missing from the lyrics)
@@ -349,9 +355,9 @@ fn lcs(a: &[String], b: &[String]) -> usize {
 /// Cuts `run` into consecutive stretches that each repeat `words` (the stretch ends are free to differ from the verse's
 /// length by 2 words, since the recognizer adds and drops words). None unless there are at least two and all of the run
 /// is covered.
-fn tile_repeats(run: &[String], words: &[String]) -> Option<Vec<(usize, usize)>> {
+fn tile_repeats(run: &[String], words: &[String], min_len: usize) -> Option<Vec<(usize, usize)>> {
     let l = words.len();
-    if l < 3 || run.len() < l + l / 2 {
+    if l < min_len || run.len() < l + l / 2 {
         return None;
     }
     let (mut at, mut parts) = (0, Vec::new());
@@ -373,16 +379,31 @@ fn tile_repeats(run: &[String], words: &[String]) -> Option<Vec<(usize, usize)>>
     (parts.len() >= 2).then_some(parts)
 }
 
+/// Cuts `run` into one or more repeats of the last lines of a verse (`tail`), same tolerance as `tile_repeats`.
+fn tile_ending(run: &[String], tail: &[String]) -> Option<Vec<(usize, usize)>> {
+    let (r, l) = (run.len(), tail.len());
+    if l < 2 {
+        return None;
+    }
+    if r.abs_diff(l) <= 2 && lcs(run, tail) as f64 >= MIN_REPEAT_SIMILARITY * r.max(l) as f64 {
+        return Some(vec![(0, r - 1)]);
+    }
+    tile_repeats(run, tail, 2)
+}
+
 /// The stretches of heard words between matched lyrics words (or before the first / after the last) that no lyrics word
 /// was matched to, with what each one is. `heard` and `lyrics` are normalized words, `verse_of` the verse of each lyrics
 /// word, `matched` as `align_verses` returns it and `starts` the times the heard words start.
+#[allow(clippy::too_many_arguments)]
 fn find_extras(
     heard: &[String],
     lyrics: &[String],
     verse_of: &[usize],
     matched: &[Option<usize>],
     starts: &[f64],
+    line_starts: &[Vec<usize>],
     min_extra: usize,
+    min_ending: usize,
 ) -> Vec<Extra> {
     let n = heard.len();
     let mut owner: Vec<Option<usize>> = vec![None; n];
@@ -407,7 +428,7 @@ fn find_extras(
         let right = pairs.get(g).copied();
         let from = left.map_or(0, |(_, s)| s + 1);
         let to = right.map_or(n, |(_, s)| s);
-        if to < from + min_extra {
+        if to < from + min_extra.min(min_ending) {
             continue;
         }
         let (after_verse, before_verse) = (
@@ -419,6 +440,17 @@ fn find_extras(
         }
         let run = &heard[from..to];
         let r = run.len();
+
+        // The last line(s) of the verse before, sung again (once or several times)
+        let ending = after_verse.and_then(|a| {
+            let offsets = &line_starts[a];
+            (1..offsets.len()).rev().find_map(|i| {
+                tile_ending(run, &verse_words[a][offsets[i]..]).map(|parts| (a, i, parts))
+            })
+        });
+        if r < min_extra && ending.is_none() {
+            continue;
+        }
 
         // Sung before, with a lyrics verse among it?
         let mut best: Option<(f64, usize)> = None;
@@ -456,7 +488,7 @@ fn find_extras(
             let tiles = verse_words
                 .iter()
                 .enumerate()
-                .find_map(|(v, words)| tile_repeats(run, words).map(|t| (v, t)));
+                .find_map(|(v, words)| tile_repeats(run, words, 3).map(|t| (v, t)));
             if let Some((v, parts)) = tiles {
                 for (a, b) in parts {
                     out.push(Extra {
@@ -469,6 +501,21 @@ fn find_extras(
                 }
                 continue;
             }
+        }
+        if let Some((a, i, parts)) = ending {
+            for (x, y) in parts {
+                out.push(Extra {
+                    first: from + x,
+                    last: from + y,
+                    after_verse,
+                    before_verse,
+                    kind: ExtraKind::RepeatEnd {
+                        verse: a,
+                        from_line: i,
+                    },
+                });
+            }
+            continue;
         }
         // The verse before is only the start of the verse this sounds like, and this is the rest of it (lyrics that write
         // "Hey Jude..." for the whole chorus)
@@ -578,14 +625,15 @@ pub fn time_words(
     let time_of = |s: usize| transcript[kept[s]].start + karaoke_minus_singer - LEAD_SECONDS;
 
     // Repeats the lyrics leave out become verses of their own (copies of the verse they repeat), and the song is timed again
-    let repeats: Vec<(usize, Option<usize>, usize)> = extras
+    // (first heard word, verse it follows, verse it repeats, first line of that verse it repeats)
+    let repeats: Vec<(usize, Option<usize>, usize, usize)> = extras
         .iter()
-        .filter_map(|e| {
-            if let ExtraKind::Repeat(v) = e.kind {
-                Some((e.first, e.after_verse, v))
-            } else {
-                None
+        .filter_map(|e| match e.kind {
+            ExtraKind::Repeat(v) => Some((e.first, e.after_verse, v, 0)),
+            ExtraKind::RepeatEnd { verse, from_line } => {
+                Some((e.first, e.after_verse, verse, from_line))
             }
+            _ => None,
         })
         .collect();
     let mut texts: Vec<String> = verse_texts.to_vec();
@@ -599,12 +647,16 @@ pub fn time_words(
              texts: &mut Vec<String>,
              augmented: &mut Vec<Vec<Vec<String>>>,
              augmented_lines: &mut Vec<Vec<String>>| {
-                for &(first, a, v) in repeats.iter().filter(|(_, a, _)| *a == after) {
+                for &(first, _, v, from_line) in repeats.iter().filter(|r| r.1 == after) {
                     inserted.push((texts.len(), v, time_of(first)));
-                    texts.push(verse_texts[v].clone());
-                    augmented.push(verses[v].clone());
-                    augmented_lines.push(line_texts[v].clone());
-                    let _ = a;
+                    // A verse's ending repeated is a new verse of its last lines only
+                    texts.push(if from_line == 0 {
+                        verse_texts[v].clone()
+                    } else {
+                        line_texts[v][from_line..].join("\n")
+                    });
+                    augmented.push(verses[v][from_line..].to_vec());
+                    augmented_lines.push(line_texts[v][from_line..].to_vec());
                 }
             };
         add_repeats_after(None, &mut texts, &mut augmented, &mut augmented_lines);
@@ -629,7 +681,7 @@ pub fn time_words(
         timed.warnings.insert(
             0,
             format!(
-                "בהקלטה יש חזרות שחסרות במילים, והן נוספו אוטומטית כבתים עם עותק של הבית שחוזר: {}",
+                "בהקלטה יש חזרות שחסרות במילים, והן נוספו אוטומטית כבתים עם עותק של הבית (או של השורות האחרונות שלו) שחוזר: {}",
                 list.join(", ")
             ),
         );
@@ -658,6 +710,7 @@ pub fn time_words(
         );
         let message = match &e.kind {
             ExtraKind::Repeat(v) => format!("{} ({}) נשמע שוב בית {} שאינו כתוב במילים: ״{}״", place, when, v + 1, heard),
+            ExtraKind::RepeatEnd { verse, from_line } => format!("{} ({}) נשמעות שוב השורות האחרונות של בית {} (משורה {}) שאינן כתובות במילים: ״{}״", place, when, verse + 1, from_line + 1, heard),
             ExtraKind::Tail => format!("אחרי בית {} ({}) נשמעות עוד מילים שאינן במילים: ״{}״. הבית נשאר על המסך עד שהן נגמרות", e.after_verse.map_or(0, |v| v + 1), when, heard),
             ExtraKind::Other => format!("{} ({}) נשמעו {} מילים שאינן במילים: ״{}״. בזמן הקטע הזה לא מוצג בית", place, when, e.last - e.first + 1, heard),
         };
@@ -695,18 +748,36 @@ fn time_verses(
         let heard: Vec<String> = sung.iter().map(|w| normalize(w)).collect();
         let lyrics_normalized: Vec<String> = lyrics.iter().map(|w| normalize(w)).collect();
         let starts: Vec<f64> = kept.iter().map(|&k| transcript[k].start).collect();
-        let min_extra = if lyrics.iter().any(|w| w.chars().any(is_unspaced)) {
-            MIN_EXTRA_CHARACTERS
+        let unspaced = lyrics.iter().any(|w| w.chars().any(is_unspaced));
+        let (min_extra, min_ending) = if unspaced {
+            (MIN_EXTRA_CHARACTERS, MIN_ENDING_CHARACTERS)
         } else {
-            MIN_EXTRA_WORDS
+            (MIN_EXTRA_WORDS, MIN_ENDING_WORDS)
         };
+        // Where each line of each verse starts among the verse's words
+        let line_starts: Vec<Vec<usize>> = verses
+            .iter()
+            .map(|verse| {
+                let mut at = 0;
+                verse
+                    .iter()
+                    .map(|line| {
+                        let start = at;
+                        at += line.len();
+                        start
+                    })
+                    .collect()
+            })
+            .collect();
         find_extras(
             &heard,
             &lyrics_normalized,
             &verse_of,
             &matched,
             &starts,
+            &line_starts,
             min_extra,
+            min_ending,
         )
     } else {
         Vec::new()
@@ -1009,6 +1080,37 @@ mod tests {
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
         assert_eq!(timed.verses, verses);
         assert!(timed.warnings.iter().any(|m| m.contains("אחרי בית 1")));
+    }
+
+    #[test]
+    fn the_last_lines_of_a_verse_sung_again_become_a_verse_of_their_own() {
+        let v1 = "one two three four\nfive six seven eight";
+        let v2 = "alpha beta gamma delta epsilon zeta";
+        let ending = "five six seven eight";
+        // The last line is sung a second and a third time: two short verses are added, not two copies of the whole verse
+        let mut t = sing("one two three four five six seven eight", 0.0);
+        t.extend(sing(ending, 5.0));
+        t.extend(sing(ending, 8.0));
+        t.extend(sing(v2, 20.0));
+        let verses = vec![v1.to_string(), v2.to_string()];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        assert_eq!(timed.verses.len(), 4, "{:?}", timed.verses);
+        assert_eq!(timed.verses[1], ending);
+        assert_eq!(timed.verses[2], ending);
+        assert_eq!(timed.verses[3], v2);
+        assert_eq!(timed.inserted.len(), 2);
+        assert_eq!(timed.inserted[0]["source_verse"], 0);
+        assert_eq!(timed.timings[1]["start_time"], 4.8);
+        assert_eq!(timed.timings[2]["start_time"], 7.8);
+        assert!(timed.timings.iter().all(|t| !t["start_time"].is_null()));
+
+        // Three words sung again is below the usual size of an extra passage, but it is the end of the verse just before
+        let mut t = sing("one two three four five six seven eight", 0.0);
+        t.extend(sing("six seven eight", 6.0));
+        t.extend(sing(v2, 20.0));
+        let timed = time_words(&[v1.to_string(), v2.to_string()], &t, 0.0, true).unwrap();
+        assert_eq!(timed.verses.len(), 3, "{:?}", timed.verses);
+        assert_eq!(timed.verses[1], "five six seven eight");
     }
 
     #[test]
