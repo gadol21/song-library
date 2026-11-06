@@ -5,6 +5,7 @@ import {
   acceptAll,
   alignGroups,
   applyReview,
+  dropGroupWords,
   editToken,
   giveToken,
   heardWordsOf,
@@ -206,4 +207,29 @@ test("a word typed by hand changes the lyrics, keeping the comma around it", () 
   const changed = applyReview(vs, review);
   assert.deepEqual(changed, [1]);
   assert.equal(vs[1]!.text.split("\n")[1], "דגלנו הר, נכון,");
+});
+
+test("a heard word that is not in the song gives its lyric word to the next group", () => {
+  const review = {
+    heard: heardWordsOf({
+      response: {
+        words: [
+          { text: "x", start: 1, end: 1.5, type: "word" },
+          { text: "y", start: 2, end: 2.5, type: "word" },
+        ],
+      },
+    }),
+    tokens: tokensOf([{ text: "aa bb" }]),
+    groups: [
+      { heard: 1, tokens: 1 },
+      { heard: 1, tokens: 1 },
+    ],
+    edited: new Set<number>(),
+    accepted: new Set<string>(),
+  };
+  dropGroupWords(review, 0);
+  assert.deepEqual(review.groups, [
+    { heard: 1, tokens: 0 },
+    { heard: 1, tokens: 2 },
+  ]);
 });

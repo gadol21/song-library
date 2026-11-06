@@ -112,7 +112,7 @@ const STEPS: readonly (readonly [number, number])[] = [
 /** What an unpaired word costs; more than any pair of different words, so a wrong word is swapped, not dropped and added */
 const UNPAIRED = 1;
 /** What taking several words together costs on top of how different they are (so that equal words stay one to one) */
-const GROUPING = 0.15;
+const GROUPING = 0.6;
 
 /** The best cutting of the two sequences into groups (dynamic programming, like aligning two strings) */
 export function alignGroups(heard: readonly string[], lyrics: readonly string[]): Group[] {
@@ -299,6 +299,11 @@ export function giveToken(review: Review, index: number): void {
   if (index + 1 < groups.length) groups[index + 1]!.tokens++;
   else groups.push({ heard: 0, tokens: 1 });
   tidy(review);
+}
+
+/** The heard word is not in the song: the lyric words the group had go to the group after it (or wait with no heard word) */
+export function dropGroupWords(review: Review, index: number): void {
+  while (review.groups[index] && review.groups[index]!.tokens > 0) giveToken(review, index);
 }
 
 /** Change a word of the lyrics by hand (what is around its letters, such as a comma, stays) */

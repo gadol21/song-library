@@ -4203,204 +4203,242 @@ main {
 .tr-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 0.3rem;
+  gap: 0.9rem 0.45rem;
   align-items: flex-start;
 }
 
-.tr-group {
+.tr-w {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
   align-items: stretch;
+  gap: 0.25rem;
+  min-width: 3.4rem;
 }
 
-.tr-heard {
+.tr-chips {
   display: flex;
-  align-items: center;
-  border-radius: 10px;
-  border: 1.5px solid transparent;
+  gap: 0.3rem;
 }
 
-.tr-group.tr-fix .tr-heard,
-.tr-group.tr-extra .tr-heard {
-  gap: 0;
-}
-
-.tr-chip {
+.tr-c {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
-  min-width: 3.1rem;
-  padding: 0.28rem 0.6rem;
+  padding: 0.3rem 0.65rem;
   border: 1.5px solid;
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 1.02rem;
+  font-size: 1.08rem;
   line-height: 1.25;
   cursor: pointer;
 }
 
-.tr-chip small {
+span.tr-c {
+  cursor: default;
+}
+
+.tr-c small {
   direction: ltr;
   font-family: var(--font-mono);
   font-size: 0.66rem;
   opacity: 0.75;
 }
 
-.tr-ok .tr-chip,
-.tr-done .tr-chip {
+.tr-ok .tr-c {
   background: var(--success-soft);
   border-color: var(--success);
 }
 
-.tr-fix .tr-chip {
+.tr-bad .tr-c {
   background: var(--danger-soft);
   border-color: var(--danger-border);
 }
 
-.tr-extra .tr-chip {
+.tr-none .tr-c {
   border-style: dashed;
   border-color: var(--border-strong);
-  color: var(--text-muted);
-}
-
-.tr-missing .tr-chip {
-  border-style: dashed;
-  border-color: var(--border-strong);
-  color: var(--text-muted);
-  cursor: default;
-}
-
-.tr-group.is-merged .tr-heard {
-  padding: 0.2rem;
-  border-style: dashed;
-  border-color: var(--danger-border);
-  background: var(--danger-soft);
-}
-
-.tr-group.is-merged.tr-done .tr-heard,
-.tr-group.is-merged.tr-ok .tr-heard {
-  border-color: var(--success);
-  background: var(--success-soft);
-}
-
-.tr-group.is-merged .tr-chip {
   background: transparent;
+  color: var(--text-muted);
 }
 
-.tr-lk {
+.tr-c.est {
+  border-style: dashed;
+}
+
+.tr-c:hover {
+  border-color: var(--border-hover);
+}
+
+.tr-w.sel .tr-c {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.tr-pair {
+  flex-direction: row;
+  gap: 0.7rem;
+  align-items: center;
+}
+
+.tr-p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.tr-link {
   display: grid;
   place-items: center;
   flex: none;
-  width: 22px;
-  height: 22px;
-  align-self: center;
-  margin: 0 -0.3rem;
-  padding: 0;
-  border: 1px dashed var(--border-strong);
-  border-radius: 50%;
-  background: var(--surface-muted);
-  color: var(--text-muted);
-  cursor: pointer;
-  z-index: 1;
-}
-
-.tr-lk .icon {
-  width: 12px;
-  height: 12px;
-}
-
-.tr-row .tr-lk {
-  opacity: 0;
-}
-
-.tr-row:hover .tr-lk,
-.tr-lk:focus-visible {
-  opacity: 1;
-}
-
-.tr-lk:hover {
-  border-color: var(--focus);
-  color: var(--text);
-}
-
-.tr-lk.on {
-  opacity: 1 !important;
-  margin: 0 -0.5rem;
+  width: 20px;
+  height: 20px;
   border: 1.5px solid var(--danger);
+  border-radius: 50%;
   color: var(--danger);
-  background: var(--surface);
 }
 
-.tr-slots {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  align-items: center;
-  justify-content: center;
+.tr-link .icon {
+  width: 11px;
+  height: 11px;
 }
 
-.tr-slot {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.1rem 0.15rem 0.1rem 0.4rem;
+.tr-sug {
+  padding: 0.05rem 0.4rem;
   border: 1px dashed var(--success);
   border-radius: 6px;
-  color: var(--success);
-  font-size: 0.88rem;
-  white-space: nowrap;
-}
-
-.tr-ok .tr-slot {
-  border-color: transparent;
-  color: var(--text-muted);
-}
-
-.tr-mini {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.3rem;
-  height: 1.3rem;
-  padding: 0 0.2rem;
-  border: 0;
-  border-radius: 4px;
   background: transparent;
-  color: inherit;
+  color: var(--success);
   font: inherit;
-  font-size: 0.8rem;
-  line-height: 1;
+  font-size: 0.86rem;
+  white-space: nowrap;
   cursor: pointer;
-  opacity: 0.75;
 }
 
-.tr-mini:hover {
-  opacity: 1;
-  background: var(--fill);
+.tr-sug:hover {
+  background: var(--success-soft);
 }
 
-.tr-input {
-  width: 7rem;
-  padding: 0.25rem 0.45rem;
-  border: 1px solid var(--focus);
-  border-radius: 6px;
-  background: var(--field);
-  box-shadow: var(--focus-ring);
-  color: var(--text);
-  font: inherit;
-  font-size: 1.05rem;
+.tr-note,
+.tr-was {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  text-align: center;
 }
 
 .tr-was {
-  color: var(--text-muted);
-  font-size: 0.7rem;
-  text-align: center;
   text-decoration: line-through;
 }
 
-.tr-none {
+.tr-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  font-size: 0.74rem;
+  text-align: center;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tr-box {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  inset-inline-start: -0.5rem;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  width: 300px;
+  padding: 0.8rem;
+  background: var(--surface-raised);
+  border: 1.5px solid var(--focus);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg), var(--focus-ring);
+}
+
+.tr-box h4 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.tr-box-heard,
+.tr-box-note {
+  margin: 0;
   color: var(--text-muted);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
+}
+
+.tr-inputs {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.tr-inputs input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  background: var(--field);
+  border: 1px solid var(--focus);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.2rem;
+}
+
+.tr-times {
+  display: flex;
+  gap: 0.4rem;
+  color: var(--text-muted);
+  direction: ltr;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+}
+
+.tr-times span {
+  flex: 1;
+}
+
+.tr-box-ok {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.tr-box-ok .btn-primary {
+  flex: 1;
+}
+
+.tr-box-more {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.tr-box-more > span {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.tr-box-more .btn {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.tr-box::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  inset-inline-start: 1.6rem;
+  width: 12px;
+  height: 12px;
+  background: var(--surface-raised);
+  border-top: 1.5px solid var(--focus);
+  border-inline-start: 1.5px solid var(--focus);
+  transform: rotate(45deg);
 }
