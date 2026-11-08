@@ -3,6 +3,7 @@ import { $, $one, icon } from "./dom.ts";
 import { exportSongPptx, exportSongVideo } from "./exports.ts";
 import { formatTime } from "./format.ts";
 import { html, setHtml } from "./html.ts";
+import { searchSongs } from "./performances.ts";
 import { openPreviewModal } from "./preview-modal.ts";
 import { renderSetlistAvailableSongs } from "./setlist.ts";
 import { isVideoSong } from "./songs.ts";
@@ -12,10 +13,10 @@ import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
 import { convertVideoSong, editVideoSongDetails } from "./video-import.ts";
 
+/** The whole library is loaded once and searched here, so typing never waits for the server */
 export async function loadSongs(): Promise<void> {
   try {
-    const search = $("library-search").value;
-    const res = await fetch(`/api/songs?search=${encodeURIComponent(search)}`);
+    const res = await fetch("/api/songs");
     app.songs = await res.json();
     renderSongCards(app.songs);
     renderSetlistAvailableSongs();
@@ -27,12 +28,30 @@ export async function loadSongs(): Promise<void> {
 }
 
 export function setupLibrary(): void {
-  $("library-search").addEventListener("input", () => loadSongs());
+  $("library-search").addEventListener("input", applySearch);
+}
+
+/** The cards on the page, in the order of the songs (they are built once and only hidden or shown by the search) */
+let cards: { song: Song; el: HTMLElement }[] = [];
+let noMatch: HTMLElement | null = null;
+
+/** Show the cards of the songs that match the search box (title or artist); nothing is rebuilt */
+function applySearch(): void {
+  const matching = new Set(searchSongs(app.songs, $("library-search").value.trim()));
+  let shown = 0;
+  for (const { song, el } of cards) {
+    const show = matching.has(song);
+    el.style.display = show ? "" : "none";
+    if (show) shown++;
+  }
+  if (noMatch) noMatch.hidden = shown > 0 || cards.length === 0;
 }
 
 export function renderSongCards(songs: Song[]): void {
   const container = $("songs-container");
   container.innerHTML = "";
+  cards = [];
+  noMatch = null;
 
   if (songs.length === 0) {
     setHtml(
@@ -120,7 +139,15 @@ export function renderSongCards(songs: Song[]): void {
     $one(".btn-delete", card).addEventListener("click", () => deleteSong(song.id, song.title));
 
     container.appendChild(card);
+    cards.push({ song, el: card });
   });
+
+  noMatch = document.createElement("div");
+  noMatch.className = "empty-state";
+  noMatch.hidden = true;
+  setHtml(noMatch, html`<h3>לא נמצאו שירים</h3><p>אין שיר שהשם או האמן שלו מכילים את החיפוש.</p>`);
+  container.appendChild(noMatch);
+  applySearch();
 }
 
 async function deleteSong(songId: string, songTitle: string): Promise<void> {
