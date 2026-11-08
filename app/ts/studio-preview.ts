@@ -50,6 +50,12 @@ function lineWordsHtml(line: Line): SafeHtml {
   );
 }
 
+/** While a verse's words are being tapped, the words from this index on have only placeholder times and stay uncolored */
+function firstUntappedWord(verse: Verse): number {
+  const progress = studio.tapProgress;
+  return progress && progress.verseId === verse.id ? progress.next : Infinity;
+}
+
 /** The word elements a box shows for a verse (`key` says which verse and words they are) */
 export interface WordFillCache {
   key: string | null;
@@ -67,10 +73,11 @@ export function renderWordFill(box: HTMLElement, verse: VerseWithWords, curTime:
     cache.els = Array.from(box.querySelectorAll<HTMLElement>(".pw"));
   }
   const words = verseWords(verse);
+  const untapped = firstUntappedWord(verse);
   cache.els.forEach((el, i) => {
     // The word fills in gradually from its start to its end (--fill is the colored share of the word)
     const { start_time: start, end_time: end } = words[i]!.word;
-    const fill = wordFill(start, end, curTime);
+    const fill = i >= untapped ? 0 : wordFill(start, end, curTime);
     el.style.setProperty("--fill", `${(fill * 100).toFixed(1)}%`);
     el.classList.toggle("sung", fill >= 1);
     el.classList.toggle("singing", fill > 0 && fill < 1);
@@ -92,8 +99,9 @@ function updateWordChips(curTime: number): void {
   if (!verse || !verseHasWords(verse)) return;
   const chips = document.querySelectorAll<HTMLElement>(`#verse-row-${verse.id} .word-chip`);
   let current = -1;
+  const untapped = firstUntappedWord(verse);
   chips.forEach((chip, i) => {
-    if (curTime >= Number(chip.dataset.start)) current = i;
+    if (i < untapped && curTime >= Number(chip.dataset.start)) current = i;
   });
   chips.forEach((chip, i) => {
     chip.classList.toggle("sung", i <= current);
