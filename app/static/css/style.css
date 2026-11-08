@@ -4528,3 +4528,9 @@ span.tr-c {
   border-inline-start: 1.5px solid var(--focus);
   transform: rotate(45deg);
 }
+
+/* While the eyedropper follows the mouse over the screen (desktop app) */
+body.picking-color,
+body.picking-color * {
+  cursor: crosshair !important;
+}

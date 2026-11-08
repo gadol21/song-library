@@ -114,15 +114,74 @@ export function updateSongThemeUi(): void {
   }
 }
 
-// The browser's own eyedropper (Chromium's EyeDropper API); the one inside the native color popup does nothing in the desktop window
+// Picking a color anywhere on the screen. The eyedropper of the native color popup does nothing in the desktop
+// window, and neither does the browser's EyeDropper there, so the desktop app answers the color under the mouse
+// (`/__desktop/pixel`); the browser uses its EyeDropper.
 interface EyeDropperApi {
   open(): Promise<{ sRGBHex: string }>;
 }
 
-// Put a pipette button after each color input; it picks any color on the screen
-function addEyedroppers(): void {
+interface PixelReading {
+  color: string | null;
+  down: boolean;
+  escape: boolean;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function readPixel(): Promise<PixelReading | null> {
+  try {
+    const res = await fetch("/__desktop/pixel");
+    return res.ok ? ((await res.json()) as PixelReading) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Follows the mouse over the whole screen, showing the color under it in the input, until a click (keeps it) or Escape
+async function pickFromDesktopScreen(input: HTMLInputElement): Promise<void> {
+  const before = input.value;
+  const apply = (color: string) => {
+    if (color === input.value) return;
+    input.value = color;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  // The click on the button itself is still down
+  while ((await readPixel())?.down) await sleep(30);
+  document.body.classList.add("picking-color");
+  try {
+    for (;;) {
+      const reading = await readPixel();
+      if (!reading) return apply(before);
+      if (reading.escape) return apply(before);
+      if (reading.color) apply(reading.color);
+      if (reading.down) return;
+      await sleep(40);
+    }
+  } finally {
+    document.body.classList.remove("picking-color");
+    // The click that chose the color must not also press something under the mouse
+    while ((await readPixel())?.down) await sleep(30);
+  }
+}
+
+async function pickColor(input: HTMLInputElement): Promise<void> {
+  if (window.desktopWindow) return pickFromDesktopScreen(input);
   const EyeDropper = (window as unknown as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
   if (!EyeDropper) return;
+  try {
+    const { sRGBHex } = await new EyeDropper().open();
+    input.value = sRGBHex;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  } catch {
+    // Cancelled with Escape
+  }
+}
+
+// Put a pipette button after each color input
+function addEyedroppers(): void {
+  const available = !!window.desktopWindow || "EyeDropper" in window;
+  if (!available) return;
   const inputs = [...COLOR_KEYS.map((key) => $(SONG_COLOR_INPUTS[key])), $("song-text-bg-color")];
   for (const input of inputs) {
     const button = document.createElement("button");
@@ -131,16 +190,9 @@ function addEyedroppers(): void {
     button.title = "טפטפת: בחירת צבע מהמסך";
     button.setAttribute("aria-label", button.title);
     setHtml(button, icon("pipette"));
-    button.addEventListener("click", async (e) => {
+    button.addEventListener("click", (e) => {
       e.preventDefault();
-      if (input.disabled) return;
-      try {
-        const { sRGBHex } = await new EyeDropper().open();
-        input.value = sRGBHex;
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      } catch {
-        // Cancelled with Escape
-      }
+      if (!input.disabled) void pickColor(input);
     });
     input.after(button);
   }
