@@ -9,6 +9,8 @@ const facts = (extra: Partial<AudioFacts> = {}): AudioFacts => ({
   karaokeFromUnkeptSinger: false,
   derived: false,
   stale: false,
+  recorded: false,
+  recordingStale: false,
   hasLyrics: true,
   ...extra,
 });
@@ -59,4 +61,14 @@ test("the singer source line", () => {
     kind: "ok",
   });
   assert.deepEqual(singerSourceStatus(facts(), { fileName: null, saved: false }), { text: "טרם נבחרה", kind: "missing" });
+});
+
+test("a recording made in the studio is described as such, and goes stale when the karaoke version changes", () => {
+  const recorded = facts({ mode: "two_versions", hasKaraoke: true, hasSinger: true, recorded: true });
+  assert.deepEqual(singerSourceStatus(recorded, { fileName: "x.wav", saved: false }), { text: "הוקלטה בסטודיו", kind: "ok" });
+  assert.deepEqual(singerSourceStatus(recorded, { fileName: null, saved: true }), { text: "הוקלטה בסטודיו ושמורה בספרייה", kind: "ok" });
+  assert.equal(timingHint(recorded).kind, "ready");
+  const stale = { ...recorded, recordingStale: true };
+  assert.equal(singerSourceStatus(stale, { fileName: "x.wav", saved: false }).kind, "missing");
+  assert.deepEqual(timingHint(stale), { text: "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש", kind: "missing" });
 });

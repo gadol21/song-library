@@ -1370,6 +1370,53 @@ main {
   color: var(--danger);
 }
 
+/* Recording the singer version while the karaoke version plays */
+.record-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin-top: 0.6rem;
+}
+
+.record-row .derive-status {
+  margin-top: 0;
+}
+
+#btn-record.recording {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.record-lyrics {
+  margin-top: 0.6rem;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  white-space: pre-wrap;
+  line-height: 1.7;
+  font-size: 0.95rem;
+}
+
+.record-lyrics[hidden],
+#record-preview[hidden],
+#record-level[hidden] {
+  display: none;
+}
+
+#record-preview {
+  display: block;
+  width: 100%;
+  margin-top: 0.6rem;
+}
+
+.source-tab[hidden] {
+  display: none;
+}
+
 .progress {
   height: 4px;
   margin-top: 0.6rem;

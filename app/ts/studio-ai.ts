@@ -114,6 +114,10 @@ function timingPrerequisitesMissing(): boolean {
     showToast("חסרה גרסה עם זמר. הוסף אותה בחלק של השמע.", "error");
     return true;
   }
+  if (studio.singerRecorded && studio.recordingStale) {
+    showToast("ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט שוב על הגרסה הנוכחית.", "error");
+    return true;
+  }
   if (studio.audioMode === "two_versions" && !studioHasKaraoke()) {
     showToast('חסרה גרסת קריוקי. הוסף אותה, או עבור ל"גרסת זמר בלבד".', "error");
     return true;
@@ -140,7 +144,9 @@ function autoTimeWords(): Promise<void> | undefined {
 function appendTimingAudio(form: FormData): void {
   if (studio.singerFile) form.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
   // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
-  if (studio.audioMode === "singer_only" && (studio.karaokeDerived || !studioHasKaraoke())) {
+  if (studio.singerRecorded) {
+    form.append("same_timeline", "1"); // sung along with the karaoke version: nothing to line up
+  } else if (studio.audioMode === "singer_only" && (studio.karaokeDerived || !studioHasKaraoke())) {
     form.append("karaoke_from_singer", "1");
   } else if (studio.karaokeFile) {
     form.append("karaoke_audio", studio.karaokeFile, studio.karaokeFile.name || "karaoke.mp3");

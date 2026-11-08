@@ -5,6 +5,7 @@ import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateAiLyricsButton } from "./studio-ai.ts";
+import { updateRecordingUi } from "./studio-recording.ts";
 import { showToast } from "./toast.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
 
@@ -37,6 +38,8 @@ function audioFacts(): AudioFacts {
     karaokeFromUnkeptSinger: savedKaraokeFromSinger(),
     derived: studio.karaokeDerived,
     stale: studio.karaokeStale,
+    recorded: studio.singerRecorded,
+    recordingStale: studio.recordingStale,
     hasLyrics: !!$("song-raw-lyrics").value.trim(),
   };
 }
@@ -69,6 +72,7 @@ export function updateAudioUi(): void {
     status.textContent = derive.text;
     status.className = derive.kind ? `derive-status ${derive.kind}` : "derive-status";
   }
+  updateRecordingUi();
   updateTimingHint();
 }
 
@@ -85,6 +89,8 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.youtubeUrl = url;
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
+  // A recording sung along with the earlier karaoke version does not fit this one
+  if (studio.singerRecorded && !derived) studio.recordingStale = true;
   const audio = $("studio-audio");
   audio.src = URL.createObjectURL(file);
   audio.load();
@@ -94,9 +100,18 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
 function setSinger(file: File, url: string | null): void {
   studio.singerFile = file;
   studio.singerUrl = url;
+  studio.singerRecorded = false;
+  studio.recordingStale = false;
   // A karaoke version made in this session came from the recording this replaces. One loaded from the library was made
   // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
   if (studio.karaokeDerived && studio.karaokeFile) studio.karaokeStale = true;
+  updateAudioUi();
+}
+
+/** The singer version was recorded in the studio, singing along with the karaoke version (one timeline, nothing to line up) */
+export function setRecordedSinger(file: File): void {
+  setSinger(file, null);
+  studio.singerRecorded = true;
   updateAudioUi();
 }
 

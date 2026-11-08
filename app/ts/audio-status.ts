@@ -12,6 +12,10 @@ export interface AudioFacts {
   derived: boolean;
   /** ...but the singer version was replaced since */
   stale: boolean;
+  /** the singer version was recorded in the studio while the karaoke version played */
+  recorded: boolean;
+  /** ...but the karaoke version was replaced since */
+  recordingStale: boolean;
   /** the lyrics box is not empty */
   hasLyrics: boolean;
 }
@@ -42,6 +46,11 @@ export function karaokeSourceStatus(facts: AudioFacts, file: FileFacts): SourceS
 }
 
 export function singerSourceStatus(facts: AudioFacts, file: FileFacts): SourceStatus {
+  if (facts.recorded && facts.hasSinger) {
+    return facts.recordingStale
+      ? { text: "הוקלטה על גרסת קריוקי אחרת", kind: "missing" }
+      : { text: file.fileName ? "הוקלטה בסטודיו" : "הוקלטה בסטודיו ושמורה בספרייה", kind: "ok" };
+  }
   const text = file.fileName
     ? file.fileName
     : file.saved
@@ -72,7 +81,9 @@ export function timingHint(facts: AudioFacts): { text: string; kind: "missing" |
   if (!facts.hasLyrics) return { text: "הוסף מילים כדי לתזמן", kind: "missing" };
   if (!facts.hasSinger && facts.karaokeFromUnkeptSinger) return { text: "לתזמון בחר שוב את גרסת הזמר (היא לא נשמרה עם השיר הישן)", kind: "missing" };
   if (!facts.hasSinger) return { text: "חסרה גרסה עם זמר", kind: "missing" };
+  if (facts.recorded && facts.recordingStale) return { text: "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש", kind: "missing" };
   if (facts.mode === "two_versions" && !facts.hasKaraoke) return { text: "חסרה גרסת קריוקי", kind: "missing" };
+  if (facts.recorded) return { text: "מוכן: תמלול ההקלטה ותזמון כל מילה", kind: "ready" };
   return {
     text: facts.mode === "singer_only" ? "מוכן: תמלול גרסת הזמר ותזמון כל מילה" : "מוכן: תמלול גרסת הזמר, התאמה לגרסת הקריוקי ותזמון כל מילה",
     kind: "ready",
