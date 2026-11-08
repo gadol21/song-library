@@ -285,6 +285,7 @@
                 <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
                 <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
                 <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
+                <button type="button" class="source-tab" role="tab" data-pane="record" id="singer-record-tab"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה</span></button>
               </div>
               <div class="source-pane" data-pane="file">
                 <label class="file-picker">
@@ -315,6 +316,21 @@
                 </div>
                 <small class="audio-option-help" id="ai-singer-hint">יש למלא שם שיר ושם אמן</small>
                 <small class="audio-option-help">נבחר הסרטון של האמן עם הכי הרבה צפיות (לא קריוקי, לא קאבר ולא הופעה חיה). מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
+              </div>
+              <!-- Sing along with the karaoke version: the recording is timed on the karaoke's own timeline -->
+              <div class="source-pane" data-pane="record" hidden>
+                <small class="audio-option-help" id="record-hint">בחר קודם גרסת קריוקי.</small>
+                <small class="audio-option-help">הקריוקי יושמע ואתה שר איתו. ההקלטה מתומללת ומשמשת לתזמון המילים, ולכן אין צורך להתאים אותה לגרסה אחרת. מומלץ להשתמש באוזניות, כדי שהמיקרופון לא יקלוט את הקריוקי.</small>
+                <div class="record-row">
+                  <button type="button" class="btn btn-secondary" id="btn-record" disabled>
+                    <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
+                    <span id="record-label">הקלט</span>
+                  </button>
+                  <small class="derive-status" id="record-status"></small>
+                </div>
+                <div class="progress" id="record-level" hidden><div class="progress-bar" id="record-level-bar"></div></div>
+                <div class="record-lyrics" id="record-lyrics" dir="auto" hidden></div>
+                <audio id="record-preview" controls hidden></audio>
               </div>
 
               <!-- Singer-only mode: the karaoke version is made from this recording -->

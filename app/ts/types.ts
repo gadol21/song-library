@@ -54,6 +54,8 @@ export interface Song {
   singer_youtube_url?: string;
   audio_mode?: string;
   karaoke_from_singer?: boolean;
+  /** the singer version was recorded while the karaoke version played, so both share one timeline */
+  singer_recorded?: boolean;
   updated_at?: number;
   has_audio?: boolean;
   has_background?: boolean;

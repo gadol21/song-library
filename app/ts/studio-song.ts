@@ -7,6 +7,7 @@ import { studio } from "./state.ts";
 import { updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { syncFilePicker } from "./studio.ts";
+import { resetRecordingUi } from "./studio-recording.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
@@ -61,6 +62,7 @@ function songToSave(title: string, artist: string): Record<string, unknown> {
     singer_youtube_url: studio.singerUrl || undefined,
     audio_mode: studio.audioMode,
     karaoke_from_singer: studio.karaokeDerived || undefined,
+    singer_recorded: (studio.singerRecorded && !studio.recordingStale) || undefined,
     convert_from_video: studio.convertingVideoSong || undefined,
     duration: $("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0,
     verses: studio.verses,
@@ -129,6 +131,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   studio.singerUrl = song.singer_youtube_url || null;
   studio.audioMode = song.audio_mode === "singer_only" ? "singer_only" : "two_versions";
   studio.karaokeDerived = !!song.karaoke_from_singer;
+  studio.singerRecorded = !!song.singer_recorded && !!song.has_singer;
   $("karaoke-url").value = studio.youtubeUrl || "";
   $("singer-url").value = studio.singerUrl || "";
   $("song-title").value = song.title || "";
@@ -175,6 +178,9 @@ export function resetStudio(): void {
   studio.audioMode = "singer_only";
   studio.karaokeDerived = false;
   studio.karaokeStale = false;
+  studio.singerRecorded = false;
+  studio.recordingStale = false;
+  resetRecordingUi();
   studio.verses = [];
   forgetRemovedVerses();
   studio.nextUntimedIndex = 0;

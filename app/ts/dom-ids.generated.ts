@@ -48,6 +48,7 @@ export interface DomIds {
   "btn-new-performance": HTMLButtonElement;
   "btn-order-by-bpm": HTMLButtonElement;
   "btn-play-pause": HTMLButtonElement;
+  "btn-record": HTMLButtonElement;
   "btn-reset-colors": HTMLButtonElement;
   "btn-review-transcript": HTMLButtonElement;
   "btn-save-song": HTMLButtonElement;
@@ -146,9 +147,18 @@ export interface DomIds {
   "pptx-wait-click": HTMLInputElement;
   "pptx-word-anim": HTMLInputElement;
   "preview-modal": HTMLDivElement;
+  "record-hint": HTMLElement;
+  "record-icon": SVGSVGElement;
+  "record-label": HTMLSpanElement;
+  "record-level": HTMLDivElement;
+  "record-level-bar": HTMLDivElement;
+  "record-lyrics": HTMLDivElement;
+  "record-preview": HTMLAudioElement;
+  "record-status": HTMLElement;
   "setlist-available-songs": HTMLDivElement;
   "setlist-search": HTMLInputElement;
   "singer-file": HTMLInputElement;
+  "singer-record-tab": HTMLButtonElement;
   "singer-request": HTMLInputElement;
   "singer-status": HTMLSpanElement;
   "singer-subtitle": HTMLElement;

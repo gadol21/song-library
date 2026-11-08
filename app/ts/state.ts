@@ -34,6 +34,10 @@ export const studio = {
   karaokeDerived: false,
   /** ...but the singer version was replaced since */
   karaokeStale: false,
+  /** the singer version was recorded in the studio while the karaoke version played, so both share one timeline */
+  singerRecorded: false,
+  /** ...but the karaoke version was replaced since, so the recording does not fit it any more */
+  recordingStale: false,
   /** link the singer version came from */
   singerUrl: null as string | null,
   /** the karaoke version is being made from the singer version */

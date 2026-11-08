@@ -991,7 +991,8 @@ async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
 
 /// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
 /// `singer_audio` or the saved song `song_id`; and, unless `karaoke_from_singer` is "1" (the karaoke audio was made from the
-/// singer recording), the karaoke version as the file `karaoke_audio` or the saved song `song_id`. Optional `window_start` and
+/// singer recording) or `same_timeline` is "1" (the singer sang along with the karaoke version in the studio, so the
+/// recording starts where the karaoke audio does), the karaoke version as the file `karaoke_audio` or the saved song `song_id`. Optional `window_start` and
 /// `window_end` (seconds on the karaoke timeline) limit the transcription to that piece, for timing a single verse again.
 async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
@@ -1004,7 +1005,7 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         .ok()
         .and_then(|v| string_list(Some(&v)))
         .ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
-    let from_singer = form.text("karaoke_from_singer") == "1";
+    let from_singer = form.text("karaoke_from_singer") == "1" || form.text("same_timeline") == "1";
     let song = Some(form.text("song_id"))
         .filter(|s| !s.is_empty())
         .and_then(|id| storage::get_song(&id));
