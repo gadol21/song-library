@@ -194,6 +194,34 @@ fn read_song(path: &Path) -> Result<Song, String> {
     read_json(path).map(Song::from_dict)
 }
 
+/// What the library list has parsed from each song.json, with the file's modified time and size when it was read. A
+/// file that has changed (any writer: a save, the tempo worker, a hand edit) no longer matches and is read again, so
+/// nothing has to remember to clear this.
+type SongCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Song)>;
+static SONG_CACHE: std::sync::Mutex<Option<SongCache>> = std::sync::Mutex::new(None);
+
+/// `read_song` for the list: parsed only when the file is new or has changed since the last time
+fn read_song_cached(path: &Path) -> Result<Song, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let stamp = meta.modified().ok().map(|m| (m, meta.len()));
+    let mut guard = SONG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = guard.get_or_insert_with(Default::default);
+    if let (Some((modified, len)), Some((m, l, song))) = (stamp, cache.get(path)) {
+        if *m == modified && *l == len {
+            return Ok(song.clone());
+        }
+    }
+    drop(guard);
+    let song = read_song(path)?;
+    if let Some((modified, len)) = stamp {
+        let mut guard = SONG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get_or_insert_with(Default::default)
+            .insert(path.to_path_buf(), (modified, len, song.clone()));
+    }
+    Ok(song)
+}
+
 fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::write(path, py::text_file_bytes(text))
 }
@@ -216,7 +244,7 @@ pub fn list_songs(search: Option<&str>) -> Vec<Song> {
         if !folder.is_dir() || !json_file.exists() {
             continue;
         }
-        let mut data = match read_song(&json_file) {
+        let mut data = match read_song_cached(&json_file) {
             Ok(d) => d,
             Err(e) => {
                 log::error(&format!("Error reading {}: {}", json_file.display(), e));
@@ -619,5 +647,18 @@ mod tests {
         assert_eq!(format_lrc_time(1.5), "[00:01.50]");
         assert_eq!(format_lrc_time(75.125), "[01:15.12]");
         assert_eq!(format_lrc_time(0.0), "[00:00.00]");
+    }
+
+    #[test]
+    fn cached_song_is_read_again_when_its_file_changes() {
+        let dir = std::env::temp_dir().join(format!("sing-cache-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.json");
+        std::fs::write(&file, r#"{"title":"One"}"#).unwrap();
+        assert_eq!(read_song_cached(&file).unwrap().title(), "One");
+        assert_eq!(read_song_cached(&file).unwrap().title(), "One");
+        std::fs::write(&file, r#"{"title":"Second"}"#).unwrap();
+        assert_eq!(read_song_cached(&file).unwrap().title(), "Second");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
