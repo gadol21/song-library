@@ -48,9 +48,15 @@ export function effectiveTextColor(): string {
   return effectiveColor("text_color");
 }
 
+// Writing to a color input that is open (the eyedropper sends an input event for every pixel it passes over)
+// resets the browser's picker and ends the eyedropper, so only write when the value really differs.
+function setColorValue(input: HTMLInputElement, color: string): void {
+  if (input.value.toLowerCase() !== color.toLowerCase()) input.value = color;
+}
+
 export function updateSongThemeUi(): void {
   for (const key of COLOR_KEYS) {
-    $(SONG_COLOR_INPUTS[key]).value = effectiveColor(key);
+    setColorValue($(SONG_COLOR_INPUTS[key]), effectiveColor(key));
   }
   // Only the colors that matter for the chosen theme are shown
   for (const field of document.querySelectorAll<HTMLElement>("#color-settings .color-field")) {
@@ -62,7 +68,7 @@ export function updateSongThemeUi(): void {
   $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null || studio.textBg !== null);
   $("song-text-bg-on").checked = studio.textBg !== null;
   $("song-text-bg-color").disabled = studio.textBg === null;
-  $("song-text-bg-color").value = studio.textBg ?? "#000000";
+  setColorValue($("song-text-bg-color"), studio.textBg ?? "#000000");
   $("color-settings-hint").innerText = THEME_COLOR_HINTS[studio.theme];
   $("song-bg-color-label").innerText = studio.theme === "spotlight" ? "צבע הבמה" : "צבע רקע";
   const warning = $("ai-background-warning");
@@ -108,7 +114,92 @@ export function updateSongThemeUi(): void {
   }
 }
 
+// Picking a color anywhere on the screen. The eyedropper of the native color popup does nothing in the desktop
+// window, and neither does the browser's EyeDropper there, so the desktop app answers the color under the mouse
+// (`/__desktop/pixel`); the browser uses its EyeDropper.
+interface EyeDropperApi {
+  open(): Promise<{ sRGBHex: string }>;
+}
+
+interface PixelReading {
+  color: string | null;
+  down: boolean;
+  escape: boolean;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function readPixel(): Promise<PixelReading | null> {
+  try {
+    const res = await fetch("/__desktop/pixel");
+    return res.ok ? ((await res.json()) as PixelReading) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Follows the mouse over the whole screen, showing the color under it in the input, until a click (keeps it) or Escape
+async function pickFromDesktopScreen(input: HTMLInputElement): Promise<void> {
+  const before = input.value;
+  const apply = (color: string) => {
+    if (color === input.value) return;
+    input.value = color;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  // The click on the button itself is still down
+  while ((await readPixel())?.down) await sleep(30);
+  document.body.classList.add("picking-color");
+  try {
+    for (;;) {
+      const reading = await readPixel();
+      if (!reading) return apply(before);
+      if (reading.escape) return apply(before);
+      if (reading.color) apply(reading.color);
+      if (reading.down) return;
+      await sleep(40);
+    }
+  } finally {
+    document.body.classList.remove("picking-color");
+    // The click that chose the color must not also press something under the mouse
+    while ((await readPixel())?.down) await sleep(30);
+  }
+}
+
+async function pickColor(input: HTMLInputElement): Promise<void> {
+  if (window.desktopWindow) return pickFromDesktopScreen(input);
+  const EyeDropper = (window as unknown as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
+  if (!EyeDropper) return;
+  try {
+    const { sRGBHex } = await new EyeDropper().open();
+    input.value = sRGBHex;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  } catch {
+    // Cancelled with Escape
+  }
+}
+
+// Put a pipette button after each color input
+function addEyedroppers(): void {
+  const available = !!window.desktopWindow || "EyeDropper" in window;
+  if (!available) return;
+  const inputs = [...COLOR_KEYS.map((key) => $(SONG_COLOR_INPUTS[key])), $("song-text-bg-color")];
+  for (const input of inputs) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "eyedropper-btn";
+    button.title = "טפטפת: בחירת צבע מהמסך";
+    button.setAttribute("aria-label", button.title);
+    setHtml(button, icon("pipette"));
+    button.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (!input.disabled) void pickColor(input);
+    });
+    input.after(button);
+  }
+}
+
 export function setupSongTheme(): void {
+  addEyedroppers();
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.addEventListener("change", () => {
       studio.theme = songTheme(radio.value);

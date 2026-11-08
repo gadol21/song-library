@@ -1502,6 +1502,35 @@ main {
   border-radius: 5px;
 }
 
+.eyedropper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--text-soft);
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.eyedropper-btn:hover {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+
+.color-field input:disabled + .eyedropper-btn {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.eyedropper-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
 .color-field-range {
   padding: 0 0.75rem;
 }
@@ -4498,4 +4527,10 @@ span.tr-c {
   border-top: 1.5px solid var(--focus);
   border-inline-start: 1.5px solid var(--focus);
   transform: rotate(45deg);
+}
+
+/* While the eyedropper follows the mouse over the screen (desktop app) */
+body.picking-color,
+body.picking-color * {
+  cursor: crosshair !important;
 }

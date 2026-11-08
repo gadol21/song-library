@@ -6,14 +6,14 @@
 
 use std::path::Path;
 
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
-use wry::{WebContext, WebViewBuilder};
+use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::config::{self, paths, APP_NAME};
 use crate::{log, server, update};
@@ -118,6 +118,69 @@ fn save_export(folder: &str, filename: &str) -> Result<Option<String>, String> {
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
+// The page's eyedropper: WebView2 has neither a working EyeDropper nor one in the color popup, so the page asks
+// (about every 40 ms while picking) for the color under the mouse anywhere on the screen, and whether the left
+// button or Escape is down.
+mod screen {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+        fn GetAsyncKeyState(key: i32) -> i16;
+        fn GetDC(window: isize) -> isize;
+        fn ReleaseDC(window: isize, dc: isize) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn GetPixel(dc: isize, x: i32, y: i32) -> u32;
+    }
+
+    const VK_LBUTTON: i32 = 0x01;
+    const VK_ESCAPE: i32 = 0x1B;
+    const CLR_INVALID: u32 = 0xFFFF_FFFF;
+
+    fn is_down(key: i32) -> bool {
+        // SAFETY: plain query with no pointers
+        unsafe { GetAsyncKeyState(key) < 0 }
+    }
+
+    /// (`#rrggbb` under the mouse, left button down, Escape down)
+    pub fn sample() -> (Option<String>, bool, bool) {
+        let mut point = Point { x: 0, y: 0 };
+        // SAFETY: `point` is a valid out pointer; the screen DC is released before returning
+        let color = unsafe {
+            if GetCursorPos(&mut point) == 0 {
+                None
+            } else {
+                let dc = GetDC(0);
+                let c = GetPixel(dc, point.x, point.y);
+                ReleaseDC(0, dc);
+                // COLORREF is 0x00BBGGRR
+                (c != CLR_INVALID).then(|| {
+                    format!(
+                        "#{:02x}{:02x}{:02x}",
+                        c & 0xFF,
+                        (c >> 8) & 0xFF,
+                        (c >> 16) & 0xFF
+                    )
+                })
+            }
+        };
+        (color, is_down(VK_LBUTTON), is_down(VK_ESCAPE))
+    }
+}
+
+async fn pixel_route() -> Json<Value> {
+    let (color, down, escape) = screen::sample();
+    Json(json!({"color": color, "down": down, "escape": escape}))
+}
+
 async fn save_export_route(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
@@ -189,6 +252,7 @@ pub fn run() {
             let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
             let extra = Router::new()
                 .route("/__desktop/save_export", post(save_export_route))
+                .route("/__desktop/pixel", get(pixel_route))
                 .merge(update::routes());
             let _ = server::serve(listener, Some(extra)).await;
         });
@@ -217,6 +281,11 @@ pub fn run() {
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(format!("http://127.0.0.1:{}/", port))
         .with_initialization_script(SHIM)
+        // The page's colors are drawn as they are (sRGB, as in the exports) instead of being converted to the
+        // monitor's profile, so the eyedropper reads the same color the page set. The first argument is wry's default.
+        .with_additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-color-profile=srgb",
+        )
         .with_ipc_handler(move |request| {
             let _ = proxy.send_event(request.into_body());
         })
