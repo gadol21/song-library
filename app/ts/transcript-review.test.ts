@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { round2 } from "./format.ts";
 import type { Verse } from "./types.ts";
 import {
   acceptAll,
@@ -282,24 +283,44 @@ test("applying copes with a verse that has stored word lines with no words", () 
   assert.equal(vs[1]!.lines![0]!.words[0]!.text, "aa");
 });
 
-test("the last word of a verse lasts about 0.8 s, and ends before the next verse starts", () => {
+test("the last word of a verse ends where it was heard to end, and before the next verse starts", () => {
   const vs: Verse[] = [
-    { id: 1, text: "aa bb", start_time: null, end_time: 2.9 },
+    { id: 1, text: "aa bb", start_time: null, end_time: 2.5 },
     { id: 2, text: "cc", start_time: null, end_time: 4.45 },
     { id: 3, text: "dd", start_time: null, end_time: null },
   ];
-  const word = (text: string, start: number) => ({ text, start, end: start + 0.2, type: "word" });
-  const review = startReview(vs, { offset_seconds: 0.2, response: { words: [word("aa", 1), word("bb", 2), word("cc", 4), word("dd", 4.5)] } });
+  const word = (text: string, start: number, end: number) => ({ text, start, end, type: "word" });
+  // (the offset 0.2 and the lead 0.2 cancel out)
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: { words: [word("aa", 1, 1.5), word("bb", 2, 3), word("cc", 4, 4.9), word("dd", 4.5, 5.5)] },
+  });
   applyReview(vs, review);
-  // verse 1: the last word starts at 2 and may last 0.8 s; the verse was left on screen until 2.9 and stays so
+  // verse 1: "bb" was heard from 2 to 3
   const bb = vs[0]!.lines![0]!.words[1]!;
   assert.equal(bb.start_time, 2);
-  assert.equal(bb.end_time, 2.8);
-  assert.equal(vs[0]!.end_time, 2.9);
-  // verse 2: the next verse starts at 4.5, so the word ends 0.1 s before it
+  assert.equal(bb.end_time, 3);
+  assert.equal(vs[0]!.end_time, 3);
+  // verse 2: heard until 4.9, but the next verse starts at 4.5, so the word ends 0.1 s before it
   assert.equal(vs[1]!.lines![0]!.words[0]!.end_time, 4.4);
-  // an old verse end later than that is cut back too
   assert.equal(vs[1]!.end_time, 4.4);
-  // verse 3, the last one: 0.8 s
-  assert.equal(vs[2]!.lines![0]!.words[0]!.end_time, 5.3);
+  // verse 3, the last one: heard until 5.5
+  assert.equal(vs[2]!.lines![0]!.words[0]!.end_time, 5.5);
+});
+
+test("a last word that was heard to end almost at once still lasts 0.3 s, and one nobody was heard to sing lasts 0.8 s", () => {
+  const vs: Verse[] = [
+    { id: 1, text: "aa", start_time: null, end_time: null },
+    { id: 2, text: "bbbb", start_time: null, end_time: null },
+  ];
+  const word = (text: string, start: number, end: number) => ({ text, start, end, type: "word" });
+  const review = startReview(vs, { offset_seconds: 0.2, response: { words: [word("aa", 1, 1.05)] } });
+  review.groups = [
+    { heard: 1, tokens: 1 },
+    { heard: 0, tokens: 1 },
+  ];
+  applyReview(vs, review);
+  assert.equal(vs[0]!.lines![0]!.words[0]!.end_time, 1.3);
+  const missing = vs[1]!.lines![0]!.words[0]!;
+  assert.equal(round2(missing.end_time - missing.start_time), 0.8);
 });

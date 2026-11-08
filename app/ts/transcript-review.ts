@@ -391,6 +391,13 @@ function fillStarts(known: (number | null)[], weights: number[]): number[] {
   return result;
 }
 
+/** When the last heard word of the group that a lyric word belongs to ended, or null when nobody was heard to sing it */
+function heardEndOfToken(review: Review, token: number): number | null {
+  const p = placed(review).find((q) => token >= q.firstToken && token < q.firstToken + q.group.tokens);
+  if (!p || p.group.heard === 0) return null;
+  return review.heard[p.firstHeard + p.group.heard - 1]!.end;
+}
+
 /**
  * Gives every verse the words of the lyrics at the times they were paired with. The verses whose words changed get the new
  * text. A verse with no word keeps what it had. Returns the indexes of the verses whose text changed.
@@ -426,13 +433,17 @@ export function applyReview(verses: Verse[], review: Review): number[] {
       verse.text = built.map((l) => l.text).join("\n");
       changedText.push(vi);
     }
-    // The last word of a verse lasts a little (0.8 s, never less than 0.3 s) but ends before the next verse starts, like the
-    // server's timing; without this it would end 0.3 s after it starts and its fill would run too fast
+    // The last word of a verse has no word after it to end at: it ends where it was heard to end (never sooner than 0.3 s
+    // after it starts), or 0.8 s after it starts when nobody was heard to sing it, and before the next verse starts. The
+    // words' own ends are derived from the next word's start, so without this it would keep the 0.3 s given above and its
+    // fill would run too fast.
     const lastWord = built.at(-1)?.words.at(-1);
     if (lastWord) {
       const next = nextStart(vi);
       const cap = next === undefined ? Infinity : next - 0.1;
-      const end = Math.max(lastWord.start_time + 0.3, Math.min(lastWord.start_time + 0.8, cap));
+      const heardEnd = heardEndOfToken(review, indexes[indexes.length - 1]!);
+      const wanted = heardEnd ?? lastWord.start_time + 0.8;
+      const end = Math.max(lastWord.start_time + 0.3, Math.min(wanted, cap));
       lastWord.end_time = end;
       // A verse that was left on screen longer than that (its omitted lines are sung) stays as it was
       const old = verse.end_time;
