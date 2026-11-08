@@ -10,6 +10,8 @@ pub struct Theme {
     pub bg_color: String,
     pub text_color: String,
     pub title_color: String,
+    /// A box drawn behind the text so it reads against the background; `None` = transparent
+    pub text_bg_color: Option<String>,
 }
 
 impl Default for Theme {
@@ -18,6 +20,7 @@ impl Default for Theme {
             bg_color: "#0B1120".into(),    // Deep midnight
             text_color: "#FFFFFF".into(),  // High contrast white
             title_color: "#38BDF8".into(), // Vibrant sky
+            text_bg_color: None,
         }
     }
 }
@@ -59,6 +62,11 @@ impl Theme {
                 *slot = c.to_uppercase();
             }
         }
+        theme.text_bg_color = song
+            .text_bg_color
+            .as_deref()
+            .filter(|c| is_hex_color(c))
+            .map(str::to_uppercase);
         theme
     }
 }
@@ -99,5 +107,19 @@ mod tests {
         assert_eq!(themed.title_color, show.title_color);
         song.text_color = Some("red".into());
         assert_eq!(show.for_song(&song).text_color, show.text_color);
+    }
+
+    #[test]
+    fn the_text_background_is_transparent_unless_the_song_sets_one() {
+        let show = Theme::default();
+        let mut song = Song::default();
+        assert_eq!(show.for_song(&song).text_bg_color, None);
+        song.text_bg_color = Some("#102030".into());
+        assert_eq!(
+            show.for_song(&song).text_bg_color.as_deref(),
+            Some("#102030")
+        );
+        song.text_bg_color = Some("nope".into());
+        assert_eq!(show.for_song(&song).text_bg_color, None);
     }
 }

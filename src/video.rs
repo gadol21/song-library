@@ -260,6 +260,12 @@ pub fn generate_ass_subtitles(song: &Song, total_duration: f64, theme: &Theme) -
         "ScaledBorderAndShadow: yes".into(),
         format!("PlayResX: {}", VIDEO_W as i64),
         format!("PlayResY: {}", VIDEO_H as i64),
+    ];
+    // Not part of ASS: a private line read back by `parse_script` (a box behind the text; absent = transparent)
+    if let Some(c) = &theme.text_bg_color {
+        lines.push(format!("TextBackground: {}", ass_color(c, 0)));
+    }
+    lines.extend([
         String::new(),
         "[V4+ Styles]".into(),
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding".into(),
@@ -274,7 +280,7 @@ pub fn generate_ass_subtitles(song: &Song, total_duration: f64, theme: &Theme) -
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text".into(),
         // Persistent title at top for the whole song
         format!("Dialogue: 0,0:00:00.00,{},Header,,0,0,0,,{}", format_ass_time(total_duration), header_text),
-    ];
+    ]);
 
     let shown = slide_starts(&verses);
     for (idx, v) in verses.iter().enumerate() {
@@ -383,6 +389,8 @@ struct Style {
     margin_l: f64,
     margin_r: f64,
     margin_v: f64,
+    /// Box drawn behind each line of text (the script's `TextBackground:` line); none = transparent
+    text_box: Option<(u8, u8, u8, u8)>,
 }
 
 struct Event {
@@ -408,6 +416,7 @@ fn parse_color(s: &str) -> (u8, u8, u8, u8) {
 fn parse_script(script: &str) -> (Vec<Style>, Vec<Event>) {
     let mut styles = Vec::new();
     let mut events = Vec::new();
+    let mut text_box = None;
     for line in script.lines() {
         if let Some(rest) = line.strip_prefix("Style: ") {
             let f: Vec<&str> = rest.split(',').collect();
@@ -429,7 +438,10 @@ fn parse_script(script: &str) -> (Vec<Style>, Vec<Event>) {
                 margin_l: num(19),
                 margin_r: num(20),
                 margin_v: num(21),
+                text_box: None,
             });
+        } else if let Some(rest) = line.strip_prefix("TextBackground: ") {
+            text_box = Some(parse_color(rest.trim()));
         } else if let Some(rest) = line.strip_prefix("Dialogue: ") {
             let f: Vec<&str> = rest.splitn(10, ',').collect();
             if f.len() < 10 {
@@ -445,6 +457,9 @@ fn parse_script(script: &str) -> (Vec<Style>, Vec<Event>) {
                 text: f[9].to_string(),
             });
         }
+    }
+    for style in &mut styles {
+        style.text_box = text_box;
     }
     (styles, events)
 }
@@ -892,6 +907,62 @@ fn glyph_is_rtl(glyphs: &[Placed], i: usize, text: &str) -> bool {
     text.get(cluster..).and_then(|t| t.chars().next()).is_some_and(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'))
 }
 
+/// The box behind each line of text: a rounded rectangle around the line's width, one line high, with some padding.
+/// `place` is (left margin, text area width, first baseline) and `metrics` (font units to pixels, ascent, line height).
+fn draw_text_boxes(
+    frame: &mut Frame,
+    shaped: &[ShapedLine],
+    lines: &[String],
+    style: &Style,
+    color: (u8, u8, u8, u8),
+    place: (f64, f64, f64),
+    metrics: (f64, f64, f64),
+) {
+    let (margin_l, max_width_px, first_baseline) = place;
+    let (units_to_px, asc, line_h) = metrics;
+    let pad_x = line_h * 0.3;
+    let pad_y = line_h * 0.04;
+    let radius = line_h * 0.22;
+    for (i, line) in shaped.iter().enumerate() {
+        if lines[i].trim().is_empty() {
+            continue;
+        }
+        let width_px = line.width * units_to_px;
+        let x0 = match (style.alignment.max(1) - 1) % 3 {
+            0 => margin_l,
+            2 => margin_l + max_width_px - width_px,
+            _ => margin_l + (max_width_px - width_px) / 2.0,
+        };
+        let top = first_baseline + i as f64 * line_h - asc - pad_y;
+        let (l, t) = ((x0 - pad_x).floor(), top.floor());
+        let (r, b) = (
+            (x0 + width_px + pad_x).ceil(),
+            (top + line_h + 2.0 * pad_y).ceil(),
+        );
+        let (w, h) = ((r - l) as usize, (b - t) as usize);
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let mut pb = tiny_skia::PathBuilder::new();
+        let rr = (radius as f32).min(w as f32 / 2.0).min(h as f32 / 2.0);
+        let (wf, hf) = (w as f32, h as f32);
+        pb.move_to(rr, 0.0);
+        pb.line_to(wf - rr, 0.0);
+        pb.quad_to(wf, 0.0, wf, rr);
+        pb.line_to(wf, hf - rr);
+        pb.quad_to(wf, hf, wf - rr, hf);
+        pb.line_to(rr, hf);
+        pb.quad_to(0.0, hf, 0.0, hf - rr);
+        pb.line_to(0.0, rr);
+        pb.quad_to(0.0, 0.0, rr, 0.0);
+        pb.close();
+        if let Some(path) = pb.finish() {
+            let mask = coverage(&path, None, w, h, 0.0, 0.0);
+            frame.blend(&mask, w, h, l as i64, t as i64, color);
+        }
+    }
+}
+
 /// Draw one subtitle event onto the frame as libass does: shadow, then outline, then the text. A karaoke event is drawn
 /// without any sung part; its glyphs come back for `draw_sung`.
 fn draw_event(
@@ -995,6 +1066,17 @@ fn draw_event(
     let karaoke = collect.then_some(KaraokeGlyphs {
         glyphs: sung_glyphs,
     });
+    if let Some(color) = style.text_box {
+        draw_text_boxes(
+            frame,
+            &shaped,
+            &lines,
+            style,
+            color,
+            (margin_l, max_width_px, first_baseline),
+            (units_to_px, asc, line_h),
+        );
+    }
     let Some(path) = pb.finish() else {
         return Ok(karaoke);
     };
@@ -2099,6 +2181,34 @@ pub fn generate_performance_video(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_background_is_drawn_behind_the_text_only_when_set() {
+        let render = |box_color: Option<&str>| {
+            let mut script = String::from("[Script Info]\nPlayResX: 1280\nPlayResY: 720\n");
+            if let Some(c) = box_color {
+                script.push_str(&format!("TextBackground: {}\n", ass_color(c, 0)));
+            }
+            script.push_str("[V4+ Styles]\nStyle: A,Arial,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,0,0,5,20,20,0,1\n");
+            script.push_str("[Events]\nDialogue: 0,0:00:00.00,0:00:01.00,A,,0,0,0,,Hello\n");
+            let plan = ScreenPlan::new(&script);
+            let backdrop = Frame::new((0, 0, 0));
+            plan.render(0, &backdrop, &mut ScreenCache::default())
+                .unwrap()
+        };
+        // A pixel just left of the word, inside the padding
+        let (plain, boxed) = (render(None), render(Some("#FF0000")));
+        let row = OUTPUT_H / 2;
+        let red = |f: &Frame| {
+            (0..OUTPUT_W)
+                .filter(|x| f.rgb[(row * OUTPUT_W + x) * 3..][..3] == [255, 0, 0])
+                .count()
+        };
+        assert_eq!(red(&plain), 0);
+        assert!(red(&boxed) > 100);
+        // The corners of the frame are untouched
+        assert_eq!(boxed.rgb[0..3], [0, 0, 0]);
+    }
 
     #[test]
     fn ass_times() {

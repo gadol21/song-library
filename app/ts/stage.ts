@@ -1,4 +1,4 @@
-import { songHighlightColor, validHex } from "./colors.ts";
+import { setTextBackground, songHighlightColor, validHex } from "./colors.ts";
 import { $, $one, setIcon } from "./dom.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
 import { formatTime, textDirection } from "./format.ts";
@@ -59,6 +59,7 @@ function applyStageColors(song: Song): void {
   stage.style.setProperty("--stage-text-color", pick("text_color"));
   stage.style.setProperty("--stage-title-color", pick("title_color"));
   stage.style.setProperty("--prev-highlight", songHighlightColor(song, pick("text_color")));
+  setTextBackground(stage, song.text_bg_color);
 }
 
 export function setupFullscreenStage(): void {

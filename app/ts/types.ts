@@ -45,6 +45,7 @@ export interface Song {
   bg_color?: string;
   text_color?: string;
   title_color?: string;
+  text_bg_color?: string;
   glow_color?: string;
   light_color?: string;
   highlight_color?: string;

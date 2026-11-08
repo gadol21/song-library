@@ -171,6 +171,8 @@ export interface DomIds {
   "song-raw-lyrics": HTMLTextAreaElement;
   "song-stage-brightness": HTMLInputElement;
   "song-stage-brightness-value": HTMLOutputElement;
+  "song-text-bg-color": HTMLInputElement;
+  "song-text-bg-on": HTMLInputElement;
   "song-text-color": HTMLInputElement;
   "song-title": HTMLInputElement;
   "song-title-color": HTMLInputElement;

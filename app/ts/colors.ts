@@ -34,6 +34,18 @@ export function songHighlightColor(song: Pick<Song, "highlight_color"> | null, t
   return colorLuminance(textColor) * 255 >= 128 ? "#FFD84D" : "#D81B60";
 }
 
+/** Show (or, for null, remove) the box behind the text on a stage; the lyrics and header styles read these variables */
+export function setTextBackground(el: { style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty"> }, hex: string | null | undefined): void {
+  const color = validHex(hex);
+  if (color) {
+    el.style.setProperty("--text-bg", color);
+    el.style.setProperty("--text-bg-pad", "0.08em 0.4em");
+  } else {
+    el.style.removeProperty("--text-bg");
+    el.style.removeProperty("--text-bg-pad");
+  }
+}
+
 /** A song's brightness for Spotlight Stage when it is valid (0-200), else null */
 export function validBrightness(value: number | null | undefined): number | null {
   return Number.isFinite(value) && (value as number) >= 0 && (value as number) <= 200 ? (value as number) : null;

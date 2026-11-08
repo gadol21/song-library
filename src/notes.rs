@@ -188,6 +188,7 @@ mod tests {
             bg_color: "#000000".into(),
             text_color: "#FFFFFF".into(),
             title_color: "#FFFFFF".into(),
+            text_bg_color: None,
         };
         assert_eq!(note_color(&theme), "#737373");
     }

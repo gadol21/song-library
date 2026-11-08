@@ -457,6 +457,8 @@ struct Para<'a> {
     size_pt: f64,
     bold: bool,
     color: &'a str,
+    /// Highlight behind the letters themselves (the song's text background), none = transparent
+    highlight: Option<&'a str>,
     space_before_pt: Option<f64>,
     line_spacing: Option<f64>,
 }
@@ -490,6 +492,21 @@ fn paragraph_props(p: &Para) -> Result<String, String> {
     Ok(format!("<a:pPr {}>{}</a:pPr>", align, ppr))
 }
 
+/// A run's own properties, needed only to carry the highlight (PowerPoint draws it behind the letters of the run alone,
+/// not behind the whole box); the rest comes from the paragraph's defaults as before.
+fn run_props(p: &Para) -> Result<String, String> {
+    let Some(h) = p.highlight else {
+        return Ok(String::new());
+    };
+    Ok(format!(
+        r#"<a:rPr sz="{}"{}><a:solidFill><a:srgbClr val="{}"/></a:solidFill><a:highlight><a:srgbClr val="{}"/></a:highlight><a:latin typeface="Arial"/></a:rPr>"#,
+        font_sz(p.size_pt)?,
+        if p.bold { r#" b="1""# } else { "" },
+        hex(p.color),
+        hex(h)
+    ))
+}
+
 fn paragraph(p: &Para) -> Result<String, String> {
     // Runs split at line breaks; empty runs are left out
     let mut runs = String::new();
@@ -498,7 +515,11 @@ fn paragraph(p: &Para) -> Result<String, String> {
             runs.push_str("<a:br/>");
         }
         if !piece.is_empty() {
-            runs.push_str(&format!("<a:r><a:t>{}</a:t></a:r>", xml_text(piece)));
+            runs.push_str(&format!(
+                "<a:r>{}<a:t>{}</a:t></a:r>",
+                run_props(p)?,
+                xml_text(piece)
+            ));
         }
     }
     Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
@@ -582,6 +603,7 @@ fn title_slide(
             size_pt: 20.0,
             bold: false,
             color: &theme.text_color,
+            highlight: theme.text_bg_color.as_deref(),
             space_before_pt: None,
             line_spacing: None,
         })?);
@@ -591,6 +613,7 @@ fn title_slide(
         size_pt: sizes.title,
         bold: true,
         color: &theme.title_color,
+        highlight: theme.text_bg_color.as_deref(),
         space_before_pt: Some(14.0),
         line_spacing: None,
     })?);
@@ -601,6 +624,7 @@ fn title_slide(
             size_pt: 32.0,
             bold: false,
             color: &theme.text_color,
+            highlight: theme.text_bg_color.as_deref(),
             space_before_pt: Some(10.0),
             line_spacing: None,
         })?);
@@ -610,7 +634,12 @@ fn title_slide(
 }
 
 /// The paragraphs of a verse's lyrics box, one per line, in the given color.
-fn verse_paragraphs(verse: &Verse, sizes: &Sizes, color: &str) -> Result<Vec<String>, String> {
+fn verse_paragraphs(
+    verse: &Verse,
+    sizes: &Sizes,
+    color: &str,
+    highlight: Option<&str>,
+) -> Result<Vec<String>, String> {
     let mut paras = Vec::new();
     for line in verse.text_lines() {
         paras.push(paragraph(&Para {
@@ -618,6 +647,7 @@ fn verse_paragraphs(verse: &Verse, sizes: &Sizes, color: &str) -> Result<Vec<Str
             size_pt: sizes.verse,
             bold: true,
             color,
+            highlight,
             space_before_pt: None,
             line_spacing: Some(VERSE_LINE_SPACING),
         })?);
@@ -651,6 +681,7 @@ fn verse_slide(
         size_pt: sizes.header,
         bold: true,
         color: &theme.title_color,
+        highlight: theme.text_bg_color.as_deref(),
         space_before_pt: None,
         line_spacing: None,
     })?;
@@ -662,7 +693,12 @@ fn verse_slide(
         inches(0.02),
         &theme.title_color,
     );
-    let paras = verse_paragraphs(verse, sizes, &theme.text_color)?;
+    let paras = verse_paragraphs(
+        verse,
+        sizes,
+        &theme.text_color,
+        theme.text_bg_color.as_deref(),
+    )?;
     s.textbox(VERSE_BOX, &paras);
     Ok(s)
 }
@@ -802,6 +838,7 @@ fn reveal_paragraphs(
             size_pt: sizes.verse,
             bold: true,
             color,
+            highlight: None,
             space_before_pt: None,
             line_spacing: Some(VERSE_LINE_SPACING),
         };
@@ -1373,6 +1410,23 @@ mod tests {
     }
 
     #[test]
+    fn the_text_background_is_a_highlight_on_the_runs_only() {
+        let mut para = Para {
+            text: "Hello",
+            size_pt: 40.0,
+            bold: true,
+            color: "#FFFFFF",
+            highlight: None,
+            space_before_pt: None,
+            line_spacing: None,
+        };
+        assert!(!paragraph(&para).unwrap().contains("highlight"));
+        para.highlight = Some("#1E3A8A");
+        let xml = paragraph(&para).unwrap();
+        assert!(xml.contains(r#"<a:r><a:rPr sz="4000" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:highlight><a:srgbClr val="1E3A8A"/></a:highlight>"#));
+    }
+
+    #[test]
     fn words_are_shown_in_pieces_from_their_start_to_their_end() {
         // "Listen," (7 letters, 1 s) in pieces of about 0.12 s, at most a letter each: 7 pieces of one letter; "baby"
         // (4 letters, 0.5 s) in 4; "No" (2 letters, 0.4 s) in 2; "way" (3 letters, 0.4 s) in 3
@@ -1410,6 +1464,7 @@ mod tests {
             size_pt: 40.0,
             bold: true,
             color: "#FFD84D",
+            highlight: None,
             space_before_pt: None,
             line_spacing: Some(1.25),
         };

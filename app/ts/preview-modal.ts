@@ -1,4 +1,4 @@
-import { DEFAULT_PERF_COLORS, colorLuminance, songHighlightColor, spotlightStageColor, validBrightness, validHex } from "./colors.ts";
+import { DEFAULT_PERF_COLORS, colorLuminance, setTextBackground, songHighlightColor, spotlightStageColor, validBrightness, validHex } from "./colors.ts";
 import { $, $one, icon } from "./dom.ts";
 import { exportSongPptx, exportSongVideo } from "./exports.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
@@ -99,6 +99,7 @@ function applyModalColors(song: Song): void {
   box.style.color = text;
   box.style.textShadow = lightText ? "" : "0 2px 10px rgba(255, 255, 255, 0.7)";
   stage.style.setProperty("--prev-highlight", songHighlightColor(song, text));
+  setTextBackground(stage, song.text_bg_color);
 
   // The song's theme, drawn as the studio's live preview and the exports do (dark text needs its light background)
   const theme = songTheme(song.theme);
