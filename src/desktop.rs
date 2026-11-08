@@ -13,7 +13,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
-use wry::{WebContext, WebViewBuilder};
+use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::config::{self, paths, APP_NAME};
 use crate::{log, server, update};
@@ -281,6 +281,11 @@ pub fn run() {
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(format!("http://127.0.0.1:{}/", port))
         .with_initialization_script(SHIM)
+        // The page's colors are drawn as they are (sRGB, as in the exports) instead of being converted to the
+        // monitor's profile, so the eyedropper reads the same color the page set. The first argument is wry's default.
+        .with_additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-color-profile=srgb",
+        )
         .with_ipc_handler(move |request| {
             let _ = proxy.send_event(request.into_body());
         })
