@@ -114,7 +114,40 @@ export function updateSongThemeUi(): void {
   }
 }
 
+// The browser's own eyedropper (Chromium's EyeDropper API); the one inside the native color popup does nothing in the desktop window
+interface EyeDropperApi {
+  open(): Promise<{ sRGBHex: string }>;
+}
+
+// Put a pipette button after each color input; it picks any color on the screen
+function addEyedroppers(): void {
+  const EyeDropper = (window as unknown as { EyeDropper?: new () => EyeDropperApi }).EyeDropper;
+  if (!EyeDropper) return;
+  const inputs = [...COLOR_KEYS.map((key) => $(SONG_COLOR_INPUTS[key])), $("song-text-bg-color")];
+  for (const input of inputs) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "eyedropper-btn";
+    button.title = "טפטפת: בחירת צבע מהמסך";
+    button.setAttribute("aria-label", button.title);
+    setHtml(button, icon("pipette"));
+    button.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (input.disabled) return;
+      try {
+        const { sRGBHex } = await new EyeDropper().open();
+        input.value = sRGBHex;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      } catch {
+        // Cancelled with Escape
+      }
+    });
+    input.after(button);
+  }
+}
+
 export function setupSongTheme(): void {
+  addEyedroppers();
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.addEventListener("change", () => {
       studio.theme = songTheme(radio.value);
