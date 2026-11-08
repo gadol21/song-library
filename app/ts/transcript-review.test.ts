@@ -233,3 +233,51 @@ test("a heard word that is not in the song gives its lyric word to the next grou
     { heard: 1, tokens: 2 },
   ]);
 });
+
+test("dropping the words of the last group, or of one followed by lyric-only groups, ends", () => {
+  const make = (groups: { heard: number; tokens: number }[]) => ({
+    heard: heardWordsOf({
+      response: {
+        words: [
+          { text: "x", start: 1, end: 1.5, type: "word" },
+          { text: "y", start: 2, end: 2.5, type: "word" },
+        ],
+      },
+    }),
+    tokens: tokensOf([{ text: "aa bb cc" }]),
+    groups,
+    edited: new Set<number>(),
+    accepted: new Set<string>(),
+  });
+  const last = make([
+    { heard: 1, tokens: 1 },
+    { heard: 1, tokens: 2 },
+  ]);
+  dropGroupWords(last, 1);
+  assert.deepEqual(last.groups, [
+    { heard: 1, tokens: 1 },
+    { heard: 1, tokens: 0 },
+    { heard: 0, tokens: 2 },
+  ]);
+  const before = make([
+    { heard: 1, tokens: 1 },
+    { heard: 0, tokens: 1 },
+    { heard: 1, tokens: 1 },
+  ]);
+  dropGroupWords(before, 0);
+  assert.deepEqual(before.groups, [
+    { heard: 1, tokens: 0 },
+    { heard: 0, tokens: 2 },
+    { heard: 1, tokens: 1 },
+  ]);
+});
+
+test("applying copes with a verse that has stored word lines with no words", () => {
+  const vs: Verse[] = [
+    { id: 1, text: "", start_time: 1, end_time: 5, lines: [{ text: "z", start_time: 1, end_time: 2, words: [] }] },
+    { id: 2, text: "aa", start_time: 6, end_time: 9 },
+  ];
+  const review = startReview(vs, { response: { words: [{ text: "aa", start: 6, end: 6.5, type: "word" }] } });
+  applyReview(vs, review);
+  assert.equal(vs[1]!.lines![0]!.words[0]!.text, "aa");
+});
