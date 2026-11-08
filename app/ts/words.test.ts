@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Verse } from "./types.ts";
-import { moveVerseStart, refreshWordTimes, setWordStart, verseHasWords, verseWords, wordFill, WORD_GAP } from "./words.ts";
+import { firstUntappedIndex, moveVerseStart, refreshWordTimes, setWordStart, verseHasWords, verseWords, wordFill, WORD_GAP } from "./words.ts";
 
 function timedVerse(id = 1, start = 10): Verse {
   return {
@@ -156,4 +156,14 @@ test("clearing words from an index leaves the earlier words and makes the rest p
   assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
   assert.ok(after[2]! > after[1]! && after[3]! > after[2]!);
   assert.equal(verse.start_time, before[0]);
+});
+
+test("only the verse being tapped keeps its later words uncolored", () => {
+  const progress = { verseId: 5, next: 6 };
+  assert.equal(firstUntappedIndex(progress, 5, 5), 6);
+  // Leftover progress after an automatic timing moved on to another verse (or finished them all)
+  assert.equal(firstUntappedIndex(progress, 5, 7), Infinity);
+  assert.equal(firstUntappedIndex(progress, 5, undefined), Infinity);
+  assert.equal(firstUntappedIndex(progress, 7, 7), Infinity);
+  assert.equal(firstUntappedIndex(null, 5, 5), Infinity);
 });

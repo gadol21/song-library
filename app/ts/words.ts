@@ -35,6 +35,15 @@ export function verseHasWords(verse: Verse): verse is VerseWithWords {
   );
 }
 
+/**
+ * While a verse's words are being tapped, the index of the first word that still has only a placeholder time (words from
+ * there on stay uncolored); Infinity when no tapping is going on in this verse. `tapping` is the verse Space times next:
+ * progress left over from another verse (or from before an automatic timing) is ignored.
+ */
+export function firstUntappedIndex(progress: { verseId: number; next: number } | null, verseId: number, tappingId: number | undefined): number {
+  return progress && progress.verseId === verseId && tappingId === verseId ? progress.next : Infinity;
+}
+
 /** All words of a verse in singing order */
 export function verseWords(verse: VerseWithWords): WordRef[] {
   return verse.lines.flatMap((line, li) => line.words.map((word, wi) => ({ li, wi, word })));

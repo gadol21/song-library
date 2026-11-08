@@ -7,7 +7,7 @@ import { effectiveTextColor } from "./studio-theme.ts";
 import type { Line, Verse, WordRef } from "./types.ts";
 import { activeVerseIndex, isVerseTimed } from "./verses.ts";
 import { selectedWordContext } from "./word-editor.ts";
-import { verseHasWords, verseWords, wordFill } from "./words.ts";
+import { firstUntappedIndex, verseHasWords, verseWords, wordFill } from "./words.ts";
 import type { VerseWithWords } from "./words.ts";
 
 // The studio's live preview of the stage: the title, the verse being sung with its words coloring in, and the next verse.
@@ -52,8 +52,7 @@ function lineWordsHtml(line: Line): SafeHtml {
 
 /** While a verse's words are being tapped, the words from this index on have only placeholder times and stay uncolored */
 function firstUntappedWord(verse: Verse): number {
-  const progress = studio.tapProgress;
-  return progress && progress.verseId === verse.id ? progress.next : Infinity;
+  return firstUntappedIndex(studio.tapProgress, verse.id, studio.verses[studio.nextUntimedIndex]?.id);
 }
 
 /** The word elements a box shows for a verse (`key` says which verse and words they are) */
