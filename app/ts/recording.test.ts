@@ -26,6 +26,12 @@ test("frames nobody captured stay silent", () => {
   assert.deepEqual([...out], [1, 0, 0, 4]);
 });
 
+test("the recording is cut at the karaoke version's length", () => {
+  const out = assembleOnKaraokeTimeline([chunk(10, 1, 2, 3, 4, 5)], 10, 0, 3);
+  assert.deepEqual([...out], [1, 2, 3]);
+  assert.deepEqual([...assembleOnKaraokeTimeline([chunk(10, 1, 2), chunk(12, 3, 4)], 10, 0, 3)], [1, 2, 3]);
+});
+
 test("nothing captured after the start gives an empty recording", () => {
   assert.equal(assembleOnKaraokeTimeline([chunk(0, 1, 1)], 10, 0).length, 0);
   assert.equal(assembleOnKaraokeTimeline([], 10, 0).length, 0);
