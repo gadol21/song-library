@@ -12,6 +12,8 @@ import { scheduleVerseSync } from "./verse-sync.ts";
 import { handleWordKey } from "./word-editor.ts";
 import { moveVerseStart, refreshWordTimes, startVerseWords, tapWord, verseHasWords, verseWords, wordCount } from "./words.ts";
 import { round2 } from "./format.ts";
+import { isVerseTimed } from "./verses.ts";
+import type { Verse } from "./types.ts";
 
 // The studio tab: playing the song while the verses are timed by tapping.
 
@@ -163,6 +165,22 @@ function endPreviousVerse(start: number): void {
   }
 }
 
+/**
+ * A verse is done: the next tap starts the next verse that has no timing (a verse timed earlier, like one that
+ * was not cleared, is never overwritten), and the verse ends before a verse that follows it closely.
+ */
+function finishTappedVerse(verse: Verse): void {
+  const idx = studio.nextUntimedIndex;
+  const next = studio.verses.findIndex((v, i) => i > idx && !isVerseTimed(v));
+  studio.nextUntimedIndex = next === -1 ? studio.verses.length : next;
+  const after = studio.verses.slice(idx + 1).find(isVerseTimed);
+  if (after && typeof verse.end_time === "number" && verse.end_time > after.start_time! - 0.1 && verseHasWords(verse)) {
+    const words = verseWords(verse);
+    verse.end_time = round2(Math.max(words[words.length - 1]!.word.start_time + 0.1, after.start_time! - 0.1));
+    refreshWordTimes(verse);
+  }
+}
+
 function recordTapTimestamp(): void {
   const audio = $("studio-audio");
   if (audio.paused) {
@@ -183,18 +201,18 @@ function recordTapTimestamp(): void {
   if (progress && progress.verseId === verse.id && verseHasWords(verse) && progress.next < wordCount(verse)) {
     const last = tapWord(verse, progress.next, curTime);
     studio.tapProgress = last ? null : { verseId: verse.id, next: progress.next + 1 };
-    if (last) studio.nextUntimedIndex++;
+    if (last) finishTappedVerse(verse);
   } else if (startVerseWords(verse, curTime) && verseHasWords(verse)) {
     endPreviousVerse(curTime);
     const last = tapWord(verse, 0, curTime);
     studio.tapProgress = last ? null : { verseId: verse.id, next: 1 };
-    if (last) studio.nextUntimedIndex++;
+    if (last) finishTappedVerse(verse);
   } else {
     // No words to tap: the tap just starts the verse
     moveVerseStart(verse, curTime);
     endPreviousVerse(curTime);
     studio.tapProgress = null;
-    studio.nextUntimedIndex++;
+    finishTappedVerse(verse);
   }
   renderVersesList();
   updateLivePreview(curTime);

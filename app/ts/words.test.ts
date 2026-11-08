@@ -146,3 +146,14 @@ test("tapping a verse's words one by one", async () => {
   assert.equal(verse.start_time, 5);
   assert.equal(verse.end_time, 7.8);
 });
+
+test("clearing words from an index leaves the earlier words and makes the rest provisional", async () => {
+  const { clearWordsFrom } = await import("./words.ts");
+  const verse = timedVerse();
+  const before = verseWords(verse as never).map((r) => r.word.start_time);
+  clearWordsFrom(verse as never, 2);
+  const after = verseWords(verse as never).map((r) => r.word.start_time);
+  assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+  assert.ok(after[2]! > after[1]! && after[3]! > after[2]!);
+  assert.equal(verse.start_time, before[0]);
+});
