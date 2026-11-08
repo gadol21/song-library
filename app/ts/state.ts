@@ -24,6 +24,8 @@ export const studio = {
   song: null as Song | null,
   verses: [] as Verse[],
   nextUntimedIndex: 0,
+  /** Tapping words: the verse being tapped and the index of the word the next tap sets (null: the next tap starts a verse) */
+  tapProgress: null as { verseId: number; next: number } | null,
   /** the karaoke version (or the one made from the singer version) */
   karaokeFile: null as File | null,
   /** the version with the singer */

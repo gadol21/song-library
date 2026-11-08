@@ -80,6 +80,61 @@ export function moveVerseStart(verse: Verse, newStart: number): void {
   refreshWordTimes(verse);
 }
 
+/** Spacing of the not yet tapped words of a verse that is being tapped */
+const PROVISIONAL_STEP = 0.3;
+
+/** The words of a line: runs of letters, but every character of a script written without spaces on its own (like the server) */
+export function splitWords(line: string): string[] {
+  return (
+    line.match(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu,
+    ) ?? []
+  );
+}
+
+/**
+ * Prepare a verse for tapping its words one by one: its lines get words (not yet tapped ones are placed provisionally
+ * after `start`). Returns false when the text has no words.
+ */
+export function startVerseWords(verse: Verse, start: number): boolean {
+  let k = 0;
+  const lines: Line[] = verseTextLines(verse)
+    .map((text) => {
+      const words = splitWords(text).map((w) => {
+        const t = round2(start + PROVISIONAL_STEP * k++);
+        return { text: w, start_time: t, end_time: round2(t + PROVISIONAL_STEP) };
+      });
+      return { text, start_time: start, end_time: start, words };
+    })
+    .filter((l) => l.words.length > 0);
+  if (lines.length === 0) return false;
+  verse.lines = lines;
+  verse.start_time = start;
+  verse.end_time = null;
+  refreshWordTimes(verse as VerseWithWords);
+  return true;
+}
+
+/** The number of words of a verse prepared with startVerseWords */
+export function wordCount(verse: VerseWithWords): number {
+  return verseWords(verse).length;
+}
+
+/** Tap word `index` of a verse at `time`: later words that would now come before it are pushed after it. Returns true for the last word. */
+export function tapWord(verse: VerseWithWords, index: number, time: number): boolean {
+  const all = verseWords(verse);
+  const prev = all[index - 1];
+  const t = Math.max(0, prev ? Math.max(time, prev.word.start_time + WORD_GAP) : time);
+  all[index]!.word.start_time = round2(t);
+  for (let j = index + 1; j < all.length; j++) {
+    const before = all[j - 1]!.word.start_time;
+    if (all[j]!.word.start_time <= before + WORD_GAP) all[j]!.word.start_time = round2(before + PROVISIONAL_STEP);
+  }
+  verse.end_time = null;
+  refreshWordTimes(verse);
+  return index === all.length - 1;
+}
+
 /** The nearest timed verse before the one at `index`, and the one after it */
 export function timedNeighbours(verses: Verse[], index: number): { before: Verse | undefined; after: Verse | undefined } {
   return {

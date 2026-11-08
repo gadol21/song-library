@@ -130,3 +130,19 @@ test("a word fills in from its start to its end", () => {
   assert.equal(wordFill(2, 2, 2.1), 1); // an instant word
   assert.equal(wordFill(2, 2, 2), 0);
 });
+
+test("tapping a verse's words one by one", async () => {
+  const { startVerseWords, tapWord, verseHasWords, splitWords } = await import("./words.ts");
+  assert.deepEqual(splitWords("שלום עולם"), ["שלום", "עולם"]);
+  assert.deepEqual(splitWords("ありがとう"), ["あ", "り", "が", "と", "う"]);
+  const verse: Verse = { id: 1, text: "one two\nthree", start_time: null, end_time: null };
+  assert.ok(startVerseWords(verse, 5));
+  assert.ok(verseHasWords(verse));
+  assert.equal(tapWord(verse as never, 0, 5), false);
+  assert.equal(tapWord(verse as never, 1, 5.5), false);
+  assert.equal(tapWord(verse as never, 2, 7), true);
+  const starts = verse.lines!.flatMap((l) => l.words.map((w) => w.start_time));
+  assert.deepEqual(starts, [5, 5.5, 7]);
+  assert.equal(verse.start_time, 5);
+  assert.equal(verse.end_time, 7.8);
+});
