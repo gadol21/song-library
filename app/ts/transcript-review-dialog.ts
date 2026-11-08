@@ -119,15 +119,22 @@ function closeDialog(): void {
 
 function applyAndClose(): void {
   if (!review) return;
-  reviewed = studio.transcript;
-  const changed = applyReview(studio.verses, review);
-  if (changed.length > 0) {
-    // The lyrics box is the source of truth; set it to the corrected text (no input event, so nothing is re-split)
-    $("song-raw-lyrics").value = studio.verses.map((v) => v.text).join("\n\n");
+  try {
+    const changed = applyReview(studio.verses, review);
+    if (changed.length > 0) {
+      // The lyrics box is the source of truth; set it to the corrected text (no input event, so nothing is re-split)
+      $("song-raw-lyrics").value = studio.verses.map((v) => v.text).join("\n\n");
+    }
+    studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+    renderVersesList();
+    updateLivePreview($("studio-audio").currentTime);
+  } catch (err) {
+    // Say so: the dialog stays open, and a click that seems to do nothing is worse than a message
+    console.error(err);
+    showToast(`החלת התיקונים נכשלה: ${err instanceof Error ? err.message : String(err)}`, "error");
+    return;
   }
-  studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
-  renderVersesList();
-  updateLivePreview($("studio-audio").currentTime);
+  reviewed = studio.transcript;
   closeDialog();
   showToast("המילים תוקנו לפי התמלול, והזמנים נשארו. אפשר לשמור את השיר.", "success");
   void refreshTranscriptReview();
