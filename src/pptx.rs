@@ -393,10 +393,27 @@ impl SlideXml {
     }
 
     fn textbox(&mut self, b: (f64, f64, f64, f64), paragraphs: &[String]) -> u32 {
+        self.textbox_filled(b, paragraphs, None)
+    }
+
+    /// A text box, with a solid fill behind its text when `fill` is a color (the song's text background).
+    fn textbox_filled(
+        &mut self,
+        b: (f64, f64, f64, f64),
+        paragraphs: &[String],
+        fill: Option<&str>,
+    ) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
+        let fill_xml = match fill {
+            Some(c) => format!(
+                r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
+                hex(c)
+            ),
+            None => "<a:noFill/>".to_string(),
+        };
         self.shapes.push_str(&format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="TextBox {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" anchor="ctr"><a:spAutoFit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="TextBox {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill_xml}</p:spPr><p:txBody><a:bodyPr wrap="square" anchor="ctr"><a:spAutoFit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
             id = id,
             n = id - 1,
             x = inches(b.0),
@@ -605,7 +622,7 @@ fn title_slide(
             line_spacing: None,
         })?);
     }
-    s.textbox(TITLE_BOX, &paras);
+    s.textbox_filled(TITLE_BOX, &paras, theme.text_bg_color.as_deref());
     Ok(s)
 }
 
@@ -654,7 +671,7 @@ fn verse_slide(
         space_before_pt: None,
         line_spacing: None,
     })?;
-    s.textbox(HEADER_BOX, &[p]);
+    s.textbox_filled(HEADER_BOX, &[p], theme.text_bg_color.as_deref());
     s.rect(
         inches(1.0),
         inches(1.3),
@@ -663,7 +680,7 @@ fn verse_slide(
         &theme.title_color,
     );
     let paras = verse_paragraphs(verse, sizes, &theme.text_color)?;
-    s.textbox(VERSE_BOX, &paras);
+    s.textbox_filled(VERSE_BOX, &paras, theme.text_bg_color.as_deref());
     Ok(s)
 }
 

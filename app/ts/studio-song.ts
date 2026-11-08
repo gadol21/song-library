@@ -53,6 +53,7 @@ function songToSave(title: string, artist: string): Record<string, unknown> {
     bg_color: studio.colors.bg_color || undefined,
     text_color: studio.colors.text_color || undefined,
     title_color: studio.colors.title_color || undefined,
+    text_bg_color: studio.textBg || undefined,
     glow_color: studio.theme === "aurora" ? studio.colors.glow_color || undefined : undefined,
     light_color: studio.theme === "spotlight" ? studio.colors.light_color || undefined : undefined,
     stage_brightness: studio.theme === "spotlight" && studio.brightness !== null ? studio.brightness : undefined,
@@ -138,6 +139,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   $("song-artist").value = song.artist || "";
   studio.theme = songTheme(song.theme);
   studio.brightness = validBrightness(song.stage_brightness);
+  studio.textBg = validHex(song.text_bg_color);
   for (const key of COLOR_KEYS) {
     studio.colors[key] = validHex(song[key]);
   }
@@ -194,6 +196,7 @@ export function resetStudio(): void {
   showSourceTab("source-singer", "file");
   studio.theme = "blank";
   studio.colors = noColors();
+  studio.textBg = null;
   studio.brightness = null;
   studio.background = null;
   studio.transcript = null;

@@ -2321,6 +2321,10 @@ main {
 }
 
 .stage-preview-lyrics {
+  background: var(--text-bg, transparent);
+  padding: var(--text-bg-pad, 0);
+  border-radius: 0.3em;
+  box-decoration-break: clone;
   font-size: 1.35rem;
   font-weight: 700;
   color: #fff;
@@ -3028,6 +3032,9 @@ main {
 }
 
 .fs-header {
+  background: var(--text-bg, transparent);
+  padding: var(--text-bg-pad, 0);
+  border-radius: 0.3em;
   position: absolute;
   top: 2rem;
   font-size: 1.4rem;
@@ -3042,6 +3049,9 @@ main {
 }
 
 .fs-lyrics {
+  background: var(--text-bg, transparent);
+  padding: var(--text-bg-pad, 0);
+  border-radius: 0.3em;
   font-size: 3.2rem;
   font-weight: 800;
   line-height: 1.4;

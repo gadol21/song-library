@@ -5,6 +5,7 @@ import {
   effectiveBrightness as effectiveBrightnessOf,
   effectiveColor as effectiveColorOf,
   noColors,
+  setTextBackground,
   spotlightStageColor,
 } from "./colors.ts";
 import { $, icon } from "./dom.ts";
@@ -58,7 +59,10 @@ export function updateSongThemeUi(): void {
   const brightness = effectiveBrightnessOf(studio.colors, studio.brightness);
   $("song-stage-brightness").value = String(brightness);
   $("song-stage-brightness-value").value = `${brightness}%`;
-  $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null);
+  $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null || studio.textBg !== null);
+  $("song-text-bg-on").checked = studio.textBg !== null;
+  $("song-text-bg-color").disabled = studio.textBg === null;
+  $("song-text-bg-color").value = studio.textBg ?? "#000000";
   $("color-settings-hint").innerText = THEME_COLOR_HINTS[studio.theme];
   $("song-bg-color-label").innerText = studio.theme === "spotlight" ? "צבע הבמה" : "צבע רקע";
   const warning = $("ai-background-warning");
@@ -95,6 +99,7 @@ export function updateSongThemeUi(): void {
   box.style.setProperty("--prev-stage", stageColor());
   $("stage-preview-title").style.color = effectiveColor("title_color");
   $("stage-preview-text").style.color = effectiveColor("text_color");
+  setTextBackground(box, studio.textBg);
   if (studio.theme === "aurora" || studio.theme === "spotlight") {
     box.classList.add(`theme-${studio.theme}`);
   } else if (studio.theme === "ai" && studio.background) {
@@ -119,12 +124,21 @@ export function setupSongTheme(): void {
       updateSongThemeUi();
     });
   }
+  $("song-text-bg-on").addEventListener("change", (e) => {
+    studio.textBg = (e.target as HTMLInputElement).checked ? $("song-text-bg-color").value : null;
+    updateSongThemeUi();
+  });
+  $("song-text-bg-color").addEventListener("input", (e) => {
+    studio.textBg = (e.target as HTMLInputElement).value;
+    updateSongThemeUi();
+  });
   $("song-stage-brightness").addEventListener("input", (e) => {
     studio.brightness = Number((e.target as HTMLInputElement).value);
     updateSongThemeUi();
   });
   $("btn-reset-colors").addEventListener("click", () => {
     studio.colors = noColors();
+    studio.textBg = null;
     studio.brightness = null;
     updateSongThemeUi();
   });

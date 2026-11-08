@@ -315,6 +315,13 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub title_color: Option<String>,
+    /// Color of a box behind the text; absent = transparent
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub text_bg_color: Option<String>,
     #[serde(
         default,
         deserialize_with = "lenient::string",

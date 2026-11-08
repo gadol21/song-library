@@ -50,6 +50,8 @@ export const studio = {
   brightness: null as number | null,
   /** the song's own colors (#rrggbb); null = the default */
   colors: noColors(),
+  /** color of a box behind the text (#rrggbb); null = transparent */
+  textBg: null as string | null,
   /** the raw speech-to-text response of the last automatic timing, sent with the next save */
   transcript: null as unknown,
   background: null as StudioBackground | null,
