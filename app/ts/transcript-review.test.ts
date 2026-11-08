@@ -281,3 +281,25 @@ test("applying copes with a verse that has stored word lines with no words", () 
   applyReview(vs, review);
   assert.equal(vs[1]!.lines![0]!.words[0]!.text, "aa");
 });
+
+test("the last word of a verse lasts about 0.8 s, and ends before the next verse starts", () => {
+  const vs: Verse[] = [
+    { id: 1, text: "aa bb", start_time: null, end_time: 2.9 },
+    { id: 2, text: "cc", start_time: null, end_time: 4.45 },
+    { id: 3, text: "dd", start_time: null, end_time: null },
+  ];
+  const word = (text: string, start: number) => ({ text, start, end: start + 0.2, type: "word" });
+  const review = startReview(vs, { offset_seconds: 0.2, response: { words: [word("aa", 1), word("bb", 2), word("cc", 4), word("dd", 4.5)] } });
+  applyReview(vs, review);
+  // verse 1: the last word starts at 2 and may last 0.8 s; the verse was left on screen until 2.9 and stays so
+  const bb = vs[0]!.lines![0]!.words[1]!;
+  assert.equal(bb.start_time, 2);
+  assert.equal(bb.end_time, 2.8);
+  assert.equal(vs[0]!.end_time, 2.9);
+  // verse 2: the next verse starts at 4.5, so the word ends 0.1 s before it
+  assert.equal(vs[1]!.lines![0]!.words[0]!.end_time, 4.4);
+  // an old verse end later than that is cut back too
+  assert.equal(vs[1]!.end_time, 4.4);
+  // verse 3, the last one: 0.8 s
+  assert.equal(vs[2]!.lines![0]!.words[0]!.end_time, 5.3);
+});

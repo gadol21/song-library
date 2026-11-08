@@ -400,6 +400,14 @@ export function applyReview(verses: Verse[], review: Review): number[] {
   const changedText: number[] = [];
   const byVerse = new Map<number, number[]>();
   review.tokens.forEach((t, k) => byVerse.set(t.verse, [...(byVerse.get(t.verse) ?? []), k]));
+  // Where the next verse starts (its first word), for how long the last word of a verse may last
+  const nextStart = (vi: number): number | undefined => {
+    for (let j = vi + 1; j < verses.length; j++) {
+      const first = byVerse.get(j)?.[0];
+      if (first !== undefined) return starts[first];
+    }
+    return undefined;
+  };
   for (const [vi, indexes] of byVerse) {
     const verse = verses[vi]!;
     const lines: Line[] = [];
@@ -417,6 +425,18 @@ export function applyReview(verses: Verse[], review: Review): number[] {
     if (indexes.some((k) => review.edited.has(k))) {
       verse.text = built.map((l) => l.text).join("\n");
       changedText.push(vi);
+    }
+    // The last word of a verse lasts a little (0.8 s, never less than 0.3 s) but ends before the next verse starts, like the
+    // server's timing; without this it would end 0.3 s after it starts and its fill would run too fast
+    const lastWord = built.at(-1)?.words.at(-1);
+    if (lastWord) {
+      const next = nextStart(vi);
+      const cap = next === undefined ? Infinity : next - 0.1;
+      const end = Math.max(lastWord.start_time + 0.3, Math.min(lastWord.start_time + 0.8, cap));
+      lastWord.end_time = end;
+      // A verse that was left on screen longer than that (its omitted lines are sung) stays as it was
+      const old = verse.end_time;
+      verse.end_time = typeof old === "number" && old > end && old <= cap ? old : round2(end);
     }
     verse.lines = built;
     refreshWordTimes(verse as Verse & { lines: Line[] });
