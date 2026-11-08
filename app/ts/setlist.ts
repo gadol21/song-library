@@ -3,7 +3,7 @@ import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
 import { $, $one, icon } from "./dom.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
-import { formatTime } from "./format.ts";
+import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
 import { moveItem, orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
@@ -23,8 +23,13 @@ export function setupSetlist(): void {
     schedulePerformanceSave();
   });
   $("perf-date").addEventListener("input", (e) => {
-    perfState.current.date = (e.target as HTMLInputElement).value;
+    const iso = dmyToIso((e.target as HTMLInputElement).value);
+    if (!iso) return; // still typing, or not a date: keep the last good one
+    perfState.current.date = iso;
     schedulePerformanceSave();
+  });
+  $("perf-date").addEventListener("blur", () => {
+    $("perf-date").value = isoToDmy(perfState.current.date);
   });
   $("btn-new-performance").addEventListener("click", async () => {
     await flushPerformanceSave();
@@ -153,7 +158,7 @@ function renderPerformanceList(): void {
       item,
       html`
       <span class="perf-item-title">${p.title || "הופעה"}</span>
-      <span class="perf-item-meta">${p.date || ""} · ${count} שירים</span>
+      <span class="perf-item-meta">${isoToDmy(p.date || "")} · ${count} שירים</span>
     `,
     );
     item.onclick = () => selectPerformance(p.id);
@@ -171,7 +176,7 @@ function loadPerformanceIntoState(perf: Performance): void {
     ...performanceColors(perf),
   };
   $("perf-title").value = perfState.current.title;
-  $("perf-date").value = perfState.current.date;
+  $("perf-date").value = isoToDmy(perfState.current.date);
   renderSetlistQueue();
   renderSetlistAvailableSongs();
   renderPerformanceList();
@@ -187,7 +192,7 @@ function resetPerformance(): void {
     ...DEFAULT_PERF_COLORS,
   };
   $("perf-title").value = perfState.current.title;
-  $("perf-date").value = perfState.current.date;
+  $("perf-date").value = isoToDmy(perfState.current.date);
   renderSetlistQueue();
   renderSetlistAvailableSongs();
   renderPerformanceList();
