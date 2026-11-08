@@ -461,10 +461,10 @@ struct Para<'a> {
     line_spacing: Option<f64>,
 }
 
-/// A paragraph's properties: right-aligned right-to-left if it has Hebrew, otherwise centered.
+/// A paragraph's properties: always centered; right-to-left reading order if it has Hebrew.
 fn paragraph_props(p: &Para) -> Result<String, String> {
     let align = if detect_language(p.text) == "he" {
-        r#"algn="r" rtl="1""#
+        r#"algn="ctr" rtl="1""#
     } else {
         r#"algn="ctr""#
     };
