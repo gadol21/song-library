@@ -18,8 +18,6 @@ import { showToast } from "./toast.ts";
 // from the transcript of this recording.
 
 const COUNT_IN_SECONDS = 3;
-/** after the karaoke version ends the recording goes on a little, for words sung after the music */
-const TAIL_SECONDS = 1.5;
 
 interface Session {
   ctx: AudioContext;
@@ -130,6 +128,7 @@ async function startRecording(): Promise<void> {
     const karaokeStartFrame = Math.round(startAt * ctx.sampleRate);
     source.start(startAt);
 
+    const duration = karaoke.duration;
     const timers: number[] = [];
     let finished = false;
     const finish = (save: boolean) => {
@@ -157,7 +156,7 @@ async function startRecording(): Promise<void> {
         $("record-level").hidden = true;
         $("record-lyrics").hidden = true;
         setButton(false);
-        if (save) void saveRecording(chunks, karaokeStartFrame, latency, rate);
+        if (save) void saveRecording(chunks, karaokeStartFrame, latency, rate, duration);
         else {
           setStatus("");
           updateRecordingUi();
@@ -168,8 +167,12 @@ async function startRecording(): Promise<void> {
 
     // Count in, then the elapsed time; after the song ends the recording stops by itself
     const began = performance.now();
-    const duration = karaoke.duration;
-    source.onended = () => timers.push(window.setTimeout(() => finish(true), TAIL_SECONDS * 1000));
+    // The recording ends with the karaoke version. The voice of its last moments reaches the microphone a little late, so
+    // capturing goes on for that latency, and the saved recording is cut at the karaoke's length.
+    source.onended = () => {
+      const latency = totalLatencySeconds(ctx!.outputLatency || ctx!.baseLatency, undefined);
+      timers.push(window.setTimeout(() => finish(true), latency * 1000 + 150));
+    };
     timers.push(
       window.setInterval(() => {
         const t = (performance.now() - began) / 1000 - COUNT_IN_SECONDS;
@@ -196,10 +199,10 @@ async function startRecording(): Promise<void> {
 }
 
 /** Puts the recording on the karaoke timeline, stores it as a 16 kHz WAV and makes it the song's singer version */
-async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number, latencySeconds: number, rate: number): Promise<void> {
+async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number, latencySeconds: number, rate: number, maxSeconds: number): Promise<void> {
   setStatus("שומר את ההקלטה…");
   try {
-    const samples = assembleOnKaraokeTimeline(chunks, karaokeStartFrame, latencySeconds * rate);
+    const samples = assembleOnKaraokeTimeline(chunks, karaokeStartFrame, latencySeconds * rate, Math.floor(maxSeconds * rate));
     if (samples.length < rate) throw new Error("ההקלטה קצרה מדי");
     const mono = await resample(samples, rate, RECORDING_SAMPLE_RATE);
     const title = $("song-title").value.trim();

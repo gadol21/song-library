@@ -27,18 +27,20 @@ export function totalLatencySeconds(outputLatency: number | undefined, inputLate
 /**
  * The samples of the singer's recording on the karaoke timeline: sample 0 is the moment the karaoke version starts to sound,
  * `latencyFrames` are skipped because the voice arrives that much late, and the recording ends with the last captured sample.
- * Frames nobody captured stay silent.
+ * Frames nobody captured stay silent. `maxFrames` (the karaoke version's length) cuts the recording there.
  */
-export function assembleOnKaraokeTimeline(chunks: CapturedChunk[], karaokeStartFrame: number, latencyFrames: number): Float32Array {
+export function assembleOnKaraokeTimeline(chunks: CapturedChunk[], karaokeStartFrame: number, latencyFrames: number, maxFrames = Infinity): Float32Array {
   const origin = karaokeStartFrame + Math.max(0, Math.round(latencyFrames));
   let end = origin;
   for (const chunk of chunks) end = Math.max(end, chunk.frame + chunk.samples.length);
+  end = Math.min(end, origin + maxFrames);
   const out = new Float32Array(end - origin);
   for (const chunk of chunks) {
     const at = chunk.frame - origin;
     const skip = Math.max(0, -at);
-    if (skip >= chunk.samples.length) continue;
-    out.set(skip ? chunk.samples.subarray(skip) : chunk.samples, at + skip);
+    const take = Math.min(chunk.samples.length, out.length - at); // nothing past the end
+    if (skip >= take) continue;
+    out.set(chunk.samples.subarray(skip, take), at + skip);
   }
   return out;
 }
