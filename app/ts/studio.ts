@@ -10,7 +10,8 @@ import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import { scheduleVerseSync } from "./verse-sync.ts";
 import { handleWordKey } from "./word-editor.ts";
-import { moveVerseStart } from "./words.ts";
+import { moveVerseStart, refreshWordTimes, startVerseWords, tapWord, verseHasWords, verseWords, wordCount } from "./words.ts";
+import { round2 } from "./format.ts";
 
 // The studio tab: playing the song while the verses are timed by tapping.
 
@@ -34,6 +35,8 @@ export function setupStudio(): void {
 
   // Play/Pause
   playBtn.addEventListener("click", () => {
+    // The button must not keep the focus: Space would activate it again (and word keys ignore focused buttons)
+    playBtn.blur();
     if (audio.paused) {
       audio.play();
     } else {
@@ -42,12 +45,16 @@ export function setupStudio(): void {
   });
 
   $("btn-stop").addEventListener("click", () => {
+    $("btn-stop").blur();
     audio.pause();
     audio.currentTime = 0;
   });
 
   // Tap-to-Sync: Big Button Click
-  tapBtn.addEventListener("click", () => recordTapTimestamp());
+  tapBtn.addEventListener("click", () => {
+    tapBtn.blur();
+    recordTapTimestamp();
+  });
 
   // Tap-to-Sync: Spacebar listener
   window.addEventListener("keydown", (e) => {
@@ -63,6 +70,13 @@ export function setupStudio(): void {
       e.preventDefault();
       recordTapTimestamp();
     }
+  });
+
+  // A button that still has the focus (after a click or Tab) would also be activated by the Space key's release
+  window.addEventListener("keyup", (e) => {
+    if (app.activeTab !== "studio" || e.code !== "Space") return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === "BUTTON" && !target.closest("#verses-list")) e.preventDefault();
   });
 
   // Audio Events
@@ -106,6 +120,7 @@ export function setupStudio(): void {
       delete v.lines;
     });
     studio.nextUntimedIndex = 0;
+    studio.tapProgress = null;
     renderVersesList();
     updateLivePreview(audio.currentTime);
     showToast("התזמונים אופסו", "info");
@@ -133,6 +148,21 @@ export function syncFilePicker(input: HTMLInputElement): void {
   picker.classList.toggle("has-file", !!file);
 }
 
+/** The verse before the one that starts at `start` ends before it (its last word + 0.8 s at most) */
+function endPreviousVerse(start: number): void {
+  const prev = studio.verses[studio.nextUntimedIndex - 1];
+  if (!prev || prev.start_time === null) return;
+  if (verseHasWords(prev)) {
+    const words = verseWords(prev);
+    const lastStart = words[words.length - 1]!.word.start_time;
+    prev.end_time = round2(Math.max(lastStart + 0.1, Math.min(lastStart + 0.8, start - 0.1)));
+    refreshWordTimes(prev);
+  } else if (!prev.end_time || prev.end_time < prev.start_time) {
+    prev.end_time = Math.max(prev.start_time + 1.0, start - 0.2);
+    delete prev.lines;
+  }
+}
+
 function recordTapTimestamp(): void {
   const audio = $("studio-audio");
   if (audio.paused) {
@@ -145,20 +175,27 @@ function recordTapTimestamp(): void {
     return;
   }
 
-  const curTime = Number(audio.currentTime.toFixed(1));
+  const curTime = round2(audio.currentTime);
   const verse = studio.verses[studio.nextUntimedIndex]!;
-  moveVerseStart(verse, curTime);
 
-  // Set previous verse end time
-  if (studio.nextUntimedIndex > 0) {
-    const prev = studio.verses[studio.nextUntimedIndex - 1]!;
-    if (!prev.end_time || prev.end_time < prev.start_time!) {
-      prev.end_time = Math.max(prev.start_time! + 1.0, curTime - 0.2);
-      delete prev.lines;
-    }
+  // Each tap sets the start of the next word of the verse; the first tap of a verse also starts the verse
+  const progress = studio.tapProgress;
+  if (progress && progress.verseId === verse.id && verseHasWords(verse) && progress.next < wordCount(verse)) {
+    const last = tapWord(verse, progress.next, curTime);
+    studio.tapProgress = last ? null : { verseId: verse.id, next: progress.next + 1 };
+    if (last) studio.nextUntimedIndex++;
+  } else if (startVerseWords(verse, curTime) && verseHasWords(verse)) {
+    endPreviousVerse(curTime);
+    const last = tapWord(verse, 0, curTime);
+    studio.tapProgress = last ? null : { verseId: verse.id, next: 1 };
+    if (last) studio.nextUntimedIndex++;
+  } else {
+    // No words to tap: the tap just starts the verse
+    moveVerseStart(verse, curTime);
+    endPreviousVerse(curTime);
+    studio.tapProgress = null;
+    studio.nextUntimedIndex++;
   }
-
-  studio.nextUntimedIndex++;
   renderVersesList();
   updateLivePreview(curTime);
 
