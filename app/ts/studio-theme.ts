@@ -48,9 +48,15 @@ export function effectiveTextColor(): string {
   return effectiveColor("text_color");
 }
 
+// Writing to a color input that is open (the eyedropper sends an input event for every pixel it passes over)
+// resets the browser's picker and ends the eyedropper, so only write when the value really differs.
+function setColorValue(input: HTMLInputElement, color: string): void {
+  if (input.value.toLowerCase() !== color.toLowerCase()) input.value = color;
+}
+
 export function updateSongThemeUi(): void {
   for (const key of COLOR_KEYS) {
-    $(SONG_COLOR_INPUTS[key]).value = effectiveColor(key);
+    setColorValue($(SONG_COLOR_INPUTS[key]), effectiveColor(key));
   }
   // Only the colors that matter for the chosen theme are shown
   for (const field of document.querySelectorAll<HTMLElement>("#color-settings .color-field")) {
@@ -62,7 +68,7 @@ export function updateSongThemeUi(): void {
   $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null || studio.textBg !== null);
   $("song-text-bg-on").checked = studio.textBg !== null;
   $("song-text-bg-color").disabled = studio.textBg === null;
-  $("song-text-bg-color").value = studio.textBg ?? "#000000";
+  setColorValue($("song-text-bg-color"), studio.textBg ?? "#000000");
   $("color-settings-hint").innerText = THEME_COLOR_HINTS[studio.theme];
   $("song-bg-color-label").innerText = studio.theme === "spotlight" ? "צבע הבמה" : "צבע רקע";
   const warning = $("ai-background-warning");
