@@ -126,6 +126,7 @@ function applyAndClose(): void {
       $("song-raw-lyrics").value = studio.verses.map((v) => v.text).join("\n\n");
     }
     studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+    studio.tapProgress = null;
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
   } catch (err) {

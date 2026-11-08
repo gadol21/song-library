@@ -184,6 +184,7 @@ export function resetStudio(): void {
   studio.verses = [];
   forgetRemovedVerses();
   studio.nextUntimedIndex = 0;
+  studio.tapProgress = null;
   $("song-title").value = "";
   $("song-artist").value = "";
   updateAiLyricsButton();

@@ -83,6 +83,7 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
     }
     studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+    studio.tapProgress = null;
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
@@ -207,6 +208,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       applyRetiming(studio.verses, verse, { start_time: timing.start_time, end_time: timing.end_time }, data.lines && data.lines[at]);
       if (studio.selectedWord && studio.selectedWord.verseId === verse.id) studio.selectedWord = null;
       studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+      studio.tapProgress = null;
       renderVersesList();
       updateLivePreview(audio.currentTime);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
