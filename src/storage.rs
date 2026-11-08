@@ -103,6 +103,7 @@ pub const BACKGROUND_FILE: &str = "background.png";
 pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
+    let _refresh = RefreshOnDrop(song_id.to_string());
     std::fs::write(folder.join(BACKGROUND_FILE), png)
 }
 
@@ -112,6 +113,7 @@ pub const TRANSCRIPT_FILE: &str = "transcript.json";
 pub fn save_transcript(song_id: &str, json: &Value) -> std::io::Result<()> {
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
+    let _refresh = RefreshOnDrop(song_id.to_string());
     std::fs::write(
         folder.join(TRANSCRIPT_FILE),
         serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?,
@@ -194,32 +196,94 @@ fn read_song(path: &Path) -> Result<Song, String> {
     read_json(path).map(Song::from_dict)
 }
 
-/// What the library list has parsed from each song.json, with the file's modified time and size when it was read. A
-/// file that has changed (any writer: a save, the tempo worker, a hand edit) no longer matches and is read again, so
-/// nothing has to remember to clear this.
-type SongCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Song)>;
-static SONG_CACHE: std::sync::Mutex<Option<SongCache>> = std::sync::Mutex::new(None);
+/// Every song as the library list shows it (song.json plus the flags found in its folder), kept in memory. The folders
+/// are read once, the first time the list is needed; after that the list is answered from here and every write to a song
+/// goes through `refresh_entry`, which reads that one folder again. So a change made to the files by anything but this
+/// process is not seen until the app restarts.
+struct Library {
+    songs: std::collections::BTreeMap<String, Song>,
+}
 
-/// `read_song` for the list: parsed only when the file is new or has changed since the last time
-fn read_song_cached(path: &Path) -> Result<Song, String> {
-    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    let stamp = meta.modified().ok().map(|m| (m, meta.len()));
-    let mut guard = SONG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let cache = guard.get_or_insert_with(Default::default);
-    if let (Some((modified, len)), Some((m, l, song))) = (stamp, cache.get(path)) {
-        if *m == modified && *l == len {
-            return Ok(song.clone());
+impl Library {
+    fn load() -> Library {
+        let mut songs = std::collections::BTreeMap::new();
+        if let Ok(entries) = std::fs::read_dir(&paths().songs) {
+            for entry in entries.flatten() {
+                if let Some(song) = listed_song(&entry.path()) {
+                    songs.insert(file_name(&entry.path()), song);
+                }
+            }
         }
+        Library { songs }
     }
-    drop(guard);
-    let song = read_song(path)?;
-    if let Some((modified, len)) = stamp {
-        let mut guard = SONG_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .get_or_insert_with(Default::default)
-            .insert(path.to_path_buf(), (modified, len, song.clone()));
+
+    /// The songs whose title or artist contains `search` (all when none), by title
+    fn search(&self, search: Option<&str>) -> Vec<Song> {
+        let needle = search.filter(|s| !s.is_empty()).map(py::lower);
+        let mut found: Vec<Song> = self
+            .songs
+            .values()
+            .filter(|song| {
+                needle.as_ref().is_none_or(|s| {
+                    py::lower(song.title()).contains(s.as_str())
+                        || py::lower(song.artist()).contains(s.as_str())
+                })
+            })
+            .cloned()
+            .collect();
+        found.sort_by_key(|s| py::lower(s.title()));
+        found
     }
-    Ok(song)
+}
+
+static LIBRARY: std::sync::RwLock<Option<Library>> = std::sync::RwLock::new(None);
+
+/// A song read from its folder the way the list shows it; None when the folder holds no readable song
+fn listed_song(folder: &Path) -> Option<Song> {
+    let json_file = folder.join("song.json");
+    if !folder.is_dir() || !json_file.exists() {
+        return None;
+    }
+    let mut data = match read_song(&json_file) {
+        Ok(d) => d,
+        Err(e) => {
+            log::error(&format!("Error reading {}: {}", json_file.display(), e));
+            return None;
+        }
+    };
+    let audio = audio_files(folder);
+    data.has_audio = Some(!audio.is_empty());
+    data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
+    data.has_singer = Some(!singer_files(folder).is_empty());
+    data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
+    data.has_video = Some(!video_files(folder).is_empty());
+    if let Some(first) = audio.first() {
+        data.audio_filename = Some(file_name(first));
+    }
+    Some(data)
+}
+
+/// Read one song's folder again into the library (or drop it when it is gone). Called after anything that wrote to the
+/// folder, also when that failed halfway. Does nothing while the library has not been loaded: its first load reads the
+/// folders as they are by then.
+fn refresh_entry(song_id: &str) {
+    let mut guard = LIBRARY.write().unwrap_or_else(|e| e.into_inner());
+    let Some(library) = guard.as_mut() else {
+        return;
+    };
+    match listed_song(&paths().songs.join(song_id)) {
+        Some(song) => library.songs.insert(song_id.to_string(), song),
+        None => library.songs.remove(song_id),
+    };
+}
+
+/// Refreshes a song's entry when dropped, so every way out of a write (an early `?` too) leaves the library right
+struct RefreshOnDrop(String);
+
+impl Drop for RefreshOnDrop {
+    fn drop(&mut self) {
+        refresh_entry(&self.0);
+    }
 }
 
 fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
@@ -234,44 +298,14 @@ fn file_name(path: &Path) -> String {
 
 pub fn list_songs(search: Option<&str>) -> Vec<Song> {
     ensure_dirs();
-    let mut songs = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&paths().songs) else {
-        return songs;
-    };
-    for entry in entries.flatten() {
-        let folder = entry.path();
-        let json_file = folder.join("song.json");
-        if !folder.is_dir() || !json_file.exists() {
-            continue;
+    {
+        let guard = LIBRARY.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(library) = guard.as_ref() {
+            return library.search(search);
         }
-        let mut data = match read_song_cached(&json_file) {
-            Ok(d) => d,
-            Err(e) => {
-                log::error(&format!("Error reading {}: {}", json_file.display(), e));
-                continue;
-            }
-        };
-        let audio = audio_files(&folder);
-        data.has_audio = Some(!audio.is_empty());
-        data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
-        data.has_singer = Some(!singer_files(&folder).is_empty());
-        data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
-        data.has_video = Some(!video_files(&folder).is_empty());
-        if let Some(first) = audio.first() {
-            data.audio_filename = Some(file_name(first));
-        }
-        if let Some(s) = search.filter(|s| !s.is_empty()) {
-            let s = py::lower(s);
-            let title = py::lower(data.title());
-            let artist = py::lower(data.artist());
-            if !title.contains(&s) && !artist.contains(&s) {
-                continue;
-            }
-        }
-        songs.push(data);
     }
-    songs.sort_by_key(|s| py::lower(s.title()));
-    songs
+    let mut guard = LIBRARY.write().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(Library::load).search(search)
 }
 
 pub fn get_song(song_id: &str) -> Option<Song> {
@@ -333,6 +367,7 @@ pub fn set_bpm_if_absent(song_id: &str, bpm: Option<f64>) -> std::io::Result<boo
 fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Result<bool> {
     let json_file = paths().songs.join(song_id).join("song.json");
     let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
     let Ok(mut data) = read_song(&json_file) else {
         return Ok(false);
     };
@@ -389,6 +424,7 @@ pub fn save_song(
         song.id = unused_song_id(song.title.as_deref().unwrap_or("untitled"));
     }
     let song_id = song.id.clone();
+    let _refresh = RefreshOnDrop(song_id.clone());
 
     // Duration covers the verses (3 s after the last one ends)
     if !song.verses.is_empty() {
@@ -477,6 +513,7 @@ pub fn import_video_song(
         return Err(duplicate_song_message(title));
     }
     let id = unused_song_id(title);
+    let _refresh = RefreshOnDrop(id.clone());
     let folder = paths().songs.join(&id);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let ext = video
@@ -509,6 +546,7 @@ pub fn import_video_song(
 
 pub fn delete_song(song_id: &str) -> bool {
     let folder = paths().songs.join(song_id);
+    let _refresh = RefreshOnDrop(song_id.to_string());
     folder.is_dir() && std::fs::remove_dir_all(&folder).is_ok()
 }
 
@@ -649,16 +687,47 @@ mod tests {
         assert_eq!(format_lrc_time(0.0), "[00:00.00]");
     }
 
+    fn library_of(dir: &Path, songs: &[(&str, &str, &str)]) -> Library {
+        for (id, title, artist) in songs {
+            let folder = dir.join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            let json = json!({"title": title, "artist": artist}).to_string();
+            std::fs::write(folder.join("song.json"), json).unwrap();
+        }
+        let mut library = Library {
+            songs: Default::default(),
+        };
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            if let Some(song) = listed_song(&entry.path()) {
+                library.songs.insert(file_name(&entry.path()), song);
+            }
+        }
+        library
+    }
+
     #[test]
-    fn cached_song_is_read_again_when_its_file_changes() {
-        let dir = std::env::temp_dir().join(format!("sing-cache-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("song.json");
-        std::fs::write(&file, r#"{"title":"One"}"#).unwrap();
-        assert_eq!(read_song_cached(&file).unwrap().title(), "One");
-        assert_eq!(read_song_cached(&file).unwrap().title(), "One");
-        std::fs::write(&file, r#"{"title":"Second"}"#).unwrap();
-        assert_eq!(read_song_cached(&file).unwrap().title(), "Second");
+    fn library_search_finds_by_title_or_artist_sorted_by_title() {
+        let dir = std::env::temp_dir().join(format!("sing-library-test-{}", std::process::id()));
+        let library = library_of(
+            &dir,
+            &[
+                ("b", "Stand By Me", "Ben E. King"),
+                ("a", "Hello", "Adele"),
+                ("c", "King of Kings", "Someone"),
+            ],
+        );
+        let titles = |s: Option<&str>| -> Vec<String> {
+            library
+                .search(s)
+                .iter()
+                .map(|x| x.title().to_string())
+                .collect()
+        };
+        assert_eq!(titles(None), ["Hello", "King of Kings", "Stand By Me"]);
+        assert_eq!(titles(Some("KING")), ["King of Kings", "Stand By Me"]);
+        assert_eq!(titles(Some("adele")), ["Hello"]);
+        assert!(titles(Some("zzz")).is_empty());
+        assert_eq!(library.songs["a"].has_audio, Some(false));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
