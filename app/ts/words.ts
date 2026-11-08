@@ -115,6 +115,16 @@ export function startVerseWords(verse: Verse, start: number): boolean {
   return true;
 }
 
+/** Forget the times of the words from `index` on: they get placeholder times after the word before and are tapped again */
+export function clearWordsFrom(verse: VerseWithWords, index: number): void {
+  const all = verseWords(verse);
+  for (let j = Math.max(1, index); j < all.length; j++) {
+    all[j]!.word.start_time = round2(all[j - 1]!.word.start_time + PROVISIONAL_STEP);
+  }
+  verse.end_time = null;
+  refreshWordTimes(verse);
+}
+
 /** The number of words of a verse prepared with startVerseWords */
 export function wordCount(verse: VerseWithWords): number {
   return verseWords(verse).length;

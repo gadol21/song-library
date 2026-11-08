@@ -5,7 +5,15 @@ import { studio } from "./state.ts";
 import { retimeVerseWithAi } from "./studio-ai.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { isVerseTimed } from "./verses.ts";
-import { nudgeSelectedWord, playFromSelectedWord, selectWord, stampSelectedWord, wordEditorHtml } from "./word-editor.ts";
+import {
+  clearVerseTiming,
+  nudgeSelectedWord,
+  playFromSelectedWord,
+  retimeFromSelectedWord,
+  selectWord,
+  stampSelectedWord,
+  wordEditorHtml,
+} from "./word-editor.ts";
 import { moveVerseStart, verseHasWords } from "./words.ts";
 
 // The studio's list of verses: each with its start time, nudge buttons, and the word editor when the verse has word timing.
@@ -51,6 +59,7 @@ export function renderVersesList(): void {
             <button class="mini-btn btn-nudge-plus" title="אחר ב-0.5 שניות">+0.5</button>
             <button class="icon-btn icon-btn-sm btn-set-now" title="קבע לזמן הנוכחי">${icon("timer")}</button>
             <button class="icon-btn icon-btn-sm btn-seek" title="נגן מבית זה" ${isTimed ? "" : "disabled"}>${icon("play")}</button>
+            <button class="mini-btn btn-clear-verse" title="נקה את התזמון של בית זה כדי לתזמן אותו שוב ברווח" ${isTimed ? "" : "disabled"}>${icon("eraser")}<span>נקה</span></button>
             <button class="mini-btn btn-retime" title="תמלל ותזמן מחדש את המילים של בית זה עם AI">${icon("sparkles")}<span>תזמן מילים</span></button>
             ${hasWords ? html`<button class="mini-btn btn-words" title="כוון את התזמון של כל מילה" aria-expanded="${String(open)}">${icon(open ? "up" : "down")}<span>מילים</span></button>` : ""}
           </div>
@@ -79,6 +88,7 @@ export function renderVersesList(): void {
         audio.play();
       }
     };
+    $one(".btn-clear-verse", row).onclick = () => clearVerseTiming(verse);
     $one(".btn-retime", row).onclick = () => retimeVerseWithAi(verse);
     if (hasWords) {
       $one(".btn-words", row).onclick = () => {
@@ -98,6 +108,7 @@ export function renderVersesList(): void {
           if (act === "nudge") nudgeSelectedWord(Number(btn.dataset.delta));
           else if (act === "stamp") stampSelectedWord();
           else if (act === "play") playFromSelectedWord();
+          else if (act === "clear") retimeFromSelectedWord();
         };
       });
     }

@@ -4,8 +4,9 @@ import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { renderVersesList } from "./studio-verses.ts";
-import type { WordRef } from "./types.ts";
-import { WORD_STEP, setWordStart, verseHasWords, verseWords } from "./words.ts";
+import type { Verse, WordRef } from "./types.ts";
+import { showToast } from "./toast.ts";
+import { WORD_STEP, clearWordsFrom, setWordStart, verseHasWords, verseWords } from "./words.ts";
 import type { VerseWithWords } from "./words.ts";
 
 // The word editor of the studio's verse list: one verse's words open for editing, one of them selected.
@@ -57,6 +58,37 @@ export function stampSelectedWord(): void {
   const next = all[i + 1];
   if (next) studio.selectedWord = { verseId: ctx.verse.id, li: next.li, wi: next.wi };
   afterWordEdit(false);
+}
+
+// Forget one verse's timing so that Space times it again (the verses around it keep theirs)
+export function clearVerseTiming(verse: Verse): void {
+  verse.start_time = null;
+  verse.end_time = null;
+  delete verse.lines;
+  if (studio.expandedVerseId === verse.id) studio.expandedVerseId = null;
+  studio.selectedWord = null;
+  studio.nextUntimedIndex = studio.verses.indexOf(verse);
+  studio.tapProgress = null;
+  afterWordEdit(false);
+  showToast(`התזמון של בית ${studio.nextUntimedIndex + 1} נוקה. הקש רווח כדי לתזמן אותו שוב`, "info");
+}
+
+// Forget the selected word's time and the times of the words after it: Space times them again, starting with this word
+export function retimeFromSelectedWord(): void {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const all = verseWords(ctx.verse);
+  const i = all.findIndex((r) => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
+  if (i === 0) {
+    clearVerseTiming(ctx.verse);
+    return;
+  }
+  clearWordsFrom(ctx.verse, i);
+  studio.selectedWord = null;
+  studio.nextUntimedIndex = studio.verses.indexOf(ctx.verse);
+  studio.tapProgress = { verseId: ctx.verse.id, next: i };
+  afterWordEdit(false);
+  showToast("הזמנים של המילה הזו ושל המילים שאחריה נוקו. הקש רווח כדי לתזמן אותן שוב", "info");
 }
 
 function moveWordSelection(step: number): void {
@@ -126,6 +158,7 @@ export function wordEditorHtml(verse: VerseWithWords): SafeHtml {
       <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${-WORD_STEP}" title="הקדם ב-0.05 שניות">−0.05</button>
       <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${WORD_STEP}" title="אחר ב-0.05 שניות">+0.05</button>
       <button type="button" class="mini-btn" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">${icon("timer")}<span>כעת</span></button>
+      <button type="button" class="mini-btn" data-word-act="clear" title="נקה את הזמן של המילה ושל המילים שאחריה, כדי לתזמן אותן שוב ברווח">${icon("eraser")}<span>נקה מכאן</span></button>
       <button type="button" class="mini-btn" data-word-act="play" title="נגן מהמילה הזו">${icon("play")}<span>מכאן</span></button>
     </div>
     <small class="word-hint">מקשים: <kbd>→</kbd> <kbd>←</kbd> בוחרים מילה · <kbd>,</kbd> <kbd>.</kbd> מזיזים ב-0.05 שנ' · <kbd>Enter</kbd> קובע לזמן הנוכחי · <kbd>רווח</kbd> מנגן ועוצר</small>`
