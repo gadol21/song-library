@@ -303,7 +303,13 @@ export function giveToken(review: Review, index: number): void {
 
 /** The heard word is not in the song: the lyric words the group had go to the group after it (or wait with no heard word) */
 export function dropGroupWords(review: Review, index: number): void {
-  while (review.groups[index] && review.groups[index]!.tokens > 0) giveToken(review, index);
+  const group = review.groups[index];
+  if (!group || group.tokens === 0) return;
+  const next = review.groups[index + 1];
+  if (next) next.tokens += group.tokens;
+  else review.groups.push({ heard: 0, tokens: group.tokens });
+  group.tokens = 0;
+  tidy(review);
 }
 
 /** Change a word of the lyrics by hand (what is around its letters, such as a comma, stays) */
@@ -418,8 +424,9 @@ export function applyReview(verses: Verse[], review: Review): number[] {
   // A verse ends before the next one starts
   verses.forEach((verse, i) => {
     const next = verses.slice(i + 1).find((v) => typeof v.start_time === "number");
-    if (!next || typeof verse.end_time !== "number" || !verse.lines?.length) return;
-    const lastStart = verse.lines[verse.lines.length - 1]!.words.at(-1)!.start_time;
+    if (!next || typeof verse.end_time !== "number") return;
+    const lastStart = verse.lines?.at(-1)?.words?.at(-1)?.start_time;
+    if (typeof lastStart !== "number") return;
     if (verse.end_time > next.start_time! - 0.1) verse.end_time = round2(Math.max(lastStart + 0.1, next.start_time! - 0.1));
   });
   return changedText;
