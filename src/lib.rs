@@ -34,5 +34,6 @@ pub mod ui_settings;
 pub mod update;
 pub mod video;
 pub mod vocals;
+pub mod word_fill;
 pub mod word_timing;
 pub mod youtube;

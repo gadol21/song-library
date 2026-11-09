@@ -305,6 +305,7 @@ struct SlideXml {
     audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
     video: Option<(u32, f64)>, // (shape id of the video object, its length in seconds): plays by itself when the slide appears
     words: Option<WordAnim>,
+    verse_box: Option<u32>, // shape id of the lyrics box, which word animation replaces by one box per word
     background: Option<String>, // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>, // (type, target); rId1 is the layout
 }
@@ -318,6 +319,7 @@ impl SlideXml {
             audio: None,
             video: None,
             words: None,
+            verse_box: None,
             background: None,
             rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())],
         }
@@ -406,6 +408,38 @@ impl SlideXml {
             p = paragraphs.concat()
         ));
         id
+    }
+
+    /// A box that holds one line of text exactly as wide as its text (no insets, no wrapping, no resizing), so the
+    /// text stands where the box does.
+    fn word_box(&mut self, b: (f64, f64, f64, f64), paragraph: &str) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.shapes.push_str(&format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Word {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
+            id = id,
+            n = id - 1,
+            x = inches(b.0),
+            y = inches(b.1),
+            cx = inches(b.2),
+            cy = inches(b.3),
+            p = paragraph
+        ));
+        id
+    }
+
+    /// Take the lyrics box out of the slide (its words are then shown by boxes of their own).
+    fn remove_verse_box(&mut self) {
+        let Some(id) = self.verse_box.take() else {
+            return;
+        };
+        let marker = format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" "#, id);
+        if let Some(start) = self.shapes.find(&marker) {
+            if let Some(len) = self.shapes[start..].find("</p:sp>") {
+                self.shapes
+                    .replace_range(start..start + len + "</p:sp>".len(), "");
+            }
+        }
     }
 
     fn rel(&mut self, kind: &str, target: &str) -> String {
@@ -522,56 +556,6 @@ fn paragraph(p: &Para) -> Result<String, String> {
             ));
         }
     }
-    Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
-}
-
-/// A lyrics line in which only the letters numbered `from..to` (counting non-whitespace characters from `first_letter`
-/// at the line's start) are shown; the rest keeps its place but has no fill. Laid out exactly like `paragraph`.
-fn reveal_paragraph(
-    p: &Para,
-    first_letter: usize,
-    from: usize,
-    to: usize,
-) -> Result<String, String> {
-    let hidden = format!(
-        r#"<a:rPr sz="{}"{}><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#,
-        font_sz(p.size_pt)?,
-        if p.bold { r#" b="1""# } else { "" }
-    );
-    let flush = |runs: &mut String, text: &mut String, shown: bool| {
-        if !text.is_empty() {
-            runs.push_str(&format!(
-                "<a:r>{}<a:t>{}</a:t></a:r>",
-                if shown { "" } else { hidden.as_str() },
-                xml_text(text)
-            ));
-            text.clear();
-        }
-    };
-    let mut runs = String::new();
-    let mut text = String::new();
-    let mut shown = false;
-    let mut letter = first_letter;
-    for c in p.text.chars() {
-        if c == '\n' || c == '\u{0b}' {
-            flush(&mut runs, &mut text, shown);
-            runs.push_str("<a:br/>");
-            continue;
-        }
-        // Whitespace has no ink: it takes the state of the letter before it
-        let now = if c.is_whitespace() {
-            shown
-        } else {
-            letter += 1;
-            (from..to).contains(&(letter - 1))
-        };
-        if now != shown {
-            flush(&mut runs, &mut text, shown);
-            shown = now;
-        }
-        text.push(c);
-    }
-    flush(&mut runs, &mut text, shown);
     Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
 }
 
@@ -699,7 +683,7 @@ fn verse_slide(
         &theme.text_color,
         theme.text_bg_color.as_deref(),
     )?;
-    s.textbox(VERSE_BOX, &paras);
+    s.verse_box = Some(s.textbox(VERSE_BOX, &paras));
     Ok(s)
 }
 
@@ -775,78 +759,75 @@ fn auto_advance(seconds: f64) -> String {
     )
 }
 
-/// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
-/// range of characters ends up coloring the whole line at once), so the fill is built from whole shapes: over the plain
-/// lyrics lie boxes with the same text in the highlight color, each showing just one letter, and each appearing at its
-/// time. The finished boxes stay, so the word fills in letter by letter. Appearing is instant, so the change of color
-/// is sharp and never touches the next letter early (a "Wipe" effect was tried and has a soft edge several words wide
-/// that bleeds into the next word, which PowerPoint offers no way to change).
+/// Word-by-word coloring of a verse slide, see `word_fill.rs`: the lyrics are one small box per word and each sung part
+/// is covered by colored copies of itself, each showing a little more of it and appearing at its time. Appearing is
+/// instant, so the edge of the color is sharp and crosses the word steadily, like the video's, and it never touches
+/// the next word early (PowerPoint's "Wipe" has a soft edge several words wide, which is why it is not used).
 struct WordAnim {
     boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
 }
 
-/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) appear
-/// `delay_ms` after the slide does.
-#[derive(Debug, PartialEq)]
-struct Reveal {
-    delay_ms: i64,
-    from: usize,
-    to: usize,
+/// Seconds of a word's time between one colored copy and the next, and the most copies a verse may have (past that
+/// the steps are made longer): a copy is a small box, about 1 KB of XML.
+const STEP_SECONDS: f64 = 0.05;
+const MAX_STEPS_PER_VERSE: usize = 600;
+
+/// The text fill of a colored copy: the first `progress` (0 to 1) of the text, from the right edge if `rtl`, in
+/// `color`, and nothing after it. A gradient with two stops at one place is a sharp edge there, and a text gradient
+/// spans the text of the box it is in (the box of one word), so `progress` is the fraction of the word. Everything
+/// colored is a plain fill.
+fn part_fill(color: &str, progress: f64, rtl: bool) -> String {
+    let c = hex(color);
+    let solid = format!(r#"<a:srgbClr val="{c}"/>"#);
+    if progress >= 1.0 {
+        return format!("<a:solidFill>{solid}</a:solidFill>");
+    }
+    let clear = format!(r#"<a:srgbClr val="{c}"><a:alpha val="0"/></a:srgbClr>"#);
+    // The side that is colored first, and the one that is not
+    let (on, off, edge) = if rtl {
+        (&clear, &solid, 1.0 - progress)
+    } else {
+        (&solid, &clear, progress)
+    };
+    let edge = py::round_int(edge.clamp(0.0, 1.0) * 100000.0);
+    format!(
+        r#"<a:gradFill flip="none" rotWithShape="1"><a:gsLst><a:gs pos="0">{on}</a:gs><a:gs pos="{edge}">{on}</a:gs><a:gs pos="{edge}">{off}</a:gs><a:gs pos="100000">{off}</a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>"#
+    )
 }
 
-/// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
-/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown one at a time, in
-/// equal parts of the time from its start to its end (the video's fill reaches the letters at the same times), each
-/// switching at once: nothing is partly colored, and nothing of the next word shows before its own start.
-/// `appears` is the song time at which the verse's slide appears.
-fn word_reveals(verse: &Verse, appears: f64) -> Option<Vec<Reveal>> {
-    let steps = crate::video::karaoke_steps(verse)?;
-    let mut reveals = Vec::new();
-    for (start, end, before, n) in steps {
-        if n == 0 {
-            continue;
-        }
-        // A word timed as instant is shown at once
-        let pieces = if end > start { n } else { 1 };
-        let mut shown = before;
-        for j in 1..=pieces {
-            let to = before + (n * j).div_ceil(pieces);
-            let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
-            reveals.push(Reveal {
-                delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)),
-                from: shown,
-                to,
-            });
-            shown = to;
-        }
-    }
-    (!reveals.is_empty()).then_some(reveals)
+/// A one-line paragraph of colored text: centered, right to left if the line it is of is.
+fn part_paragraph(
+    text: &str,
+    size_pt: f64,
+    fill: &str,
+    rtl_paragraph: bool,
+) -> Result<String, String> {
+    Ok(format!(
+        r#"<a:p><a:pPr algn="ctr"{rtl}/><a:r><a:rPr sz="{sz}" b="1">{fill}<a:latin typeface="Arial"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"#,
+        rtl = if rtl_paragraph { r#" rtl="1""# } else { "" },
+        sz = font_sz(size_pt)?,
+        text = xml_text(text),
+    ))
 }
 
-/// The paragraphs of a lyrics box that shows only the letters `from..to` of the verse, in the given color.
-fn reveal_paragraphs(
-    verse: &Verse,
-    sizes: &Sizes,
-    color: &str,
-    from: usize,
-    to: usize,
-) -> Result<Vec<String>, String> {
-    let mut paras = Vec::new();
-    let mut first_letter = 0;
-    for line in verse.text_lines() {
-        let para = Para {
-            text: &line,
-            size_pt: sizes.verse,
-            bold: true,
-            color,
-            highlight: None,
-            space_before_pt: None,
-            line_spacing: Some(VERSE_LINE_SPACING),
-        };
-        paras.push(reveal_paragraph(&para, first_letter, from, to)?);
-        first_letter += line.chars().filter(|c| !c.is_whitespace()).count();
-    }
-    Ok(paras)
+/// The box (inches) of the stretch `left..right` (from the left edge of the lyrics box) of line `line` of `lines`:
+/// lines stand one below the other, centered in the lyrics box.
+fn word_rect(
+    left: f64,
+    right: f64,
+    line: usize,
+    lines: usize,
+    size_pt: f64,
+) -> (f64, f64, f64, f64) {
+    let pitch = size_pt / 72.0 * crate::word_fill::LINE_HEIGHT_EM * VERSE_LINE_SPACING;
+    let middle =
+        VERSE_BOX.1 + VERSE_BOX.3 / 2.0 + (line as f64 - (lines as f64 - 1.0) / 2.0) * pitch;
+    (
+        VERSE_BOX.0 + left,
+        middle - pitch / 2.0,
+        (right - left).max(0.05),
+        pitch,
+    )
 }
 
 /// Timing tree of a slide, or None if it has neither audio nor word animation. Everything starts by itself when the
@@ -873,7 +854,7 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
     if let Some(w) = words {
         for &(shape, delay) in &w.boxes {
             effects.push_str(&format!(
-                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
                 a = next(),
                 b = next(),
             ));
@@ -887,14 +868,7 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
             n = n
         )
     });
-    let builds = words.map_or(String::new(), |w| {
-        let each: String = w
-            .boxes
-            .iter()
-            .map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape))
-            .collect();
-        format!("<p:bldLst>{}</p:bldLst>", each)
-    });
+    let builds = String::new();
     Some(timing_xml(&effects, &media, &builds))
 }
 
@@ -1196,20 +1170,46 @@ pub fn generate_presentation(
             let verse_slides = first + count - verses.len();
             for (i, verse) in verses.iter().enumerate() {
                 let slide = &mut slides[verse_slides + i];
-                // Highlighted copies of the lyrics go over the plain ones only if the words are animated
-                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i]) {
-                    let mut boxes = Vec::with_capacity(reveals.len());
-                    for r in &reveals {
-                        boxes.push((
-                            slide.textbox(
-                                VERSE_BOX,
-                                &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?,
-                            ),
-                            r.delay_ms,
-                        ));
+                // Only a verse whose words are timed is built from word boxes; the others keep their lyrics box
+                let Some(words) = crate::word_fill::plan_verse(verse, sizes.verse, VERSE_BOX.2)
+                else {
+                    continue;
+                };
+                slide.remove_verse_box();
+                for b in &words.base {
+                    let mut p = paragraph(&Para {
+                        text: &b.text,
+                        size_pt: sizes.verse,
+                        bold: true,
+                        color: &theme.text_color,
+                        highlight: theme.text_bg_color.as_deref(),
+                        space_before_pt: None,
+                        line_spacing: None,
+                    })?;
+                    if b.rtl_paragraph && !p.contains(r#"rtl="1""#) {
+                        p = p.replacen(r#"algn="ctr""#, r#"algn="ctr" rtl="1""#, 1);
                     }
-                    slide.words = Some(WordAnim { boxes });
+                    slide.word_box(
+                        word_rect(b.left, b.right, b.line, words.lines, sizes.verse),
+                        &p,
+                    );
                 }
+                let appears = plan.verse_appears[i];
+                let mut boxes = Vec::new();
+                for step in crate::word_fill::steps(&words.parts, STEP_SECONDS, MAX_STEPS_PER_VERSE)
+                {
+                    let part = &words.parts[step.part];
+                    let fill = part_fill(&color, step.progress, part.rtl);
+                    let shape = slide.word_box(
+                        word_rect(part.left, part.right, part.line, words.lines, sizes.verse),
+                        &part_paragraph(&part.text, sizes.verse, &fill, part.rtl_paragraph)?,
+                    );
+                    boxes.push((
+                        shape,
+                        py::round_int(((step.at - appears) * 1000.0).max(0.0)),
+                    ));
+                }
+                slide.words = Some(WordAnim { boxes });
             }
         }
         // Like python-pptx's next_partname: the first free /ppt/media/audioN<ext>
@@ -1388,27 +1388,6 @@ fn write_package(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
-
-    fn verse() -> Value {
-        serde_json::json!({
-            "text": "Listen, baby\nNo way",
-            "start_time": 10.0, "end_time": 15.0,
-            "lines": [
-                {"text": "Listen, baby", "start_time": 10.0, "end_time": 12.0, "words": [
-                    {"text": "Listen,", "start_time": 10.0, "end_time": 11.0}, {"text": "baby", "start_time": 11.5, "end_time": 12.0}]},
-                {"text": "No way", "start_time": 13.0, "end_time": 14.0, "words": [
-                    {"text": "No", "start_time": 13.0, "end_time": 13.4}, {"text": "way", "start_time": 13.6, "end_time": 14.0}]}]
-        })
-    }
-
-    fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
-        word_reveals(&Verse::from_value(v.clone()), appears)
-            .unwrap()
-            .iter()
-            .map(|r| (r.delay_ms, r.from, r.to))
-            .collect()
-    }
 
     #[test]
     fn the_text_background_is_a_highlight_on_the_runs_only() {
@@ -1428,81 +1407,63 @@ mod tests {
     }
 
     #[test]
-    fn letters_are_shown_one_by_one_from_the_start_of_their_word_to_its_end() {
-        // One reveal per letter: "Listen," (7 letters, 1 s), "baby" (4, 0.5 s), "No" (2, 0.4 s), "way" (3, 0.4 s)
-        let r = reveals(&verse(), 8.0);
-        assert_eq!(r.len(), 7 + 4 + 2 + 3);
-        // Letters are shown in order, with no gaps or overlaps, and the first piece of a word comes at its start
-        assert!(r.windows(2).all(|w| w[0].2 == w[1].1 && w[0].0 <= w[1].0));
-        assert_eq!((r[0], r[6]), ((2000, 0, 1), (2000 + 857, 6, 7)));
-        assert_eq!(r[7], (3500, 7, 8));
-        assert_eq!(r.last().unwrap().2, 16); // "Listen," "baby" "No" "way" = 7 + 4 + 2 + 3 letters
-                                             // A word timed as instant is shown at once
-        let instant = serde_json::json!({
-            "text": "שלום עולם", "start_time": 1.0,
-            "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
-                {"text": "שלום", "start_time": 1.0, "end_time": 1.0}, {"text": "עולם", "start_time": 1.5, "end_time": 1.5}]}]
-        });
-        assert_eq!(reveals(&instant, 0.0), vec![(1000, 0, 4), (1500, 4, 8)]);
-        // A word that starts before its slide appears is shown right away
-        assert_eq!(reveals(&instant, 1.5)[0].0, 0);
-        // A fast word with many letters still shows them one at a time: 6 letters in 0.3 s, then the next word
-        let fast = serde_json::json!({
-            "text": "stronger now", "start_time": 1.0,
-            "lines": [{"text": "stronger now", "start_time": 1.0, "end_time": 2.0, "words": [
-                {"text": "stronger", "start_time": 1.0, "end_time": 1.3}, {"text": "now", "start_time": 1.3, "end_time": 1.6}]}]
-        });
-        let r = reveals(&fast, 0.0);
-        assert_eq!(r.len(), 8 + 3);
-        // The next word never starts before this one has been completely shown: its first letter comes at its own start
-        // and every letter of the word before comes earlier
-        assert!(r[..8].iter().all(|x| x.0 < r[8].0) && r[8].0 == 1300);
-        // A verse whose text was edited after timing, or one without lines, gets no animation
-        let mut edited = instant.clone();
-        edited["text"] = serde_json::json!("שלום עולם יפה");
-        assert!(word_reveals(&Verse::from_value(edited), 0.0).is_none());
-        assert!(word_reveals(
-            &Verse::from_value(serde_json::json!({"text": "a b", "start_time": 1.0})),
-            0.0
-        )
-        .is_none());
+    fn a_colored_copy_has_a_sharp_edge_at_the_part_that_is_sung() {
+        // Left to right: the first 40 % in color, the rest nothing, with two stops at 40 % (a sharp edge)
+        let f = part_fill("#D81B60", 0.4, false);
+        assert!(f.contains(r#"<a:gs pos="0"><a:srgbClr val="D81B60"/></a:gs><a:gs pos="40000"><a:srgbClr val="D81B60"/></a:gs><a:gs pos="40000"><a:srgbClr val="D81B60"><a:alpha val="0"/></a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="D81B60"><a:alpha val="0"/></a:srgbClr></a:gs>"#));
+        assert!(f.contains(r#"<a:lin ang="0" scaled="0"/>"#));
+        // Right to left: the right 40 %, so nothing up to 60 %
+        let f = part_fill("#D81B60", 0.4, true);
+        assert!(f.contains(r#"<a:gs pos="0"><a:srgbClr val="D81B60"><a:alpha val="0"/></a:srgbClr></a:gs><a:gs pos="60000"><a:srgbClr val="D81B60"><a:alpha val="0"/></a:srgbClr></a:gs><a:gs pos="60000"><a:srgbClr val="D81B60"/></a:gs><a:gs pos="100000"><a:srgbClr val="D81B60"/></a:gs>"#));
+        // All of it is a plain fill, either way
+        for rtl in [false, true] {
+            assert_eq!(
+                part_fill("#D81B60", 1.0, rtl),
+                r#"<a:solidFill><a:srgbClr val="D81B60"/></a:solidFill>"#
+            );
+        }
+        // The paragraph holds the text once, right to left only for a right to left line
+        let p = part_paragraph("a<b", 40.0, &part_fill("#D81B60", 1.0, false), true).unwrap();
+        assert!(p.contains(r#"<a:pPr algn="ctr" rtl="1"/>"#) && p.contains("<a:t>a&lt;b</a:t>"));
+        assert!(!part_paragraph("ab", 40.0, "", false)
+            .unwrap()
+            .contains("rtl"));
     }
 
     #[test]
-    fn a_reveal_box_keeps_the_layout_and_shows_only_its_letters() {
-        let para = Para {
-            text: "Hi, you",
-            size_pt: 40.0,
-            bold: true,
-            color: "#FFD84D",
-            highlight: None,
-            space_before_pt: None,
-            line_spacing: Some(1.25),
-        };
-        let plain = paragraph(&para).unwrap();
-        // Letters 2..5 of the verse are "H i , y o u" = 0 1 2 3 4 5: ",", "y", "o" (the line starts at letter 0)
-        let part = reveal_paragraph(&para, 0, 2, 5).unwrap();
-        let props = &plain[..plain.find("</a:pPr>").unwrap()];
-        assert!(
-            part.starts_with(props),
-            "same paragraph properties as the plain line"
+    fn word_boxes_stand_where_their_line_is() {
+        // One line: centered vertically in the lyrics box, the height of a line, as wide as the stretch it covers
+        let (x, y, w, h) = word_rect(2.0, 3.5, 0, 1, 40.0);
+        assert_eq!((x, w), (VERSE_BOX.0 + 2.0, 1.5));
+        assert!((y + h / 2.0 - (VERSE_BOX.1 + VERSE_BOX.3 / 2.0)).abs() < 1e-9);
+        // Three lines: the middle one is centered, the others a line away, one above and one below
+        let mid = word_rect(0.0, 1.0, 1, 3, 40.0);
+        let (top, bottom) = (
+            word_rect(0.0, 1.0, 0, 3, 40.0),
+            word_rect(0.0, 1.0, 2, 3, 40.0),
         );
-        let hidden = r#"<a:rPr sz="4000" b="1"><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#;
-        assert!(part.ends_with(&format!(r#"<a:r>{h}<a:t>Hi</a:t></a:r><a:r><a:t>, yo</a:t></a:r><a:r>{h}<a:t>u</a:t></a:r></a:p>"#, h = hidden)));
-        // The text of all the runs is the line's text, so PowerPoint lays it out the same way
-        let text: String = part
-            .split("<a:t>")
-            .skip(1)
-            .map(|r| r.split("</a:t>").next().unwrap())
-            .collect();
-        assert_eq!(text, "Hi, you");
-        // A line that starts at letter 6 of the verse is cut at its own letters
-        assert!(reveal_paragraph(&para, 6, 0, 6)
-            .unwrap()
-            .contains(&format!("{}<a:t>Hi, you</a:t>", hidden)));
-        assert!(reveal_paragraph(&para, 0, 0, 99)
-            .unwrap()
-            .contains("<a:r><a:t>Hi, you</a:t></a:r>"));
+        assert!((mid.1 + mid.3 / 2.0 - (VERSE_BOX.1 + VERSE_BOX.3 / 2.0)).abs() < 1e-9);
+        assert!((mid.1 - top.1 - top.3).abs() < 1e-9 && (bottom.1 - mid.1 - mid.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_lyrics_box_is_replaced_by_word_boxes() {
+        let mut s = SlideXml::new();
+        let keep = s.textbox(HEADER_BOX, &["<a:p/>".to_string()]);
+        let verse = s.textbox(VERSE_BOX, &["<a:p/>".to_string()]);
+        s.verse_box = Some(verse);
+        let before = s.shapes.matches("<p:sp>").count();
+        s.remove_verse_box();
+        assert_eq!(before - s.shapes.matches("<p:sp>").count(), 1);
+        assert!(s.shapes.contains(&format!(r#"<p:cNvPr id="{keep}" "#)));
+        assert!(!s.shapes.contains(&format!(r#"<p:cNvPr id="{verse}" "#)));
+        let word = s.word_box((1.0, 2.0, 1.5, 0.8), "<a:p/>");
+        assert!(s
+            .shapes
+            .contains(&format!(r#"<p:cNvPr id="{word}" name="Word "#)));
+        assert!(s
+            .shapes
+            .contains(r#"wrap="none" lIns="0" tIns="0" rIns="0" bIns="0""#));
     }
 
     #[test]
@@ -1519,10 +1480,7 @@ mod tests {
         assert!(
             both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#)
         );
-        assert!(!both.contains("charRg"));
-        assert!(both.contains(
-            r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#
-        ));
+        assert!(!both.contains("charRg") && !both.contains("wipe"));
         // Every timing node has its own id
         let ids: Vec<&str> = both
             .split(r#"<p:cTn id=""#)

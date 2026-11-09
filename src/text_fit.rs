@@ -200,6 +200,12 @@ impl MeasureFont {
         })
     }
 
+    /// The advance of one character at REF_SIZE, in pixels (no kerning).
+    fn char_advance(&self, ch: char) -> f64 {
+        let g = self.cmap.get(&(ch as u32)).copied().unwrap_or(0);
+        self.advance.get(g as usize).copied().unwrap_or(0) as f64 / 64.0
+    }
+
     /// Pillow's ImageFont.getlength(line) at REF_SIZE.
     fn length(&self, line: &str) -> f64 {
         let mut total: i64 = 0;
@@ -240,6 +246,29 @@ pub fn text_width_em(line: &str) -> f64 {
         Some(f) => f.length(line) / REF_SIZE as f64,
         None => line.chars().count() as f64 * FALLBACK_CHAR_WIDTH,
     }
+}
+
+/// Characters with no width of their own: direction marks, zero-width spaces and joiners, the byte order mark.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// The width of each character of `line` in bold Arial, in multiples of the em size, without kerning (a pair's
+/// kerning is a fraction of a pixel in the measuring above). For placing parts of a line, where `text_width_em` only
+/// gives the whole.
+pub fn char_advances_em(line: &str) -> Vec<f64> {
+    line.chars()
+        .map(|c| {
+            if is_invisible(c) {
+                0.0
+            } else {
+                match measure_font() {
+                    Some(f) => f.char_advance(c) / REF_SIZE as f64,
+                    None => FALLBACK_CHAR_WIDTH,
+                }
+            }
+        })
+        .collect()
 }
 
 /// Natural line height (ascent + descent) of bold Arial, in multiples of the em size.
@@ -299,5 +328,13 @@ mod tests {
             2463.71875
         );
         assert_eq!(line_height_em(), 1.13);
+    }
+
+    #[test]
+    fn invisible_characters_have_no_width() {
+        let widths = char_advances_em("a\u{200f}b\u{200b}");
+        assert_eq!(widths.len(), 4);
+        assert_eq!((widths[1], widths[3]), (0.0, 0.0));
+        assert!(widths[0] > 0.0 && widths[2] > 0.0);
     }
 }
