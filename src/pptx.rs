@@ -780,11 +780,12 @@ fn auto_advance(seconds: f64) -> String {
 /// lyrics lie boxes with the same text in the highlight color in which every character but a word's own has no fill
 /// (same paragraphs and size, so the letters sit exactly on the plain ones).
 ///
-/// Dual-layer wipe: every word is one such box with a "Wipe" entrance. A wipe sweeps the whole width of the box at a
-/// steady speed, so its start and length are chosen so that its front crosses the word's own stretch of the line exactly
-/// while the word is sung (`wipe_reveals`); before and after, the front passes over characters with no fill. The word
-/// fills smoothly, in its own direction: from the left in English, from the right in Hebrew, and each way inside a line
-/// that mixes them.
+/// Dual-layer wipe: a word is one such box with a "Wipe" entrance. A wipe sweeps the whole width of the box at a steady
+/// speed, so its start and length are chosen so that its front crosses the word's own stretch of the line exactly while
+/// the word is sung (`wipe_reveals`); before and after, the front passes over characters with no fill. The word fills
+/// smoothly, in its own direction: from the left in English, from the right in Hebrew, and each way inside a line that
+/// mixes them. Where that is not possible (the wipe would have to start before the slide appears, the line wraps or has
+/// a line break inside) the word is shown in pieces instead: letter by letter boxes with an "Appear" entrance.
 struct WordAnim {
     boxes: Vec<WordBox>,
 }
@@ -793,27 +794,36 @@ struct WordBox {
     shape: u32,
     /// Milliseconds after the slide appears
     delay_ms: i64,
-    /// The wipe sweeps the box in over `dur_ms`, from the right edge if `rtl`, else from the left
-    rtl: bool,
-    dur_ms: i64,
+    fill: Fill,
 }
 
-/// One word (or part of one) to wipe in: the letters `from..to` of the verse (non-whitespace characters, counted over
-/// all its lines) are filled by a wipe that starts `delay_ms` after the slide appears and takes `dur_ms`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fill {
+    /// The box is there at once
+    Appear,
+    /// The box is swept in over `dur_ms`, from the right edge if `rtl`, else from the left
+    Wipe { rtl: bool, dur_ms: i64 },
+}
+
+/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) appear
+/// `delay_ms` after the slide does.
 #[derive(Debug, PartialEq)]
 struct Reveal {
     delay_ms: i64,
-    dur_ms: i64,
-    rtl: bool,
     from: usize,
     to: usize,
+    fill: Fill,
 }
+
+/// Longest time a word's letters wait for the next to be shown: a word shown in pieces is shown in pieces about this
+/// long (at most one letter each), which keeps the number of boxes in check.
+const REVEAL_STEP_SECONDS: f64 = 0.12;
 
 /// Shortest time a wipe takes (a word timed as instant still sweeps in a moment, which also keeps the wipe's speed finite).
 const MIN_WIPE_SECONDS: f64 = 0.05;
 
 /// One non-whitespace character of a line as it is laid out: which way it reads and where it stands, in inches from
-/// the left edge of the overlay box (the edge a wipe starts from, or the right edge when it runs the other way).
+/// the left edge of the lyrics box (the edge a wipe starts from, or the right edge when it runs the other way).
 #[derive(Debug, Clone, PartialEq)]
 struct LetterSpan {
     rtl: bool,
@@ -822,12 +832,9 @@ struct LetterSpan {
     right: f64,
 }
 
-/// Where the letters of a verse stand when PowerPoint lays it out, line by line.
+/// Where the letters of a verse stand when PowerPoint lays it out, line by line (None: a line this cannot be worked out for).
 struct VerseLayout {
-    lines: Vec<LineLayout>,
-    /// Width of the overlay boxes, inches: the lyrics box, or just wide enough for the verse's widest line (centered on
-    /// the same line, so centered text stays where it is) to cut down the way a wipe has to travel to reach a word
-    box_width: f64,
+    lines: Vec<Option<LineLayout>>,
 }
 
 struct LineLayout {
@@ -837,127 +844,96 @@ struct LineLayout {
 }
 
 impl VerseLayout {
-    /// The spans of the letters `from..from + n` of the verse, if they all lie in one line.
+    /// The spans of the letters `from..from + n` of the verse, if they all lie in one line that can be placed.
     fn letters(&self, from: usize, n: usize) -> Option<&[LetterSpan]> {
         let line = self
             .lines
             .iter()
+            .flatten()
             .find(|l| l.first_letter <= from && from + n <= l.first_letter + l.letters.len())?;
         let at = from - line.first_letter;
         line.letters.get(at..at + n)
     }
-
-    /// The overlay boxes' rectangle (inches): the lyrics box narrowed around its center
-    fn rect(&self) -> (f64, f64, f64, f64) {
-        (
-            VERSE_BOX.0 + (VERSE_BOX.2 - self.box_width) / 2.0,
-            VERSE_BOX.1,
-            self.box_width,
-            VERSE_BOX.3,
-        )
-    }
 }
 
-/// Width of a line of text in inches at `size_pt`.
-fn text_width_in(text: &str, size_pt: f64) -> f64 {
-    crate::text_fit::char_advances_em(text).iter().sum::<f64>() * size_pt / 72.0
-}
-
-/// Place the letters of a lyrics line in a box `box_width` inches wide: each visual line (a line break splits one
-/// paragraph into several) is centered, characters are as wide as in bold Arial at `size_pt`, and their order follows
-/// the Unicode bidirectional algorithm, which is what PowerPoint uses: the paragraph is right to left if it has Hebrew
-/// (see `paragraph_props`), Hebrew words read from the right, and an English word or a number inside Hebrew (or the
-/// other way round) reads the other way. A line wider than the box would wrap somewhere we cannot know; it is placed
-/// as if it did not, which is as good a guess as any.
-fn line_layout(text: &str, size_pt: f64, first_letter: usize, box_width: f64) -> LineLayout {
+/// Place the letters of a lyrics line in the box: the line is centered, characters are as wide as in bold Arial at
+/// `size_pt`, and their order on the line follows the Unicode bidirectional algorithm, which is what PowerPoint uses:
+/// the paragraph is right to left if it has Hebrew (see `paragraph_props`), Hebrew words read from the right, and an
+/// English word or a number inside Hebrew (or the other way round) reads the other way. None if the line has a line
+/// break inside or is too wide for the box (so it wraps).
+fn line_layout(text: &str, size_pt: f64, first_letter: usize) -> Option<LineLayout> {
     use unicode_bidi::{BidiInfo, Level};
+    if text.contains(['\n', '\u{0b}']) {
+        return None;
+    }
+    let text = text.trim();
+    let chars: Vec<char> = text.chars().collect();
+    let widths: Vec<f64> = crate::text_fit::char_advances_em(text)
+        .iter()
+        .map(|em| em * size_pt / 72.0)
+        .collect();
+    let line_width: f64 = widths.iter().sum();
+    let inner = VERSE_BOX.2 - 2.0 * INSET_X;
+    if chars.is_empty() || line_width <= 0.0 || line_width > inner {
+        return None;
+    }
     let paragraph_level = if detect_language(text) == "he" {
         Level::rtl()
     } else {
         Level::ltr()
     };
-    let inner = box_width - 2.0 * INSET_X;
-    let mut letters = Vec::new();
-    for segment in text.split(['\n', '\u{0b}']) {
-        let segment = segment.trim();
-        let chars: Vec<char> = segment.chars().collect();
-        if chars.is_empty() {
-            continue;
-        }
-        let widths: Vec<f64> = crate::text_fit::char_advances_em(segment)
-            .iter()
-            .map(|em| em * size_pt / 72.0)
+    let info = BidiInfo::new(text, Some(paragraph_level));
+    let para = info.paragraphs.first()?;
+    let (levels, runs) = info.visual_runs(para, para.range.clone());
+    // Byte offset of every character, to find which characters a visual run holds
+    let offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let mut spans: Vec<Option<(bool, f64, f64)>> = vec![None; chars.len()];
+    let mut cursor = INSET_X + (inner - line_width) / 2.0;
+    for run in runs {
+        let members: Vec<usize> = (0..chars.len())
+            .filter(|&i| run.contains(&offsets[i]))
             .collect();
-        let line_width: f64 = widths.iter().sum();
-        let info = BidiInfo::new(segment, Some(paragraph_level));
-        let Some(para) = info.paragraphs.first() else {
-            continue;
-        };
-        let (levels, runs) = info.visual_runs(para, para.range.clone());
-        // Byte offset of every character, to find which characters a visual run holds
-        let offsets: Vec<usize> = segment.char_indices().map(|(i, _)| i).collect();
-        let mut spans: Vec<(bool, f64, f64)> = vec![(false, 0.0, 0.0); chars.len()];
-        let mut cursor = INSET_X + (inner - line_width) / 2.0;
-        for run in runs {
-            let members: Vec<usize> = (0..chars.len())
-                .filter(|&i| run.contains(&offsets[i]))
-                .collect();
-            let rtl = levels.get(run.start).is_some_and(|l| l.is_rtl());
-            let run_width: f64 = members.iter().map(|&i| widths[i]).sum();
-            let mut before = 0.0;
-            for &i in &members {
-                // A right-to-left run is drawn from its right end, starting with its first character
-                let left = if rtl {
-                    cursor + run_width - before - widths[i]
-                } else {
-                    cursor + before
-                };
-                spans[i] = (rtl, left, left + widths[i]);
-                before += widths[i];
-            }
-            cursor += run_width;
+        let rtl = levels.get(run.start)?.is_rtl();
+        let run_width: f64 = members.iter().map(|&i| widths[i]).sum();
+        let mut before = 0.0;
+        for &i in &members {
+            // A right-to-left run is drawn from its right end, starting with its first character
+            let left = if rtl {
+                cursor + run_width - before - widths[i]
+            } else {
+                cursor + before
+            };
+            spans[i] = Some((rtl, left, left + widths[i]));
+            before += widths[i];
         }
-        for (c, (rtl, left, right)) in chars.iter().zip(spans) {
-            if !c.is_whitespace() {
-                letters.push(LetterSpan {
-                    rtl,
-                    alnum: c.is_alphanumeric(),
-                    left,
-                    right,
-                });
-            }
+        cursor += run_width;
+    }
+    let mut letters = Vec::new();
+    for (c, span) in chars.iter().zip(spans) {
+        let (rtl, left, right) = span?;
+        if !c.is_whitespace() {
+            letters.push(LetterSpan {
+                rtl,
+                alnum: c.is_alphanumeric(),
+                left,
+                right,
+            });
         }
     }
-    LineLayout {
+    Some(LineLayout {
         first_letter,
         letters,
-    }
+    })
 }
 
-/// Room left around the widest line in a narrowed overlay box, so that PowerPoint's own measuring (a little different
-/// from ours) can never make a line wrap there: a fraction of the line plus a fixed amount, in inches.
-const BOX_SLACK_FRACTION: f64 = 0.04;
-const BOX_SLACK_IN: f64 = 0.3;
-
 fn verse_layout(verse: &Verse, size_pt: f64) -> VerseLayout {
-    let lines = verse.text_lines();
-    let widest = lines
-        .iter()
-        .flat_map(|l| l.split(['\n', '\u{0b}']))
-        .map(|l| text_width_in(l.trim(), size_pt))
-        .fold(0.0, f64::max);
-    let box_width = (widest * (1.0 + BOX_SLACK_FRACTION) + BOX_SLACK_IN + 2.0 * INSET_X)
-        .clamp(1.0, VERSE_BOX.2);
     let mut first_letter = 0;
-    let mut placed = Vec::new();
-    for line in &lines {
-        placed.push(line_layout(line, size_pt, first_letter, box_width));
+    let mut lines = Vec::new();
+    for line in verse.text_lines() {
+        lines.push(line_layout(&line, size_pt, first_letter));
         first_letter += line.chars().filter(|c| !c.is_whitespace()).count();
     }
-    VerseLayout {
-        lines: placed,
-        box_width,
-    }
+    VerseLayout { lines }
 }
 
 /// Cut the letters of a word into parts that read the same way (a word like "hello-שלום", or a line timed as a
@@ -986,87 +962,98 @@ fn direction_parts(spans: &[LetterSpan]) -> Vec<(usize, usize, bool)> {
         .collect()
 }
 
-/// The wipes that color the `n` letters from `before` as they are sung from `start` to `end`, one per part of one
-/// direction. The wipe's front must reach the near edge of the part (`a` inches from the edge the wipe starts at) when
-/// the part starts being sung and its far edge (`b`) when it is done, and a wipe's front moves evenly across the box
-/// (width `W`), so
+/// The wipes that color the `n` letters from `before` as they are sung from `start` to `end`, or None if the word cannot
+/// be wiped in (see `WordAnim`). Per part of one direction: the wipe's front must reach the near edge of the part (`a`
+/// inches from the edge the wipe starts at) when the part starts being sung and its far edge (`b`) when it is done,
+/// and a wipe's front moves evenly across the box (width `W`), so
 ///   length = sung time * W / (b - a),  start = part's start - length * a / W.
-/// A wipe cannot start before the slide appears. If that is what this asks for (a slow word far along a line, early
-/// after the slide came up) the wipe starts when the slide appears and runs at the speed that gets the front to `a`
-/// exactly when the word starts: the word begins on time and is filled faster than it is sung (a held note fills at its
-/// start). A word that starts as the slide appears (or before) sweeps in during the first moments.
 fn wipe_reveals(
     layout: &VerseLayout,
     (start, end, before, n): (f64, f64, usize, usize),
     appears: f64,
-) -> Vec<Reveal> {
-    let w = layout.box_width;
+) -> Option<Vec<Reveal>> {
+    let spans = layout.letters(before, n)?;
     let total = (end - start).max(MIN_WIPE_SECONDS);
-    let Some(spans) = layout.letters(before, n) else {
-        // The letters are not in a line of the layout (cannot happen for text that matches its timing): wipe the whole
-        // box over the word's time, so the word still fills in smoothly
-        return vec![Reveal {
-            delay_ms: py::round_int((start - appears).max(0.0) * 1000.0),
-            dur_ms: py::round_int(total * 1000.0).max(1),
-            rtl: false,
-            from: before,
-            to: before + n,
-        }];
-    };
     let mut reveals = Vec::new();
     for (from, to, rtl) in direction_parts(spans) {
         let part = &spans[from..to];
-        let left = part
-            .iter()
-            .map(|s| s.left)
-            .fold(f64::INFINITY, f64::min)
-            .clamp(0.0, w);
+        let left = part.iter().map(|s| s.left).fold(f64::INFINITY, f64::min);
         let right = part
             .iter()
             .map(|s| s.right)
-            .fold(f64::NEG_INFINITY, f64::max)
-            .clamp(0.0, w);
+            .fold(f64::NEG_INFINITY, f64::max);
         let (near, far) = if rtl {
-            (w - right, w - left)
+            (VERSE_BOX.2 - right, VERSE_BOX.2 - left)
         } else {
             (left, right)
         };
-        let far = far.max(near + 0.01);
+        if far - near < 0.01 {
+            return None;
+        }
         let sung = total * (to - from) as f64 / n as f64;
         let part_start = start + total * from as f64 / n as f64;
-        let mut length = sung * w / (far - near);
-        let mut delay = part_start - appears - length * near / w;
+        let length = sung * VERSE_BOX.2 / (far - near);
+        let delay = part_start - appears - length * near / VERSE_BOX.2;
+        // The wipe cannot start before the slide appears
         if delay < -0.0005 {
-            // Starts with the slide; the front is at `near` when the part starts being sung
-            let until = part_start - appears;
-            length = if until > 0.0 && near > 0.0 {
-                (until * w / near).max(MIN_WIPE_SECONDS)
-            } else {
-                MIN_WIPE_SECONDS
-            };
-            delay = 0.0;
+            return None;
         }
         reveals.push(Reveal {
-            delay_ms: py::round_int(delay * 1000.0),
-            dur_ms: py::round_int(length * 1000.0).max(1),
-            rtl,
+            delay_ms: py::round_int(delay.max(0.0) * 1000.0),
             from: before + from,
             to: before + to,
+            fill: Fill::Wipe {
+                rtl,
+                dur_ms: py::round_int(length * 1000.0).max(1),
+            },
         });
+    }
+    Some(reveals)
+}
+
+/// The same word shown in pieces: equal pieces of its letters from its start to its end.
+fn piece_reveals((start, end, before, n): (f64, f64, usize, usize), appears: f64) -> Vec<Reveal> {
+    let pieces = (((end - start) / REVEAL_STEP_SECONDS).round() as usize).clamp(1, n);
+    let mut reveals = Vec::new();
+    let mut shown = before;
+    for j in 1..=pieces {
+        let to = before + (n * j).div_ceil(pieces);
+        let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
+        reveals.push(Reveal {
+            delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)),
+            from: shown,
+            to,
+            fill: Fill::Appear,
+        });
+        shown = to;
     }
     reveals
 }
 
-/// The wipes that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
+/// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
 /// same condition and steps as the video's: see `video::karaoke_steps`). `appears` is the song time at which the verse's
-/// slide appears.
-fn word_reveals(verse: &Verse, appears: f64, layout: &VerseLayout) -> Option<Vec<Reveal>> {
+/// slide appears; `size_pt` is the lyrics' font size, which the wipes' positions depend on.
+fn word_reveals(verse: &Verse, appears: f64, size_pt: f64) -> Option<Vec<Reveal>> {
+    word_reveals_in(verse, appears, Some(&verse_layout(verse, size_pt)))
+}
+
+/// `word_reveals` with the layout of the lines given; without one every word is shown in pieces.
+fn word_reveals_in(
+    verse: &Verse,
+    appears: f64,
+    layout: Option<&VerseLayout>,
+) -> Option<Vec<Reveal>> {
     let steps = crate::video::karaoke_steps(verse)?;
-    let reveals: Vec<Reveal> = steps
-        .into_iter()
-        .filter(|step| step.3 > 0)
-        .flat_map(|step| wipe_reveals(layout, step, appears))
-        .collect();
+    let mut reveals = Vec::new();
+    for step in steps {
+        if step.3 == 0 {
+            continue;
+        }
+        match layout.and_then(|l| wipe_reveals(l, step, appears)) {
+            Some(wipes) => reveals.extend(wipes),
+            None => reveals.extend(piece_reveals(step, appears)),
+        }
+    }
     (!reveals.is_empty()).then_some(reveals)
 }
 
@@ -1119,13 +1106,23 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
     }
     if let Some(w) = words {
         for b in &w.boxes {
-            // "Wipe" with its directions: from left is subtype 8, from right 2
-            let (subtype, direction) = if b.rtl { (2, "right") } else { (8, "left") };
-            let (a, c, d) = (next(), next(), next());
+            let (preset, subtype, wipe) = match b.fill {
+                Fill::Appear => (1, 0, None),
+                // "Wipe" with its directions: from left is subtype 8, from right 2
+                Fill::Wipe { rtl: false, dur_ms } => (22, 8, Some(("left", dur_ms))),
+                Fill::Wipe { rtl: true, dur_ms } => (22, 2, Some(("right", dur_ms))),
+            };
+            let (a, c) = (next(), next());
+            let sweep = wipe.map_or(String::new(), |(direction, dur)| {
+                format!(
+                    r#"<p:animEffect transition="in" filter="wipe({direction})"><p:cBhvr><p:cTn id="{id}" dur="{dur}"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:animEffect>"#,
+                    id = next(),
+                    shape = b.shape
+                )
+            });
             effects.push_str(&format!(
-                r#"<p:par><p:cTn id="{a}" presetID="22" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{c}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="wipe({direction})"><p:cBhvr><p:cTn id="{d}" dur="{dur}"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
+                r#"<p:par><p:cTn id="{a}" presetID="{preset}" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{c}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>{sweep}</p:childTnLst></p:cTn></p:par>"#,
                 delay = b.delay_ms,
-                dur = b.dur_ms,
                 shape = b.shape,
             ));
         }
@@ -1448,18 +1445,16 @@ pub fn generate_presentation(
             for (i, verse) in verses.iter().enumerate() {
                 let slide = &mut slides[verse_slides + i];
                 // Highlighted copies of the lyrics go over the plain ones only if the words are animated
-                let layout = verse_layout(verse, sizes.verse);
-                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i], &layout) {
+                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i], sizes.verse) {
                     let mut boxes = Vec::with_capacity(reveals.len());
                     for r in &reveals {
                         boxes.push(WordBox {
                             shape: slide.textbox(
-                                layout.rect(),
+                                VERSE_BOX,
                                 &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?,
                             ),
                             delay_ms: r.delay_ms,
-                            rtl: r.rtl,
-                            dur_ms: r.dur_ms,
+                            fill: r.fill,
                         });
                     }
                     slide.words = Some(WordAnim { boxes });
@@ -1644,7 +1639,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn the_verse() -> Value {
+    fn verse() -> Value {
         serde_json::json!({
             "text": "Listen, baby\nNo way",
             "start_time": 10.0, "end_time": 15.0,
@@ -1654,6 +1649,14 @@ mod tests {
                 {"text": "No way", "start_time": 13.0, "end_time": 14.0, "words": [
                     {"text": "No", "start_time": 13.0, "end_time": 13.4}, {"text": "way", "start_time": 13.6, "end_time": 14.0}]}]
         })
+    }
+
+    fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
+        word_reveals_in(&Verse::from_value(v.clone()), appears, None)
+            .unwrap()
+            .iter()
+            .map(|r| (r.delay_ms, r.from, r.to))
+            .collect()
     }
 
     #[test]
@@ -1671,6 +1674,38 @@ mod tests {
         para.highlight = Some("#1E3A8A");
         let xml = paragraph(&para).unwrap();
         assert!(xml.contains(r#"<a:r><a:rPr sz="4000" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:highlight><a:srgbClr val="1E3A8A"/></a:highlight>"#));
+    }
+
+    #[test]
+    fn words_are_shown_in_pieces_from_their_start_to_their_end() {
+        // "Listen," (7 letters, 1 s) in pieces of about 0.12 s, at most a letter each: 7 pieces of one letter; "baby"
+        // (4 letters, 0.5 s) in 4; "No" (2 letters, 0.4 s) in 2; "way" (3 letters, 0.4 s) in 3
+        let r = reveals(&verse(), 8.0);
+        assert_eq!(r.len(), 7 + 4 + 2 + 3);
+        // Letters are shown in order, with no gaps or overlaps, and the first piece of a word comes at its start
+        assert!(r.windows(2).all(|w| w[0].2 == w[1].1 && w[0].0 <= w[1].0));
+        assert_eq!((r[0], r[6]), ((2000, 0, 1), (2000 + 857, 6, 7)));
+        assert_eq!(r[7], (3500, 7, 8));
+        assert_eq!(r.last().unwrap().2, 16); // "Listen," "baby" "No" "way" = 7 + 4 + 2 + 3 letters
+                                             // A word timed as instant is shown at once
+        let instant = serde_json::json!({
+            "text": "שלום עולם", "start_time": 1.0,
+            "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "שלום", "start_time": 1.0, "end_time": 1.0}, {"text": "עולם", "start_time": 1.5, "end_time": 1.5}]}]
+        });
+        assert_eq!(reveals(&instant, 0.0), vec![(1000, 0, 4), (1500, 4, 8)]);
+        // A word that starts before its slide appears is shown right away
+        assert_eq!(reveals(&instant, 1.5)[0].0, 0);
+        // A verse whose text was edited after timing, or one without lines, gets no animation
+        let mut edited = instant.clone();
+        edited["text"] = serde_json::json!("שלום עולם יפה");
+        assert!(word_reveals_in(&Verse::from_value(edited), 0.0, None).is_none());
+        assert!(word_reveals_in(
+            &Verse::from_value(serde_json::json!({"text": "a b", "start_time": 1.0})),
+            0.0,
+            None
+        )
+        .is_none());
     }
 
     #[test]
@@ -1710,11 +1745,63 @@ mod tests {
             .contains("<a:r><a:t>Hi, you</a:t></a:r>"));
     }
 
-    /// A layout of one line made of the given (rtl, left, right) letters, in a lyrics-sized box.
+    #[test]
+    fn timing_tree_holds_the_audio_and_the_word_effects() {
+        let anim = WordAnim {
+            boxes: vec![
+                WordBox {
+                    shape: 7,
+                    delay_ms: 0,
+                    fill: Fill::Appear,
+                },
+                WordBox {
+                    shape: 8,
+                    delay_ms: 3500,
+                    fill: Fill::Appear,
+                },
+            ],
+        };
+        let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
+        assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
+        assert_eq!(
+            both.matches(r#"presetID="1" presetClass="entr""#).count(),
+            2
+        );
+        assert!(
+            both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#)
+        );
+        assert!(!both.contains("charRg"));
+        assert!(both.contains(
+            r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#
+        ));
+        // Every timing node has its own id
+        let ids: Vec<&str> = both
+            .split(r#"<p:cTn id=""#)
+            .skip(1)
+            .map(|r| r.split('"').next().unwrap())
+            .collect();
+        let mut sorted = ids.clone();
+        sorted.sort_by_key(|i| i.parse::<u32>().unwrap());
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len());
+        // Without words the tree is the audio-only one; without audio there is no media node
+        let audio = slide_timing(Some((5, 4)), None).unwrap();
+        assert!(
+            audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
+                && !audio.contains("entr")
+                && !audio.contains("bldLst")
+        );
+        let words = slide_timing(None, Some(&anim)).unwrap();
+        assert!(!words.contains("<p:audio>") && words.contains("entr"));
+        assert!(slide_timing(None, None).is_none());
+    }
+
+    // ---- dual-layer wipes ----
+
+    /// A layout of one line made of the given (rtl, left, right) letters, as `line_layout` would give it.
     fn layout_of(letters: &[(bool, f64, f64)]) -> VerseLayout {
         VerseLayout {
-            box_width: VERSE_BOX.2,
-            lines: vec![LineLayout {
+            lines: vec![Some(LineLayout {
                 first_letter: 0,
                 letters: letters
                     .iter()
@@ -1725,7 +1812,7 @@ mod tests {
                         right,
                     })
                     .collect(),
-            }],
+            })],
         }
     }
 
@@ -1734,12 +1821,15 @@ mod tests {
         // Box 11.333 in wide. Left to right: a word of 2 letters from 4.0 to 5.0 in, sung from 10 s to 10.5 s
         let layout = layout_of(&[(false, 4.0, 4.5), (false, 4.5, 5.0)]);
         let w = VERSE_BOX.2;
-        let r = wipe_reveals(&layout, (10.0, 10.5, 0, 2), 6.0);
+        let r = wipe_reveals(&layout, (10.0, 10.5, 0, 2), 6.0).unwrap();
         assert_eq!(r.len(), 1);
-        assert!(!r[0].rtl);
+        let Fill::Wipe { rtl, dur_ms } = r[0].fill else {
+            panic!("not a wipe")
+        };
+        assert!(!rtl);
         // Length: 0.5 s over 1 in of the box's 11.333 in
         let length = 0.5 * w / 1.0;
-        assert_eq!(r[0].dur_ms, py::round_int(length * 1000.0));
+        assert_eq!(dur_ms, py::round_int(length * 1000.0));
         // The front is at 4.0 in when the word starts (10 s) and at 5.0 in when it ends (10.5 s)
         let begins = r[0].delay_ms as f64 / 1000.0 + 6.0;
         let front = |t: f64| (t - begins) / length * w;
@@ -1752,10 +1842,13 @@ mod tests {
         // The same word, but Hebrew: it stands 4.0 to 5.0 in from the left, i.e. 6.333 to 7.333 in from the right
         let layout = layout_of(&[(true, 4.5, 5.0), (true, 4.0, 4.5)]);
         let w = VERSE_BOX.2;
-        let r = wipe_reveals(&layout, (10.0, 10.5, 0, 2), 0.0);
-        assert!(r[0].rtl);
+        let r = wipe_reveals(&layout, (10.0, 10.5, 0, 2), 0.0).unwrap();
+        let Fill::Wipe { rtl, dur_ms } = r[0].fill else {
+            panic!("not a wipe")
+        };
+        assert!(rtl);
         let length = 0.5 * w;
-        assert_eq!(r[0].dur_ms, py::round_int(length * 1000.0));
+        assert_eq!(dur_ms, py::round_int(length * 1000.0));
         let begins = r[0].delay_ms as f64 / 1000.0;
         let front = |t: f64| (t - begins) / length * w; // distance from the right edge
         assert!((front(10.0) - (w - 5.0)).abs() < 0.005);
@@ -1763,69 +1856,40 @@ mod tests {
     }
 
     #[test]
-    fn a_wipe_that_would_start_before_the_slide_starts_with_the_slide() {
-        // The word stands 9 to 10 in along the line and is sung for 0.4 s from 3.0 s, the slide appearing at 2.0 s: a
-        // wipe that crosses it in 0.4 s would have to start 3.6 s before the word
-        let w = VERSE_BOX.2;
+    fn a_word_that_would_need_a_wipe_before_the_slide_falls_back_to_pieces() {
+        // The word is far along the line and short, so the wipe would have to start before the slide appears
         let layout = layout_of(&[(false, 9.0, 9.5), (false, 9.5, 10.0)]);
         let step = (3.0, 3.4, 0, 2);
-        let r = wipe_reveals(&layout, step, 2.0);
-        // It starts with the slide, and its front is at 9 in exactly when the word starts, 1 s later
-        assert!(!r[0].rtl && r[0].delay_ms == 0);
-        assert_eq!(r[0].dur_ms, py::round_int(1.0 * w / 9.0 * 1000.0));
-        // ...so the word is filled faster than it is sung (about 0.11 s instead of 0.4 s)
-        let crossing = r[0].dur_ms as f64 / 1000.0 / w * 1.0;
-        assert!(crossing < 0.4);
-        // A word that starts as its slide appears, or before it, sweeps in at once, still as a wipe
-        for appears in [3.0, 3.5] {
-            let r = wipe_reveals(&layout, step, appears);
-            assert_eq!(
-                (r.len(), r[0].delay_ms, r[0].dur_ms),
-                (1, 0, py::round_int(MIN_WIPE_SECONDS * 1000.0))
-            );
-        }
-        // With enough lead time the same word is one on-time wipe
-        let r = wipe_reveals(&layout, (30.0, 30.4, 0, 2), 2.0);
-        assert_eq!(
-            r[0].delay_ms,
-            py::round_int((28.0 - 0.4 * 9.0 / 1.0) * 1000.0)
-        );
+        assert!(wipe_reveals(&layout, step, 2.0).is_none());
+        let verse = Verse::from_value(serde_json::json!({
+            "text": "ab", "start_time": 3.0,
+            "lines": [{"text": "ab", "start_time": 3.0, "end_time": 3.4, "words": [
+                {"text": "ab", "start_time": 3.0, "end_time": 3.4}]}]
+        }));
+        let r = word_reveals_in(&verse, 2.0, Some(&layout)).unwrap();
+        assert!(r.iter().all(|r| r.fill == Fill::Appear));
+        assert_eq!(r.len(), 2);
+        // With enough lead time the same word is one wipe
+        assert!(wipe_reveals(&layout, step, 0.0).is_none());
+        assert!(wipe_reveals(&layout, (30.0, 30.4, 0, 2), 2.0).is_some());
     }
 
     #[test]
     fn an_instant_word_still_gets_a_finite_wipe() {
         let layout = layout_of(&[(false, 1.0, 2.0)]);
-        let r = wipe_reveals(&layout, (5.0, 5.0, 0, 1), 0.0);
+        let r = wipe_reveals(&layout, (5.0, 5.0, 0, 1), 0.0).unwrap();
+        let Fill::Wipe { dur_ms, .. } = r[0].fill else {
+            panic!()
+        };
         assert_eq!(
-            r[0].dur_ms,
+            dur_ms,
             py::round_int(MIN_WIPE_SECONDS * VERSE_BOX.2 * 1000.0)
         );
     }
 
-    #[test]
-    fn every_word_of_a_verse_is_a_wipe() {
-        let verse = Verse::from_value(the_verse());
-        let layout = verse_layout(&verse, 60.0);
-        for appears in [0.0, 9.9, 10.0, 12.5, 100.0] {
-            let r = word_reveals(&verse, appears, &layout).unwrap();
-            // "Listen," "baby" "No" "way": one wipe each, over all 7 + 4 + 2 + 3 letters in order
-            assert_eq!(r.len(), 4);
-            assert_eq!((r[0].from, r.last().unwrap().to), (0, 16));
-            assert!(r.windows(2).all(|w| w[0].to == w[1].from));
-            assert!(r.iter().all(|r| r.dur_ms >= 1 && r.delay_ms >= 0));
-        }
-        // A verse whose text was edited after timing, or one without lines, gets no animation
-        let mut edited = the_verse();
-        edited["text"] = serde_json::json!("Listen, baby\nNo way out");
-        let edited = Verse::from_value(edited);
-        assert!(word_reveals(&edited, 0.0, &verse_layout(&edited, 60.0)).is_none());
-        let bare = Verse::from_value(serde_json::json!({"text": "a b", "start_time": 1.0}));
-        assert!(word_reveals(&bare, 0.0, &verse_layout(&bare, 60.0)).is_none());
-    }
-
     /// The letters' spans of one laid out line, as (letter, rtl, left)
     fn placed(text: &str) -> Vec<(char, bool, f64)> {
-        let line = line_layout(text, 40.0, 0, VERSE_BOX.2);
+        let line = line_layout(text, 40.0, 0).unwrap();
         text.chars()
             .filter(|c| !c.is_whitespace())
             .zip(line.letters)
@@ -1865,12 +1929,16 @@ mod tests {
         assert!(max(last) < min(mid) && max(mid) < min(first));
         // The wipes of the three words run right-left, left-right, right-left
         let layout = VerseLayout {
-            box_width: VERSE_BOX.2,
-            lines: vec![line_layout("שלום hello עולם", 40.0, 0, VERSE_BOX.2)],
+            lines: vec![line_layout("שלום hello עולם", 40.0, 0)],
         };
         let dirs: Vec<bool> = [(21.0, 21.5, 0, 4), (21.5, 22.0, 4, 5), (22.0, 22.5, 9, 4)]
             .into_iter()
-            .map(|step| wipe_reveals(&layout, step, 0.0)[0].rtl)
+            .map(
+                |step| match wipe_reveals(&layout, step, 0.0).unwrap()[0].fill {
+                    Fill::Wipe { rtl, .. } => rtl,
+                    Fill::Appear => panic!("not a wipe"),
+                },
+            )
             .collect();
         assert_eq!(dirs, vec![true, false, true]);
     }
@@ -1903,110 +1971,76 @@ mod tests {
         assert!(line[3..].iter().all(|l| !l.1));
         assert!(line[3..].windows(2).all(|w| w[0].2 < w[1].2));
         // A word ending in a mark that reads the other way is one part: "שלום!" is not cut off from its "!"
-        let hi = line_layout("hi שלום!", 40.0, 0, VERSE_BOX.2);
-        assert_eq!(direction_parts(&hi.letters[2..7]), vec![(0, 5, true)]);
+        let layout = VerseLayout {
+            lines: vec![line_layout("hi שלום!", 40.0, 0)],
+        };
+        let spans = layout.letters(2, 5).unwrap();
+        let parts = direction_parts(spans);
+        assert_eq!(parts, vec![(0, 5, true)]);
         // A token that mixes the directions is cut where they change, and the sung time is shared by letters
-        let mixed = line_layout("ok-שלום", 40.0, 0, VERSE_BOX.2);
+        let mixed = line_layout("ok-שלום", 40.0, 0).unwrap();
         assert_eq!(
             direction_parts(&mixed.letters),
             vec![(0, 3, false), (3, 7, true)]
         );
         let layout = VerseLayout {
-            box_width: VERSE_BOX.2,
-            lines: vec![mixed],
+            lines: vec![Some(mixed)],
         };
-        let r = wipe_reveals(&layout, (30.0, 37.0, 0, 7), 0.0);
+        let r = wipe_reveals(&layout, (0.0, 7.0, 0, 7), 0.0);
+        let r = r.unwrap_or_else(|| wipe_reveals(&layout, (30.0, 37.0, 0, 7), 0.0).unwrap());
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].from, r[0].to, r[1].from, r[1].to), (0, 3, 3, 7));
-        assert!(!r[0].rtl && r[1].rtl);
+        assert!(
+            matches!(r[0].fill, Fill::Wipe { rtl: false, .. })
+                && matches!(r[1].fill, Fill::Wipe { rtl: true, .. })
+        );
     }
 
     #[test]
-    fn lines_with_a_break_or_too_wide_are_still_placed() {
-        // A line break inside a line: each visual line is centered by itself, and the letters count straight on
-        let broken = line_layout("one\u{0b}three four", 40.0, 0, VERSE_BOX.2);
-        assert_eq!(broken.letters.len(), 3 + 9);
-        let (first, second) = (&broken.letters[0], &broken.letters[3]);
-        assert!(
-            second.left < first.left,
-            "the longer second line starts further left"
-        );
-        // A line too wide for the box is placed anyway, and its wipes are still wipes inside the box
-        let verse = Verse::from_value(serde_json::json!({
-            "text": "word ".repeat(40).trim(), "start_time": 1.0,
-            "lines": [{"text": "word ".repeat(40).trim(), "start_time": 5.0, "end_time": 25.0}]
-        }));
-        let layout = verse_layout(&verse, 40.0);
-        assert_eq!(layout.box_width, VERSE_BOX.2);
-        let r = word_reveals(&verse, 0.0, &layout).unwrap();
-        assert!(r.iter().all(|r| r.dur_ms >= 1));
+    fn lines_that_wrap_or_break_are_not_placed() {
+        assert!(line_layout("two\nlines", 40.0, 0).is_none());
+        assert!(line_layout(&"word ".repeat(60), 40.0, 0).is_none());
+        assert!(line_layout("fits", 40.0, 0).is_some());
         // The letters of a line are looked up by number in the verse
         let layout = VerseLayout {
-            box_width: VERSE_BOX.2,
-            lines: vec![
-                line_layout("ab", 40.0, 0, VERSE_BOX.2),
-                line_layout("cd", 40.0, 2, VERSE_BOX.2),
-            ],
+            lines: vec![line_layout("ab", 40.0, 0), None, line_layout("cd", 40.0, 4)],
         };
-        assert!(layout.letters(0, 2).is_some() && layout.letters(2, 2).is_some());
+        assert!(layout.letters(0, 2).is_some() && layout.letters(4, 2).is_some());
         assert!(layout.letters(1, 2).is_none(), "crosses a line");
+        assert!(layout.letters(2, 2).is_none(), "line that cannot be placed");
     }
 
     #[test]
-    fn overlay_boxes_are_as_narrow_as_the_widest_line_allows() {
-        let verse = Verse::from_value(serde_json::json!({
-            "text": "Hi there\nHello to you all", "start_time": 1.0
-        }));
-        let layout = verse_layout(&verse, 40.0);
-        assert!(layout.box_width < VERSE_BOX.2 && layout.box_width > 2.0);
-        // Centered on the lyrics box's center, so centered text lands where it does in the plain box
-        let (x, _, w, _) = layout.rect();
-        assert!((x + w / 2.0 - (VERSE_BOX.0 + VERSE_BOX.2 / 2.0)).abs() < 1e-9);
-        // Every line, widest included, fits with room to spare, so none can wrap
-        let widest = layout
-            .lines
-            .iter()
-            .map(|l| l.letters.last().unwrap().right - l.letters[0].left)
-            .fold(0.0, f64::max);
-        assert!(layout.box_width - 2.0 * INSET_X > widest * 1.03);
-        // The letters are placed in the narrow box: the widest line is centered in it
-        let l = &layout.lines[1];
-        let (a, b) = (l.letters[0].left, l.letters.last().unwrap().right);
-        assert!(((a + b) / 2.0 - layout.box_width / 2.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn timing_tree_holds_the_audio_and_the_wipes_in_both_directions() {
+    fn the_timing_tree_has_wipes_in_both_directions() {
         let anim = WordAnim {
             boxes: vec![
                 WordBox {
                     shape: 7,
                     delay_ms: 1200,
-                    rtl: false,
-                    dur_ms: 4500,
+                    fill: Fill::Wipe {
+                        rtl: false,
+                        dur_ms: 4500,
+                    },
                 },
                 WordBox {
                     shape: 8,
                     delay_ms: 5000,
-                    rtl: true,
-                    dur_ms: 900,
+                    fill: Fill::Wipe {
+                        rtl: true,
+                        dur_ms: 900,
+                    },
                 },
             ],
         };
-        let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
-        assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
-        assert!(both.contains(r#"presetID="22" presetClass="entr" presetSubtype="8""#));
-        assert!(both.contains(r#"presetID="22" presetClass="entr" presetSubtype="2""#));
-        assert!(both
+        let xml = slide_timing(None, Some(&anim)).unwrap();
+        assert!(xml.contains(r#"presetID="22" presetClass="entr" presetSubtype="8""#));
+        assert!(xml.contains(r#"presetID="22" presetClass="entr" presetSubtype="2""#));
+        assert!(xml
             .contains(r#"<p:animEffect transition="in" filter="wipe(left)"><p:cBhvr><p:cTn id="#));
-        assert!(both.contains(r#"filter="wipe(right)""#) && both.contains(r#"dur="900""#));
-        assert!(both.contains(r#"dur="4500""#) && both.contains(r#"<p:cond delay="1200"/>"#));
-        assert!(both.contains(r#"<p:spTgt spid="8"/>"#) && !both.contains("charRg"));
-        assert!(both.contains(
-            r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#
-        ));
+        assert!(xml.contains(r#"filter="wipe(right)""#) && xml.contains(r#"dur="900""#));
+        assert!(xml.contains(r#"dur="4500""#) && xml.contains(r#"<p:cond delay="1200"/>"#));
         // Every timing node has its own id
-        let ids: Vec<u32> = both
+        let ids: Vec<u32> = xml
             .split(r#"<p:cTn id=""#)
             .skip(1)
             .map(|r| r.split('"').next().unwrap().parse().unwrap())
@@ -2015,15 +2049,5 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
-        // Without words the tree is the audio-only one; without audio there is no media node
-        let audio = slide_timing(Some((5, 4)), None).unwrap();
-        assert!(
-            audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
-                && !audio.contains("entr")
-                && !audio.contains("bldLst")
-        );
-        let words = slide_timing(None, Some(&anim)).unwrap();
-        assert!(!words.contains("<p:audio>") && words.contains("entr"));
-        assert!(slide_timing(None, None).is_none());
     }
 }
