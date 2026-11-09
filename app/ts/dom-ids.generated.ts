@@ -152,7 +152,9 @@ export interface DomIds {
   "record-label": HTMLSpanElement;
   "record-level": HTMLDivElement;
   "record-level-bar": HTMLDivElement;
+  "record-level-text": HTMLElement;
   "record-lyrics": HTMLDivElement;
+  "record-mic-select": HTMLSelectElement;
   "record-preview": HTMLAudioElement;
   "record-status": HTMLElement;
   "setlist-available-songs": HTMLDivElement;
