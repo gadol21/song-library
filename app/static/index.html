@@ -322,6 +322,13 @@
               <div class="source-pane" data-pane="record" hidden>
                 <small class="audio-option-help" id="record-hint">בחר קודם גרסת קריוקי.</small>
                 <small class="audio-option-help">הקריוקי יושמע ואתה שר איתו. ההקלטה מתומללת ומשמשת לתזמון המילים, ולכן אין צורך להתאים אותה לגרסה אחרת. מומלץ להשתמש באוזניות, כדי שהמיקרופון לא יקלוט את הקריוקי.</small>
+                <!-- The microphone and its level, live as soon as this tab is open, so the right one is chosen before recording -->
+                <div class="record-mic">
+                  <label class="form-label" for="record-mic-select">מיקרופון</label>
+                  <select id="record-mic-select" class="form-select"></select>
+                  <div class="progress" id="record-level"><div class="progress-bar" id="record-level-bar"></div></div>
+                  <small class="derive-status" id="record-level-text"></small>
+                </div>
                 <div class="record-row">
                   <button type="button" class="btn btn-secondary" id="btn-record" disabled>
                     <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
@@ -329,7 +336,6 @@
                   </button>
                   <small class="derive-status" id="record-status"></small>
                 </div>
-                <div class="progress" id="record-level" hidden><div class="progress-bar" id="record-level-bar"></div></div>
                 <div class="record-lyrics" id="record-lyrics" dir="auto" hidden></div>
                 <audio id="record-preview" controls hidden></audio>
               </div>

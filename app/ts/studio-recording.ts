@@ -1,10 +1,13 @@
 import { $, setIcon } from "./dom.ts";
 import { formatClock } from "./format.ts";
+import { html, setHtml } from "./html.ts";
 import {
   RECORDER_WORKLET_SOURCE,
   RECORDING_SAMPLE_RATE,
   assembleOnKaraokeTimeline,
+  decayedPeak,
   encodeWav,
+  levelState,
   peakLevel,
   totalLatencySeconds,
   type CapturedChunk,
@@ -34,6 +37,153 @@ interface Session {
 let session: Session | null = null;
 let previewUrl: string | null = null;
 
+/** The microphone chosen in the list ("" = the system's default); kept while the page is open (device ids change between launches) */
+let selectedMic = "";
+
+function micConstraints(): MediaStreamConstraints {
+  return {
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: false,
+      autoGainControl: false,
+      ...(selectedMic ? { deviceId: { exact: selectedMic } } : {}),
+    },
+  };
+}
+
+/** Opens the chosen microphone; one that has been unplugged since falls back to the default */
+async function openMicrophone(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia(micConstraints());
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : "";
+    if (selectedMic && (name === "OverconstrainedError" || name === "NotFoundError")) {
+      selectedMic = "";
+      return await navigator.mediaDevices.getUserMedia(micConstraints());
+    }
+    throw err;
+  }
+}
+
+// ---------- The level meter: live while the tab is open (the monitor) and while recording ----------
+const LEVEL_TEXT: Record<ReturnType<typeof levelState>, { text: string; kind: "" | "ok" | "warn" }> = {
+  silent: { text: "לא נקלט קול. דבר או שיר, או בחר מיקרופון אחר.", kind: "warn" },
+  low: { text: "שקט מדי. התקרב למיקרופון, או בחר מיקרופון אחר.", kind: "warn" },
+  good: { text: "רמה טובה.", kind: "ok" },
+  loud: { text: "חזק מדי, ייתכן עיוות. התרחק מהמיקרופון.", kind: "warn" },
+};
+let barPeak = 0;
+let textPeak = 0;
+let lastLevelAt = 0;
+
+/** Draws the level of the latest block of microphone samples: the bar follows quickly, the words judge the last couple of seconds */
+function showLevel(peak: number): void {
+  const now = performance.now();
+  const elapsed = lastLevelAt ? (now - lastLevelAt) / 1000 : 0;
+  lastLevelAt = now;
+  barPeak = decayedPeak(barPeak, peak, elapsed, 0.15);
+  textPeak = decayedPeak(textPeak, peak, elapsed, 2);
+  $("record-level-bar").style.width = `${Math.round(Math.sqrt(barPeak) * 100)}%`;
+  const verdict = LEVEL_TEXT[levelState(textPeak)];
+  const text = $("record-level-text");
+  text.textContent = verdict.text;
+  text.className = verdict.kind ? `derive-status ${verdict.kind}` : "derive-status";
+}
+
+function clearLevel(message = ""): void {
+  barPeak = textPeak = lastLevelAt = 0;
+  $("record-level-bar").style.width = "0";
+  const text = $("record-level-text");
+  text.textContent = message;
+  text.className = "derive-status";
+}
+
+// ---------- The monitor: listens to the chosen microphone, only to show its level ----------
+let monitor: { ctx: AudioContext; stream: MediaStream; frame: number } | null = null;
+let monitorStarting = false;
+
+function recordPaneWanted(): boolean {
+  return (
+    studio.audioMode === "two_versions" &&
+    session === null &&
+    $("tab-studio").classList.contains("active") &&
+    $("singer-record-tab").classList.contains("active")
+  );
+}
+
+/** Starts or stops the monitor to match what the page shows: it listens only while the recording tab is open and nothing records */
+function syncMonitor(): void {
+  const wanted = recordPaneWanted();
+  if (wanted && !monitor && !monitorStarting) void startMonitor();
+  else if (!wanted && monitor) stopMonitor();
+}
+
+function stopMonitor(): void {
+  if (!monitor) return;
+  cancelAnimationFrame(monitor.frame);
+  monitor.stream.getTracks().forEach((t) => t.stop());
+  void monitor.ctx.close();
+  monitor = null;
+  clearLevel();
+}
+
+async function startMonitor(): Promise<void> {
+  monitorStarting = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone support");
+    const stream = await openMicrophone();
+    await refreshMicList(stream);
+    if (!recordPaneWanted()) {
+      // The tab was left while the browser asked for permission
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const ctx = new AudioContext();
+    void ctx.resume();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const block = new Float32Array(analyser.fftSize);
+    const current = { ctx, stream, frame: 0 };
+    const tick = () => {
+      analyser.getFloatTimeDomainData(block);
+      showLevel(peakLevel(block));
+      current.frame = requestAnimationFrame(tick);
+    };
+    current.frame = requestAnimationFrame(tick);
+    monitor = current;
+  } catch (err) {
+    clearLevel(microphoneError(err));
+    $("record-level-text").className = "derive-status error";
+  } finally {
+    monitorStarting = false;
+  }
+}
+
+/** Fills the list with the microphones the browser knows (names are only given once the user allowed the microphone) */
+async function refreshMicList(openStream?: MediaStream): Promise<void> {
+  const select = $("record-mic-select");
+  let devices: MediaDeviceInfo[] = [];
+  try {
+    devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  } catch {
+    /* the list just stays as it was */
+  }
+  // Chrome lists the system default again under these two ids
+  const named = devices.filter((d) => d.deviceId !== "default" && d.deviceId !== "communications");
+  const inUse = openStream?.getAudioTracks()[0]?.label;
+  const defaultLabel = inUse && !selectedMic ? `ברירת מחדל של המערכת (${inUse.replace(/^Default - /, "")})` : "ברירת מחדל של המערכת";
+  if (selectedMic && !named.some((d) => d.deviceId === selectedMic)) selectedMic = "";
+  setHtml(
+    select,
+    html`<option value="">${defaultLabel}</option>${named.map(
+      (d, i) => html`<option value="${d.deviceId}" ${d.deviceId === selectedMic ? "selected" : ""}>${d.label || `מיקרופון ${i + 1}`}</option>`,
+    )}`,
+  );
+  select.value = selectedMic;
+}
+
 export function isRecording(): boolean {
   return session !== null;
 }
@@ -49,6 +199,7 @@ export function updateRecordingUi(): void {
   if (!session) setButton(false);
   const hint = $("record-hint");
   hint.hidden = ready;
+  syncMonitor();
   if (studio.recordingStale && !session) {
     $("record-status").textContent = "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש.";
     $("record-status").className = "derive-status warn";
@@ -90,14 +241,13 @@ async function startRecording(): Promise<void> {
   if (session || !studioHasKaraoke()) return;
   const button = $("btn-record");
   button.disabled = true;
+  stopMonitor(); // the microphone is opened again for the recording
   setStatus("מכין את המיקרופון…");
   let ctx: AudioContext | null = null;
   let stream: MediaStream | null = null;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone support");
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false },
-    });
+    stream = await openMicrophone();
     ctx = new AudioContext({ latencyHint: "interactive" });
     await ctx.resume();
     const karaoke = await ctx.decodeAudioData(await karaokeBytes());
@@ -110,10 +260,10 @@ async function startRecording(): Promise<void> {
     }
     const node = new AudioWorkletNode(ctx, "singer-recorder");
     const chunks: CapturedChunk[] = [];
-    const level = $("record-level-bar");
+    clearLevel();
     node.port.onmessage = (e: MessageEvent<CapturedChunk>) => {
       chunks.push(e.data);
-      level.style.width = `${Math.round(Math.sqrt(peakLevel(e.data.samples)) * 100)}%`;
+      showLevel(peakLevel(e.data.samples));
     };
     // The worklet is pulled only when something listens to it, so it ends in a silent gain
     const mute = ctx.createGain();
@@ -153,7 +303,7 @@ async function startRecording(): Promise<void> {
         node.disconnect();
         void ctx!.close();
         session = null;
-        $("record-level").hidden = true;
+        clearLevel();
         $("record-lyrics").hidden = true;
         setButton(false);
         if (save) void saveRecording(chunks, karaokeStartFrame, latency, rate, duration);
@@ -161,6 +311,7 @@ async function startRecording(): Promise<void> {
           setStatus("");
           updateRecordingUi();
         }
+        syncMonitor(); // listening again, so the level shows after the recording
       }, 120);
     };
     session = { ctx, stream, node, source, chunks, karaokeStartFrame, finish, timers };
@@ -182,19 +333,19 @@ async function startRecording(): Promise<void> {
     const lyrics = $("song-raw-lyrics").value.trim();
     $("record-lyrics").textContent = lyrics;
     $("record-lyrics").hidden = !lyrics;
-    $("record-level").hidden = false;
-    level.style.width = "0";
     setButton(true);
     button.disabled = false;
   } catch (err) {
     stream?.getTracks().forEach((t) => t.stop());
     if (ctx) void ctx.close();
     session = null;
+    clearLevel();
     const message = microphoneError(err);
     setStatus(message, "error");
     showToast(message, "error");
     setButton(false);
     updateRecordingUi();
+    syncMonitor();
   }
 }
 
@@ -239,6 +390,18 @@ async function resample(samples: Float32Array, from: number, to: number): Promis
 }
 
 export function setupSingerRecording(): void {
+  $("record-mic-select").addEventListener("change", () => {
+    selectedMic = $("record-mic-select").value;
+    stopMonitor();
+    syncMonitor(); // listens to the new one
+  });
+  // The monitor follows the page: on while the recording tab is open, off when another tab or page comes up
+  for (const tab of document.querySelectorAll<HTMLElement>("#source-singer .source-tab"))
+    tab.addEventListener("click", () => window.setTimeout(syncMonitor, 0));
+  new MutationObserver(syncMonitor).observe($("tab-studio"), { attributes: true, attributeFilter: ["class"] });
+  navigator.mediaDevices?.addEventListener?.("devicechange", () => {
+    if (monitor) void refreshMicList(monitor.stream);
+  });
   $("btn-record").addEventListener("click", () => {
     if (session) session.finish(true);
     else void startRecording();
@@ -250,6 +413,7 @@ export function setupSingerRecording(): void {
 /** Called when the studio opens another song or starts a new one */
 export function resetRecordingUi(): void {
   session?.finish(false);
+  stopMonitor();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
   $("record-preview").hidden = true;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assembleOnKaraokeTimeline, encodeWav, peakLevel, totalLatencySeconds } from "./recording.ts";
+import { assembleOnKaraokeTimeline, decayedPeak, encodeWav, levelState, peakLevel, totalLatencySeconds } from "./recording.ts";
 
 const chunk = (frame: number, ...values: number[]) => ({ frame, samples: Float32Array.from(values) });
 
@@ -66,4 +66,18 @@ test("the level is the loudest sample", () => {
   assert.equal(peakLevel(Float32Array.from([0.1, -0.6, 0.3])), 0.6000000238418579);
   assert.equal(peakLevel(new Float32Array(0)), 0);
   assert.equal(peakLevel(Float32Array.from([3])), 1);
+});
+
+test("the level is judged as silent, low, good or loud", () => {
+  assert.equal(levelState(0), "silent");
+  assert.equal(levelState(0.05), "low");
+  assert.equal(levelState(0.4), "good");
+  assert.equal(levelState(0.95), "loud");
+});
+
+test("a held peak jumps up at once and falls by half every half life", () => {
+  assert.equal(decayedPeak(0.2, 0.8, 1, 2), 0.8);
+  assert.ok(Math.abs(decayedPeak(0.8, 0, 2, 2) - 0.4) < 1e-12);
+  assert.equal(decayedPeak(0.8, 0, 0, 2), 0.8);
+  assert.equal(decayedPeak(0.8, 0, -1, 2), 0.8);
 });

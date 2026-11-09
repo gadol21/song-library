@@ -80,6 +80,22 @@ export function peakLevel(samples: Float32Array): number {
   return Math.min(1, peak);
 }
 
+/** How the microphone's level reads to the singer */
+export type LevelState = "silent" | "low" | "good" | "loud";
+
+/** Judges a recent peak (0 to 1): nothing heard, too quiet to be a good recording, fine, or so loud it may distort */
+export function levelState(peak: number): LevelState {
+  if (peak < 0.01) return "silent";
+  if (peak < 0.1) return "low";
+  if (peak < 0.9) return "good";
+  return "loud";
+}
+
+/** A peak that falls back by half every `halfLifeSeconds` since the last look, and jumps up to a louder sound at once */
+export function decayedPeak(held: number, peak: number, elapsedSeconds: number, halfLifeSeconds: number): number {
+  return Math.max(peak, held * Math.pow(0.5, Math.max(0, elapsedSeconds) / halfLifeSeconds));
+}
+
 /** The worklet that hands the microphone's blocks to the page (loaded from a Blob URL, so it needs no file of its own) */
 export const RECORDER_WORKLET_SOURCE = `
 class SingerRecorder extends AudioWorkletProcessor {

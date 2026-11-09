@@ -1401,9 +1401,28 @@ main {
   font-size: 0.95rem;
 }
 
+.record-mic {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.record-mic .progress {
+  margin-top: 0.15rem;
+  height: 8px;
+}
+
+.record-mic .progress-bar {
+  transition: width 0.06s linear;
+}
+
+.record-mic .derive-status {
+  margin-top: 0;
+}
+
 .record-lyrics[hidden],
-#record-preview[hidden],
-#record-level[hidden] {
+#record-preview[hidden] {
   display: none;
 }
 
