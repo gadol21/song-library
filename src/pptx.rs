@@ -777,8 +777,10 @@ fn auto_advance(seconds: f64) -> String {
 
 /// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
 /// range of characters ends up coloring the whole line at once), so the fill is built from whole shapes: over the plain
-/// lyrics lie boxes with the same text in the highlight color, each showing just the next few letters of a word, and
-/// each appearing at its time. The finished boxes stay, so the word fills in letter by letter.
+/// lyrics lie boxes with the same text in the highlight color, each showing just one letter, and each appearing at its
+/// time. The finished boxes stay, so the word fills in letter by letter. Appearing is instant, so the change of color
+/// is sharp and never touches the next letter early (a "Wipe" effect was tried and has a soft edge several words wide
+/// that bleeds into the next word, which PowerPoint offers no way to change).
 struct WordAnim {
     boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
 }
@@ -792,13 +794,11 @@ struct Reveal {
     to: usize,
 }
 
-/// Longest time a word's letters wait for the next to be shown: a word is shown in pieces about this long (at most
-/// one letter each), which keeps the number of boxes in check.
-const REVEAL_STEP_SECONDS: f64 = 0.12;
-
 /// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
-/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown in equal pieces
-/// from its start to its end; `appears` is the song time at which the verse's slide appears.
+/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown one at a time, in
+/// equal parts of the time from its start to its end (the video's fill reaches the letters at the same times), each
+/// switching at once: nothing is partly colored, and nothing of the next word shows before its own start.
+/// `appears` is the song time at which the verse's slide appears.
 fn word_reveals(verse: &Verse, appears: f64) -> Option<Vec<Reveal>> {
     let steps = crate::video::karaoke_steps(verse)?;
     let mut reveals = Vec::new();
@@ -806,7 +806,8 @@ fn word_reveals(verse: &Verse, appears: f64) -> Option<Vec<Reveal>> {
         if n == 0 {
             continue;
         }
-        let pieces = (((end - start) / REVEAL_STEP_SECONDS).round() as usize).clamp(1, n);
+        // A word timed as instant is shown at once
+        let pieces = if end > start { n } else { 1 };
         let mut shown = before;
         for j in 1..=pieces {
             let to = before + (n * j).div_ceil(pieces);
@@ -1427,9 +1428,8 @@ mod tests {
     }
 
     #[test]
-    fn words_are_shown_in_pieces_from_their_start_to_their_end() {
-        // "Listen," (7 letters, 1 s) in pieces of about 0.12 s, at most a letter each: 7 pieces of one letter; "baby"
-        // (4 letters, 0.5 s) in 4; "No" (2 letters, 0.4 s) in 2; "way" (3 letters, 0.4 s) in 3
+    fn letters_are_shown_one_by_one_from_the_start_of_their_word_to_its_end() {
+        // One reveal per letter: "Listen," (7 letters, 1 s), "baby" (4, 0.5 s), "No" (2, 0.4 s), "way" (3, 0.4 s)
         let r = reveals(&verse(), 8.0);
         assert_eq!(r.len(), 7 + 4 + 2 + 3);
         // Letters are shown in order, with no gaps or overlaps, and the first piece of a word comes at its start
@@ -1446,6 +1446,17 @@ mod tests {
         assert_eq!(reveals(&instant, 0.0), vec![(1000, 0, 4), (1500, 4, 8)]);
         // A word that starts before its slide appears is shown right away
         assert_eq!(reveals(&instant, 1.5)[0].0, 0);
+        // A fast word with many letters still shows them one at a time: 6 letters in 0.3 s, then the next word
+        let fast = serde_json::json!({
+            "text": "stronger now", "start_time": 1.0,
+            "lines": [{"text": "stronger now", "start_time": 1.0, "end_time": 2.0, "words": [
+                {"text": "stronger", "start_time": 1.0, "end_time": 1.3}, {"text": "now", "start_time": 1.3, "end_time": 1.6}]}]
+        });
+        let r = reveals(&fast, 0.0);
+        assert_eq!(r.len(), 8 + 3);
+        // The next word never starts before this one has been completely shown: its first letter comes at its own start
+        // and every letter of the word before comes earlier
+        assert!(r[..8].iter().all(|x| x.0 < r[8].0) && r[8].0 == 1300);
         // A verse whose text was edited after timing, or one without lines, gets no animation
         let mut edited = instant.clone();
         edited["text"] = serde_json::json!("שלום עולם יפה");
