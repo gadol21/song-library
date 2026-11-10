@@ -299,6 +299,28 @@ pub fn convert_to_mp3(path: &Path, kbps: u32) -> Result<Vec<u8>, String> {
     encode_mp3(&pcm, kbps)
 }
 
+/// A file cut into pieces, each as a constant-bitrate MP3 of its own: `bounds` are (start, end) in seconds (an end past
+/// the end of the audio is cut at it). Each piece has its own LAME header, so it plays from its first real sample.
+pub fn mp3_pieces(path: &Path, bounds: &[(f64, f64)], kbps: u32) -> Result<Vec<Vec<u8>>, String> {
+    let pcm = to_stereo_or_mono(decode(path)?);
+    let frames = pcm.frames();
+    let at = |t: f64| ((t.max(0.0) * pcm.rate as f64).round() as usize).min(frames);
+    bounds
+        .iter()
+        .map(|&(start, end)| {
+            let (a, b) = (at(start), at(end).max(at(start)));
+            encode_mp3(
+                &Pcm {
+                    rate: pcm.rate,
+                    channels: pcm.channels,
+                    samples: pcm.samples[a * pcm.channels..b * pcm.channels].to_vec(),
+                },
+                kbps,
+            )
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- AAC
 
 /// AAC-LC encoder (FDK), producing raw access units for an MP4 track.
@@ -659,6 +681,53 @@ fn symphonia_duration(path: &Path) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 16-bit mono WAV of `seconds` of a 440 Hz tone
+    fn tone_wav(seconds: f64, rate: u32) -> Vec<u8> {
+        let n = (seconds * rate as f64) as usize;
+        let mut d = Vec::new();
+        d.extend_from_slice(b"RIFF");
+        d.extend_from_slice(&(36 + 2 * n as u32).to_le_bytes());
+        d.extend_from_slice(b"WAVEfmt ");
+        d.extend_from_slice(&16u32.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        d.extend_from_slice(&1u16.to_le_bytes()); // mono
+        d.extend_from_slice(&rate.to_le_bytes());
+        d.extend_from_slice(&(rate * 2).to_le_bytes());
+        d.extend_from_slice(&2u16.to_le_bytes());
+        d.extend_from_slice(&16u16.to_le_bytes());
+        d.extend_from_slice(b"data");
+        d.extend_from_slice(&(2 * n as u32).to_le_bytes());
+        for i in 0..n {
+            let v = (8000.0 * (2.0 * std::f64::consts::PI * 440.0 * i as f64 / rate as f64).sin())
+                as i16;
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        d
+    }
+
+    #[test]
+    fn a_file_is_cut_into_mp3_pieces_that_have_the_asked_lengths() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        std::fs::write(&wav, tone_wav(10.0, 44100)).unwrap();
+        // Three pieces, the last asked to go past the end of the audio
+        let bounds = [(0.0, 3.0), (3.0, 7.5), (7.5, 99.0)];
+        let pieces = mp3_pieces(&wav, &bounds, 128).unwrap();
+        assert_eq!(pieces.len(), 3);
+        for (i, (piece, (a, b))) in pieces.iter().zip(bounds).enumerate() {
+            let path = dir.path().join(format!("piece{i}.mp3"));
+            std::fs::write(&path, piece).unwrap();
+            let pcm = decode(&path).unwrap();
+            let seconds = pcm.frames() as f64 / pcm.rate as f64;
+            let want = b.min(10.0) - a;
+            // Each piece plays from its own first sample to its last (the encoder's delay and padding are trimmed)
+            assert!(
+                (seconds - want).abs() < 0.03,
+                "piece {i}: {seconds} s, wanted {want} s"
+            );
+        }
+    }
 
     #[test]
     fn resampling_keeps_a_tone_and_its_length() {
