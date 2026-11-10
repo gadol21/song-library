@@ -1146,6 +1146,19 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
+    // Seconds before a slide changes at which the sound of the next one is started (PowerPoint needs a moment to start
+    // a sound, which is a pause between slides otherwise)
+    let audio_lead = match body.get("audio_lead_ms") {
+        None | Some(Value::Null) => 250.0,
+        Some(v) => {
+            py::float(v)
+                .filter(|ms| (0.0..=3000.0).contains(ms))
+                .ok_or_else(|| {
+                    unprocessable("Input should be a number from 0 to 3000: audio_lead_ms")
+                })?
+                / 1000.0
+        }
+    };
     let (songs, title, prefix, theme): (Vec<Song>, String, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
@@ -1175,6 +1188,7 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
             theme.as_ref(),
             wait_for_click,
             word_animation,
+            audio_lead,
         )
     })
     .await

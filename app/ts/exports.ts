@@ -17,6 +17,7 @@ export interface ExportResult {
 export interface PptxOptions {
   wait_for_click: boolean;
   word_animation: boolean;
+  audio_lead_ms: number;
 }
 
 export interface VideoOptions {
@@ -85,11 +86,16 @@ export function askPptxOptions(): Promise<PptxOptions | null> {
   const wordBox = $("pptx-word-anim");
   waitBox.checked = true;
   wordBox.checked = true;
+  const leadBox = $("pptx-audio-lead");
   const confirmButton = $("pptx-options-confirm");
-  return askInDialog($("pptx-options-modal"), confirmButton, $("pptx-options-cancel"), confirmButton, () => ({
-    wait_for_click: waitBox.checked,
-    word_animation: wordBox.checked,
-  }));
+  return askInDialog($("pptx-options-modal"), confirmButton, $("pptx-options-cancel"), confirmButton, () => {
+    const lead = Number(leadBox.value);
+    return {
+      wait_for_click: waitBox.checked,
+      word_animation: wordBox.checked,
+      audio_lead_ms: Number.isFinite(lead) ? Math.min(3000, Math.max(0, Math.round(lead))) : 250,
+    };
+  });
 }
 
 export async function exportSongPptx(songId: string): Promise<void> {

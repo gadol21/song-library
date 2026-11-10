@@ -298,11 +298,22 @@ fn hex(color: &str) -> String {
 }
 
 /// One slide's XML, built shape by shape as python-pptx did.
+/// An audio object of a slide and when it starts playing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AudioCue {
+    /// Shape id of the audio object
+    shape: u32,
+    /// Number of slides it plays across, this one included
+    across: usize,
+    /// Milliseconds after the slide appears at which it starts
+    delay_ms: i64,
+}
+
 struct SlideXml {
     shapes: String,
     next_id: u32,
     transition: Option<String>,
-    audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
+    audio: Vec<AudioCue>,      // the audio objects of the slide
     video: Option<(u32, f64)>, // (shape id of the video object, its length in seconds): plays by itself when the slide appears
     words: Option<WordAnim>,
     verse_box: Option<u32>, // shape id of the lyrics box, which word animation replaces by one box per word
@@ -316,7 +327,7 @@ impl SlideXml {
             shapes: String::new(),
             next_id: 2,
             transition: None,
-            audio: None,
+            audio: Vec::new(),
             video: None,
             words: None,
             verse_box: None,
@@ -460,7 +471,7 @@ impl SlideXml {
             tr = self.transition.as_deref().unwrap_or(""),
             tm = match self.video {
                 Some((shape, seconds)) => video_timing(shape, seconds),
-                None => slide_timing(self.audio, self.words.as_ref()).unwrap_or_default(),
+                None => slide_timing(&self.audio, self.words.as_ref()).unwrap_or_default(),
             }
         )
     }
@@ -765,12 +776,18 @@ fn auto_advance(seconds: f64) -> String {
 /// the next word early (PowerPoint's "Wipe" has a soft edge several words wide, which is why it is not used).
 struct WordAnim {
     boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
+    /// Copies that disappear (milliseconds after the slide appears), once the next copy of their part has appeared
+    exits: Vec<(u32, i64)>,
 }
 
 /// Seconds of a word's time between one colored copy and the next, and the most copies a verse may have (past that
 /// the steps are made longer): a copy is a small box, about 1 KB of XML.
-const STEP_SECONDS: f64 = 0.08;
-const MAX_STEPS_PER_VERSE: usize = 250;
+const STEP_SECONDS: f64 = 0.04;
+const MAX_STEPS_PER_VERSE: usize = 500;
+
+/// A copy that a later copy of its part replaces goes this long after the later one appears, so that there is never a
+/// moment with neither of them (that would show the black word for a frame).
+const REPLACED_AFTER_MS: i64 = 30;
 
 /// The text fill of a colored copy: the first `progress` (0 to 1) of the text, from the right edge if `rtl`, in
 /// `color`, and nothing after it. A gradient with two stops at one place is a sharp edge there, and a text gradient
@@ -833,8 +850,8 @@ fn word_rect(
 /// Timing tree of a slide, or None if it has neither audio nor word animation. Everything starts by itself when the
 /// slide appears: the audio plays from its start (the media node spans `across_slides` slides) and each reveal's
 /// box appears after its own delay.
-fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option<String> {
-    if audio.is_none() && words.is_none() {
+fn slide_timing(audio: &[AudioCue], words: Option<&WordAnim>) -> Option<String> {
+    if audio.is_empty() && words.is_none() {
         return None;
     }
     let mut id = 4; // ids 1-4 are the fixed containers below
@@ -843,31 +860,37 @@ fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option
         id
     };
     let mut effects = String::new();
-    if let Some((shape, _)) = audio {
+    for cue in audio {
         effects.push_str(&format!(
-            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
+            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
             a = next(),
             b = next(),
-            shape = shape
+            shape = cue.shape,
+            delay = cue.delay_ms,
         ));
     }
     if let Some(w) = words {
-        for &(shape, delay) in &w.boxes {
-            effects.push_str(&format!(
-                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
-                a = next(),
-                b = next(),
-            ));
+        // An entrance ("Appear") shows a shape that was hidden, an exit ("Disappear") hides it again
+        let each = [("entr", "visible", &w.boxes), ("exit", "hidden", &w.exits)];
+        for (class, visibility, shapes) in each {
+            for &(shape, delay) in shapes {
+                effects.push_str(&format!(
+                    r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="{class}" presetSubtype="0" fill="hold" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{visibility}"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+                    a = next(),
+                    b = next(),
+                ));
+            }
         }
     }
-    let media = audio.map_or(String::new(), |(shape, n)| {
-        format!(
+    let mut media = String::new();
+    for cue in audio {
+        media.push_str(&format!(
             r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="{id}" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
             id = next(),
-            shape = shape,
-            n = n
-        )
-    });
+            shape = cue.shape,
+            n = cue.across,
+        ));
+    }
     let builds = String::new();
     Some(timing_xml(&effects, &media, &builds))
 }
@@ -913,7 +936,7 @@ fn free_audio_name(media: &[Media], ext: &str) -> String {
 }
 
 /// Embed the audio in the slide, set to start automatically and keep playing across the next slides.
-fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
+fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize, delay_ms: i64) {
     let audio_rid = slide.rel(RT_AUDIO, &format!("../media/{}", audio_name));
     let media_rid = slide.rel(RT_MEDIA, &format!("../media/{}", audio_name));
     let image_rid = slide.rel(RT_IMAGE, "../media/image1.png");
@@ -926,7 +949,11 @@ fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
         m = media_rid,
         i = image_rid
     ));
-    slide.audio = Some((id, across_slides));
+    slide.audio.push(AudioCue {
+        shape: id,
+        across: across_slides,
+        delay_ms,
+    });
 }
 
 /// Put the video on the slide, as large as fits, set to play by itself when the slide appears.
@@ -1091,6 +1118,7 @@ pub fn generate_presentation(
     theme: Option<&Dict>,
     wait_for_click: bool,
     word_animation: bool,
+    audio_lead: f64,
 ) -> Result<PathBuf, String> {
     let base_theme = resolve_theme(theme);
     let dir = &paths().presentations;
@@ -1208,6 +1236,9 @@ pub fn generate_presentation(
                 }
                 let appears = plan.verse_appears[i];
                 let mut boxes = Vec::new();
+                let mut exits = Vec::new();
+                // The copy of the part that came last, which the next copy of the part replaces
+                let mut last: Option<(usize, u32)> = None;
                 for step in crate::word_fill::steps(&words.parts, STEP_SECONDS, MAX_STEPS_PER_VERSE)
                 {
                     let part = &words.parts[step.part];
@@ -1216,12 +1247,16 @@ pub fn generate_presentation(
                         word_rect(part.left, part.right, part.line, words.lines, sizes.verse),
                         &part_paragraph(&part.text, sizes.verse, &fill, part.rtl_paragraph)?,
                     );
-                    boxes.push((
-                        shape,
-                        py::round_int(((step.at - appears) * 1000.0).max(0.0)),
-                    ));
+                    let at = py::round_int(((step.at - appears) * 1000.0).max(0.0));
+                    boxes.push((shape, at));
+                    if let Some((part_before, shape_before)) = last {
+                        if part_before == step.part {
+                            exits.push((shape_before, at + REPLACED_AFTER_MS));
+                        }
+                    }
+                    last = Some((step.part, shape));
                 }
-                slide.words = Some(WordAnim { boxes });
+                slide.words = Some(WordAnim { boxes, exits });
             }
         }
         // With word animation every slide plays its own piece of the audio, started by the slide (see `audio::mp3_pieces`):
@@ -1243,9 +1278,23 @@ pub fn generate_presentation(
             let bounds: Vec<(f64, f64)> = cuts.iter().map(|c| (c.1, c.2)).collect();
             match audio::mp3_pieces(&audio_path, &bounds, 192) {
                 Ok(pieces) => {
-                    for (&(slide, _, _), data) in cuts.iter().zip(pieces) {
+                    for (k, (&(slide, _, _), data)) in cuts.iter().zip(pieces).enumerate() {
                         let name = free_audio_name(&media, ".mp3");
-                        embed_audio(&mut slides[slide], &name, 1);
+                        // PowerPoint needs a moment to start playing a sound, and until it has there is silence. So a
+                        // piece is started on the slide before it, `audio_lead` seconds before that one changes (the
+                        // sound plays on across the change), when that slide changes by itself
+                        let before = slide
+                            .checked_sub(1)
+                            .filter(|&b| k > 0 && b >= first)
+                            .and_then(|b| {
+                                let d = durations.as_ref()?.get(b - first).copied().flatten()?;
+                                Some((b, d))
+                            });
+                        let (host, delay_ms) = match before {
+                            Some((b, d)) => (b, py::round_int((d - audio_lead).max(0.0) * 1000.0)),
+                            None => (slide, 0),
+                        };
+                        embed_audio(&mut slides[host], &name, slide - host + 1, delay_ms);
                         media.push(Media {
                             name,
                             content_type: content_type_for(".mp3"),
@@ -1261,7 +1310,12 @@ pub fn generate_presentation(
             }
         }
         let name = free_audio_name(&media, &ext);
-        embed_audio(&mut slides[first + audio_slide], &name, count - audio_slide);
+        embed_audio(
+            &mut slides[first + audio_slide],
+            &name,
+            count - audio_slide,
+            0,
+        );
         media.push(Media {
             name,
             content_type: content_type_for(&ext),
@@ -1510,15 +1564,29 @@ mod tests {
     fn timing_tree_holds_the_audio_and_the_word_effects() {
         let anim = WordAnim {
             boxes: vec![(7, 0), (8, 3500)],
+            exits: vec![(7, 3530)],
         };
-        let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
+        let cue = |shape, across, delay_ms| AudioCue {
+            shape,
+            across,
+            delay_ms,
+        };
+        let both = slide_timing(&[cue(5, 4, 0)], Some(&anim)).unwrap();
         assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
         assert_eq!(
             both.matches(r#"presetID="1" presetClass="entr""#).count(),
             2
         );
+        assert_eq!(
+            both.matches(r#"presetID="1" presetClass="exit""#).count(),
+            1
+        );
         assert!(
             both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#)
+        );
+        assert!(
+            both.contains(r#"<p:cond delay="3530"/>"#)
+                && both.contains(r#"<p:strVal val="hidden"/>"#)
         );
         assert!(!both.contains("charRg") && !both.contains("wipe"));
         // Every timing node has its own id
@@ -1532,14 +1600,21 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
         // Without words the tree is the audio-only one; without audio there is no media node
-        let audio = slide_timing(Some((5, 4)), None).unwrap();
+        let audio = slide_timing(&[cue(5, 4, 0)], None).unwrap();
         assert!(
             audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
                 && !audio.contains("entr")
                 && !audio.contains("bldLst")
         );
-        let words = slide_timing(None, Some(&anim)).unwrap();
+        let words = slide_timing(&[], Some(&anim)).unwrap();
         assert!(!words.contains("<p:audio>") && words.contains("entr"));
-        assert!(slide_timing(None, None).is_none());
+        assert!(slide_timing(&[], None).is_none());
+        // A sound that starts later in the slide (the next slide's, started before the change) has its own delay
+        let late = slide_timing(&[cue(5, 2, 24500)], None).unwrap();
+        assert!(late.contains(r#"<p:cond delay="24500"/>"#) && late.contains(r#"numSld="2""#));
+        // Two sounds on a slide: each is played and has its own media node
+        let two = slide_timing(&[cue(5, 1, 0), cue(6, 2, 9000)], None).unwrap();
+        assert_eq!(two.matches("<p:audio>").count(), 2);
+        assert_eq!(two.matches(r#"cmd="playFrom(0.0)""#).count(), 2);
     }
 }

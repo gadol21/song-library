@@ -141,6 +141,7 @@ export interface DomIds {
   "perf-title": HTMLInputElement;
   "play-icon": SVGSVGElement;
   "play-text": HTMLSpanElement;
+  "pptx-audio-lead": HTMLInputElement;
   "pptx-options-cancel": HTMLButtonElement;
   "pptx-options-confirm": HTMLButtonElement;
   "pptx-options-modal": HTMLDivElement;
