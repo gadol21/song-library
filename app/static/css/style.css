@@ -3325,7 +3325,7 @@ main {
   max-height: none;
   padding: 3cqw;
   container-type: inline-size;
-  max-width: 560px;
+  width: min(100%, 560px, 70vh);
   margin-inline: auto;
 }
 
