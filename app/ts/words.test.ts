@@ -167,3 +167,44 @@ test("only the verse being tapped keeps its later words uncolored", () => {
   assert.equal(firstUntappedIndex(progress, 7, 7), Infinity);
   assert.equal(firstUntappedIndex(null, 5, 5), Infinity);
 });
+
+import { alignWords, remapVerseWords, replaceWordInText } from "./words.ts";
+
+test("editing a verse's words keeps the times of the words that stay", () => {
+  const v = timedVerse(1, 10);
+  v.text = "hello small world\nsecond line";
+  remapVerseWords(v);
+  const all = verseWords(v as never).map((r) => [r.word.text, r.word.start_time]);
+  assert.equal(all[0]![1], 10);
+  assert.equal(all[1]![0], "small");
+  assert.equal(all[1]![1], 11);
+  assert.equal(all[2]![1], 12);
+  assert.ok(verseHasWords(v));
+});
+
+test("an added word goes between its neighbours and a removed one is gone", () => {
+  const v = timedVerse(1, 10);
+  v.text = "hello big brave world\nsecond line";
+  remapVerseWords(v);
+  const w = verseWords(v as never).map((r) => r.word);
+  assert.deepEqual(
+    w.map((x) => x.text),
+    ["hello", "big", "brave", "world", "second", "line"],
+  );
+  assert.ok(w[2]!.start_time > w[1]!.start_time && w[2]!.start_time < w[3]!.start_time);
+  assert.equal(w[3]!.start_time, 12);
+  v.text = "hello world\nsecond line";
+  remapVerseWords(v);
+  assert.deepEqual(
+    verseWords(v as never).map((r) => r.word.text),
+    ["hello", "world", "second", "line"],
+  );
+  assert.ok(verseHasWords(v));
+});
+
+test("alignment and text replacement", () => {
+  assert.deepEqual(alignWords(["a", "b", "c"], ["a", "x", "c"]), [0, 1, 2]);
+  assert.deepEqual(alignWords(["a", "c"], ["a", "b", "c"]), [0, -1, 1]);
+  assert.equal(replaceWordInText("one two\nthree", 0, 1, "2 2b"), "one 2 2b\nthree");
+  assert.equal(replaceWordInText("one two\nthree", 1, 0, ""), "one two");
+});

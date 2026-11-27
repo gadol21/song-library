@@ -6,7 +6,7 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import type { Verse, WordRef } from "./types.ts";
 import { showToast } from "./toast.ts";
-import { WORD_STEP, clearWordsFrom, setWordStart, verseHasWords, verseWords } from "./words.ts";
+import { WORD_STEP, clearWordsFrom, remapVerseWords, replaceWordInText, setWordStart, verseHasWords, verseWords } from "./words.ts";
 import type { VerseWithWords } from "./words.ts";
 
 // The word editor of the studio's verse list: one verse's words open for editing, one of them selected.
@@ -91,6 +91,37 @@ export function retimeFromSelectedWord(): void {
   showToast("הזמנים של המילה הזו ושל המילים שאחריה נוקו. הקש רווח כדי לתזמן אותן שוב", "info");
 }
 
+// Change the selected word's text (the lyrics are the source of truth, so the lyrics box is rewritten too): "" deletes the
+// word, "a b" turns it into two words. Words that stay keep their times; new ones are spread between their neighbours.
+export function editSelectedWord(mode: "replace" | "after" | "delete", value = ""): void {
+  const ctx = selectedWordContext();
+  if (!ctx) return;
+  const { verse, ref } = ctx;
+  const typed = value.trim();
+  if (mode !== "delete" && !typed) return;
+  if (mode === "replace" && typed === ref.word.text) return;
+  const replacement = mode === "delete" ? "" : mode === "after" ? `${ref.word.text} ${typed}` : typed;
+  const text = replaceWordInText(verse.text, ref.li, ref.wi, replacement);
+  if (!text) {
+    showToast("אי אפשר למחוק את המילה האחרונה של הבית", "error");
+    return;
+  }
+  const wordsBefore = verseWords(verse);
+  const index = wordsBefore.findIndex((r) => r.li === ref.li && r.wi === ref.wi);
+  verse.text = text;
+  remapVerseWords(verse);
+  $("song-raw-lyrics").value = studio.verses.map((v) => v.text).join("\n\n");
+  if (verseHasWords(verse)) {
+    const all = verseWords(verse);
+    const keep = mode === "delete" ? Math.min(index, all.length - 1) : mode === "after" ? Math.min(index + 1, all.length - 1) : index;
+    const next = all[keep];
+    studio.selectedWord = next ? { verseId: verse.id, li: next.li, wi: next.wi } : null;
+  } else {
+    studio.selectedWord = null;
+  }
+  afterWordEdit(true);
+}
+
 function moveWordSelection(step: number): void {
   const ctx = selectedWordContext();
   if (!ctx) return;
@@ -153,15 +184,17 @@ export function wordEditorHtml(verse: VerseWithWords): SafeHtml {
   const toolbar = sel
     ? html`
     <div class="word-toolbar">
-      <strong dir="auto">${sel.ref.word.text}</strong>
+      <input type="text" class="word-edit-input" dir="auto" value="${sel.ref.word.text}" aria-label="תיקון המילה" title="תקן את המילה (Enter לאישור). רווח בתוך המילה מפצל אותה לשתי מילים">
       <span class="verse-time-badge">${sel.ref.word.start_time.toFixed(2)}</span>
       <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${-WORD_STEP}" title="הקדם ב-0.05 שניות">−0.05</button>
       <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${WORD_STEP}" title="אחר ב-0.05 שניות">+0.05</button>
       <button type="button" class="mini-btn" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">${icon("timer")}<span>כעת</span></button>
       <button type="button" class="mini-btn" data-word-act="clear" title="נקה את הזמן של המילה ושל המילים שאחריה, כדי לתזמן אותן שוב ברווח">${icon("eraser")}<span>נקה מכאן</span></button>
+      <button type="button" class="mini-btn" data-word-act="add" title="הוסף מילה חדשה אחרי המילה הזו">${icon("plus")}<span>הוסף מילה</span></button>
+      <button type="button" class="mini-btn" data-word-act="delete" title="הסר את המילה מהמילים">${icon("trash")}<span>מחק</span></button>
       <button type="button" class="mini-btn" data-word-act="play" title="נגן מהמילה הזו">${icon("play")}<span>מכאן</span></button>
     </div>
-    <small class="word-hint">מקשים: <kbd>→</kbd> <kbd>←</kbd> בוחרים מילה · <kbd>,</kbd> <kbd>.</kbd> מזיזים ב-0.05 שנ' · <kbd>Enter</kbd> קובע לזמן הנוכחי · <kbd>רווח</kbd> מנגן ועוצר</small>`
+    <small class="word-hint">מקשים: <kbd>→</kbd> <kbd>←</kbd> בוחרים מילה · <kbd>,</kbd> <kbd>.</kbd> מזיזים ב-0.05 שנ' · <kbd>Enter</kbd> קובע לזמן הנוכחי · <kbd>רווח</kbd> מנגן ועוצר · אפשר לתקן את המילה בתיבה, וגם בתיבת המילים למעלה: הזמנים של המילים שנשארו נשמרים</small>`
     : html`<small class="word-hint">בחר מילה כדי לכוון את התזמון שלה. כל מילה נצבעת כשהיא מתחילה להישמע.</small>`;
   return html`<div class="word-editor">${lines}${toolbar}</div>`;
 }

@@ -5,6 +5,7 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { $ } from "./dom.ts";
 import { studio } from "./state.ts";
 import type { Verse } from "./types.ts";
+import { remapVerseWords } from "./words.ts";
 import { firstUntimedVerseIndex, reconcileVerses, splitLyricsIntoVerses } from "./verses.ts";
 
 const VERSE_SYNC_DELAY_MS = 150;
@@ -19,9 +20,14 @@ export function forgetRemovedVerses(): void {
 export function syncVersesFromLyrics(): void {
   clearTimeout(verseSyncTimer);
   const newTexts = splitLyricsIntoVerses($("song-raw-lyrics").value);
+  const before = new Map(studio.verses.map((v) => [v, v.text]));
   const { verses, removed, unchanged } = reconcileVerses(studio.verses, newTexts, removedTimedVerses);
   removedTimedVerses = removed;
   if (unchanged) return;
+  // A verse whose words were edited keeps the times of the words that are still there
+  verses.forEach((v) => {
+    if (before.has(v) && before.get(v) !== v.text && v.lines) remapVerseWords(v);
+  });
 
   studio.verses = verses;
   studio.nextUntimedIndex = firstUntimedVerseIndex(verses);

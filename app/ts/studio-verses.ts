@@ -7,6 +7,7 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { isVerseTimed } from "./verses.ts";
 import {
   clearVerseTiming,
+  editSelectedWord,
   nudgeSelectedWord,
   playFromSelectedWord,
   retimeFromSelectedWord,
@@ -109,8 +110,21 @@ export function renderVersesList(): void {
           else if (act === "stamp") stampSelectedWord();
           else if (act === "play") playFromSelectedWord();
           else if (act === "clear") retimeFromSelectedWord();
+          else if (act === "delete") editSelectedWord("delete");
+          else if (act === "add") {
+            const added = window.prompt("המילה החדשה (תבוא אחרי המילה שנבחרה):");
+            if (added) editSelectedWord("after", added);
+          }
         };
       });
+      const input = row.querySelector<HTMLInputElement>(".word-edit-input");
+      if (input) {
+        input.onkeydown = (e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") input.value = input.defaultValue;
+        };
+        input.onchange = () => editSelectedWord("replace", input.value);
+      }
     }
 
     container.appendChild(row);

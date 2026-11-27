@@ -2327,6 +2327,17 @@ main {
   border-top: 1px dashed var(--border);
 }
 
+.word-edit-input {
+  width: 9rem;
+  padding: 0.2rem 0.4rem;
+  background: var(--field);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-weight: 600;
+}
+
 .word-toolbar strong {
   font-weight: 600;
   margin-inline-end: 0.2rem;

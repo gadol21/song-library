@@ -1,6 +1,6 @@
 import { round2 } from "./format.ts";
 import type { Line, Verse, WordRef } from "./types.ts";
-import { isVerseTimed } from "./verses.ts";
+import { characterBigrams, isVerseTimed, textSimilarity } from "./verses.ts";
 
 // Word timing of a verse: `lines: [{text, start_time, end_time, words: [{text, start_time, end_time}]}]`.
 // Only the word starts are edited; every end is derived (a word lasts until the next one starts).
@@ -93,12 +93,11 @@ export function moveVerseStart(verse: Verse, newStart: number): void {
 const PROVISIONAL_STEP = 0.3;
 
 /** The words of a line: runs of letters, but every character of a script written without spaces on its own (like the server) */
+const UNSPACED = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}";
+const WORD_PATTERN = `[${UNSPACED}]|[^\\s${UNSPACED}]+`;
+
 export function splitWords(line: string): string[] {
-  return (
-    line.match(
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu,
-    ) ?? []
-  );
+  return line.match(new RegExp(WORD_PATTERN, "gu")) ?? [];
 }
 
 /**
@@ -182,4 +181,116 @@ export function setWordStart(verses: Verse[], verse: VerseWithWords, ref: { li: 
 /** The share (0-1) of a word that is colored at `time`: it fills in gradually from its start to its end */
 export function wordFill(start: number, end: number, time: number): number {
   return time <= start ? 0 : end > start ? Math.min(1, (time - start) / (end - start)) : 1;
+}
+
+const wordLetters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** Cost of showing old word `a` as new word `b` (0 = same); always cheaper than deleting one and inserting the other */
+function substitutionCost(a: string, b: string): number {
+  const na = wordLetters(a);
+  const nb = wordLetters(b);
+  if (na === nb) return 0;
+  return 0.9 - 0.4 * textSimilarity(characterBigrams(na), characterBigrams(nb));
+}
+
+/** For each new word, the index of the old word it stands for (a corrected word counts), or -1 when it is new */
+export function alignWords(oldWords: string[], newWords: string[]): number[] {
+  const n = oldWords.length;
+  const m = newWords.length;
+  const cost: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) cost[i]![0] = i;
+  for (let j = 1; j <= m; j++) cost[0]![j] = j;
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      cost[i]![j] = Math.min(cost[i - 1]![j - 1]! + substitutionCost(oldWords[i - 1]!, newWords[j - 1]!), cost[i - 1]![j]! + 1, cost[i]![j - 1]! + 1);
+    }
+  }
+  const match = new Array<number>(m).fill(-1);
+  let i = n;
+  let j = m;
+  while (i > 0 && j > 0) {
+    if (Math.abs(cost[i]![j]! - (cost[i - 1]![j - 1]! + substitutionCost(oldWords[i - 1]!, newWords[j - 1]!))) < 1e-9) {
+      match[j - 1] = i - 1;
+      i--;
+      j--;
+    } else if (Math.abs(cost[i]![j]! - (cost[i - 1]![j]! + 1)) < 1e-9) i--;
+    else j--;
+  }
+  return match;
+}
+
+/**
+ * The verse's text was edited (verse.text is already the new text): give the new words times. A word that was kept or
+ * corrected keeps its time, a word that was added is placed between its neighbours by letter count, a removed word is
+ * gone. Lines follow the new text. A verse that had no (usable) word timing just loses `lines`.
+ */
+export function remapVerseWords(verse: Verse): void {
+  const oldLines = verse.lines;
+  const oldRefs = Array.isArray(oldLines) ? oldLines.flatMap((line) => (Array.isArray(line.words) ? line.words : [])) : [];
+  if (oldRefs.length === 0 || !oldRefs.every((w) => typeof w.start_time === "number")) {
+    delete verse.lines;
+    return;
+  }
+  const newLineWords = verseTextLines(verse).map((text) => ({ text, words: splitWords(text) }));
+  const newWords = newLineWords.flatMap((l) => l.words);
+  if (newWords.length === 0) {
+    delete verse.lines;
+    return;
+  }
+  const match = alignWords(
+    oldRefs.map((w) => w.text),
+    newWords,
+  );
+  const starts: number[] = match.map((k) => (k >= 0 ? oldRefs[k]!.start_time : NaN));
+  const weight = (k: number) => Math.max(1, wordLetters(newWords[k]!).length);
+  for (let j = 0; j < newWords.length;) {
+    if (!Number.isNaN(starts[j]!)) {
+      j++;
+      continue;
+    }
+    let end = j;
+    while (end < newWords.length && Number.isNaN(starts[end]!)) end++;
+    const count = end - j;
+    const prev = j > 0 ? starts[j - 1]! : null;
+    const next = end < newWords.length ? starts[end]! : null;
+    if (prev !== null && next !== null) {
+      let total = weight(j - 1);
+      for (let k = j; k < end; k++) total += weight(k);
+      let before = weight(j - 1);
+      for (let k = j; k < end; k++) {
+        starts[k] = prev + (before / total) * (next - prev);
+        before += weight(k);
+      }
+    } else if (prev !== null) {
+      for (let k = j; k < end; k++) starts[k] = prev + PROVISIONAL_STEP * (k - j + 1);
+    } else if (next !== null) {
+      for (let k = j; k < end; k++) starts[k] = Math.max(0, next - PROVISIONAL_STEP * (count - (k - j)));
+    } else {
+      return void delete verse.lines;
+    }
+    j = end;
+  }
+  for (let k = 1; k < starts.length; k++) starts[k] = Math.max(starts[k]!, starts[k - 1]! + WORD_GAP);
+  let k = 0;
+  verse.lines = newLineWords.map(({ text, words }) => {
+    const ws = words.map((w) => {
+      const t = round2(starts[k++]!);
+      return { text: w, start_time: t, end_time: t };
+    });
+    return { text, start_time: ws[0]!.start_time, end_time: ws[ws.length - 1]!.end_time, words: ws };
+  });
+  refreshWordTimes(verse as VerseWithWords);
+}
+
+/** The verse's text with word `wi` of line `li` replaced by `replacement` (empty removes it; spaces make several words) */
+export function replaceWordInText(text: string, li: number, wi: number, replacement: string): string {
+  const lines = verseTextLines({ text } as Verse);
+  const line = lines[li];
+  if (line === undefined) return text;
+  const hit = [...line.matchAll(new RegExp(WORD_PATTERN, "gu"))][wi];
+  if (!hit) return text;
+  const at = hit.index!;
+  const edited = (line.slice(0, at) + replacement + line.slice(at + hit[0].length)).replace(/[ \t]+/g, " ").trim();
+  lines[li] = edited;
+  return lines.filter(Boolean).join("\n");
 }
