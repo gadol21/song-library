@@ -145,6 +145,48 @@ fn audio_files(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The song folder's audio-full.* files: the karaoke audio as it was before it was cut to the sung part
+fn full_audio_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with("audio-full.")
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// The full-length karaoke audio kept beside a cut one: its bytes and extension (with the dot)
+pub fn full_audio(song_id: &str) -> Option<(Vec<u8>, String)> {
+    let folder = paths().songs.join(song_id);
+    let path = full_audio_files(&folder).into_iter().next()?;
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    std::fs::read(&path).ok().map(|bytes| (bytes, ext))
+}
+
+/// Keep `bytes` as the song's full-length karaoke audio (replacing an earlier one), or with None forget it
+pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Result<()> {
+    let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let folder = paths().songs.join(song_id);
+    for old in full_audio_files(&folder) {
+        let _ = std::fs::remove_file(old);
+    }
+    if let Some((bytes, ext)) = full {
+        std::fs::write(folder.join(format!("audio-full{}", ext)), bytes)?;
+    }
+    Ok(())
+}
+
 /// The song folder's singer.* files: the recording with the singer's voice (the first one is the song's)
 fn singer_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
@@ -255,6 +297,7 @@ fn listed_song(folder: &Path) -> Option<Song> {
     data.has_audio = Some(!audio.is_empty());
     data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
     data.has_singer = Some(!singer_files(folder).is_empty());
+    data.has_full_audio = Some(!full_audio_files(folder).is_empty());
     data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
     data.has_video = Some(!video_files(folder).is_empty());
     if let Some(first) = audio.first() {
@@ -322,6 +365,11 @@ pub fn get_song(song_id: &str) -> Option<Song> {
             data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
             let singer = singer_files(&folder);
             data.has_singer = Some(!singer.is_empty());
+            let full = full_audio_files(&folder);
+            data.has_full_audio = Some(!full.is_empty());
+            if let Some(first) = full.first() {
+                data.full_audio_path = Some(first.to_string_lossy().into_owned());
+            }
             data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
             let video = video_files(&folder);
             data.has_video = Some(!video.is_empty());
@@ -481,6 +529,7 @@ pub fn save_song(
     // Older studios sent `drop_singer` when the singer version was not kept; it is always kept now
     song.extra.remove("drop_singer");
     song.has_singer = Some(!singer_files(&folder).is_empty());
+    song.has_full_audio = Some(!full_audio_files(&folder).is_empty());
 
     song.updated_at = Some(py::time_now());
     write_text(

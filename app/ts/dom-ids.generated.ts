@@ -157,6 +157,9 @@ export interface DomIds {
   "record-mic-select": HTMLSelectElement;
   "record-preview": HTMLAudioElement;
   "record-status": HTMLElement;
+  "record-trim": HTMLInputElement;
+  "record-trim-label": HTMLSpanElement;
+  "record-trim-row": HTMLLabelElement;
   "setlist-available-songs": HTMLDivElement;
   "setlist-search": HTMLInputElement;
   "singer-file": HTMLInputElement;

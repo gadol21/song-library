@@ -90,7 +90,10 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
   // A recording sung along with the earlier karaoke version does not fit this one
-  if (studio.singerRecorded && !derived) studio.recordingStale = true;
+  if (studio.singerRecorded && !derived) {
+    studio.recordingStale = true;
+    studio.recordingTrimSeconds = null;
+  }
   const audio = $("studio-audio");
   audio.src = URL.createObjectURL(file);
   audio.load();
@@ -102,6 +105,7 @@ function setSinger(file: File, url: string | null): void {
   studio.singerUrl = url;
   studio.singerRecorded = false;
   studio.recordingStale = false;
+  studio.recordingTrimSeconds = null;
   // A karaoke version made in this session came from the recording this replaces. One loaded from the library was made
   // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
   if (studio.karaokeDerived && studio.karaokeFile) studio.karaokeStale = true;
@@ -109,9 +113,10 @@ function setSinger(file: File, url: string | null): void {
 }
 
 /** The singer version was recorded in the studio, singing along with the karaoke version (one timeline, nothing to line up) */
-export function setRecordedSinger(file: File): void {
+export function setRecordedSinger(file: File, trimSeconds: number | null): void {
   setSinger(file, null);
   studio.singerRecorded = true;
+  studio.recordingTrimSeconds = trimSeconds;
   updateAudioUi();
 }
 

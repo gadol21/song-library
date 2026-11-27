@@ -373,6 +373,13 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub has_singer: Option<bool>,
+    /// The karaoke audio before it was cut to the part the singer sang (kept so the recording can be made longer)
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub has_full_audio: Option<bool>,
     #[serde(
         default,
         deserialize_with = "lenient::boolean",
@@ -403,6 +410,12 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub singer_path: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub full_audio_path: Option<String>,
     #[serde(
         default,
         deserialize_with = "lenient::string",

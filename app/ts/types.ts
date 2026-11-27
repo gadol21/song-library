@@ -61,6 +61,8 @@ export interface Song {
   has_audio?: boolean;
   has_background?: boolean;
   has_singer?: boolean;
+  /** the karaoke audio as it was before it was cut to the part the singer sang */
+  has_full_audio?: boolean;
   has_transcript?: boolean;
   has_video?: boolean;
   audio_filename?: string;

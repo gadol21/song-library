@@ -299,6 +299,33 @@ pub fn convert_to_mp3(path: &Path, kbps: u32) -> Result<Vec<u8>, String> {
     encode_mp3(&pcm, kbps)
 }
 
+/// The first `seconds` of the audio, or None when it is not longer than that (nothing to cut).
+pub fn trim_pcm(pcm: &Pcm, seconds: f64) -> Option<Pcm> {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return None;
+    }
+    let keep = (seconds * pcm.rate as f64).floor() as usize;
+    if keep == 0 || keep >= pcm.frames() {
+        return None;
+    }
+    Some(Pcm {
+        rate: pcm.rate,
+        channels: pcm.channels,
+        samples: pcm.samples[..keep * pcm.channels].to_vec(),
+    })
+}
+
+/// The file cut to its first `seconds` as a constant-bitrate MP3, with the length it now has; None when the file is not
+/// longer than `seconds`.
+pub fn trim_to_mp3(path: &Path, seconds: f64, kbps: u32) -> Result<Option<(Vec<u8>, f64)>, String> {
+    let pcm = to_stereo_or_mono(decode(path)?);
+    let Some(cut) = trim_pcm(&pcm, seconds) else {
+        return Ok(None);
+    };
+    let length = cut.frames() as f64 / cut.rate as f64;
+    Ok(Some((encode_mp3(&cut, kbps)?, length)))
+}
+
 // ---------------------------------------------------------------- AAC
 
 /// AAC-LC encoder (FDK), producing raw access units for an MP4 track.
@@ -659,6 +686,22 @@ fn symphonia_duration(path: &Path) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trimming_keeps_the_start_and_only_cuts_longer_audio() {
+        let pcm = Pcm {
+            rate: 1000,
+            channels: 2,
+            samples: (0..10_000).map(|n| n as f32).collect(), // 5 s of stereo
+        };
+        let cut = trim_pcm(&pcm, 2.0).unwrap();
+        assert_eq!((cut.rate, cut.channels, cut.frames()), (1000, 2, 2000));
+        assert_eq!(cut.samples[3999], 3999.0);
+        assert!(trim_pcm(&pcm, 5.0).is_none());
+        assert!(trim_pcm(&pcm, 9.0).is_none());
+        assert!(trim_pcm(&pcm, 0.0).is_none());
+        assert!(trim_pcm(&pcm, f64::NAN).is_none());
+    }
 
     #[test]
     fn resampling_keeps_a_tone_and_its_length() {

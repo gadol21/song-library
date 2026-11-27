@@ -80,6 +80,14 @@ export function peakLevel(samples: Float32Array): number {
   return Math.min(1, peak);
 }
 
+/** A recording this much shorter than the song (seconds) means the singer stopped early: the song can be cut there */
+export const MIN_TRIM_GAP_SECONDS = 10;
+
+/** Where to cut the song after a recording of `recordedSeconds` for a song of `karaokeSeconds`; null when it is (nearly) as long */
+export function trimSecondsFor(recordedSeconds: number, karaokeSeconds: number): number | null {
+  return karaokeSeconds - recordedSeconds > MIN_TRIM_GAP_SECONDS ? recordedSeconds : null;
+}
+
 /** How the microphone's level reads to the singer */
 export type LevelState = "silent" | "low" | "good" | "loud";
 

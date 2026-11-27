@@ -10,6 +10,7 @@ import {
   levelState,
   peakLevel,
   totalLatencySeconds,
+  trimSecondsFor,
   type CapturedChunk,
 } from "./recording.ts";
 import { studio } from "./state.ts";
@@ -199,6 +200,8 @@ export function updateRecordingUi(): void {
   if (!session) setButton(false);
   const hint = $("record-hint");
   hint.hidden = ready;
+  const trim = studio.recordingTrimSeconds;
+  $("record-trim-row").hidden = trim === null || studio.recordingStale || !studio.singerRecorded;
   syncMonitor();
   if (studio.recordingStale && !session) {
     $("record-status").textContent = "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש.";
@@ -218,11 +221,13 @@ function setButton(recording: boolean): void {
   setIcon($("record-icon"), recording ? "square" : "mic");
 }
 
-/** The karaoke version as bytes: the file in memory, else the one saved with the song */
+/** The karaoke version as bytes: the file in memory, else the one saved with the song (its full length one when the saved
+ * one was cut to an earlier recording, so a longer recording is possible) */
 async function karaokeBytes(): Promise<ArrayBuffer> {
   if (studio.karaokeFile) return await studio.karaokeFile.arrayBuffer();
   if (studio.song && studio.song.has_audio) {
-    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/audio`);
+    const which = studio.song.has_full_audio ? "audio-full" : "audio";
+    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/${which}`);
     if (res.ok) return await res.arrayBuffer();
   }
   throw new Error("לא ניתן לקרוא את גרסת הקריוקי");
@@ -358,7 +363,14 @@ async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number,
     const mono = await resample(samples, rate, RECORDING_SAMPLE_RATE);
     const title = $("song-title").value.trim();
     const file = new File([encodeWav(mono, RECORDING_SAMPLE_RATE)], `${title || "singer"}-recording.wav`, { type: "audio/wav" });
-    setRecordedSinger(file);
+    const trim = trimSecondsFor(samples.length / rate, maxSeconds);
+    setRecordedSinger(file, trim);
+    $("record-trim").checked = true; // selected by default
+    if (trim !== null) {
+      $("record-trim-label").textContent =
+        `חתוך את השיר לאורך ההקלטה (${formatClock(trim)} מתוך ${formatClock(maxSeconds)}). הגרסה המלאה נשמרת, ואפשר להקליט שוב ארוך יותר.`;
+    }
+    updateRecordingUi();
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(file);
     const preview = $("record-preview");
