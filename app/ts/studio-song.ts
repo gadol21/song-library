@@ -8,12 +8,14 @@ import { updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { syncFilePicker } from "./studio.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
+import { clearCut, cutToSave } from "./studio-cut.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
+import { firstUntimedVerseIndex } from "./verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { updateConvertBanner } from "./video-import.ts";
 
@@ -52,7 +54,7 @@ function trimSecondsToSave(): number | null {
 }
 
 /** The song as the studio sends it (what is left undefined is not sent) */
-function songToSave(title: string, artist: string, trimSeconds: number | null): Record<string, unknown> {
+function songToSave(title: string, artist: string, newDuration: number | null): Record<string, unknown> {
   return {
     id: studio.song ? studio.song.id : undefined,
     title,
@@ -73,7 +75,7 @@ function songToSave(title: string, artist: string, trimSeconds: number | null): 
     karaoke_from_singer: studio.karaokeDerived || undefined,
     singer_recorded: (studio.singerRecorded && !studio.recordingStale) || undefined,
     convert_from_video: studio.convertingVideoSong || undefined,
-    duration: trimSeconds ?? ($("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0),
+    duration: newDuration ?? ($("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0),
     verses: studio.verses,
   };
 }
@@ -84,12 +86,26 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
   const artist = $("song-artist").value.trim();
   if (!songIsReadyToSave(title)) return null;
 
-  const trimSeconds = trimSecondsToSave();
+  // A cut made by hand wins over the one that follows the recording (the box for that one is off while this one is set)
+  const cut = cutToSave();
+  const trimSeconds = cut ? null : trimSecondsToSave();
   // Recorded on the full-length version kept beside a cut one, and not cut again: the full one is the song's audio again
   const restoreFull =
-    trimSeconds === null && studio.singerRecorded && !studio.recordingStale && !!studio.singerFile && !studio.karaokeFile && !!studio.song?.has_full_audio;
+    trimSeconds === null &&
+    studio.singerRecorded &&
+    !studio.recordingStale &&
+    !!studio.singerFile &&
+    !studio.karaokeFile &&
+    !!studio.song?.has_full_audio &&
+    !studio.song.audio_trim_start;
   const formData = new FormData();
-  formData.append("song_json", JSON.stringify(songToSave(title, artist, trimSeconds)));
+  const duration = $("studio-audio").duration;
+  const newDuration = cut ? (cut.to ?? duration) - cut.from : trimSeconds;
+  formData.append("song_json", JSON.stringify(songToSave(title, artist, newDuration)));
+  if (cut) {
+    formData.append("cut_audio_from", String(cut.from));
+    if (cut.to !== null) formData.append("cut_audio_to", String(cut.to));
+  }
   if (trimSeconds !== null) formData.append("trim_audio_to", String(trimSeconds));
   if (restoreFull) formData.append("restore_full_audio", "1");
   if (studio.karaokeFile) {
@@ -114,10 +130,22 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
     });
     const saved: Song & { background_text_color?: string } = await res.json();
     studio.song = saved;
-    if (trimSeconds !== null || restoreFull) {
+    if (trimSeconds !== null || restoreFull || cut) {
       // The server holds the song's audio now (cut, or the full one again): play that one, not the file in memory
       studio.karaokeFile = null;
       studio.recordingTrimSeconds = null;
+      if (cut) {
+        // The server moved the verse times with the cut, and cut a recording of the singer the same way
+        studio.verses = JSON.parse(JSON.stringify(saved.verses || []));
+        studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+        studio.selectedWord = null;
+        studio.expandedVerseId = null;
+        studio.tapProgress = null;
+        if (studio.singerRecorded) studio.singerFile = null;
+        clearCut();
+        renderVersesList();
+        updateLivePreview(0);
+      }
       const audio = $("studio-audio");
       audio.src = `/api/songs/${encodeURIComponent(saved.id)}/audio?v=${Date.now()}`;
       audio.load();
@@ -182,7 +210,8 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   renderVersesList();
 
   const audio = $("studio-audio");
-  audio.src = `/api/songs/${song.id}/audio`;
+  // The version keeps the browser from replaying an earlier copy of the audio after it was changed (cut or replaced)
+  audio.src = `/api/songs/${encodeURIComponent(song.id)}/audio?v=${song.updated_at || 0}`;
   audio.load();
   updateAudioUi();
   updateLivePreview(0); // the preview showed the song that was open before
@@ -206,6 +235,7 @@ export function resetStudio(): void {
   studio.singerRecorded = false;
   studio.recordingStale = false;
   studio.recordingTrimSeconds = null;
+  clearCut();
   resetRecordingUi();
   studio.verses = [];
   forgetRemovedVerses();

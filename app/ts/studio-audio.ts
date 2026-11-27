@@ -5,6 +5,7 @@ import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateAiLyricsButton } from "./studio-ai.ts";
+import { updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { showToast } from "./toast.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
@@ -73,6 +74,7 @@ export function updateAudioUi(): void {
     status.className = derive.kind ? `derive-status ${derive.kind}` : "derive-status";
   }
   updateRecordingUi();
+  updateCutUi();
   updateTimingHint();
 }
 

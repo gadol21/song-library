@@ -226,7 +226,8 @@ function setButton(recording: boolean): void {
 async function karaokeBytes(): Promise<ArrayBuffer> {
   if (studio.karaokeFile) return await studio.karaokeFile.arrayBuffer();
   if (studio.song && studio.song.has_audio) {
-    const which = studio.song.has_full_audio ? "audio-full" : "audio";
+    // A saved song whose start was cut has its verse times on the cut audio, so the full one does not fit it
+    const which = studio.song.has_full_audio && !studio.song.audio_trim_start ? "audio-full" : "audio";
     const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/${which}`);
     if (res.ok) return await res.arrayBuffer();
   }

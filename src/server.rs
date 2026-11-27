@@ -220,55 +220,30 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         None => None,
     };
     let mut audio = form.audio("audio_file");
-    let singer = form.audio("singer_file");
-    // The singer stopped before the end of the song: the karaoke audio is cut to the sung part, and the full length one is
-    // kept beside it (`restore_full_audio` makes the kept one the song's audio again)
-    let trim_to = Some(form.text("trim_audio_to"))
-        .and_then(|t| t.parse::<f64>().ok())
-        .filter(|t| t.is_finite() && *t > 0.0);
-    let restore_full = form.text("restore_full_audio") == "1";
+    let mut singer = form.audio("singer_file");
+    let number = |text: String| {
+        text.parse::<f64>()
+            .ok()
+            .filter(|t| t.is_finite() && *t > 0.0)
+    };
+    let request = AudioRequest {
+        // The singer stopped before the end of the song: cut it there (relative to the full-length audio)
+        trim_to: number(form.text("trim_audio_to")),
+        restore_full: form.text("restore_full_audio") == "1",
+        // The user cut the start and/or the end of the audio the studio shows
+        cut_from: number(form.text("cut_audio_from")).unwrap_or(0.0),
+        cut_to: number(form.text("cut_audio_to")),
+    };
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Song> {
         let mut song = Song::from_dict(data);
-        let had_id = (!song.id.is_empty()).then(|| song.id.clone());
-        let uploaded = audio.as_ref().is_some_and(|(b, _)| !b.is_empty());
-        let existing_full = had_id.as_deref().and_then(storage::full_audio);
-        // What happens to the full-length copy once the song is saved
-        let mut full = FullAudio::Keep;
-        if let Some(seconds) = trim_to {
-            let source = if uploaded {
-                audio.clone()
-            } else {
-                existing_full
-                    .clone()
-                    .or_else(|| had_id.as_deref().and_then(saved_audio))
-            };
-            if let Some(source) = source {
-                match trim_song_audio(&source, seconds).map_err(std::io::Error::other)? {
-                    Some((mp3, length)) => {
-                        audio = Some((mp3, ".mp3".to_string()));
-                        song.duration = Some(py::round_to(length, 1));
-                        if uploaded || existing_full.is_none() {
-                            full = FullAudio::Store(source);
-                        }
-                    }
-                    None if uploaded => full = FullAudio::Forget,
-                    None => {}
-                }
-            }
-        } else if uploaded {
-            full = FullAudio::Forget; // new audio: the old full-length one belongs to the old recording
-        } else if restore_full {
-            if let Some(kept) = existing_full.clone() {
-                audio = Some(kept);
-                full = FullAudio::Forget;
-            }
-        }
+        let plan = plan_audio(&mut song, &mut audio, &mut singer, &request)
+            .map_err(std::io::Error::other)?;
         let mut saved = storage::save_song(
             song,
             audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
             singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
         )?;
-        let has_full = match &full {
+        let has_full = match &plan.full {
             FullAudio::Store(kept) => {
                 storage::set_full_audio(&saved.id, Some((kept.0.as_slice(), kept.1.as_str())))?;
                 true
@@ -277,7 +252,7 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
                 storage::set_full_audio(&saved.id, None)?;
                 false
             }
-            FullAudio::Keep => existing_full.is_some(),
+            FullAudio::Keep => plan.had_full,
         };
         saved.has_full_audio = Some(has_full);
         if let Some(png) = &background_png {
@@ -285,6 +260,10 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         if let Some(t) = &transcript {
             storage::save_transcript(&saved.id, t)?;
+        }
+        if plan.cut_from > 0.0 {
+            // The heard times are moved onto the karaoke timeline, which now starts later
+            storage::shift_transcript(&saved.id, -plan.cut_from)?;
         }
         if storage::background_path(&saved.id).exists() {
             saved.has_background = Some(true);
@@ -302,23 +281,42 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     Ok(Json(saved.to_value()))
 }
 
+/// A file that came with a request (or was stored): its bytes and extension (with the dot)
+type AudioFile = (Vec<u8>, String);
+
+/// The studio's wishes for the karaoke audio of a song being saved
+struct AudioRequest {
+    /// the singer's recording ended here: cut the song there
+    trim_to: Option<f64>,
+    /// a recording made on the kept full-length audio: that audio is the song's again
+    restore_full: bool,
+    /// the user cut off the start up to here and/or the end from `cut_to`, on the audio the studio shows
+    cut_from: f64,
+    cut_to: Option<f64>,
+}
+
+/// What the save did to the audio, for after the song is stored
+struct AudioPlan {
+    full: FullAudio,
+    /// the song already had a full-length copy
+    had_full: bool,
+    /// seconds cut off the start of the karaoke audio
+    cut_from: f64,
+}
+
 /// What a save does with the full-length copy of the karaoke audio
 enum FullAudio {
     /// leave it as it is
     Keep,
     /// keep these bytes (and extension) as the full-length audio
-    Store((Vec<u8>, String)),
+    Store(AudioFile),
     /// delete it
     Forget,
 }
 
-/// The song's saved karaoke audio: its bytes and extension (with the dot)
-fn saved_audio(id: &str) -> Option<(Vec<u8>, String)> {
-    let path = PathBuf::from(
-        storage::get_song(id)?
-            .audio_path
-            .filter(|p| !p.is_empty())?,
-    );
+/// The song folder's saved file: its bytes and extension (with the dot)
+fn read_saved(path: Option<String>) -> Option<AudioFile> {
+    let path = PathBuf::from(path.filter(|p| !p.is_empty())?);
     let ext = path
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
@@ -326,10 +324,19 @@ fn saved_audio(id: &str) -> Option<(Vec<u8>, String)> {
     std::fs::read(&path).ok().map(|bytes| (bytes, ext))
 }
 
-/// The karaoke audio cut to its first `seconds` as MP3; None when it is not longer than that.
+fn saved_audio(id: &str) -> Option<AudioFile> {
+    read_saved(storage::get_song(id)?.audio_path)
+}
+
+fn saved_singer(id: &str) -> Option<AudioFile> {
+    read_saved(storage::get_song(id)?.singer_path)
+}
+
+/// The audio cut to the part from `from` to `to` seconds as MP3 with its new length; None when there is nothing to cut.
 fn trim_song_audio(
-    source: &(Vec<u8>, String),
-    seconds: f64,
+    source: &AudioFile,
+    from: f64,
+    to: Option<f64>,
 ) -> Result<Option<(Vec<u8>, f64)>, String> {
     let work = tempfile::Builder::new()
         .prefix("singalong-trim-")
@@ -337,7 +344,120 @@ fn trim_song_audio(
         .map_err(|e| e.to_string())?;
     let path = work.path().join(format!("audio{}", source.1));
     std::fs::write(&path, &source.0).map_err(|e| e.to_string())?;
-    audio::trim_to_mp3(&path, seconds, 192).map_err(|e| format!("חיתוך השיר נכשל: {}", e))
+    audio::trim_to_mp3(&path, from, to, 192).map_err(|e| format!("חיתוך השיר נכשל: {}", e))
+}
+
+/// The song's field that says how many seconds the saved karaoke audio lost at its start compared with the full-length one
+const AUDIO_TRIM_START: &str = "audio_trim_start";
+
+/// Applies the cuts the studio asked for to the karaoke audio (and what depends on it: the verse times, a recording of the
+/// singer), keeping the full-length audio beside a cut one.
+fn plan_audio(
+    song: &mut Song,
+    audio: &mut Option<AudioFile>,
+    singer: &mut Option<AudioFile>,
+    request: &AudioRequest,
+) -> Result<AudioPlan, String> {
+    let id = (!song.id.is_empty()).then(|| song.id.clone());
+    let uploaded = audio.as_ref().is_some_and(|(b, _)| !b.is_empty());
+    let existing_full = id.as_deref().and_then(storage::full_audio);
+    // How much of the full-length audio the saved one lost at its start (a sign the full one is on another timeline)
+    let previous_start = id
+        .as_deref()
+        .and_then(storage::get_song)
+        .and_then(|s| s.extra.get(AUDIO_TRIM_START).and_then(Value::as_f64))
+        .filter(|v| *v > 0.0)
+        .unwrap_or(0.0);
+    let mut full = FullAudio::Keep;
+    let mut start = if uploaded { 0.0 } else { previous_start };
+    let mut cut_from = 0.0;
+
+    if request.cut_from > 0.0 || request.cut_to.is_some() {
+        let source = if uploaded {
+            audio.clone()
+        } else {
+            id.as_deref().and_then(saved_audio)
+        };
+        if let Some(source) = source {
+            match trim_song_audio(&source, request.cut_from, request.cut_to)? {
+                Some((mp3, length)) => {
+                    *audio = Some((mp3, ".mp3".to_string()));
+                    song.duration = Some(py::round_to(length, 1));
+                    for verse in song.verses.iter_mut() {
+                        verse.shift_times(request.cut_from, length);
+                    }
+                    start += request.cut_from;
+                    cut_from = request.cut_from;
+                    if uploaded || existing_full.is_none() {
+                        full = FullAudio::Store(source);
+                    }
+                    // A recording of the singer made over the karaoke audio shares its timeline: cut it the same way
+                    let recorded = song
+                        .extra
+                        .get("singer_recorded")
+                        .is_some_and(|v| py::truthy(Some(v)));
+                    if cut_from > 0.0 && recorded {
+                        let own = singer
+                            .clone()
+                            .filter(|(b, _)| !b.is_empty())
+                            .or_else(|| id.as_deref().and_then(saved_singer));
+                        if let Some(own) = own {
+                            if let Some((mp3, _)) =
+                                trim_song_audio(&own, request.cut_from, request.cut_to)?
+                            {
+                                *singer = Some((mp3, ".mp3".to_string()));
+                            }
+                        }
+                    }
+                }
+                None if uploaded => full = FullAudio::Forget,
+                None => {}
+            }
+        }
+    } else if let Some(seconds) = request.trim_to {
+        // The recording was made on the full-length audio, unless the saved one lost its start
+        let source = if uploaded {
+            audio.clone()
+        } else if previous_start == 0.0 {
+            existing_full
+                .clone()
+                .or_else(|| id.as_deref().and_then(saved_audio))
+        } else {
+            id.as_deref().and_then(saved_audio)
+        };
+        if let Some(source) = source {
+            match trim_song_audio(&source, 0.0, Some(seconds))? {
+                Some((mp3, length)) => {
+                    *audio = Some((mp3, ".mp3".to_string()));
+                    song.duration = Some(py::round_to(length, 1));
+                    if uploaded || existing_full.is_none() {
+                        full = FullAudio::Store(source);
+                    }
+                }
+                None if uploaded => full = FullAudio::Forget,
+                None => {}
+            }
+        }
+    } else if uploaded {
+        full = FullAudio::Forget; // new audio: the old full-length one belongs to the old recording
+    } else if request.restore_full && previous_start == 0.0 {
+        if let Some(kept) = existing_full.clone() {
+            *audio = Some(kept);
+            full = FullAudio::Forget;
+        }
+    }
+
+    if start > 0.0 {
+        song.extra
+            .insert(AUDIO_TRIM_START.into(), Value::from(py::round_to(start, 3)));
+    } else {
+        song.extra.remove(AUDIO_TRIM_START);
+    }
+    Ok(AudioPlan {
+        full,
+        had_full: existing_full.is_some(),
+        cut_from,
+    })
 }
 
 async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {

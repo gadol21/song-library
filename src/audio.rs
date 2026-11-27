@@ -299,27 +299,40 @@ pub fn convert_to_mp3(path: &Path, kbps: u32) -> Result<Vec<u8>, String> {
     encode_mp3(&pcm, kbps)
 }
 
-/// The first `seconds` of the audio, or None when it is not longer than that (nothing to cut).
-pub fn trim_pcm(pcm: &Pcm, seconds: f64) -> Option<Pcm> {
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return None;
-    }
-    let keep = (seconds * pcm.rate as f64).floor() as usize;
-    if keep == 0 || keep >= pcm.frames() {
+/// The part of the audio from `from` seconds to `to` seconds (the end when None), or None when that is all of it, or
+/// nothing (nothing to cut, or a range that is empty).
+pub fn trim_pcm(pcm: &Pcm, from: f64, to: Option<f64>) -> Option<Pcm> {
+    let frames = pcm.frames();
+    let rate = pcm.rate as f64;
+    let start = if from.is_finite() && from > 0.0 {
+        (from * rate).round() as usize
+    } else {
+        0
+    };
+    let end = match to {
+        Some(t) if t.is_finite() && t > 0.0 => ((t * rate).floor() as usize).min(frames),
+        _ => frames,
+    };
+    if start >= end || (start == 0 && end == frames) {
         return None;
     }
     Some(Pcm {
         rate: pcm.rate,
         channels: pcm.channels,
-        samples: pcm.samples[..keep * pcm.channels].to_vec(),
+        samples: pcm.samples[start * pcm.channels..end * pcm.channels].to_vec(),
     })
 }
 
-/// The file cut to its first `seconds` as a constant-bitrate MP3, with the length it now has; None when the file is not
-/// longer than `seconds`.
-pub fn trim_to_mp3(path: &Path, seconds: f64, kbps: u32) -> Result<Option<(Vec<u8>, f64)>, String> {
+/// The file cut to the part from `from` to `to` seconds as a constant-bitrate MP3, with the length it now has; None when
+/// there is nothing to cut.
+pub fn trim_to_mp3(
+    path: &Path,
+    from: f64,
+    to: Option<f64>,
+    kbps: u32,
+) -> Result<Option<(Vec<u8>, f64)>, String> {
     let pcm = to_stereo_or_mono(decode(path)?);
-    let Some(cut) = trim_pcm(&pcm, seconds) else {
+    let Some(cut) = trim_pcm(&pcm, from, to) else {
         return Ok(None);
     };
     let length = cut.frames() as f64 / cut.rate as f64;
@@ -688,19 +701,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trimming_keeps_the_start_and_only_cuts_longer_audio() {
+    fn trimming_cuts_the_start_and_or_the_end() {
         let pcm = Pcm {
             rate: 1000,
             channels: 2,
             samples: (0..10_000).map(|n| n as f32).collect(), // 5 s of stereo
         };
-        let cut = trim_pcm(&pcm, 2.0).unwrap();
+        let cut = trim_pcm(&pcm, 0.0, Some(2.0)).unwrap();
         assert_eq!((cut.rate, cut.channels, cut.frames()), (1000, 2, 2000));
         assert_eq!(cut.samples[3999], 3999.0);
-        assert!(trim_pcm(&pcm, 5.0).is_none());
-        assert!(trim_pcm(&pcm, 9.0).is_none());
-        assert!(trim_pcm(&pcm, 0.0).is_none());
-        assert!(trim_pcm(&pcm, f64::NAN).is_none());
+        let cut = trim_pcm(&pcm, 1.0, None).unwrap();
+        assert_eq!(cut.frames(), 4000);
+        assert_eq!(cut.samples[0], 2000.0); // frame 1000, left channel
+        let cut = trim_pcm(&pcm, 1.0, Some(3.0)).unwrap();
+        assert_eq!(cut.frames(), 2000);
+        assert_eq!((cut.samples[0], cut.samples[3999]), (2000.0, 5999.0));
+        // nothing to cut, or nothing left
+        assert!(trim_pcm(&pcm, 0.0, Some(5.0)).is_none());
+        assert!(trim_pcm(&pcm, 0.0, Some(9.0)).is_none());
+        assert!(trim_pcm(&pcm, 0.0, None).is_none());
+        assert!(trim_pcm(&pcm, 0.0, Some(0.0)).is_none());
+        assert!(trim_pcm(&pcm, 0.0, Some(f64::NAN)).is_none());
+        assert!(trim_pcm(&pcm, 4.0, Some(3.0)).is_none());
+        assert!(trim_pcm(&pcm, 6.0, None).is_none());
     }
 
     #[test]

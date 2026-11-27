@@ -3,6 +3,7 @@ import { askVideoOptions, exportSongVideo } from "./exports.ts";
 import { formatTime } from "./format.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
+import { setupAudioCut } from "./studio-cut.ts";
 import { setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { resetStudio, saveCurrentSong } from "./studio-song.ts";
@@ -31,6 +32,7 @@ export function setupStudio(): void {
 
   setupAudioSources();
   setupSingerRecording();
+  setupAudioCut();
   document.querySelectorAll<HTMLInputElement>(".file-picker input[type=file]").forEach((input) => {
     input.addEventListener("change", () => syncFilePicker(input));
   });

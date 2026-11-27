@@ -218,6 +218,36 @@ impl Verse {
         self.text.as_deref().unwrap_or("")
     }
 
+    /// The first `from` seconds of the audio were cut off and `length` seconds are left: moves the verse's times (and its
+    /// lines' and words') that much earlier. A verse that lies wholly outside what is left becomes untimed.
+    pub fn shift_times(&mut self, from: f64, length: f64) {
+        let Some(start) = self.start_time else {
+            return;
+        };
+        let ended_before = self.end_time.map_or(start < from, |end| end <= from);
+        if ended_before || start - from >= length {
+            self.start_time = None;
+            self.end_time = None;
+            self.lines = None;
+            return;
+        }
+        let shift = |t: &mut Option<f64>| {
+            if let Some(v) = t {
+                *v = (*v - from).clamp(0.0, length);
+            }
+        };
+        shift(&mut self.start_time);
+        shift(&mut self.end_time);
+        for line in self.lines.iter_mut().flatten() {
+            shift(&mut line.start_time);
+            shift(&mut line.end_time);
+            for word in line.words.iter_mut().flatten() {
+                shift(&mut word.start_time);
+                shift(&mut word.end_time);
+            }
+        }
+    }
+
     /// The text's lines as shown on a slide: trimmed, without the empty ones
     pub fn text_lines(&self) -> Vec<String> {
         py::strip(self.text())
@@ -492,6 +522,48 @@ mod tests {
 
     fn song(v: Value) -> Song {
         Song::from_value(v)
+    }
+
+    #[test]
+    fn cutting_the_start_moves_the_times_and_drops_verses_outside() {
+        let verse = |v: Value| Verse::from_value(v);
+        // the first 10 s were cut off, 50 s are left
+        let mut inside = verse(json!({"text": "a", "start_time": 20.0, "end_time": 30.0,
+            "lines": [{"text": "a", "start_time": 20.0, "end_time": 30.0,
+                "words": [{"text": "a", "start_time": 21.5, "end_time": 25.0}]}]}));
+        inside.shift_times(10.0, 50.0);
+        assert_eq!(
+            (inside.start_time, inside.end_time),
+            (Some(10.0), Some(20.0))
+        );
+        let line = &inside.lines.as_ref().unwrap()[0];
+        let word = &line.words.as_ref().unwrap()[0];
+        assert_eq!((word.start_time, word.end_time), (Some(11.5), Some(15.0)));
+
+        // a verse that began before the cut starts at 0
+        let mut partly = verse(json!({"text": "b", "start_time": 5.0, "end_time": 14.0}));
+        partly.shift_times(10.0, 50.0);
+        assert_eq!((partly.start_time, partly.end_time), (Some(0.0), Some(4.0)));
+
+        // wholly before the cut, or after the new end: untimed, with its words
+        let mut before =
+            verse(json!({"text": "c", "start_time": 2.0, "end_time": 9.0, "lines": []}));
+        before.shift_times(10.0, 50.0);
+        assert!(before.start_time.is_none() && before.end_time.is_none() && before.lines.is_none());
+        let mut unended = verse(json!({"text": "d", "start_time": 4.0}));
+        unended.shift_times(10.0, 50.0);
+        assert!(unended.start_time.is_none());
+        let mut after = verse(json!({"text": "e", "start_time": 65.0, "end_time": 70.0}));
+        after.shift_times(10.0, 50.0);
+        assert!(after.start_time.is_none());
+
+        // an end past the new end is held at it; an untimed verse stays as it is
+        let mut long = verse(json!({"text": "f", "start_time": 50.0, "end_time": 70.0}));
+        long.shift_times(10.0, 50.0);
+        assert_eq!((long.start_time, long.end_time), (Some(40.0), Some(50.0)));
+        let mut untimed = verse(json!({"text": "g"}));
+        untimed.shift_times(10.0, 50.0);
+        assert_eq!(untimed.text(), "g");
     }
 
     #[test]
