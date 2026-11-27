@@ -16,7 +16,7 @@ import { $, icon } from "./dom.ts";
 import { formatTime, formatVideoLength } from "./format.ts";
 import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
-import { WORD_LEAD_SECONDS, showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi, updateTimingHint } from "./studio-audio.ts";
+import { WORD_LEAD_SECONDS, showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi, updateTimingHint, updateTimingLock } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -82,6 +82,10 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     } else {
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
     }
+    if (timed > 0) {
+      studio.timingNeeded = false;
+      updateTimingLock();
+    }
     studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
     studio.tapProgress = null;
     renderVersesList();
@@ -103,6 +107,10 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
 // ---------- Automatic timing of the words ----------
 export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", autoTimeWords);
+  $("btn-timing-unlock").addEventListener("click", () => {
+    studio.timingNeeded = false;
+    updateTimingLock();
+  });
   $("song-raw-lyrics").addEventListener("input", updateTimingHint);
   // The dialog shared by every AI feature
   $("ai-modal-close").addEventListener("click", () => $("ai-timing-modal").classList.remove("active"));

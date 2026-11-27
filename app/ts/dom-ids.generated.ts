@@ -61,6 +61,7 @@ export interface DomIds {
   "btn-studio-reset": HTMLButtonElement;
   "btn-tap-sync": HTMLButtonElement;
   "btn-theme": HTMLButtonElement;
+  "btn-timing-unlock": HTMLButtonElement;
   "color-settings": HTMLDivElement;
   "color-settings-hint": HTMLElement;
   "convert-banner": HTMLDivElement;
@@ -204,6 +205,7 @@ export interface DomIds {
   "theme-menu": HTMLDivElement;
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
+  "timing-lock-banner": HTMLDivElement;
   "toast-container": HTMLDivElement;
   "tr-accept-all": HTMLButtonElement;
   "tr-apply": HTMLButtonElement;

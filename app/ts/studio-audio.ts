@@ -76,6 +76,23 @@ export function updateAudioUi(): void {
   updateRecordingUi();
   updateCutUi();
   updateTimingHint();
+  updateTimingLock();
+}
+
+/** Locks (greys out) the timing panel while the words still have to be timed automatically */
+export function updateTimingLock(): void {
+  const locked = studio.timingNeeded;
+  $("btn-timing-unlock").closest(".studio-right")?.classList.toggle("timing-locked", locked);
+  $("timing-lock-banner").hidden = !locked;
+  for (const child of document.querySelectorAll<HTMLElement>(".studio-right > :not(.panel-header):not(.timing-lock-banner)")) {
+    child.inert = locked; // also stops keyboard focus
+  }
+}
+
+/** The words need timing again (new song, or the audio they were timed on changed) */
+export function requireTiming(): void {
+  studio.timingNeeded = true;
+  updateTimingLock();
 }
 
 // The line under the automatic-timing button: what it still needs, or that it is ready
@@ -91,6 +108,7 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.youtubeUrl = url;
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
+  if (!derived) requireTiming();
   // A recording sung along with the earlier karaoke version does not fit this one
   if (studio.singerRecorded && !derived) {
     studio.recordingStale = true;
@@ -105,6 +123,7 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
 function setSinger(file: File, url: string | null): void {
   studio.singerFile = file;
   studio.singerUrl = url;
+  requireTiming();
   studio.singerRecorded = false;
   studio.recordingStale = false;
   studio.recordingTrimSeconds = null;
