@@ -3332,15 +3332,34 @@ main {
   margin-bottom: 0.5rem;
 }
 
+/* True 16:9 like the video, so line breaks and text fit as they will in the export; the text scales with the box */
 .studio-right .stage-preview {
-  aspect-ratio: auto;
-  height: clamp(120px, 22vh, 260px);
-  padding: 1rem;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  max-height: none;
+  padding: 3cqw;
+  container-type: inline-size;
+  width: min(100%, 560px, 70vh);
+  margin-inline: auto;
+}
+
+.studio-right .stage-preview-lyrics {
+  font-size: 4.2cqw;
+}
+
+.studio-right .stage-preview-title {
+  font-size: 2.2cqw;
+  top: 2cqw;
+}
+
+.studio-right .stage-preview-next {
+  font-size: 2cqw;
+  bottom: 2cqw;
 }
 
 .studio-right .studio-verses-wrap {
   flex: 1;
-  min-height: 150px;
+  min-height: 320px;
   display: flex;
   flex-direction: column;
 }
@@ -4112,8 +4131,6 @@ main {
   .toolbar { margin-bottom: 0.75rem; padding: 0.4rem; }
   .studio-layout > .panel,
   .setlist-layout > .panel { padding: 1rem 1.1rem; }
-  .studio-right .stage-preview { height: clamp(90px, 16vh, 260px); padding: 0.6rem; }
-  .studio-right .stage-preview-lyrics { font-size: 1.15rem; }
   .studio-right .transport { padding: 0.55rem; margin-bottom: 0.6rem; }
   .studio-right .tap-button { height: 42px; }
   .export-actions { margin-top: 0.6rem; padding-top: 0.6rem; }
