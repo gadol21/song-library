@@ -119,7 +119,37 @@ export function startPreviewLoop(): void {
   previewFrame = requestAnimationFrame(tick);
 }
 
+// The lyrics' font size is reduced when the verse would not fit the preview (a small screen, a long verse), so no text
+// falls outside the box. Redone only when the text or the box size changed.
+let fittedKey = "";
+function fitPreviewLyrics(box: HTMLElement, lyrics: HTMLElement): void {
+  const key = `${lyrics.textContent}|${lyrics.getAttribute("dir")}|${box.clientWidth}x${box.clientHeight}`;
+  if (key === fittedKey) return;
+  fittedKey = key;
+  lyrics.style.fontSize = "";
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const style = getComputedStyle(box);
+  const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  // room kept for the title above and the "next verse" line below
+  const available = box.clientHeight - padY - 2 * 1.9 * rem;
+  const needed = lyrics.scrollHeight;
+  if (available <= 0 || needed <= available) return;
+  const base = parseFloat(getComputedStyle(lyrics).fontSize);
+  let size = Math.max(8, Math.floor(base * (available / needed)));
+  lyrics.style.fontSize = `${size}px`;
+  // line wrapping changes with the size, so step down until it fits
+  while (size > 8 && lyrics.scrollHeight > available) {
+    size -= 1;
+    lyrics.style.fontSize = `${size}px`;
+  }
+}
+
 export function updateLivePreview(curTime: number): void {
+  updateLivePreviewContent(curTime);
+  fitPreviewLyrics($("stage-preview-box"), $("stage-preview-text"));
+}
+
+function updateLivePreviewContent(curTime: number): void {
   const title = $("song-title").value || "שם השיר";
   const artist = $("song-artist").value;
   setPreviewText($("stage-preview-title"), artist ? `${title} • ${artist}` : title);
