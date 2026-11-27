@@ -208,3 +208,17 @@ test("alignment and text replacement", () => {
   assert.equal(replaceWordInText("one two\nthree", 0, 1, "2 2b"), "one 2 2b\nthree");
   assert.equal(replaceWordInText("one two\nthree", 1, 0, ""), "one two");
 });
+
+test("the same words in another order take the times by position", () => {
+  const v = timedVerse(1, 10);
+  v.text = "world hello big\nline second";
+  remapVerseWords(v);
+  const w = verseWords(v as never).map((r) => [r.word.text, r.word.start_time]);
+  assert.deepEqual(w, [
+    ["world", 10],
+    ["hello", 11],
+    ["big", 12],
+    ["line", 13],
+    ["second", 14.5],
+  ]);
+});

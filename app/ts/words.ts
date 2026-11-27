@@ -237,10 +237,15 @@ export function remapVerseWords(verse: Verse): void {
     delete verse.lines;
     return;
   }
-  const match = alignWords(
-    oldRefs.map((w) => w.text),
-    newWords,
-  );
+  // The same number of words: the times belong to what was sung, in that order, so the new words (corrected, or the
+  // same words in the order you sang them) take the times by position. Otherwise words are matched by similarity.
+  const match =
+    oldRefs.length === newWords.length
+      ? newWords.map((_, k) => k)
+      : alignWords(
+          oldRefs.map((w) => w.text),
+          newWords,
+        );
   const starts: number[] = match.map((k) => (k >= 0 ? oldRefs[k]!.start_time : NaN));
   const weight = (k: number) => Math.max(1, wordLetters(newWords[k]!).length);
   for (let j = 0; j < newWords.length;) {
