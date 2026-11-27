@@ -40,6 +40,8 @@ export const studio = {
   singerRecorded: false,
   /** ...but the karaoke version was replaced since, so the recording does not fit it any more */
   recordingStale: false,
+  /** where the song would be cut after the last recording (it stopped much earlier than the song); null: nothing to offer */
+  recordingTrimSeconds: null as number | null,
   /** link the singer version came from */
   singerUrl: null as string | null,
   /** the karaoke version is being made from the singer version */

@@ -1388,6 +1388,20 @@ main {
   color: var(--danger);
 }
 
+.record-trim {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.record-trim[hidden] {
+  display: none;
+}
+
 .record-lyrics {
   margin-top: 0.6rem;
   max-height: 14rem;

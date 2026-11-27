@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assembleOnKaraokeTimeline, decayedPeak, encodeWav, levelState, peakLevel, totalLatencySeconds } from "./recording.ts";
+import { assembleOnKaraokeTimeline, decayedPeak, encodeWav, levelState, peakLevel, totalLatencySeconds, trimSecondsFor } from "./recording.ts";
 
 const chunk = (frame: number, ...values: number[]) => ({ frame, samples: Float32Array.from(values) });
 
@@ -80,4 +80,11 @@ test("a held peak jumps up at once and falls by half every half life", () => {
   assert.ok(Math.abs(decayedPeak(0.8, 0, 2, 2) - 0.4) < 1e-12);
   assert.equal(decayedPeak(0.8, 0, 0, 2), 0.8);
   assert.equal(decayedPeak(0.8, 0, -1, 2), 0.8);
+});
+
+test("the song is cut only when the recording is more than 10 seconds shorter", () => {
+  assert.equal(trimSecondsFor(180, 300), 180);
+  assert.equal(trimSecondsFor(289, 300), 289);
+  assert.equal(trimSecondsFor(290, 300), null);
+  assert.equal(trimSecondsFor(300, 300), null);
 });

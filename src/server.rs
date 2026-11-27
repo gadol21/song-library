@@ -219,14 +219,67 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         ),
         None => None,
     };
-    let audio = form.audio("audio_file");
+    let mut audio = form.audio("audio_file");
     let singer = form.audio("singer_file");
+    // The singer stopped before the end of the song: the karaoke audio is cut to the sung part, and the full length one is
+    // kept beside it (`restore_full_audio` makes the kept one the song's audio again)
+    let trim_to = Some(form.text("trim_audio_to"))
+        .and_then(|t| t.parse::<f64>().ok())
+        .filter(|t| t.is_finite() && *t > 0.0);
+    let restore_full = form.text("restore_full_audio") == "1";
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Song> {
+        let mut song = Song::from_dict(data);
+        let had_id = (!song.id.is_empty()).then(|| song.id.clone());
+        let uploaded = audio.as_ref().is_some_and(|(b, _)| !b.is_empty());
+        let existing_full = had_id.as_deref().and_then(storage::full_audio);
+        // What happens to the full-length copy once the song is saved
+        let mut full = FullAudio::Keep;
+        if let Some(seconds) = trim_to {
+            let source = if uploaded {
+                audio.clone()
+            } else {
+                existing_full
+                    .clone()
+                    .or_else(|| had_id.as_deref().and_then(saved_audio))
+            };
+            if let Some(source) = source {
+                match trim_song_audio(&source, seconds).map_err(std::io::Error::other)? {
+                    Some((mp3, length)) => {
+                        audio = Some((mp3, ".mp3".to_string()));
+                        song.duration = Some(py::round_to(length, 1));
+                        if uploaded || existing_full.is_none() {
+                            full = FullAudio::Store(source);
+                        }
+                    }
+                    None if uploaded => full = FullAudio::Forget,
+                    None => {}
+                }
+            }
+        } else if uploaded {
+            full = FullAudio::Forget; // new audio: the old full-length one belongs to the old recording
+        } else if restore_full {
+            if let Some(kept) = existing_full.clone() {
+                audio = Some(kept);
+                full = FullAudio::Forget;
+            }
+        }
         let mut saved = storage::save_song(
-            Song::from_dict(data),
+            song,
             audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
             singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
         )?;
+        let has_full = match &full {
+            FullAudio::Store(kept) => {
+                storage::set_full_audio(&saved.id, Some((kept.0.as_slice(), kept.1.as_str())))?;
+                true
+            }
+            FullAudio::Forget => {
+                storage::set_full_audio(&saved.id, None)?;
+                false
+            }
+            FullAudio::Keep => existing_full.is_some(),
+        };
+        saved.has_full_audio = Some(has_full);
         if let Some(png) = &background_png {
             storage::save_background(&saved.id, png)?;
         }
@@ -247,6 +300,44 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     .map_err(|e| internal(e.to_string()))?
     .map_err(|e| internal(e.to_string()))?;
     Ok(Json(saved.to_value()))
+}
+
+/// What a save does with the full-length copy of the karaoke audio
+enum FullAudio {
+    /// leave it as it is
+    Keep,
+    /// keep these bytes (and extension) as the full-length audio
+    Store((Vec<u8>, String)),
+    /// delete it
+    Forget,
+}
+
+/// The song's saved karaoke audio: its bytes and extension (with the dot)
+fn saved_audio(id: &str) -> Option<(Vec<u8>, String)> {
+    let path = PathBuf::from(
+        storage::get_song(id)?
+            .audio_path
+            .filter(|p| !p.is_empty())?,
+    );
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    std::fs::read(&path).ok().map(|bytes| (bytes, ext))
+}
+
+/// The karaoke audio cut to its first `seconds` as MP3; None when it is not longer than that.
+fn trim_song_audio(
+    source: &(Vec<u8>, String),
+    seconds: f64,
+) -> Result<Option<(Vec<u8>, f64)>, String> {
+    let work = tempfile::Builder::new()
+        .prefix("singalong-trim-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let path = work.path().join(format!("audio{}", source.1));
+    std::fs::write(&path, &source.0).map_err(|e| e.to_string())?;
+    audio::trim_to_mp3(&path, seconds, 192).map_err(|e| format!("חיתוך השיר נכשל: {}", e))
 }
 
 async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -364,6 +455,11 @@ async fn file_response(
 
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     song_recording(&id, |s| &s.audio_path, "audio/mpeg", true, &headers).await
+}
+
+/// The karaoke audio before it was cut to the sung part (for recording the singer version again, longer)
+async fn song_full_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    song_recording(&id, |s| &s.full_audio_path, "audio/mpeg", false, &headers).await
 }
 
 /// The user's correction of a song's tempo: body `{"bpm": 120.5}`, or `{"bpm": null}` for no tempo. (The tempo itself is
@@ -1443,6 +1539,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/import-csv/active", get(import_csv_active))
         .route("/api/songs/{id}", get(get_song).delete(delete_song))
         .route("/api/songs/{id}/audio", get(song_audio))
+        .route("/api/songs/{id}/audio-full", get(song_full_audio))
         .route("/api/songs/{id}/singer", get(song_singer))
         .route("/api/songs/{id}/video", get(song_video))
         .route("/api/songs/{id}/video-audio", get(song_video_audio))
