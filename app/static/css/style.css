@@ -3398,13 +3398,14 @@ main {
 
 .studio-right .stage-preview {
   aspect-ratio: auto;
-  height: clamp(120px, 22vh, 260px);
+  height: clamp(200px, 36vh, 380px);
   padding: 1rem;
 }
 
 .studio-right .studio-verses-wrap {
   flex: 1;
-  min-height: 150px;
+  /* never squeezed to a sliver on a small screen: the panel scrolls instead */
+  min-height: clamp(280px, 50vh, 560px);
   display: flex;
   flex-direction: column;
 }
@@ -4176,7 +4177,7 @@ main {
   .toolbar { margin-bottom: 0.75rem; padding: 0.4rem; }
   .studio-layout > .panel,
   .setlist-layout > .panel { padding: 1rem 1.1rem; }
-  .studio-right .stage-preview { height: clamp(90px, 16vh, 260px); padding: 0.6rem; }
+  .studio-right .stage-preview { height: clamp(170px, 30vh, 340px); padding: 0.6rem; }
   .studio-right .stage-preview-lyrics { font-size: 1.15rem; }
   .studio-right .transport { padding: 0.55rem; margin-bottom: 0.6rem; }
   .studio-right .tap-button { height: 42px; }
