@@ -3404,7 +3404,8 @@ main {
 
 .studio-right .studio-verses-wrap {
   flex: 1;
-  min-height: 150px;
+  /* never squeezed to a sliver on a small screen: the panel scrolls instead */
+  min-height: clamp(280px, 50vh, 560px);
   display: flex;
   flex-direction: column;
 }
