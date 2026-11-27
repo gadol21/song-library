@@ -8,6 +8,7 @@ import { updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { syncFilePicker } from "./studio.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
+import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
@@ -184,6 +185,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   audio.src = `/api/songs/${song.id}/audio`;
   audio.load();
   updateAudioUi();
+  updateLivePreview(0); // the preview showed the song that was open before
 
   void refreshTranscriptReview(true);
   switchTab("studio");
@@ -229,7 +231,10 @@ export function resetStudio(): void {
   const audio = $("studio-audio");
   audio.pause();
   audio.src = "";
+  $("audio-time-display").innerText = "00:00.0 / 00:00.0";
+  $("audio-scrubber").value = "0";
   renderVersesList();
+  updateLivePreview(0); // empty again, like the verse list
   updateAudioUi();
   void refreshTranscriptReview(true);
 }
