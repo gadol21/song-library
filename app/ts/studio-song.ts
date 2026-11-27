@@ -15,7 +15,7 @@ import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
-import { firstUntimedVerseIndex } from "./verses.ts";
+import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { updateConvertBanner } from "./video-import.ts";
 
@@ -206,6 +206,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 
   studio.verses = JSON.parse(JSON.stringify(song.verses || []));
   studio.nextUntimedIndex = studio.verses.length;
+  studio.timingNeeded = !studio.verses.some(isVerseTimed); // a saved song that was timed before stays open
   $("verse-count-badge").innerText = `זוהו ${studio.verses.length} בתים`;
   renderVersesList();
 
@@ -238,6 +239,7 @@ export function resetStudio(): void {
   clearCut();
   resetRecordingUi();
   studio.verses = [];
+  studio.timingNeeded = true;
   forgetRemovedVerses();
   studio.nextUntimedIndex = 0;
   studio.tapProgress = null;

@@ -62,7 +62,7 @@ export function setupStudio(): void {
 
   // Tap-to-Sync: Spacebar listener
   window.addEventListener("keydown", (e) => {
-    if (app.activeTab !== "studio") return;
+    if (app.activeTab !== "studio" || studio.timingNeeded) return;
     // Don't trigger if user is typing in an input or textarea
     const target = e.target as HTMLElement;
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;

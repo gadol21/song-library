@@ -40,6 +40,8 @@ export const studio = {
   singerRecorded: false,
   /** ...but the karaoke version was replaced since, so the recording does not fit it any more */
   recordingStale: false,
+  /** the audio changed (or the song is new) and the words were not timed automatically since: the timing panel stays locked */
+  timingNeeded: true,
   /** the cut asked for by hand: the song will start at `from` and end at `to` (null: its end), applied when it is saved */
   cut: { from: 0, to: null } as { from: number; to: number | null },
   /** where the song would be cut after the last recording (it stopped much earlier than the song); null: nothing to offer */
