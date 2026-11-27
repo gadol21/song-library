@@ -539,6 +539,27 @@
             </button>
           </div>
 
+          <!-- Cutting the start and/or the end off the song's audio (done when the song is saved) -->
+          <div class="cut-box" id="cut-box" hidden>
+            <div class="cut-head">
+              <span class="cut-title"><svg class="icon"><use href="#i-scissors"/></svg><span>חיתוך השיר</span></span>
+              <small class="derive-status" id="cut-status"></small>
+            </div>
+            <div class="cut-track" id="cut-track" hidden><div class="cut-keep" id="cut-keep"></div></div>
+            <div class="cut-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">
+                <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את ההתחלה עד כאן</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">
+                <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את הסוף מכאן</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-clear" hidden>
+                <svg class="icon"><use href="#i-x"/></svg><span>בטל חיתוך</span>
+              </button>
+            </div>
+            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ. החיתוך מתבצע בשמירה: זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
+          </div>
+
           <!-- Live Stage Mini-Preview -->
           <div class="studio-preview-wrap">
             <div class="section-label">תצוגה מקדימה</div>

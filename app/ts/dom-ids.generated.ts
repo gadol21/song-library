@@ -34,6 +34,9 @@ export interface DomIds {
   "btn-clear-timings": HTMLButtonElement;
   "btn-csv-cancel": HTMLButtonElement;
   "btn-csv-start": HTMLButtonElement;
+  "btn-cut-clear": HTMLButtonElement;
+  "btn-cut-end": HTMLButtonElement;
+  "btn-cut-start": HTMLButtonElement;
   "btn-delete-performance": HTMLButtonElement;
   "btn-derive-karaoke": HTMLButtonElement;
   "btn-export-perf-pptx": HTMLButtonElement;
@@ -78,6 +81,11 @@ export interface DomIds {
   "csv-skipped": HTMLElement;
   "csv-start": HTMLDivElement;
   "csv-step": HTMLParagraphElement;
+  "cut-box": HTMLDivElement;
+  "cut-hint": HTMLElement;
+  "cut-keep": HTMLDivElement;
+  "cut-status": HTMLElement;
+  "cut-track": HTMLDivElement;
   "derive-box": HTMLDivElement;
   "derive-hint": HTMLElement;
   "derive-progress": HTMLDivElement;

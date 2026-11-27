@@ -63,6 +63,8 @@ export interface Song {
   has_singer?: boolean;
   /** the karaoke audio as it was before it was cut to the part the singer sang */
   has_full_audio?: boolean;
+  /** seconds the saved karaoke audio lost at its start compared with the full-length one */
+  audio_trim_start?: number;
   has_transcript?: boolean;
   has_video?: boolean;
   audio_filename?: string;

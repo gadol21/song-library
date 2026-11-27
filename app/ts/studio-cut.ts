@@ -1,0 +1,81 @@
+import { NO_CUT, cutProblem, effectiveCut, keptSeconds, keptShares } from "./audio-cut.ts";
+import { $ } from "./dom.ts";
+import { formatClock } from "./format.ts";
+import { studio } from "./state.ts";
+import { studioHasKaraoke } from "./studio-audio.ts";
+import { showToast } from "./toast.ts";
+
+// Cutting the start and/or the end off the song's audio by hand. Nothing is cut until the song is saved (the server cuts
+// the audio, moves the verse times and keeps the full-length audio); until then the player plays all of it, except that
+// it starts at the cut start and stops at the cut end, so the result can be heard.
+
+/** The cut the song is saved with, or null (nothing is cut) */
+export function cutToSave(): { from: number; to: number | null } | null {
+  return effectiveCut(studio.cut, $("studio-audio").duration);
+}
+
+/** Forgets the cut (a new song, another song, or after it was applied by saving) */
+export function clearCut(): void {
+  studio.cut = { ...NO_CUT };
+  updateCutUi();
+}
+
+export function updateCutUi(): void {
+  const audio = $("studio-audio");
+  const duration = audio.duration;
+  const known = Number.isFinite(duration) && duration > 0;
+  $("cut-box").hidden = !studioHasKaraoke();
+  const cut = known ? effectiveCut(studio.cut, duration) : null;
+  const pendingRecordingCut = studio.recordingTrimSeconds !== null && studio.singerRecorded && !studio.recordingStale && $("record-trim").checked;
+  for (const id of ["btn-cut-start", "btn-cut-end"] as const) $(id).disabled = !known || pendingRecordingCut;
+  $("btn-cut-clear").hidden = !cut;
+  $("cut-track").hidden = !cut;
+  const status = $("cut-status");
+  if (!cut) {
+    status.textContent = pendingRecordingCut ? "החיתוך לפי ההקלטה פעיל. בטל אותו קודם כדי לחתוך ידנית." : "";
+    status.className = pendingRecordingCut ? "derive-status warn" : "derive-status";
+    return;
+  }
+  const shares = keptShares(cut, duration);
+  const keep = $("cut-keep");
+  keep.style.insetInlineStart = `${(shares.start * 100).toFixed(2)}%`;
+  keep.style.width = `${((shares.end - shares.start) * 100).toFixed(2)}%`;
+  status.textContent = `יישמר ${formatClock(cut.from)} עד ${formatClock(cut.to ?? duration)} (${formatClock(keptSeconds(cut, duration))} מתוך ${formatClock(duration)})`;
+  status.className = "derive-status ok";
+}
+
+function setEdge(edge: "from" | "to"): void {
+  const audio = $("studio-audio");
+  const duration = audio.duration;
+  const position = Math.round(audio.currentTime * 10) / 10;
+  const next = edge === "from" ? { from: position, to: studio.cut.to } : { from: studio.cut.from, to: position };
+  const problem = cutProblem(next, duration);
+  if (problem) {
+    showToast(problem, "error");
+    return;
+  }
+  studio.cut = next;
+  updateCutUi();
+}
+
+export function setupAudioCut(): void {
+  const audio = $("studio-audio");
+  $("btn-cut-start").addEventListener("click", () => setEdge("from"));
+  $("btn-cut-end").addEventListener("click", () => setEdge("to"));
+  $("btn-cut-clear").addEventListener("click", clearCut);
+  $("record-trim").addEventListener("change", updateCutUi);
+  audio.addEventListener("loadedmetadata", updateCutUi);
+  // Playing starts at the cut start, and stops at the cut end
+  audio.addEventListener("play", () => {
+    const cut = cutToSave();
+    if (cut && audio.currentTime < cut.from) audio.currentTime = cut.from;
+  });
+  audio.addEventListener("timeupdate", () => {
+    const cut = cutToSave();
+    if (cut && cut.to !== null && !audio.paused && audio.currentTime >= cut.to) {
+      audio.pause();
+      audio.currentTime = cut.to;
+    }
+  });
+  updateCutUi();
+}

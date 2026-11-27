@@ -187,6 +187,30 @@ pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Re
     Ok(())
 }
 
+/// Moves the stored transcript's `offset_seconds` (heard times -> karaoke timeline) by `delta` seconds, when the karaoke audio
+/// lost its first seconds. Does nothing for a song without a transcript.
+pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
+    let path = transcript_path(song_id);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(());
+    };
+    let Ok(mut transcript) = serde_json::from_str::<Value>(&text) else {
+        return Ok(());
+    };
+    let offset = transcript
+        .get("offset_seconds")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if let Some(map) = transcript.as_object_mut() {
+        map.insert("offset_seconds".into(), Value::from(offset + delta));
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,
+        )?;
+    }
+    Ok(())
+}
+
 /// The song folder's singer.* files: the recording with the singer's voice (the first one is the song's)
 fn singer_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
