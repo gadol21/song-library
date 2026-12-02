@@ -330,56 +330,148 @@ pub fn refresh_word_times(verse: &mut Verse) {
     verse.end_time = Some(py::round_to(last_end, 2));
 }
 
-/// One visual line of a verse split into sung vs. unsung words for live karaoke preview.
+/// Continuous fill fraction in `0.0..=1.0` for a word spanning `[start, end]` at `time`
+/// (matching `app/ts/words.ts::wordFill`).
+pub fn word_fill(start: f64, end: f64, time: f64) -> f32 {
+    if time <= start {
+        0.0
+    } else if end > start {
+        ((time - start) / (end - start)).clamp(0.0, 1.0) as f32
+    } else {
+        1.0
+    }
+}
+
+/// One visual word inside a karaoke line with its continuous fill progress (`0.0..=1.0`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KaraokeWordState {
+    pub text: String,
+    pub fill: f32,
+    pub gap_after: bool,
+}
+
+/// One visual line of a verse in left-to-right display order for gradual karaoke rendering.
 #[derive(Clone, Debug)]
 pub struct KaraokeLineSplit {
-    pub sung: String,
-    pub unsung: String,
+    pub words: Vec<KaraokeWordState>,
     pub is_rtl: bool,
 }
 
 pub fn split_karaoke_lines(verse: &Verse, time: f64) -> Vec<KaraokeLineSplit> {
-    let is_rtl = storage::detect_language(verse.text()) == "he";
+    let verse_rtl = storage::detect_language(verse.text()) == "he";
     if let Some(lines) = &verse.lines {
         if !lines.is_empty() {
             return lines
                 .iter()
                 .map(|line| {
-                    let mut sung_parts = Vec::new();
-                    let mut unsung_parts = Vec::new();
+                    let line_text = line.text.as_deref().unwrap_or("");
+                    let is_rtl = if line_text.is_empty() {
+                        verse_rtl
+                    } else {
+                        storage::detect_language(line_text) == "he"
+                    };
+
                     if let Some(words) = &line.words {
-                        for w in words {
-                            let txt = w.text.as_deref().unwrap_or("");
-                            if w.start_time.is_some_and(|st| time >= st) {
-                                sung_parts.push(txt);
-                            } else {
-                                unsung_parts.push(txt);
+                        if !words.is_empty() {
+                            let mut rest = line_text;
+                            let mut logical: Vec<(String, f32, bool)> =
+                                Vec::with_capacity(words.len());
+                            for (i, w) in words.iter().enumerate() {
+                                let txt = w.text.as_deref().unwrap_or("");
+                                let trimmed = rest.trim_start();
+                                let had_ws = trimmed.len() < rest.len();
+                                let space_before = if !rest.is_empty() && trimmed.starts_with(txt) {
+                                    rest = &trimmed[txt.len()..];
+                                    i > 0 && had_ws
+                                } else {
+                                    rest = "";
+                                    i > 0
+                                };
+
+                                let fill = match w.start_time {
+                                    Some(st) => {
+                                        let end = w
+                                            .end_time
+                                            .filter(|&e| e > st)
+                                            .or_else(|| {
+                                                words
+                                                    .get(i + 1)
+                                                    .and_then(|nw| nw.start_time)
+                                                    .filter(|&ns| ns > st)
+                                            })
+                                            .or_else(|| line.end_time.filter(|&le| le > st))
+                                            .unwrap_or(st + 0.3);
+                                        word_fill(st, end, time)
+                                    }
+                                    None => 0.0,
+                                };
+                                logical.push((txt.to_string(), fill, space_before));
                             }
-                        }
-                    } else if let Some(txt) = &line.text {
-                        if line.start_time.is_some_and(|st| time >= st) {
-                            sung_parts.push(txt.as_str());
-                        } else {
-                            unsung_parts.push(txt.as_str());
+
+                            let n = logical.len();
+                            let visual_words: Vec<KaraokeWordState> = if is_rtl {
+                                (0..n)
+                                    .rev()
+                                    .map(|i| KaraokeWordState {
+                                        text: logical[i].0.clone(),
+                                        fill: logical[i].1,
+                                        gap_after: i > 0 && logical[i].2,
+                                    })
+                                    .collect()
+                            } else {
+                                (0..n)
+                                    .map(|i| KaraokeWordState {
+                                        text: logical[i].0.clone(),
+                                        fill: logical[i].1,
+                                        gap_after: i + 1 < n && logical[i + 1].2,
+                                    })
+                                    .collect()
+                            };
+
+                            return KaraokeLineSplit {
+                                words: visual_words,
+                                is_rtl,
+                            };
                         }
                     }
-                    KaraokeLineSplit {
-                        sung: sung_parts.join(" "),
-                        unsung: unsung_parts.join(" "),
-                        is_rtl,
-                    }
+
+                    // Line without per-word timings
+                    let fill = match line.start_time {
+                        Some(st) => {
+                            let end = line.end_time.filter(|&e| e > st).unwrap_or(st + 0.3);
+                            word_fill(st, end, time)
+                        }
+                        None => 0.0,
+                    };
+                    let words = if line_text.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![KaraokeWordState {
+                            text: line_text.to_string(),
+                            fill,
+                            gap_after: false,
+                        }]
+                    };
+                    KaraokeLineSplit { words, is_rtl }
                 })
                 .collect();
         }
     }
+
     // Plain verse without word timings
     verse
         .text_lines()
         .into_iter()
-        .map(|l| KaraokeLineSplit {
-            sung: String::new(),
-            unsung: l,
-            is_rtl,
+        .map(|l| {
+            let is_rtl = storage::detect_language(&l) == "he";
+            KaraokeLineSplit {
+                words: vec![KaraokeWordState {
+                    text: l,
+                    fill: 0.0,
+                    gap_after: false,
+                }],
+                is_rtl,
+            }
         })
         .collect()
 }
@@ -724,5 +816,85 @@ mod tests {
         assert!(cut.cut_end_at(12.0, 30.0).is_err());
         assert!(cut.cut_end_at(20.0, 30.0).is_ok());
         assert!(cut.is_active(30.0));
+    }
+
+    #[test]
+    fn gradual_word_fill_rtl_ltr_and_unspaced_scripts() {
+        assert_eq!(word_fill(2.0, 4.0, 1.5), 0.0);
+        assert_eq!(word_fill(2.0, 4.0, 2.0), 0.0);
+        assert!((word_fill(2.0, 4.0, 2.5) - 0.25).abs() < 1e-5);
+        assert!((word_fill(2.0, 4.0, 3.0) - 0.5).abs() < 1e-5);
+        assert_eq!(word_fill(2.0, 4.0, 4.0), 1.0);
+        assert_eq!(word_fill(2.0, 4.0, 5.0), 1.0);
+
+        // RTL Hebrew verse: visual order is reversed left-to-right; word 1 fills gradually at t=2.5
+        let he_verse = Verse {
+            text: Some("שלום עולם".into()),
+            start_time: Some(1.0),
+            end_time: Some(4.0),
+            lines: Some(vec![Line {
+                text: Some("שלום עולם".into()),
+                words: Some(vec![
+                    Word {
+                        text: Some("שלום".into()),
+                        start_time: Some(1.0),
+                        end_time: Some(2.0),
+                        ..Word::default()
+                    },
+                    Word {
+                        text: Some("עולם".into()),
+                        start_time: Some(2.0),
+                        end_time: Some(4.0),
+                        ..Word::default()
+                    },
+                ]),
+                ..Line::default()
+            }]),
+            ..Verse::default()
+        };
+        let he_lines = split_karaoke_lines(&he_verse, 2.5);
+        assert_eq!(he_lines.len(), 1);
+        assert!(he_lines[0].is_rtl);
+        assert_eq!(he_lines[0].words.len(), 2);
+        // Leftmost visually is the 2nd logical word ("עולם") at 25% fill, with space after it
+        assert_eq!(he_lines[0].words[0].text, "עולם");
+        assert!((he_lines[0].words[0].fill - 0.25).abs() < 1e-5);
+        assert!(he_lines[0].words[0].gap_after);
+        // Rightmost visually is the 1st logical word ("שלום") at 100% fill
+        assert_eq!(he_lines[0].words[1].text, "שלום");
+        assert_eq!(he_lines[0].words[1].fill, 1.0);
+        assert!(!he_lines[0].words[1].gap_after);
+
+        // Unspaced Japanese characters: no whitespace gaps inserted between characters
+        let jp_verse = Verse {
+            text: Some("かっこいい".into()),
+            start_time: Some(1.0),
+            end_time: Some(2.0),
+            lines: Some(vec![Line {
+                text: Some("かっこいい".into()),
+                words: Some(vec![
+                    Word {
+                        text: Some("か".into()),
+                        start_time: Some(1.0),
+                        end_time: Some(1.5),
+                        ..Word::default()
+                    },
+                    Word {
+                        text: Some("っ".into()),
+                        start_time: Some(1.5),
+                        end_time: Some(2.0),
+                        ..Word::default()
+                    },
+                ]),
+                ..Line::default()
+            }]),
+            ..Verse::default()
+        };
+        let jp_lines = split_karaoke_lines(&jp_verse, 1.75);
+        assert!(!jp_lines[0].is_rtl);
+        assert!(!jp_lines[0].words[0].gap_after);
+        assert!(!jp_lines[0].words[1].gap_after);
+        assert_eq!(jp_lines[0].words[0].fill, 1.0);
+        assert!((jp_lines[0].words[1].fill - 0.5).abs() < 1e-5);
     }
 }

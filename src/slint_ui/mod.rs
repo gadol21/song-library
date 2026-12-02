@@ -114,12 +114,12 @@ pub fn run(screenshot_dir: Option<PathBuf>) {
     let interactive = screenshot_dir.is_none();
     let (ui, state) = build_app(Rc::clone(&rt), interactive);
 
-    // 30 fps UI tick: audio/video playback sync, mic level meter, export/vocal/CSV/update progress
+    // 60 fps UI tick: smooth gradual word fill, audio/video sync, mic meter, background job progress
     let tick_timer = Timer::default();
     {
         let ui_w = ui.as_weak();
         let st = Rc::clone(&state);
-        tick_timer.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+        tick_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
             let Some(ui) = ui_w.upgrade() else { return };
             tick_ui(&ui, &mut st.borrow_mut());
         });
@@ -3315,6 +3315,45 @@ fn start_screenshot_tour(
                 ui.invoke_video_import_close();
                 ui.invoke_stage_song("od-lo-tamu".into());
                 ui.invoke_stage_play_pause();
+                {
+                    let mut st = st.borrow_mut();
+                    if let Some(v) = st.stage.songs.first_mut().and_then(|s| s.verses.get_mut(2)) {
+                        use crate::song::{Line, Word};
+                        let mk = |t: &str, s: f64, e: f64| Word {
+                            text: Some(t.into()),
+                            start_time: Some(s),
+                            end_time: Some(e),
+                            ..Word::default()
+                        };
+                        v.lines = Some(vec![
+                            Line {
+                                text: Some("עוד לא תמו כל פלאייך".into()),
+                                start_time: Some(15.0),
+                                end_time: Some(17.5),
+                                words: Some(vec![
+                                    mk("עוד", 15.0, 15.4),
+                                    mk("לא", 15.4, 15.7),
+                                    mk("תמו", 15.7, 16.3),
+                                    mk("כל", 16.3, 16.7),
+                                    mk("פלאייך", 16.7, 17.5),
+                                ]),
+                                ..Line::default()
+                            },
+                            Line {
+                                text: Some("עוד נושק אותו הים".into()),
+                                start_time: Some(17.6),
+                                end_time: Some(19.5),
+                                words: Some(vec![
+                                    mk("עוד", 17.6, 18.0),
+                                    mk("נושק", 18.0, 18.5),
+                                    mk("אותו", 18.5, 19.0),
+                                    mk("הים", 19.0, 19.5),
+                                ]),
+                                ..Line::default()
+                            },
+                        ]);
+                    }
+                }
                 ui.invoke_stage_seek(16.0);
             }
             7 => {

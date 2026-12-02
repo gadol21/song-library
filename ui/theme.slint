@@ -41,10 +41,15 @@ export struct WordChipItem {
     is-sung: bool,
 }
 
+export struct KaraokeWordItem {
+    text: string,
+    fill: float,
+    gap-after: bool,
+}
+
 export struct KaraokeLineItem {
-    sung: string,
-    unsung: string,
     is-rtl: bool,
+    words: [KaraokeWordItem],
 }
 
 export struct SearchResultItem {

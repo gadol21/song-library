@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, KaraokeLineItem } from "theme.slint";
 
 export component AppButton inherits Rectangle {
     in property <string> text;
@@ -360,6 +360,97 @@ export component ToggleOption inherits Rectangle {
                 color: Theme.on-primary;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+        }
+    }
+}
+
+/// Renders a single karaoke word whose highlight sweeps continuously pixel-by-pixel
+/// from its reading edge (right-to-left for RTL Hebrew, left-to-right for LTR).
+export component KaraokeWord inherits Rectangle {
+    in property <string> text;
+    in property <float> fill: 0;
+    in property <bool> is-rtl: true;
+    in property <length> font-size: 46px;
+    in property <int> font-weight: 800;
+    in property <color> base-color: #ffffff;
+    in property <color> highlight-color: #ffd84d;
+
+    property <float> clamped-fill: Math.max(0.0, Math.min(1.0, root.fill));
+
+    width: base-txt.preferred-width;
+    height: base-txt.preferred-height;
+
+    base-txt := Text {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.clamped-fill >= 0.999 ? root.highlight-color : root.base-color;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+
+    if root.clamped-fill > 0.001 && root.clamped-fill < 0.999: Rectangle {
+        x: root.is-rtl ? root.width * (1.0 - root.clamped-fill) : 0px;
+        y: 0px;
+        width: root.width * root.clamped-fill;
+        height: root.height;
+        clip: true;
+
+        Text {
+            x: root.is-rtl ? -(root.width * (1.0 - root.clamped-fill)) : 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            color: root.highlight-color;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// Multi-line karaoke lyrics block with continuous gradual fill per word and
+/// script-aware spacing (spaced languages vs unspaced CJK/Thai).
+export component KaraokeLyrics inherits VerticalLayout {
+    in property <[KaraokeLineItem]> lines;
+    in property <length> font-size: 46px;
+    in property <int> font-weight: 800;
+    in property <length> line-spacing: 12px;
+    in property <color> base-color: #ffffff;
+    in property <color> highlight-color: #ffd84d;
+
+    property <length> word-gap: root.font-size * 0.28;
+
+    spacing: root.line-spacing;
+    alignment: center;
+
+    for line in root.lines: HorizontalLayout {
+        alignment: center;
+        spacing: 0px;
+
+        for word in line.words: HorizontalLayout {
+            spacing: 0px;
+            alignment: center;
+
+            KaraokeWord {
+                text: word.text;
+                fill: word.fill;
+                is-rtl: line.is-rtl;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                base-color: root.base-color;
+                highlight-color: root.highlight-color;
+            }
+            if word.gap-after: Rectangle {
+                width: root.word-gap;
+                height: 1px;
             }
         }
     }

@@ -296,6 +296,9 @@ pub struct AudioPlayer {
     fallback_duration: f64,
     fallback_tick: Instant,
     fallback_finished: bool,
+    /// Sub-callback interpolation anchor so 60 fps karaoke fill stays silky smooth between cpal callbacks
+    smooth_anchor_pos: f64,
+    smooth_anchor_at: Instant,
 }
 
 impl Default for AudioPlayer {
@@ -312,6 +315,7 @@ impl Drop for AudioPlayer {
 
 impl AudioPlayer {
     pub fn new() -> Self {
+        let now = Instant::now();
         Self {
             buffer: None,
             decode_cancel: None,
@@ -322,8 +326,10 @@ impl AudioPlayer {
             fallback_playing: false,
             fallback_pos: 0.0,
             fallback_duration: 0.0,
-            fallback_tick: Instant::now(),
+            fallback_tick: now,
             fallback_finished: false,
+            smooth_anchor_pos: 0.0,
+            smooth_anchor_at: now,
         }
     }
 
@@ -536,6 +542,8 @@ impl AudioPlayer {
         self.fallback_pos = clamped;
         self.fallback_tick = Instant::now();
         self.fallback_finished = false;
+        self.smooth_anchor_pos = clamped;
+        self.smooth_anchor_at = self.fallback_tick;
         if let Some(sh) = &self.shared {
             sh.set_seconds(clamped);
             sh.finished.store(false, Ordering::Relaxed);
@@ -553,7 +561,24 @@ impl AudioPlayer {
 
     pub fn current_time(&mut self) -> f64 {
         if let Some(sh) = &self.shared {
-            sh.current_seconds()
+            let raw = sh.current_seconds();
+            if sh.playing.load(Ordering::Relaxed) {
+                if (raw - self.smooth_anchor_pos).abs() > 1e-6 {
+                    self.smooth_anchor_pos = raw;
+                    self.smooth_anchor_at = Instant::now();
+                }
+                let dt = self.smooth_anchor_at.elapsed().as_secs_f64().min(0.05);
+                let limit = self.range_to.unwrap_or_else(|| sh.duration_seconds());
+                if limit > 0.0 {
+                    (raw + dt).min(limit)
+                } else {
+                    raw + dt
+                }
+            } else {
+                self.smooth_anchor_pos = raw;
+                self.smooth_anchor_at = Instant::now();
+                raw
+            }
         } else {
             self.advance_fallback();
             self.fallback_pos

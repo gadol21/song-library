@@ -219,20 +219,44 @@ fn ui_studio_word_editor_and_live_karaoke_preview() {
         assert_eq!(ui.get_studio_selected_word_index(), 0);
         assert_eq!(ui.get_studio_word_chips().row_count(), 2);
 
-        // Step to word 1 and nudge +0.05s -> 2.45s
+        // Step to word 1 (start 2.40 -> +0.05 = 2.45s, end 3.20s)
         ui.invoke_studio_word_step(1);
         assert_eq!(ui.get_studio_selected_word_index(), 1);
         ui.invoke_studio_word_nudge(0.05);
 
-        // Seek to 2.0s: word 0 ("ארצנו") should be sung, word 1 ("הקטנטונת") unsung
-        ui.invoke_studio_seek(2.0);
+        // Seek halfway through word 0 (start 1.50, end 2.45 -> t = 1.975 is ~50% filled)
+        ui.invoke_studio_seek(1.975);
         assert!(ui.get_studio_preview_has_words());
         let klines = ui.get_studio_preview_karaoke_lines();
         assert_eq!(klines.row_count(), 1);
         let line0 = klines.row_data(0).unwrap();
-        assert_eq!(line0.sung, "ארצנו");
-        assert_eq!(line0.unsung, "הקטנטונת");
         assert!(line0.is_rtl);
+        assert_eq!(line0.words.row_count(), 2);
+        // RTL visual order: index 0 (left) is word 1 ("הקטנטונת"), index 1 (right) is word 0 ("ארצנו")
+        let left_w = line0.words.row_data(0).unwrap();
+        let right_w = line0.words.row_data(1).unwrap();
+        assert_eq!(left_w.text, "הקטנטונת");
+        assert_eq!(left_w.fill, 0.0);
+        assert!(left_w.gap_after);
+        assert_eq!(right_w.text, "ארצנו");
+        assert!(
+            right_w.fill > 0.4 && right_w.fill < 0.6,
+            "expected ~50% gradual mid-word fill, got {}",
+            right_w.fill
+        );
+        assert!(!right_w.gap_after);
+
+        // Seek halfway through word 1 (t = 2.825 -> word 0 = 1.0, word 1 ≈ 0.5)
+        ui.invoke_studio_seek(2.825);
+        let line0_mid = ui.get_studio_preview_karaoke_lines().row_data(0).unwrap();
+        let left_mid = line0_mid.words.row_data(0).unwrap();
+        let right_mid = line0_mid.words.row_data(1).unwrap();
+        assert_eq!(right_mid.fill, 1.0);
+        assert!(
+            left_mid.fill > 0.4 && left_mid.fill < 0.6,
+            "expected ~50% gradual fill on second word, got {}",
+            left_mid.fill
+        );
     });
 }
 

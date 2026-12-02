@@ -17,10 +17,10 @@ use super::verses::{
 };
 use super::video_player::VideoPlayer;
 use super::{
-    AppWindow, AvailableSongItem, KaraokeLineItem, PerfListItem, PerfSongItem, SongItem,
-    TranscriptReviewItem, VerseItem, WordChipItem,
+    AppWindow, AvailableSongItem, KaraokeLineItem, KaraokeWordItem, PerfListItem, PerfSongItem,
+    SongItem, TranscriptReviewItem, VerseItem, WordChipItem,
 };
-use crate::song::Song;
+use crate::song::{Song, Verse};
 use crate::theme::{hex_to_rgb, highlight_color, is_hex_color, Theme as SongTheme};
 use crate::{background, py, storage, video};
 
@@ -120,6 +120,28 @@ pub fn render_song_backdrop(
     }
     let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&rgb, dst_w as u32, dst_h as u32);
     Some(Image::from_rgb8(buf))
+}
+
+pub fn karaoke_lines_model(verse: &Verse, time: f64) -> ModelRc<KaraokeLineItem> {
+    let lines: Vec<KaraokeLineItem> = split_karaoke_lines(verse, time)
+        .into_iter()
+        .map(|l| {
+            let words: Vec<KaraokeWordItem> = l
+                .words
+                .into_iter()
+                .map(|w| KaraokeWordItem {
+                    text: w.text.into(),
+                    fill: w.fill,
+                    gap_after: w.gap_after,
+                })
+                .collect();
+            KaraokeLineItem {
+                is_rtl: l.is_rtl,
+                words: ModelRc::new(VecModel::from(words)),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(lines))
 }
 
 pub fn song_to_item(song: &Song) -> SongItem {
@@ -524,15 +546,7 @@ pub fn sync_studio_ui(ui: &AppWindow, state: &mut AppState, sync_text_fields: bo
         let has_words = verse_has_words(v);
         ui.set_studio_preview_has_words(has_words);
         if has_words {
-            let klines: Vec<KaraokeLineItem> = split_karaoke_lines(v, t)
-                .into_iter()
-                .map(|l| KaraokeLineItem {
-                    sung: l.sung.into(),
-                    unsung: l.unsung.into(),
-                    is_rtl: l.is_rtl,
-                })
-                .collect();
-            ui.set_studio_preview_karaoke_lines(ModelRc::new(VecModel::from(klines)));
+            ui.set_studio_preview_karaoke_lines(karaoke_lines_model(v, t));
         } else {
             ui.set_studio_preview_karaoke_lines(ModelRc::default());
         }
@@ -870,15 +884,7 @@ pub fn sync_stage_ui(ui: &AppWindow, state: &mut AppState) {
         let has_words = verse_has_words(v);
         ui.set_stage_has_word_highlight(has_words);
         if has_words {
-            let klines: Vec<KaraokeLineItem> = split_karaoke_lines(v, t)
-                .into_iter()
-                .map(|l| KaraokeLineItem {
-                    sung: l.sung.into(),
-                    unsung: l.unsung.into(),
-                    is_rtl: l.is_rtl,
-                })
-                .collect();
-            ui.set_stage_karaoke_lines(ModelRc::new(VecModel::from(klines)));
+            ui.set_stage_karaoke_lines(karaoke_lines_model(v, t));
         } else {
             ui.set_stage_karaoke_lines(ModelRc::default());
         }
@@ -1015,15 +1021,7 @@ pub fn sync_preview_modal(ui: &AppWindow, state: &mut AppState) {
             let has_words = verse_has_words(v);
             ui.set_preview_modal_has_words(has_words);
             if has_words {
-                let klines: Vec<KaraokeLineItem> = split_karaoke_lines(v, t)
-                    .into_iter()
-                    .map(|l| KaraokeLineItem {
-                        sung: l.sung.into(),
-                        unsung: l.unsung.into(),
-                        is_rtl: l.is_rtl,
-                    })
-                    .collect();
-                ui.set_preview_modal_karaoke_lines(ModelRc::new(VecModel::from(klines)));
+                ui.set_preview_modal_karaoke_lines(karaoke_lines_model(v, t));
             } else {
                 ui.set_preview_modal_karaoke_lines(ModelRc::default());
             }

@@ -1,5 +1,5 @@
 import { Theme, VerseItem, WordChipItem, KaraokeLineItem } from "theme.slint";
-import { AppButton, Chip, Divider, RtlInput, RtlTextArea, SliderBar, StepHeading } from "components.slint";
+import { AppButton, Chip, Divider, KaraokeLyrics, RtlInput, RtlTextArea, SliderBar, StepHeading } from "components.slint";
 
 component ThemeOptionCard inherits Rectangle {
     in property <string> label;
@@ -659,37 +659,13 @@ export component StudioView inherits VerticalLayout {
                                 alignment: center;
                                 spacing: 4px;
 
-                                if root.preview-has-words && root.preview-karaoke-lines.length > 0: VerticalLayout {
-                                    spacing: 4px;
-                                    alignment: center;
-                                    for line in root.preview-karaoke-lines: HorizontalLayout {
-                                        alignment: center;
-                                        spacing: 5px;
-                                        if line.is-rtl && line.unsung != "": Text {
-                                            text: line.unsung;
-                                            font-size: 17px;
-                                            font-weight: 800;
-                                            color: root.text-color;
-                                        }
-                                        if line.is-rtl && line.sung != "": Text {
-                                            text: line.sung;
-                                            font-size: 17px;
-                                            font-weight: 800;
-                                            color: root.highlight-color;
-                                        }
-                                        if !line.is-rtl && line.sung != "": Text {
-                                            text: line.sung;
-                                            font-size: 17px;
-                                            font-weight: 800;
-                                            color: root.highlight-color;
-                                        }
-                                        if !line.is-rtl && line.unsung != "": Text {
-                                            text: line.unsung;
-                                            font-size: 17px;
-                                            font-weight: 800;
-                                            color: root.text-color;
-                                        }
-                                    }
+                                if root.preview-has-words && root.preview-karaoke-lines.length > 0: KaraokeLyrics {
+                                    lines: root.preview-karaoke-lines;
+                                    font-size: 17px;
+                                    font-weight: 800;
+                                    line-spacing: 4px;
+                                    base-color: root.text-color;
+                                    highlight-color: root.highlight-color;
                                 }
 
                                 if !root.preview-has-words || root.preview-karaoke-lines.length == 0: Text {

@@ -1,5 +1,5 @@
 import { Theme, KaraokeLineItem } from "theme.slint";
-import { AppButton, SliderBar } from "components.slint";
+import { AppButton, KaraokeLyrics, SliderBar } from "components.slint";
 
 export component LiveStageOverlay inherits Rectangle {
     in property <string> song-title;
@@ -113,46 +113,13 @@ export component LiveStageOverlay inherits Rectangle {
                 alignment: center;
                 spacing: 16px;
 
-                if root.has-word-highlight && root.karaoke-lines.length > 0: VerticalLayout {
-                    spacing: 12px;
-                    alignment: center;
-
-                    for line in root.karaoke-lines: HorizontalLayout {
-                        alignment: center;
-                        spacing: 10px;
-
-                        // In RTL Hebrew, unsung words appear to the left of sung words
-                        if line.is-rtl && line.unsung != "": Text {
-                            text: line.unsung;
-                            font-size: 46px;
-                            font-weight: 800;
-                            color: root.text-color;
-                            vertical-alignment: center;
-                        }
-                        if line.is-rtl && line.sung != "": Text {
-                            text: line.sung;
-                            font-size: 46px;
-                            font-weight: 800;
-                            color: root.highlight-color;
-                            vertical-alignment: center;
-                        }
-
-                        // In LTR English, sung words appear to the left of unsung words
-                        if !line.is-rtl && line.sung != "": Text {
-                            text: line.sung;
-                            font-size: 46px;
-                            font-weight: 800;
-                            color: root.highlight-color;
-                            vertical-alignment: center;
-                        }
-                        if !line.is-rtl && line.unsung != "": Text {
-                            text: line.unsung;
-                            font-size: 46px;
-                            font-weight: 800;
-                            color: root.text-color;
-                            vertical-alignment: center;
-                        }
-                    }
+                if root.has-word-highlight && root.karaoke-lines.length > 0: KaraokeLyrics {
+                    lines: root.karaoke-lines;
+                    font-size: 46px;
+                    font-weight: 800;
+                    line-spacing: 12px;
+                    base-color: root.text-color;
+                    highlight-color: root.highlight-color;
                 }
 
                 if !root.has-word-highlight || root.karaoke-lines.length == 0: Text {
