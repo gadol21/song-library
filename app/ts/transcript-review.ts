@@ -327,6 +327,64 @@ export function editToken(review: Review, tokenIndex: number, text: string): voi
   }
 }
 
+/** Replace a group's lyric word(s) with the word(s) that were heard, keeping surrounding punctuation */
+export function useHeard(review: Review, index: number): void {
+  const p = placed(review)[index];
+  if (!p || p.group.heard === 0 || p.group.tokens === 0) return;
+  const words = review.heard.slice(p.firstHeard, p.firstHeard + p.group.heard);
+  if (p.group.heard === p.group.tokens) {
+    words.forEach((w, k) => editToken(review, p.firstToken + k, w.text));
+    acceptGroup(review, index);
+    return;
+  }
+  const oldTokens = review.tokens.slice(p.firstToken, p.firstToken + p.group.tokens);
+  const first = oldTokens[0]!;
+  const last = oldTokens[oldTokens.length - 1]!;
+  const open = letters(first.text) ? /^[^\p{L}\p{N}]*/u.exec(first.text)![0] : "";
+  const close = letters(last.text) ? /[^\p{L}\p{N}]*$/u.exec(last.text)![0] : "";
+  const replacement: Token[] = words.map((w, k) => {
+    const core = w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || w.text;
+    const text = `${k === 0 ? open : ""}${core}${k === words.length - 1 ? close : ""}`;
+    return { verse: first.verse, line: first.line, text };
+  });
+  const oldCount = p.group.tokens;
+  const newCount = replacement.length;
+  const delta = newCount - oldCount;
+  review.tokens.splice(p.firstToken, oldCount, ...replacement);
+  review.groups[index]!.tokens = newCount;
+
+  const nextEdited = new Set<number>();
+  for (const ti of review.edited) {
+    if (ti < p.firstToken) nextEdited.add(ti);
+    else if (ti >= p.firstToken + oldCount) nextEdited.add(ti + delta);
+  }
+  for (let k = 0; k < newCount; k++) nextEdited.add(p.firstToken + k);
+  const removedVerses = new Set(oldTokens.map((t) => t.verse));
+  removedVerses.delete(first.verse);
+  for (const vi of removedVerses) {
+    const survivor = review.tokens.findIndex((t) => t.verse === vi);
+    if (survivor !== -1) nextEdited.add(survivor);
+  }
+  review.edited = nextEdited;
+
+  const nextAccepted = new Set<string>();
+  for (const key of review.accepted) {
+    const m = /^(\d+):(\d+)\/(\d+):(\d+)$/.exec(key);
+    if (!m) continue;
+    const fh = Number(m[1]);
+    const gh = Number(m[2]);
+    const ft = Number(m[3]);
+    const gt = Number(m[4]);
+    if (ft >= p.firstToken + oldCount) {
+      nextAccepted.add(`${fh}:${gh}/${ft + delta}:${gt}`);
+    } else if (fh !== p.firstHeard || ft !== p.firstToken) {
+      nextAccepted.add(key);
+    }
+  }
+  review.accepted = nextAccepted;
+  acceptGroup(review, index);
+}
+
 // ---------- Putting the result into the verses ----------
 
 /** Where every word of the lyrics starts: the time of the heard word it was paired with, spread over a group and filled in between */

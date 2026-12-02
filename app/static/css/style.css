@@ -4596,6 +4596,27 @@ span.tr-c {
   flex: 1;
 }
 
+.tr-use-heard {
+  width: 100%;
+  min-height: 32px;
+  height: auto;
+  padding: 0.35rem 0.7rem;
+  white-space: normal;
+  text-align: start;
+  justify-content: flex-start;
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.tr-use-heard .icon {
+  flex: none;
+}
+
+.tr-use-heard:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+}
+
 .tr-box-more {
   display: flex;
   flex-direction: column;
