@@ -82,9 +82,8 @@ impl VideoPlayer {
         if let Some(sh) = &self.shared {
             sh.stop.store(true, Ordering::Relaxed);
         }
-        if let Some(h) = self.worker.take() {
-            let _ = h.join();
-        }
+        // Detach so closing or switching videos never stalls the UI thread.
+        let _ = self.worker.take();
         self.shared = None;
         self.path = None;
         self.last_seen_gen = 0;

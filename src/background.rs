@@ -108,18 +108,29 @@ pub fn cache_key(song: &Song, theme: &Theme) -> Option<String> {
 
 /// The background picture for a song, or None for a blank one (or an AI one that has no picture).
 pub fn render(song: &Song, theme: &Theme) -> Option<Image> {
+    render_scaled(song, theme, WIDTH, HEIGHT).map(|rgb| Image { rgb })
+}
+
+/// Renders the song's background directly at `(width, height)` RGB8 pixels.
+/// Procedural themes evaluate only `width * height` pixels (up to 16× faster for UI previews).
+pub fn render_scaled(song: &Song, theme: &Theme, width: usize, height: usize) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return None;
+    }
     match kind_of(song) {
         Kind::Blank => None,
-        Kind::Aurora => Some(aurora(theme, &glow_color(song, theme))),
-        Kind::Spotlight => Some(spotlight(
+        Kind::Aurora => Some(aurora_sized(theme, &glow_color(song, theme), width, height)),
+        Kind::Spotlight => Some(spotlight_sized(
             theme,
             &light_color(song, theme),
             stage_brightness(song, theme),
+            width,
+            height,
         )),
         Kind::Ai => {
             let bytes = std::fs::read(ai_file(&song.id)).ok()?;
-            match decode(&bytes).map(|(w, h, rgb)| fit_to_slide(w, h, &rgb)) {
-                Ok(rgb) => Some(Image { rgb }),
+            match decode(&bytes).map(|(w, h, rgb)| fit_to_size(w, h, &rgb, width, height)) {
+                Ok(rgb) => Some(rgb),
                 Err(e) => {
                     crate::log::warn(&format!(
                         "The AI background of {} could not be read: {}",
@@ -210,23 +221,27 @@ fn to_bytes(c: Rgb) -> [u8; 3] {
     ]
 }
 
-fn paint(f: impl Fn(f32, f32) -> Rgb) -> Image {
-    let mut rgb = vec![0u8; WIDTH * HEIGHT * 3];
+fn paint_sized(w: usize, h: usize, f: impl Fn(f32, f32) -> Rgb) -> Vec<u8> {
+    let mut rgb = vec![0u8; w * h * 3];
     for (i, px) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         // Both coordinates are in units of the slide's width, so circles stay round
-        let (x, y) = (
-            (i % WIDTH) as f32 / WIDTH as f32,
-            (i / WIDTH) as f32 / WIDTH as f32,
-        );
+        let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / w as f32);
         px.copy_from_slice(&to_bytes(f(x, y)));
     }
-    Image { rgb }
+    rgb
 }
 
 // ---------------------------------------------------------------- Aurora Glow
 
 /// Soft colored clouds drifting in from the corners over the background color. The middle stays calm for the text.
+#[cfg(test)]
 fn aurora(theme: &Theme, glow: &str) -> Image {
+    Image {
+        rgb: aurora_sized(theme, glow, WIDTH, HEIGHT),
+    }
+}
+
+fn aurora_sized(theme: &Theme, glow: &str, w: usize, h: usize) -> Vec<u8> {
     let base = to_f(hex_to_rgb(&theme.bg_color));
     let title = to_f(hex_to_rgb(glow));
     // (center x, center y, radius, strength, color), in units of the slide's width
@@ -235,7 +250,7 @@ fn aurora(theme: &Theme, glow: &str) -> Image {
         (0.97, 0.34, 0.40, 0.58, vivid(title, 70.0)),
         (0.40, 0.66, 0.36, 0.50, vivid(title, 150.0)),
     ];
-    paint(|x, y| {
+    paint_sized(w, h, |x, y| {
         let mut c = base;
         for (cx, cy, r, strength, color) in blobs {
             let d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
@@ -249,7 +264,14 @@ fn aurora(theme: &Theme, glow: &str) -> Image {
 // ---------------------------------------------------------------- Spotlight Stage
 
 /// A dark stage lit by a cone of warm light from above, with a pool of light on the floor and a vignette.
+#[cfg(test)]
 fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
+    Image {
+        rgb: spotlight_sized(theme, light, brightness, WIDTH, HEIGHT),
+    }
+}
+
+fn spotlight_sized(theme: &Theme, light: &str, brightness: f32, w: usize, h: usize) -> Vec<u8> {
     let bg = to_f(hex_to_rgb(&theme.bg_color));
     let title = to_f(hex_to_rgb(light));
     let light_text = light_text(theme);
@@ -265,8 +287,8 @@ fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
     } else {
         [1.0; 3]
     };
-    let aspect = HEIGHT as f32 / WIDTH as f32;
-    paint(|x, y| {
+    let aspect = h as f32 / w as f32;
+    paint_sized(w, h, |x, y| {
         let mut c = base;
         // The haze around the top of the beam
         let (dx, dy) = ((x - 0.5) / 0.75, (y + 0.08) / 0.75);
@@ -354,23 +376,26 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     Err("the picture is not a PNG or JPEG".into())
 }
 
-/// The picture cropped in the middle to 16:9 and resized (bilinear) to the slide size.
-pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
-    if w == WIDTH && h == HEIGHT {
+/// The picture cropped in the middle to the target aspect ratio and resized (bilinear) to `(target_w, target_h)`.
+pub fn fit_to_size(w: usize, h: usize, rgb: &[u8], target_w: usize, target_h: usize) -> Vec<u8> {
+    if w == target_w && h == target_h {
         return rgb.to_vec();
     }
+    if w == 0 || h == 0 || target_w == 0 || target_h == 0 {
+        return vec![0u8; target_w * target_h * 3];
+    }
     // Cover: scale until both sides are filled, then take the middle
-    let scale = (WIDTH as f32 / w as f32).max(HEIGHT as f32 / h as f32);
+    let scale = (target_w as f32 / w as f32).max(target_h as f32 / h as f32);
     let (off_x, off_y) = (
-        (w as f32 * scale - WIDTH as f32) / 2.0,
-        (h as f32 * scale - HEIGHT as f32) / 2.0,
+        (w as f32 * scale - target_w as f32) / 2.0,
+        (h as f32 * scale - target_h as f32) / 2.0,
     );
-    let mut out = vec![0u8; WIDTH * HEIGHT * 3];
-    for y in 0..HEIGHT {
+    let mut out = vec![0u8; target_w * target_h * 3];
+    for y in 0..target_h {
         let sy = ((y as f32 + 0.5 + off_y) / scale - 0.5).clamp(0.0, (h - 1) as f32);
         let (y0, fy) = (sy.floor() as usize, sy.fract());
         let y1 = (y0 + 1).min(h - 1);
-        for x in 0..WIDTH {
+        for x in 0..target_w {
             let sx = ((x as f32 + 0.5 + off_x) / scale - 0.5).clamp(0.0, (w - 1) as f32);
             let (x0, fx) = (sx.floor() as usize, sx.fract());
             let x1 = (x0 + 1).min(w - 1);
@@ -378,11 +403,16 @@ pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
                 let p = |xx: usize, yy: usize| rgb[(yy * w + xx) * 3 + c] as f32;
                 let top = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
                 let bottom = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
-                out[(y * WIDTH + x) * 3 + c] = (top * (1.0 - fy) + bottom * fy).round() as u8;
+                out[(y * target_w + x) * 3 + c] = (top * (1.0 - fy) + bottom * fy).round() as u8;
             }
         }
     }
     out
+}
+
+/// The picture cropped in the middle to 16:9 and resized (bilinear) to the slide size.
+pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    fit_to_size(w, h, rgb, WIDTH, HEIGHT)
 }
 
 /// A PNG or JPEG as the song's stored background: 16:9, 1920x1080, PNG.
@@ -479,5 +509,33 @@ mod tests {
         // A square picture is cropped to the slide's shape
         let square = vec![90u8; 100 * 100 * 3];
         assert_eq!(fit_to_slide(100, 100, &square).len(), WIDTH * HEIGHT * 3);
+    }
+
+    #[test]
+    fn render_scaled_matches_full_render() {
+        let t = theme();
+        for theme_name in ["aurora", "spotlight"] {
+            let song = Song {
+                theme: Some(theme_name.into()),
+                ..Song::default()
+            };
+            let full = render(&song, &t).unwrap();
+            let small = render_scaled(&song, &t, 480, 270).unwrap();
+            assert_eq!(small.len(), 480 * 270 * 3);
+            // Center pixel should match within +/-2 RGB units
+            let full_mid = (HEIGHT / 2 * WIDTH + WIDTH / 2) * 3;
+            let small_mid = (135 * 480 + 240) * 3;
+            for c in 0..3 {
+                let diff = full.rgb[full_mid + c].abs_diff(small[small_mid + c]);
+                assert!(
+                    diff <= 2,
+                    "{} channel {} mismatch: full={} small={}",
+                    theme_name,
+                    c,
+                    full.rgb[full_mid + c],
+                    small[small_mid + c]
+                );
+            }
+        }
     }
 }

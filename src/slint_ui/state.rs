@@ -1,9 +1,9 @@
 //! Application state structs, pure formatting/backdrop helpers, and UI sync functions.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
@@ -60,64 +60,66 @@ pub fn rgb_to_hex(r: u8, g: u8, b: u8) -> String {
     format!("#{:02X}{:02X}{:02X}", r, g, b)
 }
 
-/// Renders a song's procedural or AI background into a scaled `slint::Image`.
+const BACKDROP_CACHE_CAP: usize = 8;
+
+type BackdropCacheKey = (String, usize, usize);
+type BackdropCacheEntry = (BackdropCacheKey, Arc<Vec<u8>>);
+
+fn backdrop_cache() -> &'static Mutex<VecDeque<BackdropCacheEntry>> {
+    static CACHE: OnceLock<Mutex<VecDeque<BackdropCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(VecDeque::with_capacity(BACKDROP_CACHE_CAP)))
+}
+
+/// Renders a song's procedural or AI background directly at `1920/scale_div x 1080/scale_div`
+/// into a `slint::Image`, using an in-memory LRU cache to avoid redundant work.
 /// If `in_memory_ai_png` is provided for an `ai` theme song, decodes it directly before save.
 pub fn render_song_backdrop(
     song: &Song,
     scale_div: usize,
     in_memory_ai_png: Option<&[u8]>,
 ) -> Option<Image> {
-    let resolved = SongTheme::default().for_song(song);
-    let img = if background::kind_of(song) == background::Kind::Ai {
-        if let Some(png_bytes) = in_memory_ai_png {
-            decode_png_to_bg(png_bytes)?
-        } else {
-            background::render(song, &resolved)?
-        }
-    } else {
-        background::render(song, &resolved)?
-    };
-
-    let src_w = background::WIDTH;
-    let src_h = background::HEIGHT;
     let div = scale_div.max(1);
-    let dst_w = src_w / div;
-    let dst_h = src_h / div;
-    let mut rgb = Vec::with_capacity(dst_w * dst_h * 3);
-    for y in 0..dst_h {
-        let sy = y * div;
-        for x in 0..dst_w {
-            let sx = x * div;
-            let idx = (sy * src_w + sx) * 3;
-            rgb.push(img.rgb[idx]);
-            rgb.push(img.rgb[idx + 1]);
-            rgb.push(img.rgb[idx + 2]);
+    let dst_w = (background::WIDTH / div).max(1);
+    let dst_h = (background::HEIGHT / div).max(1);
+
+    if background::kind_of(song) == background::Kind::Ai {
+        if let Some(png_bytes) = in_memory_ai_png {
+            let (w, h, raw) = background::decode(png_bytes).ok()?;
+            let rgb = background::fit_to_size(w, h, &raw, dst_w, dst_h);
+            let buf =
+                SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&rgb, dst_w as u32, dst_h as u32);
+            return Some(Image::from_rgb8(buf));
+        }
+    }
+
+    let resolved = SongTheme::default().for_song(song);
+    let key = background::cache_key(song, &resolved)?;
+    let cache_key = (key, dst_w, dst_h);
+
+    if let Ok(mut guard) = backdrop_cache().lock() {
+        if let Some(pos) = guard.iter().position(|(k, _)| k == &cache_key) {
+            if let Some(entry) = guard.remove(pos) {
+                let rgb = Arc::clone(&entry.1);
+                guard.push_front(entry);
+                let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
+                    &rgb,
+                    dst_w as u32,
+                    dst_h as u32,
+                );
+                return Some(Image::from_rgb8(buf));
+            }
+        }
+    }
+
+    let rgb = Arc::new(background::render_scaled(song, &resolved, dst_w, dst_h)?);
+    if let Ok(mut guard) = backdrop_cache().lock() {
+        guard.push_front((cache_key, Arc::clone(&rgb)));
+        while guard.len() > BACKDROP_CACHE_CAP {
+            guard.pop_back();
         }
     }
     let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&rgb, dst_w as u32, dst_h as u32);
     Some(Image::from_rgb8(buf))
-}
-
-fn decode_png_to_bg(bytes: &[u8]) -> Option<background::Image> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut buf).ok()?;
-    buf.truncate(info.buffer_size());
-    if info.width as usize != background::WIDTH || info.height as usize != background::HEIGHT {
-        return None;
-    }
-    let rgb = match info.color_type {
-        png::ColorType::Rgb => buf,
-        png::ColorType::Rgba => buf
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .collect(),
-        _ => return None,
-    };
-    Some(background::Image { rgb })
 }
 
 pub fn song_to_item(song: &Song) -> SongItem {
@@ -794,34 +796,19 @@ pub fn load_stage_song_media(state: &mut AppState, autoplay: bool) {
     let Some(song) = state.stage.songs.get(state.stage.song_index).cloned() else {
         return;
     };
+    let fallback_dur = song.duration.unwrap_or(30.0);
     let is_video = song.source.as_deref() == Some("video");
     if is_video {
         if let Some(vpath) = storage::video_path(&song.id) {
-            if state.stage.player.load_file(&vpath).is_err() {
-                state
-                    .stage
-                    .player
-                    .set_silence_duration(song.duration.unwrap_or(30.0));
-            }
+            state.stage.player.load_file_async(&vpath, fallback_dur);
             state.stage.video.open(&vpath);
         } else {
-            state
-                .stage
-                .player
-                .set_silence_duration(song.duration.unwrap_or(30.0));
+            state.stage.player.set_silence_duration(fallback_dur);
         }
     } else if let Some(apath) = song.audio_path.as_deref().map(PathBuf::from) {
-        if state.stage.player.load_file(&apath).is_err() {
-            state
-                .stage
-                .player
-                .set_silence_duration(song.duration.unwrap_or(30.0));
-        }
+        state.stage.player.load_file_async(&apath, fallback_dur);
     } else {
-        state
-            .stage
-            .player
-            .set_silence_duration(song.duration.unwrap_or(30.0));
+        state.stage.player.set_silence_duration(fallback_dur);
     }
     if autoplay {
         state.stage.player.play();

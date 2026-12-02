@@ -121,30 +121,172 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
     Ok(pcm)
 }
 
+/// Returns `(skip_frames, max_keep_frames)` from an MP4/M4A edit list, if present.
+fn mp4_edit_bounds(path: &Path, rate: u32) -> (usize, Option<usize>) {
+    let Ok(movie) = mp4::read_movie(path) else {
+        return (0, None);
+    };
+    let Some(track) = movie.tracks.iter().find(|t| t.is_audio()) else {
+        return (0, None);
+    };
+    let Some(&(segment, media_time)) = track.edits.iter().find(|e| e.1 >= 0) else {
+        return (0, None);
+    };
+    if track.timescale == 0 || rate == 0 {
+        return (0, None);
+    }
+    let to_frames =
+        |ticks: u64, scale: u32| (ticks as u128 * rate as u128 / scale as u128) as usize;
+    let skip = to_frames(media_time as u64, track.timescale);
+    let max_keep = if segment > 0 && movie.timescale > 0 {
+        Some(to_frames(segment, movie.timescale))
+    } else {
+        None
+    };
+    (skip, max_keep)
+}
+
 /// MP4/M4A files say where the real audio starts and how long it is in an edit list (it hides the AAC encoder's
 /// priming samples). The decoder returns everything, so cut the audio the way FFmpeg does.
 fn apply_mp4_edit_list(path: &Path, pcm: &mut Pcm) {
-    let Ok(movie) = mp4::read_movie(path) else {
-        return;
-    };
-    let Some(track) = movie.tracks.iter().find(|t| t.is_audio()) else {
-        return;
-    };
-    let Some(&(segment, media_time)) = track.edits.iter().find(|e| e.1 >= 0) else {
-        return;
-    };
-    if track.timescale == 0 {
+    let (skip_raw, max_keep) = mp4_edit_bounds(path, pcm.rate);
+    if skip_raw == 0 && max_keep.is_none() {
         return;
     }
-    let to_frames =
-        |ticks: u64, scale: u32| (ticks as u128 * pcm.rate as u128 / scale as u128) as usize;
-    let skip = to_frames(media_time as u64, track.timescale).min(pcm.frames());
+    let skip = skip_raw.min(pcm.frames());
     let mut keep = pcm.frames() - skip;
-    if segment > 0 && movie.timescale > 0 {
-        keep = keep.min(to_frames(segment, movie.timescale));
+    if let Some(limit) = max_keep {
+        keep = keep.min(limit);
     }
     let from = skip * pcm.channels;
     pcm.samples = pcm.samples[from..from + keep * pcm.channels].to_vec();
+}
+
+/// Stream-decode an audio/MP4 file packet by packet, invoking `on_chunk(rate, channels, interleaved_f32)`
+/// as soon as initial frames are ready so real-time playback can begin within milliseconds.
+///
+/// Returning `false` from `on_chunk` cancels decoding immediately.
+pub fn decode_streaming<F>(path: &Path, mut on_chunk: F) -> Result<(), String>
+where
+    F: FnMut(u32, usize, &[f32]) -> bool,
+{
+    let mut format = open(path)?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("no audio track")?;
+    let track_id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .ok_or("no audio track")?;
+    let mut rate = params.sample_rate.unwrap_or(44100);
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(|e| format!("unsupported audio codec ({})", e))?;
+
+    let mut channels = 0usize;
+    let mut edit_initialized = false;
+    let mut skip_remaining = 0usize;
+    let mut keep_remaining: Option<usize> = None;
+
+    let mut pending: Vec<f32> = Vec::with_capacity(8192 * 2);
+    let mut first_flushed = false;
+    let mut chunk: Vec<f32> = Vec::new();
+
+    loop {
+        if keep_remaining == Some(0) {
+            break;
+        }
+        let packet = match format.next_packet() {
+            Ok(Some(p)) => p,
+            Ok(None) => break,
+            Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(SymError::ResetRequired) => break,
+            Err(e) => return Err(e.to_string()),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymError::DecodeError(_)) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        rate = decoded.spec().rate();
+        let ch = decoded.spec().channels().count();
+        if ch == 0 {
+            continue;
+        }
+        if channels == 0 {
+            channels = ch;
+        }
+        if !edit_initialized {
+            edit_initialized = true;
+            let (skip, max_keep) = mp4_edit_bounds(path, rate);
+            skip_remaining = skip;
+            keep_remaining = max_keep;
+        }
+
+        chunk.resize(decoded.samples_interleaved(), f32::MID);
+        decoded.copy_to_slice_interleaved(&mut chunk);
+        let frames = chunk.len() / ch;
+        let start = (packet.trim_start.get() as usize).min(frames);
+        let end = frames
+            .saturating_sub(packet.trim_end.get() as usize)
+            .max(start);
+
+        let mut frame_start = start;
+        let mut frame_end = end;
+
+        // Apply MP4 edit-list upfront skip
+        if skip_remaining > 0 {
+            let avail = frame_end - frame_start;
+            let to_skip = skip_remaining.min(avail);
+            frame_start += to_skip;
+            skip_remaining -= to_skip;
+        }
+        if frame_start >= frame_end {
+            continue;
+        }
+
+        // Apply MP4 edit-list max duration
+        if let Some(rem) = keep_remaining.as_mut() {
+            let avail = frame_end - frame_start;
+            if avail > *rem {
+                frame_end = frame_start + *rem;
+            }
+            *rem -= frame_end - frame_start;
+        }
+
+        let data = &chunk[frame_start * ch..frame_end * ch];
+        if ch == channels {
+            pending.extend_from_slice(data);
+        } else {
+            for frame in data.chunks(ch) {
+                for c in 0..channels {
+                    pending.push(frame[c.min(ch - 1)]);
+                }
+            }
+        }
+
+        let flush_frames = if first_flushed { 8192 } else { 2048 };
+        if pending.len() >= flush_frames * channels {
+            if !on_chunk(rate, channels, &pending) {
+                return Ok(());
+            }
+            pending.clear();
+            first_flushed = true;
+        }
+    }
+
+    if !pending.is_empty() && channels > 0 {
+        let _ = on_chunk(rate, channels, &pending);
+    }
+    if channels == 0 {
+        return Err("the file has no audio".into());
+    }
+    Ok(())
 }
 
 /// Mono or stereo version (encoders take at most two channels): extra channels are dropped.

@@ -363,18 +363,27 @@ fn ui_quick_preview_and_live_stage_navigation() {
         assert!(ui.get_preview_modal_open());
         assert_eq!(ui.get_preview_modal_title(), "עוד לא תמו כל פלאייך");
 
-        // Transition from Quick Preview to Fullscreen Live Stage
+        // Seek mid-song in Quick Preview (verse 2: 8.0..14.5s) and verify seamless handoff
+        ui.invoke_preview_modal_seek(10.0);
+        assert!(ui.get_preview_modal_current_time() >= 9.5);
+
+        // Transition from Quick Preview to Fullscreen Live Stage without resetting playback
         ui.invoke_preview_modal_fullscreen();
         assert!(!ui.get_preview_modal_open());
         assert!(ui.get_stage_open());
-        assert_eq!(ui.get_stage_verse_counter(), "(1/3)");
+        assert!(
+            ui.get_stage_current_time() >= 9.5,
+            "fullscreen handoff should preserve playback position, got {}",
+            ui.get_stage_current_time()
+        );
+        assert_eq!(ui.get_stage_verse_counter(), "(2/3)");
 
         // Step verses manually
         ui.invoke_stage_next_verse();
         assert!(!ui.get_stage_auto_sync());
-        assert_eq!(ui.get_stage_verse_counter(), "(2/3)");
+        assert_eq!(ui.get_stage_verse_counter(), "(3/3)");
         ui.invoke_stage_prev_verse();
-        assert_eq!(ui.get_stage_verse_counter(), "(1/3)");
+        assert_eq!(ui.get_stage_verse_counter(), "(2/3)");
 
         // Close stage
         ui.invoke_stage_close();

@@ -385,11 +385,9 @@ fn wire_library_callbacks(
                     }
                 }
             } else if let Some(apath) = song.audio_path.as_deref().map(PathBuf::from) {
-                if studio.player.load_file(&apath).is_err() {
-                    studio
-                        .player
-                        .set_silence_duration(song.duration.unwrap_or(30.0));
-                }
+                studio
+                    .player
+                    .load_file_async(&apath, song.duration.unwrap_or(30.0));
             } else {
                 studio
                     .player
@@ -411,25 +409,29 @@ fn wire_library_callbacks(
             };
             let mut st = st.borrow_mut();
             st.studio.player.pause();
+            let is_video = song.source.as_deref() == Some("video");
+            let fallback_dur = song.duration.unwrap_or(30.0);
             let mut prev = QuickPreviewState {
                 open: true,
                 song: Some(song.clone()),
-                cached_bg: render_song_backdrop(&song, 3, None),
+                cached_bg: if is_video {
+                    None
+                } else {
+                    render_song_backdrop(&song, 2, None)
+                },
                 ..QuickPreviewState::default()
             };
-            if song.source.as_deref() == Some("video") {
+            if is_video {
                 if let Some(vpath) = storage::video_path(&song.id) {
-                    let _ = prev.player.load_file(&vpath);
+                    prev.player.load_file_async(&vpath, fallback_dur);
                     prev.video.open(&vpath);
+                } else {
+                    prev.player.set_silence_duration(fallback_dur);
                 }
             } else if let Some(apath) = song.audio_path.as_deref().map(PathBuf::from) {
-                if prev.player.load_file(&apath).is_err() {
-                    prev.player
-                        .set_silence_duration(song.duration.unwrap_or(30.0));
-                }
+                prev.player.load_file_async(&apath, fallback_dur);
             } else {
-                prev.player
-                    .set_silence_duration(song.duration.unwrap_or(30.0));
+                prev.player.set_silence_duration(fallback_dur);
             }
             prev.player.play();
             st.preview = prev;
@@ -456,6 +458,9 @@ fn wire_library_callbacks(
             };
             load_stage_song_media(&mut st, true);
             sync_stage_ui(&ui, &mut st);
+            if st.interactive_dialogs {
+                ui.window().set_fullscreen(true);
+            }
         });
     }
     {
@@ -2415,7 +2420,9 @@ fn save_studio_song(ui: &AppWindow, st: &mut AppState) {
             st.studio.cut = AudioCut::default();
             st.studio.player.set_range(0.0, None);
             if let Some(apath) = reloaded.audio_path.as_deref().map(PathBuf::from) {
-                let _ = st.studio.player.load_file(&apath);
+                st.studio
+                    .player
+                    .load_file_async(&apath, reloaded.duration.unwrap_or(30.0));
             }
             sync_studio_ui(ui, st, true);
             refresh_library(ui, st);
@@ -2767,6 +2774,9 @@ fn wire_setlist_callbacks(ui: &AppWindow, state: &Rc<RefCell<AppState>>) {
             };
             load_stage_song_media(&mut st, true);
             sync_stage_ui(&ui, &mut st);
+            if st.interactive_dialogs {
+                ui.window().set_fullscreen(true);
+            }
         });
     }
 }
@@ -2786,6 +2796,9 @@ fn wire_stage_and_preview_callbacks(ui: &AppWindow, state: &Rc<RefCell<AppState>
             st.stage.player.clear();
             st.stage.video.stop();
             sync_stage_ui(&ui, &mut st);
+            if st.interactive_dialogs {
+                ui.window().set_fullscreen(false);
+            }
         });
     }
     {
@@ -2935,16 +2948,40 @@ fn wire_stage_and_preview_callbacks(ui: &AppWindow, state: &Rc<RefCell<AppState>
         let st = Rc::clone(state);
         ui.on_preview_modal_fullscreen(move || {
             let Some(ui) = ui_w.upgrade() else { return };
-            let song_id = {
-                let mut st = st.borrow_mut();
-                st.preview.open = false;
-                st.preview.player.clear();
-                st.preview.video.stop();
-                sync_preview_modal(&ui, &mut st);
-                st.preview.song.as_ref().map(|s| s.id.clone())
+            let mut st = st.borrow_mut();
+            let Some(song) = st.preview.song.take() else {
+                return;
             };
-            if let Some(id) = song_id {
-                ui.invoke_stage_song(id.into());
+            // Transfer live audio stream, video decoder, and rendered backdrop directly
+            // into Live Stage so fullscreen opens instantaneously with zero audio hiccup.
+            let player = std::mem::take(&mut st.preview.player);
+            let video = std::mem::take(&mut st.preview.video);
+            let cached_bg = st.preview.cached_bg.take();
+            st.preview.open = false;
+            sync_preview_modal(&ui, &mut st);
+
+            let resolved = SongTheme::default().for_song(&song);
+            let bg_id = format!(
+                "{}:{}",
+                song.id,
+                crate::background::cache_key(&song, &resolved).unwrap_or_default()
+            );
+            st.stage.player.clear();
+            st.stage.video.stop();
+            st.stage = StageState {
+                open: true,
+                songs: vec![song],
+                song_index: 0,
+                verse_index: 0,
+                auto_sync: true,
+                player,
+                video,
+                cached_bg_song_id: Some(bg_id),
+                cached_bg,
+            };
+            sync_stage_ui(&ui, &mut st);
+            if st.interactive_dialogs {
+                ui.window().set_fullscreen(true);
             }
         });
     }
