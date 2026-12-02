@@ -18,6 +18,8 @@ export interface AudioFacts {
   recordingStale: boolean;
   /** the lyrics box is not empty */
   hasLyrics: boolean;
+  /** a transcript already exists for the current singer version, so timing can re-match lyrics without transcribing again */
+  hasTranscript?: boolean;
 }
 
 export interface SourceStatus {
@@ -83,6 +85,7 @@ export function timingHint(facts: AudioFacts): { text: string; kind: "missing" |
   if (!facts.hasSinger) return { text: "חסרה גרסה עם זמר", kind: "missing" };
   if (facts.recorded && facts.recordingStale) return { text: "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש", kind: "missing" };
   if (facts.mode === "two_versions" && !facts.hasKaraoke) return { text: "חסרה גרסת קריוקי", kind: "missing" };
+  if (facts.hasTranscript) return { text: "מוכן: יש כבר תמלול לגרסת הזמר — תבוצע התאמת מילים בלבד", kind: "ready" };
   if (facts.recorded) return { text: "מוכן: תמלול ההקלטה ותזמון כל מילה", kind: "ready" };
   return {
     text: facts.mode === "singer_only" ? "מוכן: תמלול גרסת הזמר ותזמון כל מילה" : "מוכן: תמלול גרסת הזמר, התאמה לגרסת הקריוקי ותזמון כל מילה",

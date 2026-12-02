@@ -1,6 +1,7 @@
 import {
   AI_DIALOG_KARAOKE,
   AI_DIALOG_LYRICS,
+  AI_DIALOG_REMATCH,
   AI_DIALOG_SINGER,
   AI_DIALOG_TIMING,
   renderAiCost,
@@ -16,7 +17,16 @@ import { $, icon } from "./dom.ts";
 import { formatTime, formatVideoLength } from "./format.ts";
 import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
-import { WORD_LEAD_SECONDS, showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi, updateTimingHint, updateTimingLock } from "./studio-audio.ts";
+import {
+  WORD_LEAD_SECONDS,
+  showSourceTab,
+  studioHasKaraoke,
+  studioHasReusableTranscript,
+  studioHasSinger,
+  updateAudioUi,
+  updateTimingHint,
+  updateTimingLock,
+} from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -41,13 +51,14 @@ interface TimingResponse {
   verses?: string[];
   inserted?: { index: number }[];
   transcript?: unknown;
+  reused_transcript?: boolean;
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
 
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
-async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: string[]) => Promise<Response>): Promise<void> {
+async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: string[]) => Promise<Response>, rematch = false): Promise<void> {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
@@ -58,14 +69,17 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
   }
 
   const sentTexts = studio.verses.map((v) => v.text);
-  setAiDialogText(AI_DIALOG_TIMING);
+  setAiDialogText(rematch ? AI_DIALOG_REMATCH : AI_DIALOG_TIMING);
   showAiProgress(progressMessage);
   try {
     const res = await sendRequest(sentTexts);
     const data: TimingResponse = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
 
-    if (data.transcript) studio.transcript = data.transcript;
+    if (data.transcript) {
+      studio.transcript = data.transcript;
+      updateTimingHint();
+    }
     // Passages sung again that the lyrics leave out come back as extra verses (copies of the verse that repeats): the
     // lyrics get them, then every verse gets its times by position
     const notes = [...data.warnings];
@@ -93,11 +107,17 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     void refreshTranscriptReview(true);
     const added = verseTexts.length - sentTexts.length;
 
+    const usageBlock = data.reused_transcript
+      ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים והתאמנו רק את המילים מחדש (ללא תמלול מחדש וללא עלות נוספת).</p>`
+      : data.cost
+        ? renderAiCost(data.cost)
+        : renderTranscriptionUsage(data.usage);
+
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
       ${renderAiWarnings(notes)}
       <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
-      ${data.cost ? renderAiCost(data.cost) : renderTranscriptionUsage(data.usage)}
+      ${usageBlock}
     `);
   } catch (err) {
     showAiError(err);
@@ -141,12 +161,18 @@ function autoTimeWords(): Promise<void> | undefined {
     return;
   }
   if (timingPrerequisitesMissing()) return;
-  return runAiTiming("מתמלל את גרסת הזמר ומתזמן כל מילה...", (verseTexts) => {
-    const form = new FormData();
-    form.append("verses", JSON.stringify(verseTexts));
-    appendTimingAudio(form);
-    return fetch("/api/ai/time-words", { method: "POST", body: form });
-  });
+  const rematch = studioHasReusableTranscript();
+  const progress = rematch ? "מתאים את המילים לתמלול הקיים..." : "מתמלל את גרסת הזמר ומתזמן כל מילה...";
+  return runAiTiming(
+    progress,
+    (verseTexts) => {
+      const form = new FormData();
+      form.append("verses", JSON.stringify(verseTexts));
+      appendTimingAudio(form);
+      return fetch("/api/ai/time-words", { method: "POST", body: form });
+    },
+    rematch,
+  );
 }
 
 // The recordings the server times from: the singer version, and the karaoke version it is lined up with
@@ -160,6 +186,7 @@ function appendTimingAudio(form: FormData): void {
   } else if (studio.karaokeFile) {
     form.append("karaoke_audio", studio.karaokeFile, studio.karaokeFile.name || "karaoke.mp3");
   }
+  if (studio.transcript) form.append("cached_transcript", JSON.stringify(studio.transcript));
   if (studio.song && studio.song.id) form.append("song_id", studio.song.id); // the saved recordings
 }
 
@@ -221,9 +248,13 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       updateLivePreview(audio.currentTime);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
+    if (data.transcript) {
+      studio.transcript = data.transcript;
+      updateTimingHint();
+    }
     showAiResult(html`
       ${renderAiWarnings(notes)}
-      ${renderTranscriptionUsage(data.usage)}
+      ${data.reused_transcript ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים (ללא תמלול מחדש וללא עלות נוספת).</p>` : renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
     showAiError(err);

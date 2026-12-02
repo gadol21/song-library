@@ -42,7 +42,7 @@ let playTimer: ReturnType<typeof setTimeout> | undefined;
 async function currentTranscript(): Promise<unknown> {
   if (studio.transcript) return studio.transcript;
   const song = studio.song;
-  if (!song || !song.has_transcript) return null;
+  if (!song || !song.has_transcript || studio.singerFile) return null;
   if (fetched?.songId === song.id) return fetched.data;
   try {
     const res = await fetch(`/api/songs/${encodeURIComponent(song.id)}/transcript`);

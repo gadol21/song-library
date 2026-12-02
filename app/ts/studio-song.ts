@@ -154,6 +154,7 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
       studio.convertingVideoSong = false; // the video was replaced by this song
       updateConvertBanner();
     }
+    if (saved.has_singer) studio.singerFile = null; // stored on the server now
     studio.transcript = null; // stored on the server now
     void refreshTranscriptReview(true);
     updateAudioUi();

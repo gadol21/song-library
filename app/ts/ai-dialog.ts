@@ -39,6 +39,7 @@ export interface AiDialogText {
   usual: string;
 }
 export const AI_DIALOG_TIMING: AiDialogText = { title: "תזמון מילים אוטומטי", usual: "זה לוקח בדרך כלל חצי דקה עד דקה." };
+export const AI_DIALOG_REMATCH: AiDialogText = { title: "תזמון מילים אוטומטי", usual: "גרסת הזמר כבר תומללה — זה לוקח בדרך כלל שניות בודדות." };
 export const AI_DIALOG_LYRICS: AiDialogText = { title: "חיפוש מילים", usual: "זה לוקח בדרך כלל כמה שניות." };
 export const AI_DIALOG_BACKGROUND: AiDialogText = { title: "יצירת רקע", usual: "זה לוקח בדרך כלל חצי דקה." };
 export const AI_DIALOG_KARAOKE: AiDialogText = { title: "חיפוש גרסת קריוקי", usual: "זה לוקח בדרך כלל כמה שניות." };
