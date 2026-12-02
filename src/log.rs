@@ -13,18 +13,31 @@ pub fn to_file(path: &Path) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(f) = OpenOptions::new().create(true).append(true).open(path) {
-        *FILE.lock().unwrap() = Some(f);
+        *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
     }
 }
 
 fn write(level: &str, msg: &str) {
     let line = format!("{}:     {}\n", level, msg);
-    let mut file = FILE.lock().unwrap();
-    match file.as_mut() {
-        Some(f) => {
-            let _ = f.write_all(line.as_bytes());
-        }
-        None => {
+    // Called from the global panic hook too: recover from poison, and fall back to stderr if re-entered
+    match FILE.try_lock() {
+        Ok(mut guard) => match guard.as_mut() {
+            Some(f) => {
+                let _ = f.write_all(line.as_bytes());
+            }
+            None => {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            }
+        },
+        Err(std::sync::TryLockError::Poisoned(e)) => match e.into_inner().as_mut() {
+            Some(f) => {
+                let _ = f.write_all(line.as_bytes());
+            }
+            None => {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            }
+        },
+        Err(std::sync::TryLockError::WouldBlock) => {
             let _ = std::io::stderr().write_all(line.as_bytes());
         }
     }

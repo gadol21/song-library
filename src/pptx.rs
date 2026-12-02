@@ -1127,6 +1127,9 @@ pub fn generate_presentation(
             )?);
             continue;
         }
+        if song.is_video() {
+            return Err(format!("קובץ הווידאו של \"{}\" חסר", song.title()));
+        }
         let verses = &song.verses;
         let sizes = song_font_sizes(song);
         let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;
@@ -1229,11 +1232,14 @@ pub fn generate_presentation(
         icon_used = true;
     }
 
+    static EXPORT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = EXPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let timestamp = py::time_now() as i64;
     let out_path = dir.join(format!(
-        "{}_{}.pptx",
+        "{}_{}_{}.pptx",
         py::clean_prefix(filename_prefix),
-        timestamp
+        timestamp,
+        seq
     ));
     write_package(&out_path, &slides, &media, icon_used)?;
     Ok(out_path)

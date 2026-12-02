@@ -11,7 +11,7 @@
 //! The fp16-weights variant is half the size but takes ~45 s longer to load every time, so the fp32 file is used.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
@@ -116,6 +116,21 @@ async fn download(
     }
     let total = response.content_length().unwrap_or(expected_bytes).max(1);
     let part = dest.with_extension("part");
+    struct RemovePartOnDrop<'a> {
+        path: &'a Path,
+        keep: bool,
+    }
+    impl Drop for RemovePartOnDrop<'_> {
+        fn drop(&mut self) {
+            if !self.keep {
+                let _ = std::fs::remove_file(self.path);
+            }
+        }
+    }
+    let mut guard = RemovePartOnDrop {
+        path: &part,
+        keep: false,
+    };
     let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let (mut done, mut last_report) = (0u64, 0u64);
@@ -138,10 +153,11 @@ async fn download(
         .map(|b| format!("{:02x}", b))
         .collect();
     if actual != sha256 {
-        let _ = std::fs::remove_file(&part);
         return Err(format!("{}: checksum mismatch", label));
     }
-    std::fs::rename(&part, dest).map_err(|e| e.to_string())
+    std::fs::rename(&part, dest).map_err(|e| e.to_string())?;
+    guard.keep = true;
+    Ok(())
 }
 
 /// Take one file out of a .zip or .tgz archive.
@@ -221,18 +237,20 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     Ok(Ready { library, model })
 }
 
-static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
+static ORT_INIT: Mutex<bool> = Mutex::new(false);
 
 fn init_runtime(library: &Path) -> Result<(), String> {
-    ORT_INIT
-        .get_or_init(|| {
-            ort::init_from(library)
-                .map(|builder| {
-                    builder.commit();
-                })
-                .map_err(|e| format!("טעינת רכיב ההרצה נכשלה: {}", e))
+    let mut ready = ORT_INIT.lock().unwrap_or_else(|e| e.into_inner());
+    if *ready {
+        return Ok(());
+    }
+    ort::init_from(library)
+        .map(|builder| {
+            builder.commit();
         })
-        .clone()
+        .map_err(|e| format!("טעינת רכיב ההרצה נכשלה: {}", e))?;
+    *ready = true;
+    Ok(())
 }
 
 /// Stereo at the model's rate

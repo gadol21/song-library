@@ -81,9 +81,9 @@ mod lenient {
         Ok(Value::deserialize(d)?.as_bool())
     }
 
-    /// Python's `float(value)`: numbers, booleans and numeric text
+    /// Python's `float(value)`: finite numbers, booleans and numeric text (NaN/Infinity count as missing)
     pub fn float<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
-        Ok(py::float(&Value::deserialize(d)?))
+        Ok(py::float(&Value::deserialize(d)?).filter(|v| v.is_finite()))
     }
 
     /// The id is text; a number is its digits, and a missing, empty or zero id is no id

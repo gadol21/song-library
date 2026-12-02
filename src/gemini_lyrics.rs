@@ -126,7 +126,17 @@ async fn fetch_page(http: &reqwest::Client, url: &str) -> Option<(String, String
         return None;
     }
     let charset = content_type.as_deref().and_then(header_charset);
-    let bytes = response.bytes().await.ok()?;
+    // Cap downloaded HTML to 2 MB (only MAX_PAGE_CHARS of extracted text is kept)
+    const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
+    let mut response = response;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        let take = (MAX_PAGE_BYTES - bytes.len()).min(chunk.len());
+        bytes.extend_from_slice(&chunk[..take]);
+        if bytes.len() >= MAX_PAGE_BYTES {
+            break;
+        }
+    }
     let text = html_text::html_to_text(&html_text::decode_page(&bytes, charset.as_deref()));
     if text.is_empty() {
         return None;
@@ -151,6 +161,7 @@ async fn fetch_pages(links: &[(String, String)]) -> Vec<(String, String)> {
         .referer(false)
         .connect_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
         .read_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS * 2))
         .build()
         .expect("HTTP client");
     let candidates: Vec<&String> = links

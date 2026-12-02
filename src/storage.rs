@@ -96,39 +96,106 @@ pub fn generate_lrc(verses: &[Verse], title: &str, artist: &str) -> String {
     lines.join("\n")
 }
 
+/// True when `id` is a single normal path segment (no `/`, `\`, `..`, `.`, drive prefix, or NUL).
+pub fn valid_id(id: &str) -> bool {
+    if id.is_empty() || id.contains('\0') || id.contains('/') || id.contains('\\') {
+        return false;
+    }
+    let mut comps = Path::new(id).components();
+    matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+}
+
+fn ensure_valid_id(id: &str) -> std::io::Result<()> {
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Invalid id",
+        ))
+    }
+}
+
+/// Write `bytes` to a sibling temp file and rename into place so a crash or abrupt exit never leaves a truncated file.
+fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let tmp = parent.join(format!(".{}.{}.{}.tmp", name, std::process::id(), seq));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        // On Windows `rename` can fail if the target exists and is briefly held; remove and retry once
+        let _ = std::fs::remove_file(path);
+        if let Err(e2) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(if e2.kind() == std::io::ErrorKind::NotFound {
+                e
+            } else {
+                e2
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The song's AI-generated slide background (a 1920x1080 PNG), used when its theme is "ai".
 pub const BACKGROUND_FILE: &str = "background.png";
 
 /// Store a song's AI background (already a normalized PNG).
 pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
+    ensure_valid_id(song_id)?;
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
-    let _refresh = RefreshOnDrop(song_id.to_string());
-    std::fs::write(folder.join(BACKGROUND_FILE), png)
+    atomic_write(&folder.join(BACKGROUND_FILE), png)
 }
 
 /// The song's raw speech-to-text response (with the shift that was used to move it onto the karaoke timeline)
 pub const TRANSCRIPT_FILE: &str = "transcript.json";
 
 pub fn save_transcript(song_id: &str, json: &Value) -> std::io::Result<()> {
+    ensure_valid_id(song_id)?;
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
-    let _refresh = RefreshOnDrop(song_id.to_string());
-    std::fs::write(
-        folder.join(TRANSCRIPT_FILE),
-        serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?,
+    atomic_write(
+        &folder.join(TRANSCRIPT_FILE),
+        &serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?,
     )
 }
 
 pub fn read_transcript(song_id: &str) -> Option<Value> {
+    if !valid_id(song_id) {
+        return None;
+    }
     let text = std::fs::read_to_string(transcript_path(song_id)).ok()?;
     serde_json::from_str(&text).ok()
 }
 
 pub fn delete_transcript(song_id: &str) -> std::io::Result<()> {
+    ensure_valid_id(song_id)?;
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
     let path = transcript_path(song_id);
     if path.exists() {
-        let _refresh = RefreshOnDrop(song_id.to_string());
         std::fs::remove_file(path)?;
     }
     Ok(())
@@ -178,6 +245,9 @@ fn full_audio_files(folder: &Path) -> Vec<PathBuf> {
 
 /// The full-length karaoke audio kept beside a cut one: its bytes and extension (with the dot)
 pub fn full_audio(song_id: &str) -> Option<(Vec<u8>, String)> {
+    if !valid_id(song_id) {
+        return None;
+    }
     let folder = paths().songs.join(song_id);
     let path = full_audio_files(&folder).into_iter().next()?;
     let ext = path
@@ -189,14 +259,22 @@ pub fn full_audio(song_id: &str) -> Option<(Vec<u8>, String)> {
 
 /// Keep `bytes` as the song's full-length karaoke audio (replacing an earlier one), or with None forget it
 pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Result<()> {
-    let _guard = song_file_lock();
+    ensure_valid_id(song_id)?;
     let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
     let folder = paths().songs.join(song_id);
-    for old in full_audio_files(&folder) {
-        let _ = std::fs::remove_file(old);
-    }
     if let Some((bytes, ext)) = full {
-        std::fs::write(folder.join(format!("audio-full{}", ext)), bytes)?;
+        let target = folder.join(format!("audio-full{}", ext));
+        atomic_write(&target, bytes)?;
+        for old in full_audio_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    } else {
+        for old in full_audio_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
     }
     Ok(())
 }
@@ -204,6 +282,8 @@ pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Re
 /// Moves the stored transcript's `offset_seconds` (heard times -> karaoke timeline) by `delta` seconds, when the karaoke audio
 /// lost its first seconds. Does nothing for a song without a transcript.
 pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
+    ensure_valid_id(song_id)?;
+    let _guard = song_file_lock();
     let path = transcript_path(song_id);
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(());
@@ -219,9 +299,9 @@ pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
         map.insert("offset_seconds".into(), Value::from(offset + delta));
         map.remove("karaoke_sha256");
         map.remove("sync_agreement");
-        std::fs::write(
+        atomic_write(
             &path,
-            serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,
+            &serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,
         )?;
     }
     Ok(())
@@ -263,6 +343,9 @@ fn video_files(folder: &Path) -> Vec<PathBuf> {
 
 /// The song's imported video, if it has one
 pub fn video_path(song_id: &str) -> Option<PathBuf> {
+    if !valid_id(song_id) {
+        return None;
+    }
     video_files(&paths().songs.join(song_id)).into_iter().next()
 }
 
@@ -370,7 +453,7 @@ impl Drop for RefreshOnDrop {
 }
 
 fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, py::text_file_bytes(text))
+    atomic_write(path, &py::text_file_bytes(text))
 }
 
 fn file_name(path: &Path) -> String {
@@ -392,6 +475,9 @@ pub fn list_songs(search: Option<&str>) -> Vec<Song> {
 }
 
 pub fn get_song(song_id: &str) -> Option<Song> {
+    if !valid_id(song_id) {
+        return None;
+    }
     ensure_dirs();
     let folder = paths().songs.join(song_id);
     let json_file = folder.join("song.json");
@@ -440,6 +526,13 @@ fn song_file_lock() -> std::sync::MutexGuard<'static, ()> {
     SONG_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Held while a performance JSON file is created, updated, or deleted so concurrent saves cannot collide on IDs.
+static PERF_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn perf_file_lock() -> std::sync::MutexGuard<'static, ()> {
+    PERF_FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Set the song's tempo (`None` = no tempo), replacing whatever is there: the user's correction. False when there is no
 /// such song.
 pub fn set_bpm(song_id: &str, bpm: Option<f64>) -> std::io::Result<bool> {
@@ -453,9 +546,10 @@ pub fn set_bpm_if_absent(song_id: &str, bpm: Option<f64>) -> std::io::Result<boo
 }
 
 fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Result<bool> {
+    ensure_valid_id(song_id)?;
     let json_file = paths().songs.join(song_id).join("song.json");
-    let _guard = song_file_lock();
     let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
     let Ok(mut data) = read_song(&json_file) else {
         return Ok(false);
     };
@@ -507,12 +601,17 @@ pub fn save_song(
     singer: Option<(&[u8], &str)>,
 ) -> std::io::Result<Song> {
     ensure_dirs();
+    if !song.id.is_empty() {
+        ensure_valid_id(&song.id)?;
+    }
+    // Declared before `_guard` so `_guard` drops first and `_refresh` refreshes the library unlocked.
+    let mut _refresh: Option<RefreshOnDrop> = None;
     let _guard = song_file_lock();
     if song.id.is_empty() {
         song.id = unused_song_id(song.title.as_deref().unwrap_or("untitled"));
     }
     let song_id = song.id.clone();
-    let _refresh = RefreshOnDrop(song_id.clone());
+    _refresh = Some(RefreshOnDrop(song_id.clone()));
 
     // Duration covers the verses (3 s after the last one ends)
     if !song.verses.is_empty() {
@@ -550,21 +649,26 @@ pub fn save_song(
     }
 
     if let Some((bytes, ext)) = audio.filter(|(b, _)| !b.is_empty()) {
-        for old in audio_files(&folder) {
-            let _ = std::fs::remove_file(old);
-        }
         let target = folder.join(format!("audio{}", ext));
-        std::fs::write(&target, bytes)?;
+        atomic_write(&target, bytes)?;
+        for old in audio_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
         song.has_audio = Some(true);
         song.audio_filename = Some(file_name(&target));
         song.audio_path = Some(target.to_string_lossy().into_owned());
     }
 
     if let Some((bytes, ext)) = singer.filter(|(b, _)| !b.is_empty()) {
+        let target = folder.join(format!("singer{}", ext));
+        atomic_write(&target, bytes)?;
         for old in singer_files(&folder) {
-            let _ = std::fs::remove_file(old);
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
         }
-        std::fs::write(folder.join(format!("singer{}", ext)), bytes)?;
     }
     // Older studios sent `drop_singer` when the singer version was not kept; it is always kept now
     song.extra.remove("drop_singer");
@@ -597,12 +701,13 @@ pub fn import_video_song(
     video: &Path,
 ) -> Result<Song, String> {
     ensure_dirs();
+    let mut _refresh: Option<RefreshOnDrop> = None;
     let _guard = song_file_lock();
     if has_song_by(title, artist) {
         return Err(duplicate_song_message(title));
     }
     let id = unused_song_id(title);
-    let _refresh = RefreshOnDrop(id.clone());
+    _refresh = Some(RefreshOnDrop(id.clone()));
     let folder = paths().songs.join(&id);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let ext = video
@@ -612,7 +717,15 @@ pub fn import_video_song(
     let target = folder.join(format!("video{}", ext));
     if std::fs::rename(video, &target).is_err() {
         // Another disk (the download folder is a temporary one)
-        std::fs::copy(video, &target).map_err(|e| e.to_string())?;
+        let tmp = folder.join(format!("video{}.tmp", ext));
+        std::fs::copy(video, &tmp).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            e.to_string()
+        })?;
     }
     let song = Song {
         id: id.clone(),
@@ -634,8 +747,12 @@ pub fn import_video_song(
 }
 
 pub fn delete_song(song_id: &str) -> bool {
-    let folder = paths().songs.join(song_id);
+    if !valid_id(song_id) {
+        return false;
+    }
     let _refresh = RefreshOnDrop(song_id.to_string());
+    let _guard = song_file_lock();
+    let folder = paths().songs.join(song_id);
     folder.is_dir() && std::fs::remove_dir_all(&folder).is_ok()
 }
 
@@ -678,6 +795,9 @@ pub fn list_performances() -> Vec<Dict> {
 
 /// A performance with its songs' full details ("songs") and their total length.
 pub fn get_performance(perf_id: &str) -> Option<Dict> {
+    if !valid_id(perf_id) {
+        return None;
+    }
     ensure_dirs();
     let file = paths().performances.join(format!("{}.json", perf_id));
     if !file.exists() {
@@ -721,11 +841,16 @@ fn unused_performance_id(base: &str) -> String {
 
 pub fn save_performance(mut perf: Dict) -> std::io::Result<Dict> {
     ensure_dirs();
+    let _guard = perf_file_lock();
     let perf_id = match perf.get("id") {
-        v if py::truthy(v) => match v.unwrap() {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        },
+        v if py::truthy(v) => {
+            let id = match v.unwrap() {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            ensure_valid_id(&id)?;
+            id
+        }
         _ => unused_performance_id(&slugify(py::get_str(&perf, "title", "performance"))),
     };
     perf.insert("id".into(), json!(perf_id));
@@ -737,10 +862,15 @@ pub fn save_performance(mut perf: Dict) -> std::io::Result<Dict> {
         &paths().performances.join(format!("{}.json", perf_id)),
         &py::json_pretty(&Value::Object(perf.clone())),
     )?;
+    drop(_guard);
     Ok(get_performance(&perf_id).unwrap_or(perf))
 }
 
 pub fn delete_performance(perf_id: &str) -> bool {
+    if !valid_id(perf_id) {
+        return false;
+    }
+    let _guard = perf_file_lock();
     let file = paths().performances.join(format!("{}.json", perf_id));
     file.exists() && std::fs::remove_file(&file).is_ok()
 }
@@ -817,6 +947,38 @@ mod tests {
         assert_eq!(titles(Some("adele")), ["Hello"]);
         assert!(titles(Some("zzz")).is_empty());
         assert_eq!(library.songs["a"].has_audio, Some(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn valid_id_rejects_traversal_and_accepts_slugs() {
+        assert!(valid_id("stand-by-me"));
+        assert!(valid_id("עוד-לא-תמו-כל-פלאייך"));
+        assert!(valid_id("song_2.mp4"));
+        assert!(!valid_id(""));
+        assert!(!valid_id("."));
+        assert!(!valid_id(".."));
+        assert!(!valid_id("../secret"));
+        assert!(!valid_id("a/b"));
+        assert!(!valid_id("a\\b"));
+        assert!(!valid_id("a\0b"));
+    }
+
+    #[test]
+    fn atomic_write_replaces_file_without_leaving_temp_files() {
+        let dir = std::env::temp_dir().join(format!("sing-atomic-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("song.json");
+        atomic_write(&target, b"first").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        atomic_write(&target, b"second").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(entries.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

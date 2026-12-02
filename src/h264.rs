@@ -409,7 +409,7 @@ impl FrameReader {
 fn to_frame(d: &openh264::decoder::DecodedYUV, color: Color) -> SourceFrame {
     use openh264::formats::YUVSource;
     let (w, h) = d.dimensions();
-    let (ys, us, _) = d.strides();
+    let (ys, us, vs) = d.strides();
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     SourceFrame {
         color,
@@ -417,7 +417,7 @@ fn to_frame(d: &openh264::decoder::DecodedYUV, color: Color) -> SourceFrame {
         height: h,
         y: copy_plane(d.y(), ys, w, h),
         u: copy_plane(d.u(), us, cw, ch),
-        v: copy_plane(d.v(), us, cw, ch),
+        v: copy_plane(d.v(), vs, cw, ch),
         time: 0.0,
     }
 }
@@ -431,6 +431,9 @@ fn placement(
     out_w: usize,
     out_h: usize,
 ) -> (usize, usize, usize, usize) {
+    if src_w == 0 || src_h == 0 || out_w == 0 || out_h == 0 {
+        return (0, 0, 0, 0);
+    }
     let scale = (out_w as f64 / src_w as f64).min(out_h as f64 / src_h as f64);
     let even = |v: f64| ((v.round() as usize).max(2)) & !1;
     let (w, h) = (
@@ -449,6 +452,9 @@ fn resample_plane(
     stride: usize,
     (x0, y0, dw, dh): (usize, usize, usize, usize),
 ) {
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+        return;
+    }
     if sw == dw && sh == dh {
         for row in 0..dh {
             dst[(y0 + row) * stride + x0..(y0 + row) * stride + x0 + dw]

@@ -212,17 +212,33 @@ fn command(program: &Path) -> tokio::process::Command {
 /// Let yt-dlp update itself; failures are only logged (the installed copy keeps working).
 async fn self_update(ytdlp: &Path) {
     let stamp = ytdlp.with_extension("updated");
-    match command(ytdlp).arg("-U").arg("--no-warnings").output().await {
-        Ok(out) => {
+    let mut cmd = command(ytdlp);
+    cmd.arg("-U").arg("--no-warnings").kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(60), cmd.output()).await {
+        Ok(Ok(out)) => {
             let text = String::from_utf8_lossy(&out.stdout);
             log::info(&format!(
                 "yt-dlp -U: {}",
                 text.lines().last().unwrap_or("").trim()
             ));
         }
-        Err(e) => log::warn(&format!("yt-dlp -U failed: {}", e)),
+        Ok(Err(e)) => log::warn(&format!("yt-dlp -U failed: {}", e)),
+        Err(_) => log::warn("yt-dlp -U timed out after 60 s"),
     }
     let _ = std::fs::write(stamp, b"");
+}
+
+/// Serialized self-update for retry paths so concurrent downloads never run `yt-dlp -U` simultaneously.
+async fn self_update_locked(ytdlp: &Path) {
+    let _guard = TOOLS_LOCK.lock().await;
+    // Skip if another download updated yt-dlp in the last 5 minutes
+    let recent = std::fs::metadata(ytdlp.with_extension("updated"))
+        .and_then(|m| m.modified())
+        .map(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(300))
+        .unwrap_or(false);
+    if !recent {
+        self_update(ytdlp).await;
+    }
 }
 
 /// The helper programs, downloading them the first time.
@@ -543,8 +559,11 @@ async fn run_ytdlp(
         cmd.arg("--extractor-args")
             .arg(format!("youtube:player_client={}", c));
     }
-    cmd.arg("--").arg(url);
-    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    cmd.arg("--").arg(url).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(300), cmd.output())
+        .await
+        .map_err(|_| "ההורדה מיוטיוב לקחה יותר מדי זמן".to_string())?
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(clean_message(&String::from_utf8_lossy(&out.stderr)));
     }
@@ -604,7 +623,7 @@ async fn download_with_retries(
                 // YouTube changes often: the first refusal is the moment to make sure yt-dlp is current
                 if !updated {
                     updated = true;
-                    self_update(&tools.ytdlp).await;
+                    self_update_locked(&tools.ytdlp).await;
                     continue;
                 }
                 clients_index += 1;
@@ -697,8 +716,8 @@ async fn run_search(
     count: usize,
     extra: &[String],
 ) -> Result<Vec<Value>, String> {
-    let out = command(&tools.ytdlp)
-        .args(extra)
+    let mut cmd = command(&tools.ytdlp);
+    cmd.args(extra)
         .args([
             "--no-warnings",
             "--no-progress",
@@ -709,8 +728,10 @@ async fn run_search(
         ])
         .arg("--")
         .arg(format!("ytsearch{}:{}", count, query))
-        .output()
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(60), cmd.output())
         .await
+        .map_err(|_| "החיפוש ביוטיוב לקח יותר מדי זמן".to_string())?
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(clean_message(&String::from_utf8_lossy(&out.stderr)));

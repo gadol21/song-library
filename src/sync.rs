@@ -24,7 +24,7 @@ pub fn mono_16k(pcm: &Pcm) -> Vec<f32> {
     let mono: Vec<f32> = (0..frames)
         .map(|f| pcm.samples[f * ch..(f + 1) * ch].iter().sum::<f32>() / ch as f32)
         .collect();
-    if pcm.rate == RATE || mono.is_empty() {
+    if pcm.rate == RATE || pcm.rate == 0 || mono.is_empty() {
         return mono;
     }
     let step = pcm.rate as f64 / RATE as f64;
