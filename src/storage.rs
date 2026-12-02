@@ -120,6 +120,20 @@ pub fn save_transcript(song_id: &str, json: &Value) -> std::io::Result<()> {
     )
 }
 
+pub fn read_transcript(song_id: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(transcript_path(song_id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn delete_transcript(song_id: &str) -> std::io::Result<()> {
+    let path = transcript_path(song_id);
+    if path.exists() {
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 pub fn transcript_path(song_id: &str) -> PathBuf {
     paths().songs.join(song_id).join(TRANSCRIPT_FILE)
 }
@@ -203,6 +217,8 @@ pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
         .unwrap_or(0.0);
     if let Some(map) = transcript.as_object_mut() {
         map.insert("offset_seconds".into(), Value::from(offset + delta));
+        map.remove("karaoke_sha256");
+        map.remove("sync_agreement");
         std::fs::write(
             &path,
             serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,

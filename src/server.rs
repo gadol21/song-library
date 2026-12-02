@@ -221,6 +221,10 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     };
     let mut audio = form.audio("audio_file");
     let mut singer = form.audio("singer_file");
+    let uploaded_singer_hash = singer
+        .as_ref()
+        .filter(|(b, _)| !b.is_empty())
+        .map(|(b, _)| auto_timing::sha256_bytes(b));
     let number = |text: String| {
         text.parse::<f64>()
             .ok()
@@ -236,6 +240,25 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     };
     let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Song> {
         let mut song = Song::from_dict(data);
+        let singer_replaced = if transcript.is_none() && !song.id.is_empty() {
+            if let Some(new_hash) = &uploaded_singer_hash {
+                let old_hash = storage::get_song(&song.id)
+                    .and_then(|s| s.singer_path)
+                    .and_then(|p| auto_timing::sha256_file(Path::new(&p)).ok())
+                    .or_else(|| {
+                        storage::read_transcript(&song.id).and_then(|t| {
+                            t.get("singer_sha256")
+                                .and_then(Value::as_str)
+                                .map(String::from)
+                        })
+                    });
+                old_hash.as_deref() != Some(new_hash.as_str())
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let plan = plan_audio(&mut song, &mut audio, &mut singer, &request)
             .map_err(std::io::Error::other)?;
         let mut saved = storage::save_song(
@@ -260,6 +283,8 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         if let Some(t) = &transcript {
             storage::save_transcript(&saved.id, t)?;
+        } else if singer_replaced {
+            storage::delete_transcript(&saved.id)?;
         }
         if plan.cut_from > 0.0 {
             // The heard times are moved onto the karaoke timeline, which now starts later
@@ -1205,11 +1230,22 @@ async fn job_result(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
         .map_err(|e| internal(e.to_string()))
 }
 
+fn file_mtime_not_newer(singer: &Path, transcript: &Path) -> bool {
+    let Ok(s_time) = std::fs::metadata(singer).and_then(|m| m.modified()) else {
+        return false;
+    };
+    let Ok(t_time) = std::fs::metadata(transcript).and_then(|m| m.modified()) else {
+        return false;
+    };
+    s_time <= t_time
+}
+
 /// Automatic timing of the words. Form fields: `verses` (JSON list of verse texts); the singer version as the file
 /// `singer_audio` or the saved song `song_id`; and, unless `karaoke_from_singer` is "1" (the karaoke audio was made from the
 /// singer recording) or `same_timeline` is "1" (the singer sang along with the karaoke version in the studio, so the
 /// recording starts where the karaoke audio does), the karaoke version as the file `karaoke_audio` or the saved song `song_id`. Optional `window_start` and
 /// `window_end` (seconds on the karaoke timeline) limit the transcription to that piece, for timing a single verse again.
+/// Optional `cached_transcript` (JSON) lets the server skip re-transcribing when the singer recording has not changed.
 async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
     let verses_raw = form
@@ -1246,7 +1282,9 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
             None => Ok(None),
         }
     };
-    let singer = upload("singer_audio", "singer")?
+    let uploaded_singer = upload("singer_audio", "singer")?;
+    let singer_was_uploaded = uploaded_singer.is_some();
+    let singer = uploaded_singer
         .or_else(|| saved_path(|s| &s.singer_path))
         .ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
     let karaoke = if from_singer {
@@ -1266,10 +1304,46 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         (Some(from), Some(to)) if to > from => Some((from, to)),
         _ => None,
     };
-    auto_timing::time_song(&singer, karaoke.as_deref(), &verses, window)
-        .await
-        .map(dict_response)
-        .map_err(bad_request)
+    let cached = form
+        .fields
+        .get("cached_transcript")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .map(|value| auto_timing::CachedTranscript {
+            value,
+            allow_legacy_match: false,
+        })
+        .or_else(|| {
+            let s = song.as_ref()?;
+            let value = storage::read_transcript(&s.id)?;
+            let trimmed_recording = s
+                .extra
+                .get("singer_recorded")
+                .is_some_and(|v| py::truthy(Some(v)))
+                && s.extra
+                    .get(AUDIO_TRIM_START)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    > 0.0;
+            let allow_legacy_match = !singer_was_uploaded
+                && !trimmed_recording
+                && file_mtime_not_newer(&singer, &storage::transcript_path(&s.id));
+            Some(auto_timing::CachedTranscript {
+                value,
+                allow_legacy_match,
+            })
+        });
+    auto_timing::time_song(
+        &singer,
+        karaoke.as_deref(),
+        &verses,
+        window,
+        cached.as_ref(),
+    )
+    .await
+    .map(dict_response)
+    .map_err(bad_request)
 }
 
 // ---------------------------------------------------------------- performances

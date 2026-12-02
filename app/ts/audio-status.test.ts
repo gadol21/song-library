@@ -26,6 +26,10 @@ test("the timing hint says when the words can be timed", () => {
   assert.deepEqual(timingHint(facts({ hasSinger: true })), { text: "מוכן: תמלול גרסת הזמר ותזמון כל מילה", kind: "ready" });
   assert.equal(timingHint(facts({ mode: "two_versions", hasSinger: true, hasKaraoke: true })).kind, "ready");
   assert.match(timingHint(facts({ mode: "two_versions", hasSinger: true, hasKaraoke: true })).text, /התאמה לגרסת הקריוקי/);
+  assert.deepEqual(timingHint(facts({ hasSinger: true, hasTranscript: true })), {
+    text: "מוכן: יש כבר תמלול לגרסת הזמר — תבוצע התאמת מילים בלבד",
+    kind: "ready",
+  });
 });
 
 test("the derive status", () => {

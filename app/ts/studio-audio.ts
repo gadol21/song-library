@@ -8,6 +8,7 @@ import { updateAiLyricsButton } from "./studio-ai.ts";
 import { updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { showToast } from "./toast.ts";
+import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
 
 // The song's audio: karaoke + singer versions, or a singer version alone.
@@ -26,6 +27,14 @@ export function studioHasSinger(): boolean {
   return !!studio.singerFile || !!(studio.song && studio.song.has_singer);
 }
 
+/** True when a transcript already exists for the current singer recording (in memory or saved with the song) */
+export function studioHasReusableTranscript(): boolean {
+  if (studio.transcript) return true;
+  if (studio.singerFile || !studio.song?.has_transcript) return false;
+  // Cutting a studio-recorded singer cuts the singer file itself, so its pre-cut transcript no longer matches its audio
+  return !(studio.song.singer_recorded && (studio.song.audio_trim_start ?? 0) > 0);
+}
+
 // A saved song whose karaoke audio was made from its singer version (older songs did not keep the singer version itself)
 function savedKaraokeFromSinger(): boolean {
   return !!(studio.song && studio.song.has_audio && studio.song.karaoke_from_singer && !studio.karaokeFile);
@@ -42,6 +51,7 @@ function audioFacts(): AudioFacts {
     recorded: studio.singerRecorded,
     recordingStale: studio.recordingStale,
     hasLyrics: !!$("song-raw-lyrics").value.trim(),
+    hasTranscript: studioHasReusableTranscript(),
   };
 }
 
@@ -123,6 +133,7 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
 function setSinger(file: File, url: string | null): void {
   studio.singerFile = file;
   studio.singerUrl = url;
+  studio.transcript = null;
   requireTiming();
   studio.singerRecorded = false;
   studio.recordingStale = false;
@@ -131,6 +142,7 @@ function setSinger(file: File, url: string | null): void {
   // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
   if (studio.karaokeDerived && studio.karaokeFile) studio.karaokeStale = true;
   updateAudioUi();
+  void refreshTranscriptReview(true);
 }
 
 /** The singer version was recorded in the studio, singing along with the karaoke version (one timeline, nothing to line up) */
