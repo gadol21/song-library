@@ -57,7 +57,9 @@ async function currentTranscript(): Promise<unknown> {
 /** Shows the button (and the banner when some heard words differ from the lyrics) when the song has a transcript */
 export async function refreshTranscriptReview(forgetStored = false): Promise<void> {
   if (forgetStored) fetched = null;
+  const epoch = studio.epoch;
   const transcript = await currentTranscript();
+  if (studio.epoch !== epoch) return;
   const button = $("btn-review-transcript");
   const banner = $("transcript-banner");
   const probe = transcript ? startReview(studio.verses, transcript) : null;
@@ -100,7 +102,9 @@ async function openTranscriptReview(): Promise<void> {
     showToast("נא להוסיף מילים לפני בדיקת התמלול", "error");
     return;
   }
+  const epoch = studio.epoch;
   const transcript = await currentTranscript();
+  if (studio.epoch !== epoch) return;
   const next = transcript ? startReview(studio.verses, transcript) : null;
   if (!next || next.heard.length === 0) {
     showToast("אין תמלול לשיר הזה. הרץ קודם תזמון מילים אוטומטי.", "error");
@@ -113,6 +117,7 @@ async function openTranscriptReview(): Promise<void> {
 }
 
 function closeDialog(): void {
+  clearTimeout(playTimer);
   $("transcript-modal").classList.remove("active");
   review = null;
   open = null;

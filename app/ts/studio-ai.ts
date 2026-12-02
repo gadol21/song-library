@@ -56,9 +56,12 @@ interface TimingResponse {
   cost?: AiCost;
 }
 
+let timingBusy = false;
+
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
 async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: string[]) => Promise<Response>, rematch = false): Promise<void> {
+  if (timingBusy) return;
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
@@ -68,12 +71,15 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     return;
   }
 
+  const epoch = studio.epoch;
   const sentTexts = studio.verses.map((v) => v.text);
+  timingBusy = true;
   setAiDialogText(rematch ? AI_DIALOG_REMATCH : AI_DIALOG_TIMING);
   showAiProgress(progressMessage);
   try {
     const res = await sendRequest(sentTexts);
     const data: TimingResponse = await res.json().catch(() => ({}));
+    if (studio.epoch !== epoch) return;
     if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
 
     if (data.transcript) {
@@ -120,7 +126,10 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
       ${usageBlock}
     `);
   } catch (err) {
+    if (studio.epoch !== epoch) return;
     showAiError(err);
+  } finally {
+    timingBusy = false;
   }
 }
 
@@ -214,6 +223,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
   const windowed = Number.isFinite(from) && Number.isFinite(to) && to > from;
   const sentText = verse.text;
 
+  const epoch = studio.epoch;
   retimeBusy = true;
   setAiDialogText(AI_DIALOG_TIMING);
   showAiProgress(`מתמלל ומתזמן מחדש את בית ${idx + 1}...`);
@@ -228,6 +238,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
     appendTimingAudio(form);
     const res = await fetch("/api/ai/time-words", { method: "POST", body: form });
     const data: TimingResponse = await res.json().catch(() => ({}));
+    if (studio.epoch !== epoch) return;
     if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
 
     // Repeats the lyrics leave out come back as extra verses; this verse is further down by the ones inserted before it
@@ -257,6 +268,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       ${data.reused_transcript ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים (ללא תמלול מחדש וללא עלות נוספת).</p>` : renderTranscriptionUsage(data.usage)}
     `);
   } catch (err) {
+    if (studio.epoch !== epoch) return;
     showAiError(err);
   } finally {
     retimeBusy = false;
@@ -367,6 +379,15 @@ export async function findVersion(target: SearchTarget): Promise<void> {
   }
 }
 
+function sourceHost(url: string | undefined): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
 async function findLyricsWithAi(): Promise<void> {
   const title = $("song-title").value.trim();
   const artist = $("song-artist").value.trim();
@@ -374,23 +395,28 @@ async function findLyricsWithAi(): Promise<void> {
   const box = $("song-raw-lyrics");
   if (box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
 
+  const epoch = studio.epoch;
   setAiDialogText(AI_DIALOG_LYRICS);
   showAiProgress(`מחפש ב-Google את המילים של "${title}" של ${artist}...`);
   try {
     const res = await sendJson("/api/ai/find-lyrics", "POST", { title, artist });
+    if (studio.epoch !== epoch) return;
     if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
     const data: { lyrics: string; source_url?: string; cost: AiCost } = await res.json();
+    if (studio.epoch !== epoch) return;
 
     box.value = data.lyrics;
     syncVersesFromLyrics();
     updateSongThemeUi();
+    const host = sourceHost(data.source_url);
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
-      ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}
+      ${host ? html`<p class="ai-note">מקור: <span dir="ltr">${host}</span></p>` : ""}
       <p class="ai-note">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {
+    if (studio.epoch !== epoch) return;
     showAiError(err);
   }
 }

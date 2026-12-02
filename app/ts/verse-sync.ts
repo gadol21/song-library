@@ -13,6 +13,7 @@ let verseSyncTimer: ReturnType<typeof setTimeout> | undefined;
 let removedTimedVerses: Verse[] = [];
 
 export function forgetRemovedVerses(): void {
+  clearTimeout(verseSyncTimer);
   removedTimedVerses = [];
 }
 

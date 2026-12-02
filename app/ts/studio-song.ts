@@ -1,11 +1,12 @@
 // The song in the studio as a whole: saving it, opening a saved one, starting a new one.
+import { errorDetail } from "./api.ts";
 import { $ } from "./dom.ts";
 import { noColors, validBrightness, validHex } from "./colors.ts";
 import { switchTab } from "./navigation.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
 import { updateAiLyricsButton } from "./studio-ai.ts";
-import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
+import { revokeKaraokeUrl, showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { syncFilePicker } from "./studio.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
@@ -75,7 +76,10 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     karaoke_from_singer: studio.karaokeDerived || undefined,
     singer_recorded: (studio.singerRecorded && !studio.recordingStale) || undefined,
     convert_from_video: studio.convertingVideoSong || undefined,
-    duration: newDuration ?? ($("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0),
+    duration:
+      newDuration !== null && Number.isFinite(newDuration)
+        ? newDuration
+        : $("studio-audio").duration || (studio.verses[studio.verses.length - 1]?.start_time ?? 0) + 6.0,
     verses: studio.verses,
   };
 }
@@ -100,7 +104,8 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
     !studio.song.audio_trim_start;
   const formData = new FormData();
   const duration = $("studio-audio").duration;
-  const newDuration = cut ? (cut.to ?? duration) - cut.from : trimSeconds;
+  const rawNewDuration = cut ? (cut.to ?? duration) - cut.from : trimSeconds;
+  const newDuration = rawNewDuration !== null && Number.isFinite(rawNewDuration) ? rawNewDuration : null;
   formData.append("song_json", JSON.stringify(songToSave(title, artist, newDuration)));
   if (cut) {
     formData.append("cut_audio_from", String(cut.from));
@@ -122,13 +127,16 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
     formData.append("transcript_json", JSON.stringify(studio.transcript));
   }
 
+  const epoch = studio.epoch;
   showToast("שומר שיר במאגר הקבצים...", "info");
   try {
     const res = await fetch("/api/songs", {
       method: "POST",
       body: formData,
     });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בשמירת השיר"));
     const saved: Song & { background_text_color?: string } = await res.json();
+    if (studio.epoch !== epoch) return saved;
     studio.song = saved;
     if (trimSeconds !== null || restoreFull || cut) {
       // The server holds the song's audio now (cut, or the full one again): play that one, not the file in memory
@@ -146,6 +154,7 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
         renderVersesList();
         updateLivePreview(0);
       }
+      revokeKaraokeUrl();
       const audio = $("studio-audio");
       audio.src = `/api/songs/${encodeURIComponent(saved.id)}/audio?v=${Date.now()}`;
       audio.load();
@@ -170,7 +179,7 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
     }
     return saved;
   } catch (err) {
-    showToast("שגיאה בשמירת השיר", "error");
+    showToast((err as Error).message || "שגיאה בשמירת השיר", "error");
     console.error(err);
     return null;
   }
@@ -224,9 +233,11 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 }
 
 export function resetStudio(): void {
+  studio.epoch++;
   studio.song = null;
   studio.convertingVideoSong = false;
   updateConvertBanner();
+  revokeKaraokeUrl();
   studio.karaokeFile = null;
   studio.singerFile = null;
   studio.youtubeUrl = null;
@@ -244,6 +255,8 @@ export function resetStudio(): void {
   forgetRemovedVerses();
   studio.nextUntimedIndex = 0;
   studio.tapProgress = null;
+  studio.expandedVerseId = null;
+  studio.selectedWord = null;
   $("song-title").value = "";
   $("song-artist").value = "";
   updateAiLyricsButton();
