@@ -12,11 +12,9 @@ use crate::py_tables::{MIME_ENCODINGS_MAP, MIME_SUFFIX_MAP, MIME_TYPES};
 pub const GEMINI_MODEL: &str = "gemini-3.8-flash";
 
 /// Reasoning effort: "low", "medium" or "high" (override with GEMINI_THINKING_LEVEL in .env).
-/// Measured on two songs (15 runs): timing precision was the same at every level (within ~0.5 s) while
-/// time and cost grew a lot: low ~5 s / $0.01, medium ~25 s / $0.03, high 1-3 min / up to $0.20.
-/// So low is the default. If a song with many repeated choruses or a very different arrangement gets
-/// confused, try GEMINI_THINKING_LEVEL=medium; high isn't worth it.
-const THINKING_LEVEL_DEFAULT: &str = "low";
+/// Default is "medium" for more careful extraction/verification (e.g. lyrics); set
+/// GEMINI_THINKING_LEVEL=low for faster/cheaper runs, or high if needed.
+const THINKING_LEVEL_DEFAULT: &str = "medium";
 const THINKING_LEVELS: [&str; 3] = ["low", "medium", "high"];
 
 pub fn thinking_level() -> String {
