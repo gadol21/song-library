@@ -64,14 +64,15 @@ export interface WordFillCache {
 // A verse with word timing: every word that has started is colored, like the exported video.
 // `cache` belongs to the caller's box; `isEditing(wordRef)` marks the word open in the word editor.
 export function renderWordFill(box: HTMLElement, verse: VerseWithWords, curTime: number, cache: WordFillCache, isEditing?: (ref: WordRef) => boolean): void {
-  const key = `${verse.id}|${verse.lines.map((l) => l.words.map((w) => w.text).join(" ")).join("\n")}`;
-  if (cache.key !== key || !cache.els.length || !box.contains(cache.els[0]!)) {
+  const words = verseWords(verse);
+  // NUL between words so changing word boundaries (e.g. "a" + "-" -> "a -") always invalidates the cached spans
+  const key = `${verse.id}|${verse.lines.map((l) => l.words.map((w) => w.text).join("\0")).join("\n")}`;
+  if (cache.key !== key || cache.els.length !== words.length || !cache.els.length || !box.contains(cache.els[0]!)) {
     setHtml(box, joinHtml(verse.lines.map(lineWordsHtml), "\n"));
     forgetPreviewText(box);
     cache.key = key;
     cache.els = Array.from(box.querySelectorAll<HTMLElement>(".pw"));
   }
-  const words = verseWords(verse);
   const untapped = firstUntappedWord(verse);
   cache.els.forEach((el, i) => {
     // The word fills in gradually from its start to its end (--fill is the colored share of the word)
