@@ -16,6 +16,7 @@ const EDGE_SECONDS = 0.05;
 
 /** A cut with the edges that are really the song's edges taken away; null when nothing is cut */
 export function effectiveCut(cut: AudioCut, duration: number): AudioCut | null {
+  if (!(Number.isFinite(duration) && duration > 0)) return null;
   const from = cut.from > EDGE_SECONDS ? cut.from : 0;
   const to = cut.to !== null && cut.to < duration - EDGE_SECONDS ? cut.to : null;
   return from === 0 && to === null ? null : { from, to };

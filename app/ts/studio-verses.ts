@@ -76,15 +76,15 @@ export function renderVersesList(): void {
       updateLivePreview(audio.currentTime);
     };
     $one(".btn-nudge-minus", row).onclick = () => {
-      if (verse.start_time !== null) moveVerse(Number((verse.start_time - 0.5).toFixed(2)));
+      if (isVerseTimed(verse)) moveVerse(Number((verse.start_time! - 0.5).toFixed(2)));
     };
     $one(".btn-nudge-plus", row).onclick = () => {
-      if (verse.start_time !== null) moveVerse(Number((verse.start_time + 0.5).toFixed(2)));
+      if (isVerseTimed(verse)) moveVerse(Number((verse.start_time! + 0.5).toFixed(2)));
     };
     $one(".btn-set-now", row).onclick = () => moveVerse(Number(audio.currentTime.toFixed(2)));
     $one(".btn-seek", row).onclick = () => {
-      if (verse.start_time !== null) {
-        audio.currentTime = verse.start_time;
+      if (isVerseTimed(verse)) {
+        audio.currentTime = verse.start_time!;
         audio.play();
       }
     };

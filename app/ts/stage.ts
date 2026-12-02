@@ -10,7 +10,7 @@ import { renderWordFill } from "./studio-preview.ts";
 import type { WordFillCache } from "./studio-preview.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
-import { playingVerseIndex } from "./verses.ts";
+import { isVerseTimed, playingVerseIndex } from "./verses.ts";
 import { verseHasWords } from "./words.ts";
 
 // The fullscreen live stage and music player: the performance's songs one after another, a verse at a time.
@@ -19,6 +19,7 @@ let fsCurrentSongIndex = 0;
 let fsCurrentVerseIndex = -1;
 let fsAutoSync = true;
 let fsAutohideTimer: ReturnType<typeof setTimeout> | undefined;
+let fsNextSongTimer: ReturnType<typeof setTimeout> | undefined;
 // Font sizes (px) for the current song on the live stage, fitted to its longest title/verse
 let fsSongSizes = { header: 22, title: 60, verse: 51 };
 // The word elements of the verse on the stage, whose fill follows the audio, and the animation frame that redraws them
@@ -144,10 +145,11 @@ export function setupFullscreenStage(): void {
   });
 
   audio.addEventListener("ended", () => {
+    clearTimeout(fsNextSongTimer);
     if (fsCurrentSongIndex + 1 < fsSongs.length) {
       showToast("השיר הסתיים. עובר לשיר הבא בהופעה...", "info");
-      setTimeout(() => {
-        loadLiveStageSong(fsCurrentSongIndex + 1);
+      fsNextSongTimer = setTimeout(() => {
+        if (stage.classList.contains("active")) loadLiveStageSong(fsCurrentSongIndex + 1);
       }, 1000);
     } else {
       stage.classList.remove("fs-video");
@@ -220,6 +222,7 @@ export function launchFullscreenFromSetlist(): void {
 }
 
 function loadLiveStageSong(index: number): void {
+  clearTimeout(fsNextSongTimer);
   if (index < 0 || index >= fsSongs.length) return;
   fsCurrentSongIndex = index;
   const song = fsSongs[index]!;
@@ -232,7 +235,7 @@ function loadLiveStageSong(index: number): void {
   // An imported karaoke video fills the stage as it is; our songs show their title slide and then the lyrics
   const videoSong = isVideoSong(song);
   $("fullscreen-stage").classList.toggle("fs-video", videoSong);
-  audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${song.id}/audio`;
+  audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${encodeURIComponent(song.id)}/audio`;
   audio.load();
   if (videoSong) {
     fsCurrentVerseIndex = -1;
@@ -338,8 +341,9 @@ function advanceLiveStageVerse(direction: number): void {
   const audio = $("fs-audio");
 
   if (nextIdx >= 0 && nextIdx < song.verses.length) {
-    // Jump audio to verse start time and display verse
-    audio.currentTime = song.verses[nextIdx]!.start_time!;
+    // Jump audio to verse start time (when timed) and display verse
+    const target = song.verses[nextIdx]!;
+    if (isVerseTimed(target)) audio.currentTime = target.start_time!;
     displayStageVerse(nextIdx);
   } else if (nextIdx < 0) {
     audio.currentTime = 0;
@@ -352,6 +356,12 @@ function advanceLiveStageVerse(direction: number): void {
 }
 
 function closeFullscreenStage(): void {
+  clearTimeout(fsNextSongTimer);
+  clearTimeout(fsAutohideTimer);
+  if (fsWordFrame !== null) {
+    cancelAnimationFrame(fsWordFrame);
+    fsWordFrame = null;
+  }
   const stage = $("fullscreen-stage");
   stage.classList.remove("active", "fs-video");
   const audio = $("fs-audio");

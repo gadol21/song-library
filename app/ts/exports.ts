@@ -1,4 +1,4 @@
-import { sendJson, sleep } from "./api.ts";
+import { errorDetail, sendJson, sleep } from "./api.ts";
 import { $ } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
 import { app } from "./state.ts";
@@ -98,12 +98,12 @@ export async function exportSongPptx(songId: string): Promise<void> {
   showToast("מייצר מצגת PowerPoint...", "info");
   try {
     const res = await sendJson("/api/export/pptx", "POST", { song_id: songId, ...options });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה ביצירת המצגת"));
     const data: ExportResult = await res.json();
-    if (data.download_url) {
-      await deliverDownload(data, "המצגת נוצרה והורדה בהצלחה!");
-    }
+    if (!data.download_url) throw new Error(data.detail || "שגיאה ביצירת המצגת");
+    await deliverDownload(data, "המצגת נוצרה והורדה בהצלחה!");
   } catch (err) {
-    showToast("שגיאה ביצירת המצגת", "error");
+    showToast((err as Error).message || "שגיאה ביצירת המצגת", "error");
   }
 }
 

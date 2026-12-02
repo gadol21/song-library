@@ -8,6 +8,8 @@ test("edges that are the song's own edges are not a cut", () => {
   assert.deepEqual(effectiveCut({ from: 12, to: null }, 200), { from: 12, to: null });
   assert.deepEqual(effectiveCut({ from: 0, to: 150 }, 200), { from: 0, to: 150 });
   assert.deepEqual(effectiveCut({ from: 12, to: 150 }, 200), { from: 12, to: 150 });
+  assert.equal(effectiveCut({ from: 12, to: 150 }, NaN), null);
+  assert.equal(effectiveCut({ from: 12, to: 150 }, 0), null);
 });
 
 test("the kept length is the end minus the start", () => {

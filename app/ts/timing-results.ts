@@ -13,7 +13,8 @@ export interface VerseTiming {
 export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Line[] | null | undefined)[] | undefined): number {
   let timed = 0;
   timings.forEach((timing, i) => {
-    const verse = verses[i]!;
+    const verse = verses[i];
+    if (!verse) return;
     verse.start_time = timing.start_time;
     verse.end_time = timing.end_time;
     delete verse.lines;
@@ -42,7 +43,10 @@ export function applyRetiming(verses: Verse[], verse: Verse, timing: { start_tim
   const { before, after } = timedNeighbours(verses, verses.indexOf(verse));
   verse.start_time = before ? Math.max(timing.start_time, round2(before.start_time! + 0.1)) : timing.start_time;
   verse.end_time = timing.end_time;
-  if (after) verse.end_time = round2(Math.max(verse.start_time + 0.1, Math.min(verse.end_time!, after.start_time! - 0.1)));
+  if (after) {
+    const upper = typeof verse.end_time === "number" ? Math.min(verse.end_time, after.start_time! - 0.1) : after.start_time! - 0.1;
+    verse.end_time = round2(Math.max(verse.start_time + 0.1, upper));
+  }
   delete verse.lines;
   if (lines) verse.lines = lines;
   if (verseHasWords(verse)) {

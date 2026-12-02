@@ -71,3 +71,25 @@ test("the verse before makes room, and words keep to the new start", () => {
   assert.equal(middle.lines![0]!.start_time, words[0]!.start_time);
   assert.equal(before.end_time, 9.1);
 });
+
+test("retiming with a null end_time stretches up to the next verse instead of collapsing to 0.1 s", () => {
+  const middle = verse(1, "a b", null, null);
+  const after = verse(2, "c d", 12, 15);
+  applyRetiming([middle, after], middle, { start_time: 5, end_time: null }, null);
+  assert.equal(middle.start_time, 5);
+  assert.equal(middle.end_time, 11.9);
+});
+
+test("applyTimings ignores extra timing entries beyond the verse list", () => {
+  const verses = [verse(1, "a")];
+  const timed = applyTimings(
+    verses,
+    [
+      { start_time: 1, end_time: 3 },
+      { start_time: 4, end_time: 6 },
+    ],
+    undefined,
+  );
+  assert.equal(timed, 1);
+  assert.equal(verses[0]!.start_time, 1);
+});
