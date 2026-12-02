@@ -86,12 +86,15 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
         };
         rate = decoded.spec().rate();
         let ch = decoded.spec().channels().count();
+        if ch == 0 {
+            continue;
+        }
         if channels == 0 {
             channels = ch;
         }
         chunk.resize(decoded.samples_interleaved(), f32::MID);
         decoded.copy_to_slice_interleaved(&mut chunk);
-        let frames = chunk.len() / ch.max(1);
+        let frames = chunk.len() / ch;
         // Gapless trimming
         let start = (packet.trim_start.get() as usize).min(frames);
         let end = frames
@@ -109,7 +112,7 @@ pub fn decode(path: &Path) -> Result<Pcm, String> {
             }
         }
     }
-    if channels == 0 {
+    if channels == 0 || rate == 0 {
         return Err("the file has no audio".into());
     }
     let mut pcm = Pcm {
@@ -191,7 +194,7 @@ fn lame_bitrate(kbps: u32) -> mp3lame_encoder::Bitrate {
 /// Resample to `rate` Hz with a windowed-sinc filter (a precomputed table of 1024 fractional positions, 32 taps each side), keeping
 /// the channels. Clean enough for source separation; a plain linear interpolation would fold high frequencies back as noise.
 pub fn resample(pcm: &Pcm, rate: u32) -> Pcm {
-    if pcm.rate == rate || rate == 0 || pcm.samples.is_empty() {
+    if pcm.rate == rate || pcm.rate == 0 || rate == 0 || pcm.samples.is_empty() {
         return Pcm {
             rate: pcm.rate,
             channels: pcm.channels,
@@ -366,8 +369,19 @@ impl AacEncoder {
                 Err(format!("AAC encoder: {} failed ({})", what, r))
             }
         };
+        struct HandleGuard(sys::HANDLE_AACENCODER);
+        impl Drop for HandleGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        let _ = sys::aacEncClose(&mut self.0);
+                    }
+                }
+            }
+        }
         unsafe {
             check(sys::aacEncOpen(&mut handle, 0, channels as u32), "open")?;
+            let mut guard = HandleGuard(handle);
             check(
                 sys::aacEncoder_SetParam(
                     handle,
@@ -420,12 +434,14 @@ impl AacEncoder {
             )?;
             let mut info: sys::AACENC_InfoStruct = std::mem::zeroed();
             check(sys::aacEncInfo(handle, &mut info), "info")?;
+            let conf_len = (info.confSize as usize).min(info.confBuf.len());
+            guard.0 = std::ptr::null_mut(); // ownership transfers to AacEncoder
             Ok(AacEncoder {
                 handle,
                 channels,
                 rate,
                 delay: info.nDelay,
-                config: info.confBuf[..info.confSize as usize].to_vec(),
+                config: info.confBuf[..conf_len].to_vec(),
                 max_out: (info.maxOutBufBytes as usize).max(8192),
             })
         }
@@ -486,11 +502,19 @@ impl AacEncoder {
                 return Err(format!("AAC encoding failed ({})", r));
             }
             if out_args.numOutBytes > 0 {
-                out.truncate(out_args.numOutBytes as usize);
+                let n = (out_args.numOutBytes as usize).min(out.len());
+                out.truncate(n);
                 units.push(out);
             }
-            offset += out_args.numInSamples as usize;
-            if input.is_some() && out_args.numInSamples == 0 && out_args.numOutBytes == 0 {
+            if out_args.numInSamples < 0 {
+                return Err("AAC encoding reported negative input samples".into());
+            }
+            let consumed = out_args.numInSamples as usize;
+            if consumed > remaining.len() {
+                return Err("AAC encoding consumed more samples than provided".into());
+            }
+            offset += consumed;
+            if input.is_some() && consumed == 0 && out_args.numOutBytes == 0 {
                 break;
             }
             if input.is_none() && out_args.numOutBytes == 0 {

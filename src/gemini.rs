@@ -295,6 +295,8 @@ impl Client {
             .unwrap_or_else(|| "https://generativelanguage.googleapis.com".into());
         let http = reqwest::Client::builder()
             .user_agent(user_agent())
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .timeout(std::time::Duration::from_secs(180))
             .build()
             .expect("HTTP client");
         Client {

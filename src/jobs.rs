@@ -37,6 +37,11 @@ fn with_jobs<R>(f: impl FnOnce(&mut HashMap<String, Job>) -> R) -> R {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
+fn prune_expired(jobs: &mut HashMap<String, Job>) {
+    // A running job stays however long it takes; a finished one is kept for a while
+    jobs.retain(|_, j| j.finished.is_none_or(|f| f.elapsed() < KEEP));
+}
+
 /// Start a job; returns its id.
 pub fn create(stage: &str) -> String {
     let nanos = std::time::SystemTime::now()
@@ -44,8 +49,7 @@ pub fn create(stage: &str) -> String {
         .map_or(0, |d| d.as_nanos());
     let id = format!("{:x}{:x}", nanos, COUNTER.fetch_add(1, Ordering::Relaxed));
     with_jobs(|jobs| {
-        // A running job stays however long it takes; a finished one is kept for a while
-        jobs.retain(|_, j| j.finished.is_none_or(|f| f.elapsed() < KEEP));
+        prune_expired(jobs);
         jobs.insert(
             id.clone(),
             Job {
@@ -122,6 +126,7 @@ pub fn fail(id: &str, message: &str) {
 /// {state: running|done|failed, stage, progress (0-1 or null), detail, cancelling, elapsed_seconds, error}
 pub fn status(id: &str) -> Option<Value> {
     with_jobs(|jobs| {
+        prune_expired(jobs);
         jobs.get(id).map(|job| {
             let (state, error) = match &job.state {
                 State::Running => ("running", Value::Null),
@@ -140,9 +145,12 @@ pub fn result(id: &str) -> Option<Vec<u8>> {
 
 /// The finished job's result and its content type
 pub fn result_with_type(id: &str) -> Option<(Vec<u8>, &'static str)> {
-    with_jobs(|jobs| match jobs.get(id).map(|j| &j.state) {
-        Some(State::Done(bytes, content_type)) => Some((bytes.clone(), *content_type)),
-        _ => None,
+    with_jobs(|jobs| {
+        prune_expired(jobs);
+        match jobs.get(id).map(|j| &j.state) {
+            Some(State::Done(bytes, content_type)) => Some((bytes.clone(), *content_type)),
+            _ => None,
+        }
     })
 }
 

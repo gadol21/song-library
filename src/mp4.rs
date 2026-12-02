@@ -105,7 +105,7 @@ fn find<'a>(d: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 impl Reader {
     fn parse_trak(&self, trak: &[u8]) -> Option<Track> {
         let tkhd = find(trak, b"tkhd")?;
-        let version = tkhd[0];
+        let version = *tkhd.first()?;
         let id = if version == 1 {
             rd_u32(tkhd, 20)
         } else {
@@ -115,41 +115,57 @@ impl Reader {
         let width = rd_u32(tkhd, w_at) >> 16;
         let height = rd_u32(tkhd, h_at) >> 16;
 
+        const MAX_SAMPLES: usize = 5_000_000;
         let mut edits = Vec::new();
         if let Some(elst) = find(trak, b"edts").and_then(|e| find(e, b"elst")) {
-            let v = elst[0];
-            let count = rd_u32(elst, 4) as usize;
-            let mut at = 8;
-            for _ in 0..count {
-                if v == 1 {
-                    edits.push((rd_u64(elst, at), rd_u64(elst, at + 8) as i64));
-                    at += 20;
-                } else {
-                    edits.push((rd_u32(elst, at) as u64, rd_u32(elst, at + 4) as i32 as i64));
-                    at += 12;
+            if let Some(&v) = elst.first() {
+                let entry_size = if v == 1 { 20 } else { 12 };
+                let max_count = elst.len().saturating_sub(8) / entry_size;
+                let count = (rd_u32(elst, 4) as usize).min(max_count);
+                let mut at = 8;
+                for _ in 0..count {
+                    if v == 1 {
+                        edits.push((rd_u64(elst, at), rd_u64(elst, at + 8) as i64));
+                        at += 20;
+                    } else {
+                        edits.push((rd_u32(elst, at) as u64, rd_u32(elst, at + 4) as i32 as i64));
+                        at += 12;
+                    }
                 }
             }
         }
 
         let mdia = find(trak, b"mdia")?;
         let mdhd = find(mdia, b"mdhd")?;
-        let (timescale, mdhd_duration) = if mdhd[0] == 1 {
+        let (timescale, mdhd_duration) = if *mdhd.first()? == 1 {
             (rd_u32(mdhd, 20), rd_u64(mdhd, 24))
         } else {
             (rd_u32(mdhd, 12), rd_u32(mdhd, 16) as u64)
         };
+        if timescale == 0 {
+            return None;
+        }
         let hdlr = find(mdia, b"hdlr")?;
         let handler: [u8; 4] = hdlr.get(8..12)?.try_into().ok()?;
         let stbl = find(find(mdia, b"minf")?, b"stbl")?;
         let stsd = find(stbl, b"stsd")?;
-        let entry = children(&stsd[8..]).into_iter().next()?;
-        let sample_entry = stsd[8 + entry.3..8 + entry.2].to_vec();
+        let stsd_body = stsd.get(8..)?;
+        let entry = children(stsd_body).into_iter().next()?;
+        let sample_entry = stsd_body.get(entry.3..entry.2)?.to_vec();
 
         // Sample tables (empty in a fragmented file)
         let mut sizes = Vec::new();
         if let Some(stsz) = find(stbl, b"stsz") {
             let fixed = rd_u32(stsz, 4);
-            let count = rd_u32(stsz, 8) as usize;
+            let raw_count = rd_u32(stsz, 8) as usize;
+            let count = if fixed != 0 {
+                raw_count.min(MAX_SAMPLES)
+            } else {
+                raw_count
+                    .min(stsz.len().saturating_sub(12) / 4)
+                    .min(MAX_SAMPLES)
+            };
+            sizes.reserve(count);
             for i in 0..count {
                 sizes.push(if fixed != 0 {
                     fixed
@@ -160,36 +176,52 @@ impl Reader {
         }
         let mut durations = Vec::new();
         if let Some(stts) = find(stbl, b"stts") {
-            for i in 0..rd_u32(stts, 4) as usize {
+            let entries = (rd_u32(stts, 4) as usize).min(stts.len().saturating_sub(8) / 8);
+            for i in 0..entries {
                 let (n, delta) = (rd_u32(stts, 8 + i * 8), rd_u32(stts, 12 + i * 8));
-                durations.extend(std::iter::repeat_n(delta, n as usize));
+                let take = (n as usize).min(MAX_SAMPLES.saturating_sub(durations.len()));
+                durations.extend(std::iter::repeat_n(delta, take));
+                if durations.len() >= MAX_SAMPLES {
+                    break;
+                }
             }
         }
         let mut ctts = Vec::new();
         if let Some(c) = find(stbl, b"ctts") {
-            for i in 0..rd_u32(c, 4) as usize {
+            let entries = (rd_u32(c, 4) as usize).min(c.len().saturating_sub(8) / 8);
+            for i in 0..entries {
                 let (n, off) = (rd_u32(c, 8 + i * 8), rd_u32(c, 12 + i * 8) as i32);
-                ctts.extend(std::iter::repeat_n(off, n as usize));
+                let take = (n as usize).min(MAX_SAMPLES.saturating_sub(ctts.len()));
+                ctts.extend(std::iter::repeat_n(off, take));
+                if ctts.len() >= MAX_SAMPLES {
+                    break;
+                }
             }
         }
         let sync: Option<std::collections::HashSet<u32>> = find(stbl, b"stss").map(|s| {
-            (0..rd_u32(s, 4) as usize)
-                .map(|i| rd_u32(s, 8 + i * 4))
-                .collect()
+            let count = (rd_u32(s, 4) as usize)
+                .min(s.len().saturating_sub(8) / 4)
+                .min(MAX_SAMPLES);
+            (0..count).map(|i| rd_u32(s, 8 + i * 4)).collect()
         });
         let mut chunk_offsets = Vec::new();
         if let Some(stco) = find(stbl, b"stco") {
-            chunk_offsets = (0..rd_u32(stco, 4) as usize)
-                .map(|i| rd_u32(stco, 8 + i * 4) as u64)
-                .collect();
+            let count = (rd_u32(stco, 4) as usize)
+                .min(stco.len().saturating_sub(8) / 4)
+                .min(MAX_SAMPLES);
+            chunk_offsets = (0..count).map(|i| rd_u32(stco, 8 + i * 4) as u64).collect();
         } else if let Some(co64) = find(stbl, b"co64") {
-            chunk_offsets = (0..rd_u32(co64, 4) as usize)
-                .map(|i| rd_u64(co64, 8 + i * 8))
-                .collect();
+            let count = (rd_u32(co64, 4) as usize)
+                .min(co64.len().saturating_sub(8) / 8)
+                .min(MAX_SAMPLES);
+            chunk_offsets = (0..count).map(|i| rd_u64(co64, 8 + i * 8)).collect();
         }
         let mut stsc = Vec::new();
         if let Some(s) = find(stbl, b"stsc") {
-            stsc = (0..rd_u32(s, 4) as usize)
+            let count = (rd_u32(s, 4) as usize)
+                .min(s.len().saturating_sub(8) / 12)
+                .min(MAX_SAMPLES);
+            stsc = (0..count)
                 .map(|i| (rd_u32(s, 8 + i * 12), rd_u32(s, 12 + i * 12)))
                 .collect::<Vec<_>>();
         }
@@ -357,7 +389,8 @@ pub fn read_movie(path: &Path) -> Result<Movie, String> {
         .ok_or("not an MP4 file (no moov box)")?;
     let moov_body = &data[moov.1..moov.2];
     let mvhd = find(moov_body, b"mvhd").ok_or("no mvhd box")?;
-    let (timescale, mvhd_duration) = if mvhd[0] == 1 {
+    let mvhd_ver = *mvhd.first().ok_or("empty mvhd box")?;
+    let (timescale, mvhd_duration) = if mvhd_ver == 1 {
         (rd_u32(mvhd, 20), rd_u64(mvhd, 24))
     } else {
         (rd_u32(mvhd, 12), rd_u32(mvhd, 16) as u64)
@@ -602,6 +635,9 @@ const MATRIX: [u32; 9] = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
 const MOVIE_TIMESCALE: u32 = 1000;
 
 fn rescale(v: u64, from: u32, to: u32) -> u64 {
+    if from == 0 {
+        return 0;
+    }
     ((v as u128 * to as u128 + from as u128 / 2) / from as u128) as u64
 }
 
@@ -841,6 +877,9 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
     }
     let mut chunks = Vec::new();
     for (ti, t) in tracks.iter().enumerate() {
+        if t.timescale == 0 {
+            return Err("invalid MP4 track timescale (0)".into());
+        }
         let mut first = 0;
         let mut time: u64 = 0;
         for n in chunk_sizes(t.samples.len()) {
@@ -857,12 +896,7 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
             first += n;
         }
     }
-    chunks.sort_by(|a, b| {
-        a.start
-            .partial_cmp(&b.start)
-            .unwrap()
-            .then(a.track.cmp(&b.track))
-    });
+    chunks.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.track.cmp(&b.track)));
 
     // The moov size doesn't depend on the offset values (co64 is fixed size), so measure it with placeholders
     let mut offsets: Vec<Vec<u64>> = tracks
@@ -910,7 +944,14 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
 
 /// avc1 sample entry from the stream's SPS and PPS NAL units.
 pub fn avc1_entry(width: u16, height: u16, sps: &[u8], pps: &[u8]) -> Vec<u8> {
-    let mut avcc = vec![1, sps[1], sps[2], sps[3], 0xFF, 0xE1];
+    let mut avcc = vec![
+        1,
+        sps.get(1).copied().unwrap_or(0x42),
+        sps.get(2).copied().unwrap_or(0x00),
+        sps.get(3).copied().unwrap_or(0x1F),
+        0xFF,
+        0xE1,
+    ];
     avcc.u16(sps.len() as u16);
     avcc.extend_from_slice(sps);
     avcc.push(1);

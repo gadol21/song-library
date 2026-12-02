@@ -772,7 +772,9 @@ fn coverage(
     dx: f32,
     dy: f32,
 ) -> Vec<u8> {
-    let mut mask = tiny_skia::Mask::new(w as u32, h as u32).expect("mask size");
+    let Some(mut mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Vec::new();
+    };
     let transform = tiny_skia::Transform::from_translate(dx, dy);
     match stroke_width {
         None => mask.fill_path(path, tiny_skia::FillRule::Winding, true, transform),
@@ -1186,7 +1188,7 @@ impl ScreenPlan {
     pub fn new(script: &str) -> ScreenPlan {
         let (styles, mut events) = parse_script(script);
         let mut times: Vec<f64> = events.iter().flat_map(|e| [e.start, e.end]).collect();
-        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        times.sort_by(|a, b| a.total_cmp(b));
         times.dedup();
         events.sort_by_key(|e| (e.layer, e.order));
         ScreenPlan {
@@ -1215,12 +1217,14 @@ impl ScreenPlan {
         let mut next = 0;
         for e in &active {
             if e.text.starts_with("{\\hl") {
-                draw_sung(
-                    &mut frame,
-                    &self.styles[e.style],
-                    &cache.karaoke[next],
-                    sung_letters(&e.text),
-                );
+                if let Some(glyphs) = cache.karaoke.get(next) {
+                    draw_sung(
+                        &mut frame,
+                        &self.styles[e.style],
+                        glyphs,
+                        sung_letters(&e.text),
+                    );
+                }
                 next += 1;
             }
         }
@@ -1251,6 +1255,9 @@ impl ScreenPlan {
                 Ok(to_yuv420(&self.render(i, backdrop, cache)?))
             };
         };
+        let Some(karaoke_glyphs) = cache.karaoke.first() else {
+            return Ok(base_yuv.clone());
+        };
         let style = &self.styles[event.style];
         let (whole, part) = {
             let sung = sung_letters(&event.text);
@@ -1265,7 +1272,7 @@ impl ScreenPlan {
             cache.partial = None;
         }
         let work = cache.work.as_mut().expect("just made");
-        let glyphs = &cache.karaoke[0].glyphs;
+        let glyphs = &karaoke_glyphs.glyphs;
         // The letter sung part-way last time is reconverted too (it is put back to plain below)
         let mut dirty = cache.partial.take();
         for g in glyphs
@@ -1319,9 +1326,10 @@ impl ScreenPlan {
             .iter()
             .filter(|e| e.start <= t && t < e.end)
             .collect();
-        let key: Vec<(usize, &str)> = active
+        // Include whether an event has `{\hl ...}` so a plain screen and a karaoke screen with identical text never alias
+        let key: Vec<(usize, bool, &str)> = active
             .iter()
-            .map(|e| (e.style, without_hl(&e.text)))
+            .map(|e| (e.style, e.text.starts_with("{\\hl"), without_hl(&e.text)))
             .collect();
         let cached = cache.base.is_some()
             && cache.key.len() == key.len()
@@ -1329,7 +1337,7 @@ impl ScreenPlan {
                 .key
                 .iter()
                 .zip(&key)
-                .all(|(a, b)| a.0 == b.0 && a.1 == b.1);
+                .all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
         if !cached {
             let mut base = backdrop.clone();
             let mut karaoke = Vec::new();
@@ -1338,7 +1346,10 @@ impl ScreenPlan {
                     karaoke.push(glyphs);
                 }
             }
-            cache.key = key.iter().map(|&(s, text)| (s, text.to_string())).collect();
+            cache.key = key
+                .iter()
+                .map(|&(s, k, text)| (s, k, text.to_string()))
+                .collect();
             cache.base = Some(base);
             cache.karaoke = karaoke;
             cache.base_yuv = None;
@@ -1351,7 +1362,7 @@ impl ScreenPlan {
 /// What `ScreenPlan::render` keeps from the previous screen.
 #[derive(Default)]
 pub struct ScreenCache {
-    key: Vec<(usize, String)>,
+    key: Vec<(usize, bool, String)>,
     base: Option<Frame>,
     karaoke: Vec<KaraokeGlyphs>,
     /// For `render_yuv`: the plain picture as YUV; a working copy of the plain picture with the letters sung so far
@@ -1939,6 +1950,9 @@ impl Movie {
 
     fn finish(self, out_path: &Path, audio_bitrate: u32) -> Result<(), String> {
         let (video_samples, sps, pps) = self.encode_video()?;
+        if sps.len() < 4 || pps.is_empty() {
+            return Err("video encoding produced no SPS/PPS headers".into());
+        }
         report(&self.progress, PICTURE_SHARE);
         let mut aac = AacEncoder::new(self.audio_rate, self.audio_channels, audio_bitrate)?;
         let frames = self.pcm.len() / self.audio_channels;
@@ -1986,6 +2000,9 @@ impl Movie {
 
 /// Audio resampled (linear) and remixed to the movie's format, for a performance whose songs differ.
 fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
+    if p.rate == 0 || rate == 0 || channels == 0 || p.samples.is_empty() {
+        return Vec::new();
+    }
     let p_channels = p.channels.max(1);
     let frames_in = p.samples.len() / p_channels;
     let pick = |frame: usize, ch: usize| -> f32 {
@@ -2065,12 +2082,15 @@ fn song_audio(song: &Song) -> (Option<audio::Pcm>, f64) {
 }
 
 fn output_path(prefix: &str) -> Result<PathBuf, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = &paths().videos;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(dir.join(format!(
-        "{}_{}.mp4",
+        "{}_{}_{}.mp4",
         py::clean_prefix(prefix),
-        py::time_now() as i64
+        py::time_now() as i64,
+        seq
     )))
 }
 
@@ -2476,5 +2496,22 @@ mod tests {
     #[test]
     fn event_text() {
         assert_eq!(event_lines("a\\Nb{\\i1}c\\hd"), vec!["a", "bc\u{a0}d"]);
+    }
+
+    #[test]
+    fn plain_then_karaoke_same_text_does_not_panic() {
+        let script = "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n\
+            Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+            Style: ActiveVerse,Arial,70,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,50,50,0,1\n\n[Events]\n\
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+            Dialogue: 1,0:00:00.00,0:00:01.00,ActiveVerse,,0,0,0,,Hello world\n\
+            Dialogue: 1,0:00:01.00,0:00:02.00,ActiveVerse,,0,0,0,,{\\hl 1.000}Hello world\n";
+        let plan = ScreenPlan::new(script);
+        let backdrop = Frame::new((10, 20, 30));
+        let (mut a, mut b) = (ScreenCache::default(), ScreenCache::default());
+        for i in 0..plan.count() {
+            let full = to_yuv420(&plan.render(i, &backdrop, &mut a).unwrap());
+            assert_eq!(plan.render_yuv(i, &backdrop, &mut b).unwrap(), full);
+        }
     }
 }

@@ -313,14 +313,25 @@ pub fn to_png(rgb: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Pixels (width, height, RGB) of a PNG or JPEG picture.
 pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    const MAX_DIM: usize = 8192;
+    const MAX_PIXELS: usize = 40_000_000;
+    let check_dims = |w: usize, h: usize| -> Result<(), String> {
+        if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || w.saturating_mul(h) > MAX_PIXELS {
+            return Err("picture dimensions are out of bounds".into());
+        }
+        Ok(())
+    };
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+        let header = reader.info();
+        check_dims(header.width as usize, header.height as usize)?;
         let mut buf = vec![0u8; reader.output_buffer_size().ok_or("picture too large")?];
         let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
         let data = &buf[..info.buffer_size()];
         let (w, h) = (info.width as usize, info.height as usize);
+        check_dims(w, h)?;
         let rgb: Vec<u8> = match info.color_type {
             png::ColorType::Rgb => data.to_vec(),
             png::ColorType::Rgba => data
@@ -342,8 +353,10 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
     }
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
-        let pixels = decoder.decode().map_err(|e| e.to_string())?;
+        decoder.read_info().map_err(|e| e.to_string())?;
         let info = decoder.info().ok_or("unreadable JPEG")?;
+        check_dims(info.width as usize, info.height as usize)?;
+        let pixels = decoder.decode().map_err(|e| e.to_string())?;
         let rgb = match info.pixel_format {
             jpeg_decoder::PixelFormat::RGB24 => pixels,
             jpeg_decoder::PixelFormat::L8 => pixels.iter().flat_map(|&g| [g, g, g]).collect(),
@@ -356,8 +369,12 @@ pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
 
 /// The picture cropped in the middle to 16:9 and resized (bilinear) to the slide size.
 pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    let expected = w.saturating_mul(h).saturating_mul(3);
+    if w == 0 || h == 0 || rgb.len() < expected {
+        return vec![0u8; WIDTH * HEIGHT * 3];
+    }
     if w == WIDTH && h == HEIGHT {
-        return rgb.to_vec();
+        return rgb[..expected].to_vec();
     }
     // Cover: scale until both sides are filled, then take the middle
     let scale = (WIDTH as f32 / w as f32).max(HEIGHT as f32 / h as f32);

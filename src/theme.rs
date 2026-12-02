@@ -82,8 +82,11 @@ pub fn highlight_color(song: &Song, text_color: &str) -> String {
     (if light { "#FFD84D" } else { "#D81B60" }).into()
 }
 
-/// #RRGGBB as (r, g, b).
+/// #RRGGBB as (r, g, b). Invalid strings return (0, 0, 0).
 pub fn hex_to_rgb(color: &str) -> (u8, u8, u8) {
+    if !is_hex_color(color) {
+        return (0, 0, 0);
+    }
     let c = |i: usize| u8::from_str_radix(&color[i..i + 2], 16).unwrap_or(0);
     (c(1), c(3), c(5))
 }

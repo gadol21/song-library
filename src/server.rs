@@ -696,6 +696,9 @@ async fn song_recording(
 }
 
 async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    if !storage::valid_id(&id) {
+        return Err(bad_request("Invalid song id"));
+    }
     let path = storage::background_path(&id);
     if !path.exists() {
         return Err(not_found("Background not found"));
@@ -704,6 +707,9 @@ async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
 }
 
 async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    if !storage::valid_id(&id) {
+        return Err(bad_request("Invalid song id"));
+    }
     let path = storage::transcript_path(&id);
     if !path.exists() {
         return Err(not_found("Transcript not found"));
@@ -712,6 +718,9 @@ async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
 }
 
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    if !storage::valid_id(&id) {
+        return Err(bad_request("Invalid song id"));
+    }
     let path = storage::lrc_path(&id);
     if !path.exists() {
         return Err(not_found("LRC file not found"));
@@ -1588,6 +1597,9 @@ async fn download_file(
     UrlPath((folder, filename)): UrlPath<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    if !storage::valid_id(&filename) {
+        return Err(bad_request("Invalid filename"));
+    }
     let (target, media_type) = match folder.as_str() {
         "presentations" => (
             paths().presentations.join(&filename),
@@ -1693,33 +1705,62 @@ async fn index() -> Response {
     no_cache(([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response())
 }
 
-/// CORS as the Python app configured it: everything allowed.
+/// Only loopback origins may make credentialed cross-origin requests to this local server.
+fn is_local_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let rest = if let Some(after) = rest.strip_prefix("[::1]") {
+        after
+    } else if let Some(after) = rest.strip_prefix("localhost") {
+        after
+    } else if let Some(after) = rest.strip_prefix("127.0.0.1") {
+        after
+    } else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .strip_prefix(':')
+            .is_some_and(|port| !port.is_empty() && port.parse::<u16>().is_ok())
+}
+
+/// Allow cross-origin requests from local loopback origins (dev servers / webview).
 async fn cors(request: Request, next: Next) -> Response {
     let preflight = request.method() == axum::http::Method::OPTIONS;
     let origin = request.headers().get(header::ORIGIN).cloned();
+    let allowed_origin = origin
+        .as_ref()
+        .filter(|v| v.to_str().is_ok_and(is_local_origin))
+        .cloned();
     let mut response = if preflight {
         StatusCode::OK.into_response()
     } else {
         next.run(request).await
     };
     let h = response.headers_mut();
-    if let Some(origin) = origin {
+    if origin.is_some() {
+        h.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    if let Some(origin) = allowed_origin {
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
         h.insert(
             header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
             HeaderValue::from_static("true"),
         );
-        h.insert(header::VARY, HeaderValue::from_static("Origin"));
-    }
-    if preflight {
-        h.insert(
-            header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"),
-        );
-        h.insert(
-            header::ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static("*"),
-        );
+        if preflight {
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"),
+            );
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("*"),
+            );
+        }
     }
     response
 }
@@ -1844,5 +1885,18 @@ mod tests {
         }
         // The page is made of many small modules
         assert!(seen.len() > 20, "{:?}", seen);
+    }
+
+    #[test]
+    fn local_origin_check_allows_only_loopback() {
+        assert!(is_local_origin("http://localhost"));
+        assert!(is_local_origin("http://localhost:8000"));
+        assert!(is_local_origin("http://127.0.0.1:8080"));
+        assert!(is_local_origin("https://[::1]:5173"));
+        assert!(!is_local_origin("https://evil.example"));
+        assert!(!is_local_origin("http://localhost.evil.example"));
+        assert!(!is_local_origin("http://localhost:99999"));
+        assert!(!is_local_origin("http://127.0.0.1:8000/path"));
+        assert!(!is_local_origin("null"));
     }
 }

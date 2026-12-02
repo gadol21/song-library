@@ -267,18 +267,25 @@ async fn download_to(
         .map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
     let mut hasher = Md5::new();
     let mut done = 0u64;
-    let mut first = true;
+    let mut header = [0u8; 2];
+    let mut header_len = 0usize;
+    let mut header_checked = false;
     while let Some(chunk) = resp
         .chunk()
         .await
         .map_err(|e| format!("ההורדה נכשלה: {}", e))?
     {
-        if first {
-            // A real build is a Windows program: refuse an error page or anything else that is not one
-            if cfg!(windows) && !chunk.starts_with(b"MZ") {
-                return Err("הקובץ שהורד אינו תוכנה".into());
+        if !header_checked && !chunk.is_empty() {
+            let take = (2 - header_len).min(chunk.len());
+            header[header_len..header_len + take].copy_from_slice(&chunk[..take]);
+            header_len += take;
+            if header_len == 2 {
+                // A real build is a Windows program: refuse an error page or anything else that is not one
+                if cfg!(windows) && &header != b"MZ" {
+                    return Err("הקובץ שהורד אינו תוכנה".into());
+                }
+                header_checked = true;
             }
-            first = false;
         }
         hasher.update(&chunk);
         file.write_all(&chunk)
@@ -286,6 +293,9 @@ async fn download_to(
             .map_err(|e| format!("אי אפשר לכתוב את {}: {}", target.display(), e))?;
         done += chunk.len() as u64;
         progress(done);
+    }
+    if cfg!(windows) && !header_checked {
+        return Err("הקובץ שהורד אינו תוכנה".into());
     }
     file.flush().await.map_err(|e| e.to_string())?;
     drop(file);
