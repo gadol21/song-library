@@ -249,6 +249,8 @@ async function generateBackgroundWithAi(): Promise<void> {
   const lyrics = $("song-raw-lyrics").value.trim();
   if (!title || !lyrics) return;
 
+  const epoch = studio.epoch;
+  const sentTextColor = effectiveTextColor();
   setAiDialogText(AI_DIALOG_BACKGROUND);
   showAiProgress(`יוצר רקע לשיר "${title}"...`);
   try {
@@ -257,12 +259,13 @@ async function generateBackgroundWithAi(): Promise<void> {
       artist,
       lyrics,
       prompt: $("theme-prompt").value.trim(),
-      text_color: effectiveTextColor(),
+      text_color: sentTextColor,
     });
     if (!res.ok) throw new Error(await errorDetail(res, "יצירת הרקע נכשלה"));
     const data = await res.json();
+    if (studio.epoch !== epoch) return;
 
-    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
+    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: sentTextColor };
     updateSongThemeUi();
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} הרקע נוצר</p>
@@ -271,6 +274,7 @@ async function generateBackgroundWithAi(): Promise<void> {
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {
+    if (studio.epoch !== epoch) return;
     showAiError(err);
   }
 }

@@ -36,6 +36,8 @@ interface Session {
 }
 
 let session: Session | null = null;
+let recordingStarting = false;
+let recordingGen = 0;
 let previewUrl: string | null = null;
 
 /** The microphone chosen in the list ("" = the system's default); kept while the page is open (device ids change between launches) */
@@ -108,6 +110,7 @@ function recordPaneWanted(): boolean {
   return (
     studio.audioMode === "two_versions" &&
     session === null &&
+    !recordingStarting &&
     $("tab-studio").classList.contains("active") &&
     $("singer-record-tab").classList.contains("active")
   );
@@ -131,12 +134,13 @@ function stopMonitor(): void {
 
 async function startMonitor(): Promise<void> {
   monitorStarting = true;
+  const gen = recordingGen;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone support");
     const stream = await openMicrophone();
     await refreshMicList(stream);
-    if (!recordPaneWanted()) {
-      // The tab was left while the browser asked for permission
+    if (recordingGen !== gen || !recordPaneWanted()) {
+      // The tab was left, recording started, or the studio reset while asking for permission
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
@@ -155,6 +159,7 @@ async function startMonitor(): Promise<void> {
     current.frame = requestAnimationFrame(tick);
     monitor = current;
   } catch (err) {
+    if (recordingGen !== gen || !recordPaneWanted()) return;
     clearLevel(microphoneError(err));
     $("record-level-text").className = "derive-status error";
   } finally {
@@ -186,7 +191,7 @@ async function refreshMicList(openStream?: MediaStream): Promise<void> {
 }
 
 export function isRecording(): boolean {
-  return session !== null;
+  return session !== null || recordingStarting;
 }
 
 /** Brings the recording pane in line with the state: it needs the karaoke version, and is only for the two-versions mode */
@@ -196,14 +201,14 @@ export function updateRecordingUi(): void {
   tab.hidden = !twoVersions;
   if (!twoVersions && tab.classList.contains("active")) tab.parentElement!.querySelector<HTMLElement>('[data-pane="file"]')!.click();
   const ready = studioHasKaraoke();
-  $("btn-record").disabled = session === null && !ready;
+  $("btn-record").disabled = recordingStarting || (session === null && !ready);
   if (!session) setButton(false);
   const hint = $("record-hint");
   hint.hidden = ready;
   const trim = studio.recordingTrimSeconds;
   $("record-trim-row").hidden = trim === null || studio.recordingStale || !studio.singerRecorded;
   syncMonitor();
-  if (studio.recordingStale && !session) {
+  if (studio.recordingStale && !session && !recordingStarting) {
     $("record-status").textContent = "ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט מחדש.";
     $("record-status").className = "derive-status warn";
   }
@@ -244,19 +249,30 @@ function microphoneError(err: unknown): string {
 }
 
 async function startRecording(): Promise<void> {
-  if (session || !studioHasKaraoke()) return;
+  if (session || recordingStarting || !studioHasKaraoke()) return;
+  const gen = recordingGen;
+  recordingStarting = true;
   const button = $("btn-record");
   button.disabled = true;
   stopMonitor(); // the microphone is opened again for the recording
   setStatus("מכין את המיקרופון…");
   let ctx: AudioContext | null = null;
   let stream: MediaStream | null = null;
+  const cleanup = () => {
+    stream?.getTracks().forEach((t) => t.stop());
+    if (ctx) void ctx.close();
+    stream = null;
+    ctx = null;
+  };
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone support");
     stream = await openMicrophone();
+    if (recordingGen !== gen) return cleanup();
     ctx = new AudioContext({ latencyHint: "interactive" });
     await ctx.resume();
+    if (recordingGen !== gen) return cleanup();
     const karaoke = await ctx.decodeAudioData(await karaokeBytes());
+    if (recordingGen !== gen) return cleanup();
 
     const workletUrl = URL.createObjectURL(new Blob([RECORDER_WORKLET_SOURCE], { type: "text/javascript" }));
     try {
@@ -264,6 +280,7 @@ async function startRecording(): Promise<void> {
     } finally {
       URL.revokeObjectURL(workletUrl);
     }
+    if (recordingGen !== gen) return cleanup();
     const node = new AudioWorkletNode(ctx, "singer-recorder");
     const chunks: CapturedChunk[] = [];
     clearLevel();
@@ -297,26 +314,33 @@ async function startRecording(): Promise<void> {
       } catch {
         /* it never started (stopped during the count-in) */
       }
+      const closeAudio = () => {
+        stream!.getTracks().forEach((t) => t.stop());
+        node.disconnect();
+        void ctx!.close();
+        if (session?.ctx === ctx) session = null;
+      };
+      if (!save) {
+        closeAudio();
+        clearLevel();
+        $("record-lyrics").hidden = true;
+        setButton(false);
+        return;
+      }
       node.port.postMessage("flush");
       // The last batch comes back through the port
       window.setTimeout(() => {
-        stream!.getTracks().forEach((t) => t.stop());
         const latency = totalLatencySeconds(
           ctx!.outputLatency || ctx!.baseLatency,
           (stream!.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency,
         );
         const rate = ctx!.sampleRate;
-        node.disconnect();
-        void ctx!.close();
-        session = null;
+        closeAudio();
+        if (recordingGen !== gen) return;
         clearLevel();
         $("record-lyrics").hidden = true;
         setButton(false);
-        if (save) void saveRecording(chunks, karaokeStartFrame, latency, rate, duration);
-        else {
-          setStatus("");
-          updateRecordingUi();
-        }
+        void saveRecording(chunks, karaokeStartFrame, latency, rate, duration, gen);
         syncMonitor(); // listening again, so the level shows after the recording
       }, 120);
     };
@@ -342,8 +366,8 @@ async function startRecording(): Promise<void> {
     setButton(true);
     button.disabled = false;
   } catch (err) {
-    stream?.getTracks().forEach((t) => t.stop());
-    if (ctx) void ctx.close();
+    cleanup();
+    if (recordingGen !== gen) return;
     session = null;
     clearLevel();
     const message = microphoneError(err);
@@ -352,16 +376,27 @@ async function startRecording(): Promise<void> {
     setButton(false);
     updateRecordingUi();
     syncMonitor();
+  } finally {
+    recordingStarting = false;
+    if (recordingGen === gen && !session) updateRecordingUi();
   }
 }
 
 /** Puts the recording on the karaoke timeline, stores it as a 16 kHz WAV and makes it the song's singer version */
-async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number, latencySeconds: number, rate: number, maxSeconds: number): Promise<void> {
+async function saveRecording(
+  chunks: CapturedChunk[],
+  karaokeStartFrame: number,
+  latencySeconds: number,
+  rate: number,
+  maxSeconds: number,
+  gen: number,
+): Promise<void> {
   setStatus("שומר את ההקלטה…");
   try {
     const samples = assembleOnKaraokeTimeline(chunks, karaokeStartFrame, latencySeconds * rate, Math.floor(maxSeconds * rate));
     if (samples.length < rate) throw new Error("ההקלטה קצרה מדי");
     const mono = await resample(samples, rate, RECORDING_SAMPLE_RATE);
+    if (recordingGen !== gen) return;
     const title = $("song-title").value.trim();
     const file = new File([encodeWav(mono, RECORDING_SAMPLE_RATE)], `${title || "singer"}-recording.wav`, { type: "audio/wav" });
     const trim = trimSecondsFor(samples.length / rate, maxSeconds);
@@ -384,6 +419,7 @@ async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number,
     );
     showToast("ההקלטה מוכנה", "success");
   } catch (err) {
+    if (recordingGen !== gen) return;
     setStatus((err as Error).message, "error");
     showToast((err as Error).message, "error");
   }
@@ -425,12 +461,17 @@ export function setupSingerRecording(): void {
 
 /** Called when the studio opens another song or starts a new one */
 export function resetRecordingUi(): void {
+  recordingGen++;
+  recordingStarting = false;
   session?.finish(false);
   stopMonitor();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = null;
-  $("record-preview").hidden = true;
-  $("record-preview").removeAttribute("src");
+  const preview = $("record-preview");
+  preview.pause();
+  preview.hidden = true;
+  preview.removeAttribute("src");
+  preview.load();
   setStatus("");
   setButton(false);
   updateRecordingUi();

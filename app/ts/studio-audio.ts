@@ -5,7 +5,7 @@ import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateAiLyricsButton } from "./studio-ai.ts";
-import { updateCutUi } from "./studio-cut.ts";
+import { clearCut, updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { showToast } from "./toast.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
@@ -113,19 +113,31 @@ export function updateTimingHint(): void {
   element.className = `ai-timing-hint ${hint.kind}`;
 }
 
+let karaokeBlobUrl: string | null = null;
+
+export function revokeKaraokeUrl(): void {
+  if (karaokeBlobUrl) {
+    URL.revokeObjectURL(karaokeBlobUrl);
+    karaokeBlobUrl = null;
+  }
+}
+
 export function setKaraoke(file: File, url: string | null, derived = false): void {
   studio.karaokeFile = file;
   studio.youtubeUrl = url;
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
+  clearCut();
   if (!derived) requireTiming();
   // A recording sung along with the earlier karaoke version does not fit this one
   if (studio.singerRecorded && !derived) {
     studio.recordingStale = true;
     studio.recordingTrimSeconds = null;
   }
+  revokeKaraokeUrl();
+  karaokeBlobUrl = URL.createObjectURL(file);
   const audio = $("studio-audio");
-  audio.src = URL.createObjectURL(file);
+  audio.src = karaokeBlobUrl;
   audio.load();
   updateAudioUi();
 }
@@ -196,17 +208,21 @@ function wireLinkDownload(
   const input = $(inputId);
   const button = $(buttonId);
   const run = async () => {
+    if (button.disabled) return;
     const url = input.value.trim();
     if (!url) {
       showToast("נא להדביק קישור", "error");
       return;
     }
+    const epoch = studio.epoch;
     try {
       const { file, title, artist } = await downloadAudioFromUrl(url, button);
+      if (studio.epoch !== epoch) return;
       onDownloaded(file, url);
       fillDetailsIfEmpty(title, artist);
       showToast(`השמע הורד והומר בהצלחה${title ? `: ${title}` : ""}`, "success");
     } catch (err) {
+      if (studio.epoch !== epoch) return;
       showToast((err as Error).message, "error");
     }
   };
@@ -267,6 +283,7 @@ async function deriveKaraoke(): Promise<void> {
   }
   if (studioHasKaraoke() && !studio.karaokeDerived && !confirm("גרסת הקריוקי הקיימת תוחלף בגרסה שתיווצר מגרסת הזמר. להמשיך?")) return;
 
+  const epoch = studio.epoch;
   const button = $("btn-derive-karaoke");
   const bar = $("derive-progress-bar");
   const status = $("derive-status");
@@ -278,18 +295,23 @@ async function deriveKaraoke(): Promise<void> {
   bar.className = "progress-bar indeterminate";
   try {
     const singer = await singerBlob();
+    if (studio.epoch !== epoch) return;
     if (!singer) throw new Error("לא ניתן לקרוא את גרסת הזמר");
     const form = new FormData();
     form.append("audio", singer, (singer as File).name || "singer.mp3");
     const start = await fetch("/api/audio/remove-vocals", { method: "POST", body: form });
+    if (studio.epoch !== epoch) return;
     if (!start.ok) throw new Error(await errorDetail(start, "הסרת השירה נכשלה"));
     const started: { job_id: string } = await start.json();
 
     for (;;) {
       await sleep(1000);
+      if (studio.epoch !== epoch) return;
       const res = await fetch(`/api/jobs/${started.job_id}`);
+      if (studio.epoch !== epoch) return;
       if (!res.ok) throw new Error("המשימה אבדה (ייתכן שהשרת הופעל מחדש). נסה שוב.");
       const job: JobStatus = await res.json();
+      if (studio.epoch !== epoch) return;
       if (job.state === "failed") throw new Error(job.error || "הסרת השירה נכשלה");
       const percent = job.progress === null ? "" : ` ${Math.round(job.progress * 100)}%`;
       status.textContent = `${job.stage}${percent} · ${job.elapsed_seconds} שניות`;
@@ -302,18 +324,22 @@ async function deriveKaraoke(): Promise<void> {
       if (job.state === "done") break;
     }
     const result = await fetch(`/api/jobs/${started.job_id}/result`);
+    if (studio.epoch !== epoch) return;
     if (!result.ok) throw new Error("לא ניתן להוריד את גרסת הקריוקי שנוצרה");
+    const blob = await result.blob();
+    if (studio.epoch !== epoch) return;
     const title = $("song-title").value.trim();
-    setKaraoke(new File([await result.blob()], `${title || "karaoke"}.mp3`, { type: "audio/mpeg" }), null, true);
+    setKaraoke(new File([blob], `${title || "karaoke"}.mp3`, { type: "audio/mpeg" }), null, true);
     showToast("גרסת הקריוקי נוצרה. אפשר להשמיע אותה בנגן", "success");
   } catch (err) {
+    if (studio.epoch !== epoch) return;
     status.textContent = (err as Error).message;
     status.className = "derive-status error";
     showToast((err as Error).message, "error");
   } finally {
     studio.deriveBusy = false;
     $("derive-progress").hidden = true;
-    const failed = status.classList.contains("error");
+    const failed = studio.epoch === epoch && status.classList.contains("error");
     const message = status.textContent;
     updateAudioUi();
     if (failed) {

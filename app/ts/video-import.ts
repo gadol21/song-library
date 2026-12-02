@@ -6,10 +6,12 @@ import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
 import { resetStudio } from "./studio-song.ts";
+import { syncFilePicker } from "./studio.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
 
 let importBusy = false;
+let convertBusy = false;
 let importTimer: ReturnType<typeof setInterval> | undefined;
 
 function updateImportSearchButton(): void {
@@ -21,6 +23,7 @@ function updateImportSearchButton(): void {
 function openVideoImport(): void {
   if (!importBusy) {
     for (const id of ["import-title", "import-artist", "import-url", "import-request", "import-file"] as const) $(id).value = "";
+    syncFilePicker($("import-file"));
     showSourceTab("source-import", "file");
     showImportError("");
     updateImportSearchButton();
@@ -193,12 +196,14 @@ export function updateConvertBanner(): void {
 // song is saved under the same name once it has lyrics (the studio asks for the singer version and the lyrics as usual).
 // The video is deleted only when that song is saved; until then it stays in the library as it is.
 export async function convertVideoSong(song: Song): Promise<void> {
+  if (convertBusy) return;
   if (
     !confirm(
       `להמיר את "${song.title}" לגרסה של האפליקציה?\n\nהשמע של הסרטון ישמש כגרסת הקריוקי. בסטודיו תוסיף גרסה עם זמר ומילים ותתזמן אותם. אחרי השמירה הסרטון המקורי יימחק, ובמקומו תהיה הגרסה שלנו (בלי הסרטון). עד השמירה הסרטון נשאר כמו שהוא.`,
     )
   )
     return;
+  convertBusy = true;
   showToast("מכין את השמע של הסרטון...", "info");
   let file: File;
   try {
@@ -208,6 +213,8 @@ export async function convertVideoSong(song: Song): Promise<void> {
   } catch (err) {
     showToast((err as Error).message, "error");
     return;
+  } finally {
+    convertBusy = false;
   }
   resetStudio();
   studio.song = song; // the same name: the song saved from the studio takes the video's place

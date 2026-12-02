@@ -20,6 +20,8 @@ export interface StudioBackground {
 
 /** The song in the studio */
 export const studio = {
+  /** Incremented whenever the studio starts a new song or loads another one, so stale async results are ignored */
+  epoch: 0,
   /** The song being edited (null: a new one) */
   song: null as Song | null,
   verses: [] as Verse[],
