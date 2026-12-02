@@ -1,0 +1,612 @@
+import { Theme, PerfListItem, PerfSongItem, AvailableSongItem } from "theme.slint";
+import { AppButton, Chip, Divider, RtlInput } from "components.slint";
+
+component ExportTile inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <bool> hovered: ta.has-hover && enabled;
+
+    height: 82px;
+    border-radius: Theme.radius;
+    opacity: enabled ? 1.0 : 0.45;
+    background: primary
+        ? (hovered ? Theme.primary-hover : Theme.primary)
+        : (hovered ? Theme.surface-hover : Theme.surface-raised);
+    border-width: primary ? 0px : 1px;
+    border-color: hovered ? Theme.border-hover : Theme.border;
+
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => {
+            if (root.enabled) {
+                root.clicked();
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        alignment: center;
+        spacing: 4px;
+
+        Text {
+            text: root.title;
+            font-size: 14px;
+            font-weight: 800;
+            color: primary ? Theme.on-primary : Theme.text;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: root.description;
+            font-size: 11px;
+            color: primary ? Theme.on-primary : Theme.text-secondary;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component SetlistView inherits Rectangle {
+    in property <bool> editor-open: false;
+
+    // Performance list view state
+    in property <[PerfListItem]> performances;
+    in-out property <string> perf-search;
+
+    // Performance editor state
+    in property <string> current-perf-id;
+    in-out property <string> perf-title;
+    in-out property <string> perf-date;
+    in property <string> save-status;
+    in property <int> song-count;
+    in property <string> total-duration-text;
+    in property <[PerfSongItem]> queue-songs;
+    in-out property <string> available-search;
+    in property <[AvailableSongItem]> available-songs;
+
+    // Callbacks
+    callback perf-search-changed(string);
+    callback new-performance-clicked();
+    callback open-performance(string);
+    callback back-to-list-clicked();
+    callback delete-performance-clicked();
+    callback perf-title-changed(string);
+    callback perf-date-changed(string);
+    callback order-by-bpm-clicked();
+    callback clear-queue-clicked();
+    callback move-song-up(int);
+    callback move-song-down(int);
+    callback remove-song-from-queue(int);
+    callback available-search-changed(string);
+    callback add-song-to-queue(string);
+    callback export-perf-pptx();
+    callback export-perf-video();
+    callback launch-stage();
+
+    // VIEW 1: Saved performances list
+    if !root.editor-open: VerticalLayout {
+        padding: 24px;
+        spacing: 18px;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            AppButton {
+                text: "+ הופעה חדשה";
+                variant: "primary";
+                clicked => { root.new-performance-clicked(); }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: "הופעות";
+                    font-size: 24px;
+                    font-weight: 800;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                }
+
+                Text {
+                    text: "בחר הופעה קיימת או צור הופעה חדשה. אחר כך תבחר שירים מהספרייה, תסדר אותם, ותיצור מצגת או סרטון קריוקי.";
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: end;
+
+            RtlInput {
+                width: min(440px, parent.width);
+                text <=> root.perf-search;
+                placeholder: "חיפוש הופעה לפי שם או תאריך…";
+                edited(q) => { root.perf-search-changed(q); }
+            }
+        }
+
+        perf-list-scroll := Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, perf-list-col.preferred-height);
+
+            perf-list-col := VerticalLayout {
+                width: parent.width;
+                spacing: 10px;
+
+                if root.performances.length == 0: Text {
+                    text: "אין הופעות שמורות עדיין. לחץ על \"הופעה חדשה\" כדי להתחיל.";
+                    font-size: 14px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
+
+                for perf in root.performances: Rectangle {
+                    height: 68px;
+                    border-radius: Theme.radius;
+                    background: pta.has-hover ? Theme.surface-hover : Theme.surface;
+                    border-width: 1px;
+                    border-color: pta.has-hover ? Theme.primary : Theme.border;
+
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-performance(perf.id); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: perf.duration-text;
+                                tone: "neutral";
+                            }
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: perf.song-count + " שירים";
+                                tone: "primary";
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 3px;
+
+                            Text {
+                                text: perf.title;
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                horizontal-alignment: right;
+                            }
+
+                            if perf.date != "": Text {
+                                text: perf.date;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: right;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // VIEW 2: Performance editor
+    if root.editor-open: VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            AppButton {
+                text: "מחק הופעה";
+                variant: "danger";
+                enabled: root.current-perf-id != "";
+                clicked => { root.delete-performance-clicked(); }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                Text {
+                    text: "עריכת הופעה";
+                    font-size: 22px;
+                    font-weight: 800;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+
+                AppButton {
+                    text: "חזרה להופעות →";
+                    variant: "secondary";
+                    clicked => { root.back-to-list-clicked(); }
+                }
+            }
+        }
+
+        // Two-column RTL split (Left: Available songs from library, Right: Performance details & queue & exports)
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 16px;
+
+            // LEFT PANEL: Available library songs
+            Rectangle {
+                width: 380px;
+                border-radius: Theme.radius-lg;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+
+                    Text {
+                        vertical-stretch: 0;
+                        text: "הוספה מהספרייה";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: right;
+                    }
+
+                    RtlInput {
+                        vertical-stretch: 0;
+                        text <=> root.available-search;
+                        placeholder: "סינון שירים…";
+                        edited(q) => { root.available-search-changed(q); }
+                    }
+
+                    avail-scroll := Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: max(self.height, avail-col.preferred-height);
+
+                        avail-col := VerticalLayout {
+                            width: parent.width;
+                            spacing: 6px;
+                            alignment: start;
+
+                            for song in root.available-songs: Rectangle {
+                                height: 54px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.surface-raised;
+                                border-width: 1px;
+                                border-color: song.in-setlist ? Theme.success : Theme.border;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    AppButton {
+                                        y: (parent.height - 30px) / 2;
+                                        text: song.in-setlist ? "✓ נוסף" : "+ הוסף";
+                                        variant: song.in-setlist ? "ghost" : "primary";
+                                        compact: true;
+                                        clicked => { root.add-song-to-queue(song.id); }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: song.title;
+                                            font-size: 13px;
+                                            font-weight: 700;
+                                            color: Theme.text;
+                                            horizontal-alignment: right;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: song.artist + (song.has-bpm ? " · " + song.bpm-text : "");
+                                            font-size: 11px;
+                                            color: Theme.text-secondary;
+                                            horizontal-alignment: right;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // RIGHT PANEL: Setlist configuration, queue, export tiles
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-lg;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    // Title & Date
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        height: 60px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            width: 160px;
+                            spacing: 4px;
+                            alignment: start;
+                            Text {
+                                vertical-stretch: 0;
+                                text: "תאריך";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: right;
+                            }
+                            RtlInput {
+                                vertical-stretch: 0;
+                                text <=> root.perf-date;
+                                placeholder: "DD/MM/YYYY";
+                                ltr: true;
+                                edited(v) => { root.perf-date-changed(v); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            alignment: start;
+                            Text {
+                                vertical-stretch: 0;
+                                text: "שם ההופעה / האירוע";
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: right;
+                            }
+                            RtlInput {
+                                vertical-stretch: 0;
+                                text <=> root.perf-title;
+                                placeholder: "למשל: ערב שירי ארץ ישראל";
+                                edited(v) => { root.perf-title-changed(v); }
+                            }
+                        }
+                    }
+
+                    // Stats & queue actions
+                    HorizontalLayout {
+                        vertical-stretch: 0;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            AppButton {
+                                text: "נקה רשימה";
+                                variant: "ghost";
+                                compact: true;
+                                enabled: root.song-count > 0;
+                                clicked => { root.clear-queue-clicked(); }
+                            }
+
+                            AppButton {
+                                text: "סדר לפי BPM";
+                                variant: "secondary";
+                                compact: true;
+                                enabled: root.song-count > 1;
+                                clicked => { root.order-by-bpm-clicked(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            if root.save-status != "": Text {
+                                text: root.save-status;
+                                font-size: 11px;
+                                color: Theme.success;
+                                vertical-alignment: center;
+                            }
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: root.total-duration-text;
+                                tone: "neutral";
+                            }
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: root.song-count + " שירים";
+                                tone: "primary";
+                            }
+                        }
+                    }
+
+                    // Queue list
+                    queue-scroll := Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: max(self.height, queue-col.preferred-height);
+
+                        queue-col := VerticalLayout {
+                            width: parent.width;
+                            spacing: 8px;
+                            alignment: start;
+
+                            if root.queue-songs.length == 0: Rectangle {
+                                height: 120px;
+                                border-radius: Theme.radius;
+                                background: Theme.surface-muted;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                Text {
+                                    text: "הוסף שירים מהספרייה משמאל כדי לבנות את סדר ההופעה.";
+                                    font-size: 13px;
+                                    color: Theme.text-muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            for item in root.queue-songs: Rectangle {
+                                height: 54px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.surface-raised;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        AppButton {
+                                            y: (parent.height - 30px) / 2;
+                                            text: "✕";
+                                            variant: "danger";
+                                            compact: true;
+                                            clicked => { root.remove-song-from-queue(item.index); }
+                                        }
+                                        AppButton {
+                                            y: (parent.height - 30px) / 2;
+                                            text: "↓";
+                                            variant: "secondary";
+                                            compact: true;
+                                            enabled: item.index + 1 < root.queue-songs.length;
+                                            clicked => { root.move-song-down(item.index); }
+                                        }
+                                        AppButton {
+                                            y: (parent.height - 30px) / 2;
+                                            text: "↑";
+                                            variant: "secondary";
+                                            compact: true;
+                                            enabled: item.index > 0;
+                                            clicked => { root.move-song-up(item.index); }
+                                        }
+                                    }
+
+                                    Chip {
+                                        y: (parent.height - 24px) / 2;
+                                        text: item.duration-text;
+                                        tone: "neutral";
+                                    }
+
+                                    if item.has-bpm: Chip {
+                                        y: (parent.height - 24px) / 2;
+                                        text: item.bpm-text;
+                                        tone: "neutral";
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: item.title;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            color: Theme.text;
+                                            horizontal-alignment: right;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: item.artist;
+                                            font-size: 11px;
+                                            color: Theme.text-secondary;
+                                            horizontal-alignment: right;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        y: (parent.height - 26px) / 2;
+                                        width: 26px;
+                                        height: 26px;
+                                        border-radius: 13px;
+                                        background: Theme.fill-strong;
+
+                                        Text {
+                                            text: item.index + 1;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            color: Theme.primary;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Divider {}
+
+                    Text {
+                        text: "ייצוא והפעלה";
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: right;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        ExportTile {
+                            horizontal-stretch: 1;
+                            title: "מצב במה חי";
+                            description: "מסך מלא עם מוזיקה וסנכרון";
+                            primary: true;
+                            enabled: root.song-count > 0;
+                            clicked => { root.launch-stage(); }
+                        }
+
+                        ExportTile {
+                            horizontal-stretch: 1;
+                            title: "סרטון קריוקי";
+                            description: "קובץ MP4 של כל ההופעה";
+                            enabled: root.song-count > 0;
+                            clicked => { root.export-perf-video(); }
+                        }
+
+                        ExportTile {
+                            horizontal-stretch: 1;
+                            title: "מצגת PowerPoint";
+                            description: "קובץ PPTX עם שמע ואנימציות";
+                            enabled: root.song-count > 0;
+                            clicked => { root.export-perf-pptx(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,337 @@
+import { Theme, KaraokeLineItem } from "theme.slint";
+import { AppButton, SliderBar } from "components.slint";
+
+export component LiveStageOverlay inherits Rectangle {
+    in property <string> song-title;
+    in property <string> song-artist;
+    in property <string> verse-counter; // e.g. "(1/3)"
+    in property <string> lyrics-text;
+    in property <[KaraokeLineItem]> karaoke-lines;
+    in property <bool> has-word-highlight: false;
+    in property <string> next-preview;
+    in property <color> bg-color: #0b1120;
+    in property <color> text-color: #ffffff;
+    in property <color> title-color: #38bdf8;
+    in property <color> highlight-color: #ffd84d;
+    in property <bool> text-bg-on: false;
+    in property <color> text-bg-color: #000000;
+    in property <bool> has-bg-image: false;
+    in property <image> bg-image;
+
+    // Imported karaoke MP4 video playback
+    in property <bool> is-video-song: false;
+    in property <bool> has-video-frame: false;
+    in property <image> video-frame;
+
+    in property <bool> is-playing: false;
+    in property <bool> auto-sync: true;
+    in property <float> current-time: 0;
+    in property <float> duration: 1;
+    in property <string> cur-time-text: "00:00";
+    in property <string> dur-time-text: "00:00";
+    in property <bool> has-prev-song: false;
+    in property <bool> has-next-song: false;
+
+    callback close-clicked();
+    callback play-pause-clicked();
+    callback prev-song-clicked();
+    callback next-song-clicked();
+    callback restart-song-clicked();
+    callback prev-verse-clicked();
+    callback next-verse-clicked();
+    callback seek-time(float);
+    callback toggle-auto-sync();
+
+    background: root.is-video-song ? #000000 : root.bg-color;
+    clip: true;
+
+    // Procedural / AI background for Sing-Along Studio songs
+    if !root.is-video-song && root.has-bg-image: Image {
+        width: 100%;
+        height: 100%;
+        source: root.bg-image;
+        image-fit: cover;
+    }
+
+    // Real decoded H.264 MP4 video frame for imported karaoke video songs
+    if root.is-video-song && root.has-video-frame: Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: parent.height - 96px;
+        source: root.video-frame;
+        image-fit: contain;
+    }
+
+    VerticalLayout {
+        padding: 28px;
+        spacing: 16px;
+
+        // Top bar: Exit button on left, song title + verse counter centered (hidden over video except exit)
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: space-between;
+
+            AppButton {
+                text: "✕ יציאה (Esc)";
+                variant: "secondary";
+                clicked => { root.close-clicked(); }
+            }
+
+            if !root.is-video-song: HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
+
+                Text {
+                    text: root.verse-counter;
+                    font-size: 22px;
+                    font-weight: 600;
+                    color: #94a3b8;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.song-title;
+                    font-size: 28px;
+                    font-weight: 800;
+                    color: root.title-color;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle { width: 110px; }
+        }
+
+        // Giant stage lyrics area (when not showing an imported video)
+        if !root.is-video-song: Rectangle {
+            vertical-stretch: 1;
+            border-radius: 16px;
+            background: root.text-bg-on ? root.text-bg-color : transparent;
+
+            VerticalLayout {
+                padding: 28px;
+                alignment: center;
+                spacing: 16px;
+
+                if root.has-word-highlight && root.karaoke-lines.length > 0: VerticalLayout {
+                    spacing: 12px;
+                    alignment: center;
+
+                    for line in root.karaoke-lines: HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+
+                        // In RTL Hebrew, unsung words appear to the left of sung words
+                        if line.is-rtl && line.unsung != "": Text {
+                            text: line.unsung;
+                            font-size: 46px;
+                            font-weight: 800;
+                            color: root.text-color;
+                            vertical-alignment: center;
+                        }
+                        if line.is-rtl && line.sung != "": Text {
+                            text: line.sung;
+                            font-size: 46px;
+                            font-weight: 800;
+                            color: root.highlight-color;
+                            vertical-alignment: center;
+                        }
+
+                        // In LTR English, sung words appear to the left of unsung words
+                        if !line.is-rtl && line.sung != "": Text {
+                            text: line.sung;
+                            font-size: 46px;
+                            font-weight: 800;
+                            color: root.highlight-color;
+                            vertical-alignment: center;
+                        }
+                        if !line.is-rtl && line.unsung != "": Text {
+                            text: line.unsung;
+                            font-size: 46px;
+                            font-weight: 800;
+                            color: root.text-color;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if !root.has-word-highlight || root.karaoke-lines.length == 0: Text {
+                    text: root.lyrics-text;
+                    font-size: 46px;
+                    font-weight: 800;
+                    color: root.text-color;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                if root.next-preview != "": Text {
+                    text: "הבא: " + root.next-preview;
+                    font-size: 20px;
+                    font-weight: 500;
+                    color: #cbd5e1bb;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if root.is-video-song: Rectangle {
+            vertical-stretch: 1;
+            if !root.has-video-frame: Text {
+                text: "טוען סרטון קריוקי...";
+                font-size: 24px;
+                font-weight: 700;
+                color: #94a3b8;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // Keyboard hints
+        Text {
+            vertical-stretch: 0;
+            text: "רווח: נגן/השהה  ·  → ←: בית קודם/הבא  ·  ↑ ↓: שיר קודם/הבא  ·  Esc: יציאה";
+            font-size: 12px;
+            color: #94a3b8;
+            horizontal-alignment: center;
+        }
+
+        // Floating live stage control dock
+        Rectangle {
+            vertical-stretch: 0;
+            height: 74px;
+            border-radius: 14px;
+            background: #0f172ae6;
+            border-width: 1px;
+            border-color: #334155;
+
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 16px;
+
+                // Auto-sync toggle pill
+                if !root.is-video-song: Rectangle {
+                    y: (parent.height - 36px) / 2;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: root.auto-sync ? #10b98126 : #33415566;
+                    border-width: 1px;
+                    border-color: root.auto-sync ? #10b981 : #475569;
+
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-auto-sync(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        alignment: center;
+
+                        Text {
+                            text: root.auto-sync ? "● סנכרון מוזיקה: פועל" : "○ סנכרון ידני";
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: root.auto-sync ? #6ee7b7 : #cbd5e1;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Timeline
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 10px;
+
+                    Text {
+                        text: root.cur-time-text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #e2e8f0;
+                        vertical-alignment: center;
+                        min-width: 44px;
+                    }
+
+                    SliderBar {
+                        horizontal-stretch: 1;
+                        y: (parent.height - 20px) / 2;
+                        minimum: 0;
+                        maximum: max(1.0, root.duration);
+                        value: root.current-time;
+                        dark-track: true;
+                        changed(v) => { root.seek-time(v); }
+                    }
+
+                    Text {
+                        text: root.dur-time-text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: #94a3b8;
+                        vertical-alignment: center;
+                        min-width: 44px;
+                    }
+                }
+
+                // Transport buttons
+                HorizontalLayout {
+                    spacing: 6px;
+                    y: (parent.height - 36px) / 2;
+                    height: 36px;
+
+                    AppButton {
+                        text: "↺";
+                        variant: "secondary";
+                        clicked => { root.restart-song-clicked(); }
+                    }
+
+                    AppButton {
+                        text: "⏮";
+                        variant: "secondary";
+                        enabled: root.has-prev-song;
+                        clicked => { root.prev-song-clicked(); }
+                    }
+
+                    AppButton {
+                        text: root.is-playing ? "❚❚" : "▶";
+                        variant: "primary";
+                        clicked => { root.play-pause-clicked(); }
+                    }
+
+                    AppButton {
+                        text: "⏭";
+                        variant: "secondary";
+                        enabled: root.has-next-song;
+                        clicked => { root.next-song-clicked(); }
+                    }
+                }
+
+                // Track info (RTL right side)
+                VerticalLayout {
+                    width: 210px;
+                    alignment: center;
+                    spacing: 2px;
+
+                    Text {
+                        text: root.song-title;
+                        font-size: 14px;
+                        font-weight: 700;
+                        color: #f8fafc;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.song-artist;
+                        font-size: 11px;
+                        color: #94a3b8;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}

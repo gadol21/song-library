@@ -1,0 +1,154 @@
+// Sing-Along Studio design tokens & shared UI models (ported from app/static/css/style.css).
+// Supports all three themes: "original" (default navy/cyan/gold), "dark" (charcoal), and "light".
+
+export struct SongItem {
+    id: string,
+    title: string,
+    artist: string,
+    duration-text: string,
+    duration-sec: float,
+    verse-count: int,
+    timed-count: int,
+    has-audio: bool,
+    has-singer: bool,
+    has-word-timing: bool,
+    is-video: bool,
+    bpm-text: string,
+    has-bpm: bool,
+    theme-name: string,
+    bg-color: color,
+    title-color: color,
+}
+
+export struct VerseItem {
+    index: int,
+    text: string,
+    preview-line: string,
+    start-text: string,
+    end-text: string,
+    is-timed: bool,
+    has-words: bool,
+    is-active: bool,
+    is-next-tap: bool,
+    is-expanded: bool,
+}
+
+export struct WordChipItem {
+    flat-index: int,
+    text: string,
+    time-text: string,
+    is-selected: bool,
+    is-sung: bool,
+}
+
+export struct KaraokeLineItem {
+    sung: string,
+    unsung: string,
+    is-rtl: bool,
+}
+
+export struct SearchResultItem {
+    index: int,
+    title: string,
+    channel: string,
+    duration: string,
+    views: string,
+    url: string,
+    is-top: bool,
+}
+
+export struct TranscriptReviewItem {
+    index: int,
+    verse-num: int,
+    heard: string,
+    lyric: string,
+    edited: string,
+    time-text: string,
+    matched: bool,
+}
+
+export struct PerfListItem {
+    id: string,
+    title: string,
+    date: string,
+    song-count: int,
+    duration-text: string,
+}
+
+export struct PerfSongItem {
+    id: string,
+    index: int,
+    title: string,
+    artist: string,
+    duration-text: string,
+    bpm-text: string,
+    has-bpm: bool,
+    is-video: bool,
+}
+
+export struct AvailableSongItem {
+    id: string,
+    title: string,
+    artist: string,
+    duration-text: string,
+    bpm-text: string,
+    has-bpm: bool,
+    in-setlist: bool,
+    is-video: bool,
+}
+
+export global Theme {
+    in-out property <string> mode: "original"; // "original" | "dark" | "light"
+
+    out property <bool> is-original: mode == "original";
+    out property <bool> is-dark: mode == "dark";
+    out property <bool> is-light: mode == "light";
+
+    // Surfaces
+    out property <color> bg: is-light ? #f7f7f8 : is-dark ? #161616 : #0b0f19;
+    out property <color> surface-muted: is-light ? #f7f7f8 : is-dark ? #111111 : #0b0f19;
+    out property <color> surface: is-light ? #ffffff : is-dark ? #222222 : #111827;
+    out property <color> surface-raised: is-light ? #ffffff : is-dark ? #2b2b2b : #1f2937;
+    out property <color> surface-hover: is-light ? #f0f0f2 : is-dark ? #333333 : #374151;
+    out property <color> field: is-light ? #ffffff : is-dark ? #111111 : #0b0f19;
+    out property <color> fill: is-light ? #f0f0f2 : is-dark ? #303030 : #1f2937;
+    out property <color> fill-strong: is-light ? #e2e2e6 : is-dark ? #3d3d3d : #374151;
+    out property <color> header-bg: is-light ? #ffffff : is-dark ? #161616 : #111827;
+    out property <color> nav-active: is-light ? #ffffff : is-dark ? #3d3d3d : #38bdf8;
+    out property <color> nav-active-text: is-light ? #18181b : is-dark ? #ffffff : #0b0f19;
+    out property <color> overlay: is-light ? #0f0f1166 : is-dark ? #0000009e : #000000cc;
+
+    // Borders
+    out property <color> border: is-light ? #e2e2e6 : is-dark ? #333333 : #374151;
+    out property <color> border-strong: is-light ? #d0d0d6 : is-dark ? #454545 : #4b5563;
+    out property <color> border-hover: is-light ? #a1a1aa : is-dark ? #737373 : #6b7280;
+
+    // Text
+    out property <color> text: is-light ? #18181b : is-dark ? #ffffff : #f9fafb;
+    out property <color> text-soft: is-light ? #3f3f46 : is-dark ? #f2f2f2 : #e5e7eb;
+    out property <color> text-secondary: is-light ? #71717a : is-dark ? #d0d0d0 : #9ca3af;
+    out property <color> text-muted: is-light ? #a1a1aa : is-dark ? #a3a3a3 : #6b7280;
+
+    // Accents
+    out property <color> primary: is-light ? #18181b : is-dark ? #ffffff : #38bdf8;
+    out property <color> primary-hover: is-light ? #3f3f46 : is-dark ? #e0e0e0 : #0ea5e9;
+    out property <color> on-primary: is-light ? #ffffff : is-dark ? #101010 : #0b0f19;
+    out property <color> focus: is-light ? #2563eb : is-dark ? #6cb6ff : #38bdf8;
+    out property <color> ai: is-light ? #7c3aed : is-dark ? #b8a4ff : #a78bfa;
+    out property <color> ai-soft: is-light ? #7c3aed1a : is-dark ? #b8a4ff22 : #a78bfa22;
+    out property <color> gold: #f59e0b;
+
+    // States
+    out property <color> success: is-light ? #16a34a : is-dark ? #6ee7a0 : #10b981;
+    out property <color> success-soft: is-light ? #f0fdf4 : is-dark ? #6ee7a020 : #10b98120;
+    out property <color> danger: is-light ? #dc2626 : is-dark ? #ff8a8a : #f87171;
+    out property <color> danger-soft: is-light ? #fef2f2 : is-dark ? #ff8a8a20 : #ef444426;
+    out property <color> danger-border: is-light ? #fecaca : is-dark ? #ff8a8a66 : #ef44444d;
+    out property <color> warning: is-light ? #b45309 : is-dark ? #ffd166 : #f59e0b;
+    out property <color> warning-soft: is-light ? #fffbeb : is-dark ? #ffd1661a : #f59e0b1a;
+
+    // Shape
+    out property <length> radius-sm: 6px;
+    out property <length> radius: 10px;
+    out property <length> radius-lg: 14px;
+}

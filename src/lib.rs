@@ -7,8 +7,6 @@ pub mod bpm;
 pub mod chrome_login;
 pub mod config;
 pub mod csv_import;
-#[cfg(windows)]
-pub mod desktop;
 pub mod gemini;
 pub mod gemini_background;
 pub mod gemini_lyrics;
@@ -25,6 +23,8 @@ mod py_tables;
 pub mod sample;
 pub mod scribe;
 pub mod server;
+#[cfg(feature = "slint-ui")]
+pub mod slint_ui;
 pub mod song;
 pub mod storage;
 pub mod sync;

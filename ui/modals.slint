@@ -1,0 +1,1306 @@
+import { Theme, SearchResultItem, TranscriptReviewItem, KaraokeLineItem } from "theme.slint";
+import { AppButton, Chip, RtlInput, SliderBar, ToggleOption } from "components.slint";
+
+export component PptxOptionsModal inherits Rectangle {
+    in-out property <bool> wait-for-click: true;
+    in-out property <bool> word-animation: true;
+    in property <string> target-title;
+    callback cancel-clicked();
+    callback confirm-clicked(bool, bool);
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 500px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "ייצוא מצגת PowerPoint";
+                font-size: 19px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: root.target-title;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+            }
+
+            ToggleOption {
+                checked <=> root.wait-for-click;
+                title: "המתן ללחיצה לפני כל שיר";
+                description: "כל שיר עם שמע נעצר במסך הכותרת עד שתלחץ. אחרי הלחיצה השמע והבתים מתחילים.";
+            }
+            ToggleOption {
+                checked <=> root.word-animation;
+                title: "צביעת מילים בזמן השירה";
+                description: "בשירים עם תזמון מילים, כל מילה נצבעת בהדרגה בצבע ההדגשה בזמן השירה.";
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "ייצא מצגת";
+                    variant: "primary";
+                    clicked => { root.confirm-clicked(root.wait-for-click, root.word-animation); }
+                }
+                AppButton {
+                    text: "ביטול";
+                    variant: "ghost";
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component VideoOptionsModal inherits Rectangle {
+    in-out property <string> fps-text: "20";
+    in property <string> target-title;
+    callback cancel-clicked();
+    callback confirm-clicked(string);
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 480px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "ייצוא סרטון קריוקי MP4";
+                font-size: 19px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: root.target-title;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+            }
+
+            Rectangle {
+                border-radius: Theme.radius;
+                background: Theme.surface-raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    Text {
+                        text: "קצב פריימים (1–30 FPS)";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: right;
+                    }
+                    RtlInput {
+                        text <=> root.fps-text;
+                        ltr: true;
+                        placeholder: "20";
+                    }
+                    Text {
+                        text: "יותר פריימים לשנייה = החלפת בתים מדויקת יותר (מומלץ 20). שירים עם תזמון מילים מיוצאים ב-25 FPS לפחות.";
+                        font-size: 11px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: right;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "ייצא סרטון";
+                    variant: "primary";
+                    clicked => { root.confirm-clicked(root.fps-text); }
+                }
+                AppButton {
+                    text: "ביטול";
+                    variant: "ghost";
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component BpmEditModal inherits Rectangle {
+    in property <string> song-title;
+    in-out property <string> bpm-text;
+    callback cancel-clicked();
+    callback save-clicked(string);
+    callback clear-clicked();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 400px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "עדכון קצב (BPM)";
+                font-size: 18px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: root.song-title;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+            }
+            RtlInput {
+                text <=> root.bpm-text;
+                ltr: true;
+                placeholder: "30 - 300";
+                accepted(v) => { root.save-clicked(v); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "שמור";
+                    variant: "primary";
+                    clicked => { root.save-clicked(root.bpm-text); }
+                }
+                AppButton {
+                    text: "נקה BPM";
+                    variant: "danger";
+                    clicked => { root.clear-clicked(); }
+                }
+                AppButton {
+                    text: "ביטול";
+                    variant: "ghost";
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component ExportProgressModal inherits Rectangle {
+    in property <string> title;
+    in property <string> status-text;
+    in property <float> progress;
+
+    background: Theme.overlay;
+    TouchArea {}
+
+    Rectangle {
+        width: 440px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            Text {
+                text: root.title;
+                font-size: 18px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Rectangle {
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.fill-strong;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width * clamp(root.progress, 0.0, 1.0);
+                    height: parent.height;
+                    border-radius: 5px;
+                    background: Theme.primary;
+                }
+            }
+            Text {
+                text: root.status-text;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// Quick Play & Lyric/Video Preview Modal (matching #preview-modal)
+export component QuickPreviewModal inherits Rectangle {
+    in property <string> song-title;
+    in property <string> song-artist;
+    in property <string> lyrics-text;
+    in property <[KaraokeLineItem]> karaoke-lines;
+    in property <bool> has-word-highlight: false;
+    in property <color> bg-color: #0b1120;
+    in property <color> text-color: #ffffff;
+    in property <color> title-color: #38bdf8;
+    in property <color> highlight-color: #ffd84d;
+    in property <bool> has-bg-image: false;
+    in property <image> bg-image;
+    in property <bool> is-video: false;
+    in property <bool> has-video-frame: false;
+    in property <image> video-frame;
+    in property <bool> is-playing: false;
+    in property <float> current-time: 0;
+    in property <float> duration: 1;
+    in property <string> time-display: "00:00 / 00:00";
+
+    callback close-clicked();
+    callback fullscreen-clicked();
+    callback play-pause-clicked();
+    callback seek-time(float);
+    callback export-pptx-clicked();
+    callback export-video-clicked();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.close-clicked(); } }
+
+    Rectangle {
+        width: 640px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    AppButton {
+                        text: "✕";
+                        variant: "ghost";
+                        compact: true;
+                        clicked => { root.close-clicked(); }
+                    }
+                    AppButton {
+                        text: "מסך מלא";
+                        variant: "secondary";
+                        compact: true;
+                        clicked => { root.fullscreen-clicked(); }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: root.song-title;
+                        font-size: 18px;
+                        font-weight: 800;
+                        color: Theme.text;
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        text: root.song-artist;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+
+            // 16:9 preview box (real video or real stage background + lyrics)
+            Rectangle {
+                height: 290px;
+                border-radius: Theme.radius;
+                background: root.is-video ? #000000 : root.bg-color;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                clip: true;
+
+                if !root.is-video && root.has-bg-image: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.bg-image;
+                    image-fit: cover;
+                }
+                if root.is-video && root.has-video-frame: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.video-frame;
+                    image-fit: contain;
+                }
+                if !root.is-video: VerticalLayout {
+                    padding: 20px;
+                    alignment: center;
+                    spacing: 8px;
+
+                    if root.has-word-highlight && root.karaoke-lines.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        for line in root.karaoke-lines: HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            if line.is-rtl && line.unsung != "": Text {
+                                text: line.unsung;
+                                font-size: 22px;
+                                font-weight: 800;
+                                color: root.text-color;
+                            }
+                            if line.is-rtl && line.sung != "": Text {
+                                text: line.sung;
+                                font-size: 22px;
+                                font-weight: 800;
+                                color: root.highlight-color;
+                            }
+                            if !line.is-rtl && line.sung != "": Text {
+                                text: line.sung;
+                                font-size: 22px;
+                                font-weight: 800;
+                                color: root.highlight-color;
+                            }
+                            if !line.is-rtl && line.unsung != "": Text {
+                                text: line.unsung;
+                                font-size: 22px;
+                                font-weight: 800;
+                                color: root.text-color;
+                            }
+                        }
+                    }
+
+                    if !root.has-word-highlight || root.karaoke-lines.length == 0: Text {
+                        text: root.lyrics-text;
+                        font-size: 22px;
+                        font-weight: 800;
+                        color: root.text-color;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Player bar
+            HorizontalLayout {
+                spacing: 10px;
+                AppButton {
+                    text: root.is-playing ? "❚❚ השהה" : "▶ נגן";
+                    variant: "primary";
+                    compact: true;
+                    clicked => { root.play-pause-clicked(); }
+                }
+                SliderBar {
+                    horizontal-stretch: 1;
+                    y: (parent.height - 20px) / 2;
+                    minimum: 0;
+                    maximum: max(1.0, root.duration);
+                    value: root.current-time;
+                    changed(v) => { root.seek-time(v); }
+                }
+                Text {
+                    text: root.time-display;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "סרטון MP4";
+                    variant: "primary";
+                    clicked => { root.export-video-clicked(); }
+                }
+                AppButton {
+                    text: "מצגת PowerPoint";
+                    variant: "secondary";
+                    clicked => { root.export-pptx-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// Import Karaoke Video Modal (file / YouTube link / YouTube search)
+export component VideoImportModal inherits Rectangle {
+    in-out property <string> title-text;
+    in-out property <string> artist-text;
+    in-out property <string> active-pane: "file"; // "file" | "link" | "search"
+    in-out property <string> url-text;
+    in-out property <string> request-text;
+    in property <string> picked-file-name: "";
+    in property <bool> busy: false;
+    in property <string> progress-text: "";
+    in property <string> error-text: "";
+
+    callback close-clicked();
+    callback pick-file-clicked();
+    callback import-file-clicked();
+    callback import-url-clicked(string);
+    callback search-clicked(string);
+
+    background: Theme.overlay;
+    TouchArea {
+        clicked => {
+            if (!root.busy) { root.close-clicked(); }
+        }
+    }
+
+    Rectangle {
+        width: 560px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "ייבוא סרטון קריוקי";
+                font-size: 19px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+            Text {
+                text: "הסרטון נשמר ומוצג כמו שהוא בהופעה, במצגת ובסרטון המיוצא. אפשר להמיר אותו אחר כך לגרסה של האפליקציה.";
+                font-size: 12px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: "אמן / מבצע"; font-size: 11px; color: Theme.text-secondary; horizontal-alignment: right; }
+                    RtlInput { text <=> root.artist-text; placeholder: "למשל: רמי קלינשטיין"; enabled: !root.busy; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: "שם השיר"; font-size: 11px; color: Theme.text-secondary; horizontal-alignment: right; }
+                    RtlInput { text <=> root.title-text; placeholder: "למשל: עוד לא תמו כל פלאייך"; enabled: !root.busy; }
+                }
+            }
+
+            // Source tabs
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                AppButton {
+                    text: "חיפוש ביוטיוב";
+                    variant: root.active-pane == "search" ? "primary" : "secondary";
+                    compact: true;
+                    enabled: !root.busy;
+                    clicked => { root.active-pane = "search"; }
+                }
+                AppButton {
+                    text: "קישור ליוטיוב";
+                    variant: root.active-pane == "link" ? "primary" : "secondary";
+                    compact: true;
+                    enabled: !root.busy;
+                    clicked => { root.active-pane = "link"; }
+                }
+                AppButton {
+                    text: "קובץ MP4";
+                    variant: root.active-pane == "file" ? "primary" : "secondary";
+                    compact: true;
+                    enabled: !root.busy;
+                    clicked => { root.active-pane = "file"; }
+                }
+            }
+
+            if root.active-pane == "file": HorizontalLayout {
+                spacing: 8px;
+                AppButton {
+                    text: "ייבא";
+                    variant: "primary";
+                    enabled: !root.busy && root.picked-file-name != "";
+                    clicked => { root.import-file-clicked(); }
+                }
+                AppButton {
+                    text: root.picked-file-name != "" ? root.picked-file-name : "בחר קובץ MP4…";
+                    variant: "secondary";
+                    horizontal-stretch: 1;
+                    enabled: !root.busy;
+                    clicked => { root.pick-file-clicked(); }
+                }
+            }
+
+            if root.active-pane == "link": HorizontalLayout {
+                spacing: 8px;
+                AppButton {
+                    text: "הורד וייבא";
+                    variant: "primary";
+                    enabled: !root.busy && root.url-text != "";
+                    clicked => { root.import-url-clicked(root.url-text); }
+                }
+                RtlInput {
+                    horizontal-stretch: 1;
+                    text <=> root.url-text;
+                    ltr: true;
+                    placeholder: "https://www.youtube.com/watch?v=...";
+                    enabled: !root.busy;
+                }
+            }
+
+            if root.active-pane == "search": VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    AppButton {
+                        text: "מצא סרטון קריוקי";
+                        variant: "ai";
+                        enabled: !root.busy && root.title-text != "" && root.artist-text != "";
+                        clicked => { root.search-clicked(root.request-text); }
+                    }
+                    RtlInput {
+                        horizontal-stretch: 1;
+                        text <=> root.request-text;
+                        placeholder: "בקשה מיוחדת (לא חובה), למשל: acoustic";
+                        enabled: !root.busy;
+                    }
+                }
+                if root.title-text == "" || root.artist-text == "": Text {
+                    text: "לחיפוש יש למלא גם שם שיר וגם אמן.";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: right;
+                }
+            }
+
+            if root.busy && root.progress-text != "": Rectangle {
+                border-radius: Theme.radius-sm;
+                background: Theme.surface-raised;
+                border-width: 1px;
+                border-color: Theme.primary;
+                HorizontalLayout {
+                    padding: 12px;
+                    Text {
+                        text: "⏳ " + root.progress-text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.primary;
+                        horizontal-alignment: right;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if root.error-text != "": Text {
+                text: root.error-text;
+                font-size: 12px;
+                color: Theme.danger;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                AppButton {
+                    text: "סגור";
+                    variant: "secondary";
+                    enabled: !root.busy;
+                    clicked => { root.close-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// CSV Batch Import Modal
+export component CsvImportModal inherits Rectangle {
+    in property <string> picked-file-name: "";
+    in property <bool> running: false;
+    in property <bool> done: false;
+    in property <string> position-text: "0 מתוך 0";
+    in property <float> progress: 0;
+    in property <string> current-song: "";
+    in property <string> step-text: "";
+    in property <int> imported-count: 0;
+    in property <int> skipped-count: 0;
+    in property <int> failed-count: 0;
+    in property <string> failures-text: "";
+    in property <string> error-text: "";
+
+    callback close-clicked();
+    callback pick-file-clicked();
+    callback start-clicked();
+    callback cancel-job-clicked();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.close-clicked(); } }
+
+    Rectangle {
+        width: 560px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "ייבוא רשימת שירים מ-CSV";
+                font-size: 19px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+
+            if !root.running && !root.done: VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: "לכל שורה בקובץ (עמודות שיר / אמן, ועמודה אופציונלית של קישור יוטיוב) נמצא ונשמר סרטון קריוקי. שירים שכבר בספרייה מדולגים.";
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    horizontal-alignment: right;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    AppButton {
+                        text: "▶ התחל ייבוא";
+                        variant: "primary";
+                        enabled: root.picked-file-name != "";
+                        clicked => { root.start-clicked(); }
+                    }
+                    AppButton {
+                        text: root.picked-file-name != "" ? root.picked-file-name : "בחר קובץ CSV…";
+                        variant: "secondary";
+                        horizontal-stretch: 1;
+                        clicked => { root.pick-file-clicked(); }
+                    }
+                }
+            }
+
+            if root.running || root.done: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text { text: root.step-text; font-size: 12px; color: Theme.text-secondary; }
+                    Text { text: root.position-text; font-size: 13px; font-weight: 700; color: Theme.text; }
+                }
+                Rectangle {
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.fill-strong;
+                    clip: true;
+                    Rectangle {
+                        x: 0; y: 0;
+                        width: parent.width * clamp(root.progress, 0.0, 1.0);
+                        height: parent.height;
+                        border-radius: 5px;
+                        background: Theme.primary;
+                    }
+                }
+                if root.current-song != "": Text {
+                    text: root.current-song;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Chip { text: "נכשלו: " + root.failed-count; tone: "danger"; }
+                    Chip { text: "דולגו: " + root.skipped-count; tone: "neutral"; }
+                    Chip { text: "יובאו: " + root.imported-count; tone: "success"; }
+                }
+                if root.failures-text != "": Rectangle {
+                    border-radius: Theme.radius-sm;
+                    background: Theme.danger-soft;
+                    border-width: 1px;
+                    border-color: Theme.danger-border;
+                    VerticalLayout {
+                        padding: 10px;
+                        Text {
+                            text: root.failures-text;
+                            font-size: 11px;
+                            color: Theme.danger;
+                            horizontal-alignment: right;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.error-text != "": Text {
+                text: root.error-text;
+                font-size: 12px;
+                color: Theme.danger;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "סגור (ממשיך ברקע)";
+                    variant: "secondary";
+                    clicked => { root.close-clicked(); }
+                }
+                if root.running: AppButton {
+                    text: "עצור אחרי השיר הנוכחי";
+                    variant: "danger";
+                    clicked => { root.cancel-job-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// YouTube Search Results Picker Modal (shared by karaoke/singer/video-import search)
+export component SearchResultsModal inherits Rectangle {
+    in property <string> title: "תוצאות חיפוש ביוטיוב";
+    in property <string> action-label: "הורד";
+    in property <[SearchResultItem]> results;
+    callback cancel-clicked();
+    callback pick-clicked(string);
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 620px;
+        height: min(560px, content.preferred-height);
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+
+            Text {
+                text: root.title;
+                font-size: 18px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+
+            for item in root.results: Rectangle {
+                border-radius: Theme.radius;
+                background: item.is-top ? Theme.surface-hover : Theme.surface-raised;
+                border-width: item.is-top ? 2px : 1px;
+                border-color: item.is-top ? Theme.primary : Theme.border;
+
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    AppButton {
+                        y: (parent.height - 30px) / 2;
+                        text: root.action-label;
+                        variant: item.is-top ? "primary" : "secondary";
+                        compact: true;
+                        clicked => { root.pick-clicked(item.url); }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            if item.is-top: Chip { text: "מומלץ"; tone: "primary"; }
+                            Text {
+                                text: item.title;
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: item.channel + " · " + item.duration + " · " + item.views;
+                            font-size: 11px;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                AppButton {
+                    text: "ביטול";
+                    variant: "ghost";
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// AI Progress / Result Modal
+export component AiDialogModal inherits Rectangle {
+    in property <string> title;
+    in property <bool> busy: false;
+    in property <string> body-text;
+    in property <string> cost-text;
+    in property <bool> is-error: false;
+    callback close-clicked();
+
+    background: Theme.overlay;
+    TouchArea {
+        clicked => {
+            if (!root.busy) { root.close-clicked(); }
+        }
+    }
+
+    Rectangle {
+        width: 520px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                Chip { text: "AI"; tone: "ai"; }
+                Text {
+                    text: root.title;
+                    font-size: 18px;
+                    font-weight: 800;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: root.body-text;
+                font-size: 13px;
+                color: root.is-error ? Theme.danger : Theme.text-soft;
+                horizontal-alignment: right;
+                wrap: word-wrap;
+            }
+
+            if root.cost-text != "": Chip {
+                text: root.cost-text;
+                tone: "neutral";
+            }
+
+            if !root.busy: HorizontalLayout {
+                alignment: start;
+                AppButton {
+                    text: "סגור";
+                    variant: "primary";
+                    clicked => { root.close-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// Transcript Review Modal (heard vs. lyrics alignment + one-click "use heard" + inline edit)
+export component TranscriptReviewModal inherits Rectangle {
+    in property <string> summary-text;
+    in property <[TranscriptReviewItem]> items;
+    callback use-heard-clicked(int);
+    callback edit-word(int, string);
+    callback accept-all-clicked();
+    callback cancel-clicked();
+    callback apply-clicked();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 780px;
+        height: 620px;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                vertical-stretch: 0;
+                alignment: space-between;
+                Text { text: root.summary-text; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                Text { text: "בדיקת תמלול מול מילות השיר"; font-size: 19px; font-weight: 800; color: Theme.text; }
+            }
+
+            Text {
+                vertical-stretch: 0;
+                text: "ירוק = זהה למילה בשיר · אדום = התמלול שמע מילה אחרת (אפשר לבחור את מה שנשמע או לתקן ידנית — הזמנים נשמרים).";
+                font-size: 11px;
+                color: Theme.text-secondary;
+                horizontal-alignment: right;
+            }
+
+            tr-scroll := Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: max(self.height, tr-col.preferred-height);
+
+                tr-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 6px;
+                    alignment: start;
+
+                    for item in root.items: Rectangle {
+                        height: 44px;
+                        border-radius: Theme.radius-sm;
+                        background: item.matched ? Theme.success-soft : Theme.danger-soft;
+                        border-width: 1px;
+                        border-color: item.matched ? Theme.success : Theme.danger-border;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+
+                            if !item.matched && item.heard != "": AppButton {
+                                y: (parent.height - 30px) / 2;
+                                text: "בחר: " + item.heard;
+                                variant: "secondary";
+                                compact: true;
+                                clicked => { root.use-heard-clicked(item.index); }
+                            }
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: item.time-text != "" ? item.time-text : "—";
+                                tone: "neutral";
+                            }
+
+                            Text {
+                                width: 140px;
+                                text: item.heard != "" ? "נשמע: " + item.heard : "(לא נשמע)";
+                                font-size: 12px;
+                                color: item.matched ? Theme.success : Theme.danger;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                            }
+
+                            RtlInput {
+                                horizontal-stretch: 1;
+                                y: (parent.height - 36px) / 2;
+                                text: item.edited;
+                                edited(v) => { root.edit-word(item.index, v); }
+                            }
+
+                            Chip {
+                                y: (parent.height - 24px) / 2;
+                                text: "בית " + item.verse-num;
+                                tone: "neutral";
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 0;
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: "החל על השיר";
+                    variant: "primary";
+                    clicked => { root.apply-clicked(); }
+                }
+                AppButton {
+                    text: "קבל את כל ההצעות";
+                    variant: "secondary";
+                    clicked => { root.accept-all-clicked(); }
+                }
+                AppButton {
+                    text: "ביטול";
+                    variant: "ghost";
+                    clicked => { root.cancel-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+// Visual Color Picker Modal (swatches + R/G/B sliders + Hex)
+export component ColorPickerModal inherits Rectangle {
+    in property <string> field-label;
+    in-out property <float> red: 11;
+    in-out property <float> green: 17;
+    in-out property <float> blue: 32;
+    in-out property <string> hex-text: "#0B1120";
+    in property <color> preview-color: #0b1120;
+
+    callback rgb-changed(float, float, float);
+    callback hex-changed(string);
+    callback preset-clicked(string);
+    callback cancel-clicked();
+    callback confirm-clicked();
+
+    background: Theme.overlay;
+    TouchArea { clicked => { root.cancel-clicked(); } }
+
+    Rectangle {
+        width: 460px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: "בחירת צבע · " + root.field-label;
+                font-size: 18px;
+                font-weight: 800;
+                color: Theme.text;
+                horizontal-alignment: right;
+            }
+
+            // Preview swatch + Hex
+            HorizontalLayout {
+                spacing: 12px;
+                RtlInput {
+                    width: 120px;
+                    text <=> root.hex-text;
+                    ltr: true;
+                    edited(h) => { root.hex-changed(h); }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    border-radius: Theme.radius-sm;
+                    background: root.preview-color;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+            }
+
+            // Curated stage color swatches
+            HorizontalLayout {
+                spacing: 6px;
+                for hex in ["#0B1120", "#111827", "#1E1B4B", "#0F172A", "#1C1917", "#FFFFFF", "#F8FAFC", "#FEF08A"]: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: 6px;
+                    background:
+                        hex == "#0B1120" ? #0b1120 :
+                        hex == "#111827" ? #111827 :
+                        hex == "#1E1B4B" ? #1e1b4b :
+                        hex == "#0F172A" ? #0f172a :
+                        hex == "#1C1917" ? #1c1917 :
+                        hex == "#FFFFFF" ? #ffffff :
+                        hex == "#F8FAFC" ? #f8fafc : #fef08a;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.preset-clicked(hex); }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                for hex in ["#38BDF8", "#0EA5E9", "#A78BFA", "#EC4899", "#F59E0B", "#FFD84D", "#10B981", "#EF4444"]: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: 6px;
+                    background:
+                        hex == "#38BDF8" ? #38bdf8 :
+                        hex == "#0EA5E9" ? #0ea5e9 :
+                        hex == "#A78BFA" ? #a78bfa :
+                        hex == "#EC4899" ? #ec4899 :
+                        hex == "#F59E0B" ? #f59e0b :
+                        hex == "#FFD84D" ? #ffd84d :
+                        hex == "#10B981" ? #10b981 : #ef4444;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.preset-clicked(hex); }
+                    }
+                }
+            }
+
+            // R / G / B sliders
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "R " + round(root.red); width: 46px; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+                    SliderBar { horizontal-stretch: 1; minimum: 0; maximum: 255; value: root.red; changed(v) => { root.rgb-changed(v, root.green, root.blue); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "G " + round(root.green); width: 46px; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+                    SliderBar { horizontal-stretch: 1; minimum: 0; maximum: 255; value: root.green; changed(v) => { root.rgb-changed(root.red, v, root.blue); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "B " + round(root.blue); width: 46px; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+                    SliderBar { horizontal-stretch: 1; minimum: 0; maximum: 255; value: root.blue; changed(v) => { root.rgb-changed(root.red, root.green, v); } }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton { text: "אישור"; variant: "primary"; clicked => { root.confirm-clicked(); } }
+                AppButton { text: "ביטול"; variant: "ghost"; clicked => { root.cancel-clicked(); } }
+            }
+        }
+    }
+}
+
+// Desktop Self-Update Modal
+export component UpdateModal inherits Rectangle {
+    in property <bool> installing: false;
+    in property <string> status-text: "פורסמה גרסה חדשה של האפליקציה. להוריד ולהתקין אותה עכשיו? האפליקציה תיסגר ותיפתח מחדש.";
+    in property <string> error-text: "";
+    callback dismiss-clicked();
+    callback install-clicked();
+
+    background: Theme.overlay;
+    TouchArea {}
+
+    Rectangle {
+        width: 460px;
+        height: content.preferred-height;
+        border-radius: Theme.radius-lg;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text { text: "יש גרסה חדשה"; font-size: 19px; font-weight: 800; color: Theme.text; horizontal-alignment: right; }
+            Text { text: root.status-text; font-size: 13px; color: Theme.text-soft; horizontal-alignment: right; wrap: word-wrap; }
+            if root.error-text != "": Text { text: root.error-text; font-size: 12px; color: Theme.danger; horizontal-alignment: right; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                AppButton {
+                    text: root.installing ? "מוריד ומתקין..." : "הורד והתקן";
+                    variant: "primary";
+                    enabled: !root.installing;
+                    clicked => { root.install-clicked(); }
+                }
+                AppButton {
+                    text: "לא עכשיו";
+                    variant: "ghost";
+                    enabled: !root.installing;
+                    clicked => { root.dismiss-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component ToastBanner inherits Rectangle {
+    in property <string> message;
+    in property <string> kind: "info"; // "info" | "success" | "error"
+    callback dismiss();
+
+    height: 44px;
+    border-radius: Theme.radius;
+    background:
+        kind == "success" ? Theme.success :
+        kind == "error" ? Theme.danger :
+        Theme.surface-raised;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.dismiss(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+
+        Text {
+            text: root.message;
+            font-size: 13px;
+            font-weight: 700;
+            color: kind == "info" ? Theme.text : #0b0f19;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}

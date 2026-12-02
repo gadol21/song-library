@@ -96,13 +96,14 @@ fn main() {
         run_server(host, port);
         return;
     }
-    #[cfg(windows)]
+    #[cfg(feature = "slint-ui")]
     {
-        singalong::desktop::run();
+        let screenshot_dir = arg_value(&args, "--screenshot").map(std::path::PathBuf::from);
+        singalong::slint_ui::run(screenshot_dir);
     }
-    #[cfg(not(windows))]
+    #[cfg(not(feature = "slint-ui"))]
     {
-        singalong::log::info("No desktop window on this platform; starting the web server.");
+        singalong::log::info("Built without slint-ui; starting the web server.");
         config::init(config::default_home(false));
         run_server("0.0.0.0".into(), 8000);
     }
