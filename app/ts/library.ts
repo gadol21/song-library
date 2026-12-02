@@ -1,3 +1,4 @@
+import { errorDetail } from "./api.ts";
 import { bpmBadgeHtml, scheduleBpmPoll, setupBpmBadge } from "./bpm.ts";
 import { $, $one, icon } from "./dom.ts";
 import { exportSongPptx, exportSongVideo } from "./exports.ts";
@@ -17,7 +18,10 @@ import { convertVideoSong, editVideoSongDetails } from "./video-import.ts";
 export async function loadSongs(): Promise<void> {
   try {
     const res = await fetch("/api/songs");
-    app.songs = await res.json();
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בטעינת ספריית השירים"));
+    const songs = await res.json();
+    if (!Array.isArray(songs)) throw new Error("תגובה לא תקינה מהשרת");
+    app.songs = songs;
     renderSongCards(app.songs);
     renderSetlistAvailableSongs();
     scheduleBpmPoll();
@@ -153,10 +157,11 @@ export function renderSongCards(songs: Song[]): void {
 async function deleteSong(songId: string, songTitle: string): Promise<void> {
   if (!confirm(`האם אתה בטוח שברצונך למחוק את השיר "${songTitle}"?`)) return;
   try {
-    await fetch(`/api/songs/${songId}`, { method: "DELETE" });
+    const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה במחיקת השיר"));
     showToast("השיר נמחק בהצלחה", "success");
     loadSongs();
   } catch (err) {
-    showToast("שגיאה במחיקת השיר", "error");
+    showToast((err as Error).message || "שגיאה במחיקת השיר", "error");
   }
 }

@@ -63,6 +63,7 @@ export function setupStudio(): void {
   // Tap-to-Sync: Spacebar listener
   window.addEventListener("keydown", (e) => {
     if (app.activeTab !== "studio" || studio.timingNeeded) return;
+    if (document.querySelector(".modal.active")) return;
     // Don't trigger if user is typing in an input or textarea
     const target = e.target as HTMLElement;
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
@@ -79,6 +80,7 @@ export function setupStudio(): void {
   // A button that still has the focus (after a click or Tab) would also be activated by the Space key's release
   window.addEventListener("keyup", (e) => {
     if (app.activeTab !== "studio" || e.code !== "Space") return;
+    if (document.querySelector(".modal.active")) return;
     const target = e.target as HTMLElement;
     if (target.tagName === "BUTTON" && !target.closest("#verses-list")) e.preventDefault();
   });
@@ -190,7 +192,7 @@ function recordTapTimestamp(): void {
     audio.play();
   }
 
-  if (studio.nextUntimedIndex >= studio.verses.length) {
+  if (studio.nextUntimedIndex < 0 || studio.nextUntimedIndex >= studio.verses.length) {
     showToast("כל הבתים כבר תוזמנו! השיר מוכן.", "info");
     return;
   }

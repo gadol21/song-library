@@ -156,3 +156,11 @@ test("the last verse's own end wins over the fallback", () => {
     -1,
   );
 });
+
+test("playingVerseIndex skips untimed verses instead of coercing null to 0", () => {
+  const verses = [verse(1, "a", 2, 4), verse(2, "untimed"), verse(3, "c", 10, 14)];
+  const at = (time: number) => playingVerseIndex(verses, time, (v) => v.start_time! + 6);
+  assert.equal(at(0), -1);
+  assert.equal(at(5), 0); // runs until the next timed verse (verse 3 at 10)
+  assert.equal(at(10.5), 2);
+});

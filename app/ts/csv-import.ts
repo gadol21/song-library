@@ -36,8 +36,10 @@ async function openCsvImport(): Promise<void> {
   if (!$("csv-result").innerHTML) showCsvPane("start");
   // An import that is already running (the page was reloaded) is followed again
   try {
-    const active = await (await fetch("/api/songs/import-csv/active")).json();
-    if (active.job_id) followCsvJob(active.job_id, active.count);
+    const res = await fetch("/api/songs/import-csv/active");
+    if (!res.ok) return;
+    const active = await res.json();
+    if (!csvFollowing && active.job_id) followCsvJob(active.job_id, active.count);
   } catch (err) {
     /* the start pane is shown */
   }
@@ -118,7 +120,9 @@ async function followCsvJob(jobId: string, count: number): Promise<void> {
       csvStartedAt = Date.now() - status.elapsed_seconds * 1000;
       renderCsvStatus(status);
       if (status.state === "done") {
-        const result: CsvResult = await (await fetch(`/api/jobs/${jobId}/result`)).json();
+        const resultRes = await fetch(`/api/jobs/${jobId}/result`);
+        if (!resultRes.ok) throw new Error(await errorDetail(resultRes, "הייבוא נכשל"));
+        const result: CsvResult = await resultRes.json();
         renderCsvResult(result);
         loadSongs();
         showToast(`ייבוא הרשימה הסתיים: ${result.imported.length} שירים יובאו`, "success");

@@ -177,13 +177,16 @@ export function activeVerseIndex(verses: Verse[], time: number): number {
 }
 
 /**
- * The first verse that is playing at `time` in a song whose verses are all timed (as the library player and the live stage
- * show them): from its start to the next verse's start, the last one to its end (`fallbackEnd` when it has none). -1 if none.
+ * The first timed verse that is playing at `time` (as the library player and the live stage show them): from its start to
+ * the next timed verse's start, the last one to its end (`fallbackEnd` when it has none). Untimed verses are skipped. -1 if none.
  */
 export function playingVerseIndex(verses: Verse[], time: number, fallbackEnd: (verse: Verse) => number): number {
-  return verses.findIndex((v, idx) => {
-    const next = verses[idx + 1];
-    const end = next ? next.start_time! : v.end_time || fallbackEnd(v);
-    return time >= v.start_time! && time <= end;
-  });
+  const timed = verses.map((verse, index) => ({ verse, index })).filter(({ verse }) => isVerseTimed(verse));
+  for (let i = 0; i < timed.length; i++) {
+    const { verse, index } = timed[i]!;
+    const next = timed[i + 1];
+    const end = next ? next.verse.start_time! : verse.end_time || fallbackEnd(verse);
+    if (time >= verse.start_time! && time <= end) return index;
+  }
+  return -1;
 }

@@ -24,11 +24,22 @@ interface ModalPlayer {
 // The library player's lyrics box shows the song's own colors (as the live stage does); without them, the default panel
 let modalPlayer: ModalPlayer | null = null;
 
+function stopModalPlayer(): void {
+  if (modalPlayer?.frame !== null && modalPlayer?.frame !== undefined) {
+    cancelAnimationFrame(modalPlayer.frame);
+  }
+  modalPlayer = null;
+  const audio = $("modal-audio");
+  audio.onplay = null;
+  audio.ontimeupdate = null;
+  audio.onseeked = null;
+}
+
 export function setupPreviewModal(): void {
   $("modal-close-btn").addEventListener("click", () => {
     const modal = $("preview-modal");
     setModalFullscreen(false);
-    modalPlayer = null;
+    stopModalPlayer();
     modal.classList.remove("active");
     const audio = $("modal-audio");
     audio.pause();
@@ -42,6 +53,7 @@ export function setupPreviewModal(): void {
 }
 
 export function openPreviewModal(song: Song): void {
+  stopModalPlayer();
   const modal = $("preview-modal");
   $("modal-song-title").innerText = song.title;
   $("modal-song-artist").innerText = song.artist || "";
@@ -69,7 +81,7 @@ export function openPreviewModal(song: Song): void {
     return;
   }
 
-  audio.src = `/api/songs/${song.id}/audio`;
+  audio.src = `/api/songs/${encodeURIComponent(song.id)}/audio`;
   const player: ModalPlayer = { song, cache: { key: null, els: [] }, frame: null };
   modalPlayer = player;
   applyModalColors(song);

@@ -1,4 +1,4 @@
-import { sendJson } from "./api.ts";
+import { errorDetail, sendJson } from "./api.ts";
 import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
 import { $, $one, icon } from "./dom.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
@@ -6,7 +6,7 @@ import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
-import { moveItem, orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
+import { orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
 import { isVideoSong } from "./songs.ts";
 import { launchFullscreenFromSetlist } from "./stage.ts";
 import { app, perfState } from "./state.ts";
@@ -47,18 +47,24 @@ export function setupSetlist(): void {
   });
   $("btn-order-by-bpm").addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
-    const ids = perfState.current.song_ids || [];
+    const perf = perfState.current;
+    const ids = [...(perf.song_ids || [])];
     if (ids.length < 2) return;
     btn.disabled = true;
     try {
       // The tempos are kept in the songs (detected in the background, or corrected by the user): read the current ones
       const bpms: Record<string, number | null | undefined> = {};
       try {
-        for (const s of (await (await fetch("/api/songs")).json()) as Song[]) bpms[s.id] = s.bpm;
+        const res = await fetch("/api/songs");
+        if (!res.ok) throw new Error();
+        for (const s of (await res.json()) as Song[]) bpms[s.id] = s.bpm;
       } catch (err) {
         for (const s of app.songs) bpms[s.id] = s.bpm;
       }
-      perfState.current.song_ids = orderByBpm(ids, bpms);
+      if (perfState.current !== perf) return;
+      const cur = perf.song_ids || [];
+      if (cur.length !== ids.length || cur.some((id, i) => id !== ids[i])) return;
+      perf.song_ids = orderByBpm(ids, bpms);
       renderSetlistQueue();
       renderSetlistAvailableSongs();
       schedulePerformanceSave();
@@ -258,7 +264,10 @@ export function renderSetlistQueue(): void {
     perfState.current.song_ids = [];
   }
 
-  const selectedSongs = currentSetlistSongs();
+  const displayed = perfState.current.song_ids
+    .map((id, rawIdx) => ({ song: app.songs.find((s) => s.id === id), rawIdx }))
+    .filter((entry): entry is { song: Song; rawIdx: number } => !!entry.song);
+  const selectedSongs = displayed.map((entry) => entry.song);
 
   $("perf-count").innerText = String(selectedSongs.length);
   $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
@@ -280,7 +289,14 @@ export function renderSetlistQueue(): void {
     renderSetlistAvailableSongs();
     schedulePerformanceSave();
   };
-  selectedSongs.forEach((song, idx) => {
+  const swapRaw = (a: number, b: number) => {
+    const ids = perfState.current.song_ids;
+    const tmp = ids[a]!;
+    ids[a] = ids[b]!;
+    ids[b] = tmp;
+    changed();
+  };
+  displayed.forEach(({ song, rawIdx }, idx) => {
     const row = document.createElement("div");
     row.className = "row-item";
 
@@ -296,7 +312,7 @@ export function renderSetlistQueue(): void {
       <div class="row-actions">
         ${bpmBadgeHtml(song)}
         <button class="icon-btn icon-btn-sm btn-up" ${idx === 0 ? "disabled" : ""} title="העבר למעלה">${icon("up")}</button>
-        <button class="icon-btn icon-btn-sm btn-down" ${idx === selectedSongs.length - 1 ? "disabled" : ""} title="העבר למטה">${icon("down")}</button>
+        <button class="icon-btn icon-btn-sm btn-down" ${idx === displayed.length - 1 ? "disabled" : ""} title="העבר למטה">${icon("down")}</button>
         <button class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
       </div>
     `,
@@ -304,13 +320,13 @@ export function renderSetlistQueue(): void {
 
     setupBpmBadge(row, song);
     $one(".btn-up", row).onclick = () => {
-      if (moveItem(perfState.current.song_ids, idx, -1)) changed();
+      if (idx > 0) swapRaw(rawIdx, displayed[idx - 1]!.rawIdx);
     };
     $one(".btn-down", row).onclick = () => {
-      if (moveItem(perfState.current.song_ids, idx, 1)) changed();
+      if (idx + 1 < displayed.length) swapRaw(rawIdx, displayed[idx + 1]!.rawIdx);
     };
     $one(".btn-remove", row).onclick = () => {
-      perfState.current.song_ids.splice(idx, 1);
+      perfState.current.song_ids.splice(rawIdx, 1);
       changed();
     };
 
@@ -385,7 +401,10 @@ async function persistPerformance(perf: Performance): Promise<Performance | null
     return saved;
   } catch (err) {
     console.error("Error saving performance", err);
-    if (perf === perfState.current) setPerformanceSaveStatus("error");
+    if (perf === perfState.current) {
+      perfDirty = true;
+      setPerformanceSaveStatus("error");
+    }
     showToast("שגיאה בשמירת ההופעה", "error");
     return null;
   }
@@ -394,6 +413,7 @@ async function persistPerformance(perf: Performance): Promise<Performance | null
 // The exports read the performance from disk, so the last change has to be stored first
 async function performanceSavedForExport(): Promise<boolean> {
   await flushPerformanceSave();
+  if (perfDirty) return false;
   if (!perfState.current.id) {
     showToast("הוסף שירים להופעה לפני הייצוא", "error");
     return false;
@@ -408,12 +428,12 @@ async function exportPerformancePptx(): Promise<void> {
   showToast("מייצר מצגת PowerPoint לכל השירים בהופעה...", "info");
   try {
     const res = await sendJson("/api/export/pptx", "POST", { performance_id: perfState.current.id, ...options });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה ביצירת המצגת להופעה"));
     const data: ExportResult = await res.json();
-    if (data.download_url) {
-      await deliverDownload(data, `המצגת נוצרה בהצלחה (${data.song_count} שירים)!`);
-    }
+    if (!data.download_url) throw new Error(data.detail || "שגיאה ביצירת המצגת להופעה");
+    await deliverDownload(data, `המצגת נוצרה בהצלחה (${data.song_count} שירים)!`);
   } catch (err) {
-    showToast("שגיאה ביצירת המצגת להופעה", "error");
+    showToast((err as Error).message || "שגיאה ביצירת המצגת להופעה", "error");
   }
 }
 

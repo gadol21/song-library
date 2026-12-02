@@ -63,7 +63,14 @@ export interface WordFillCache {
 
 // A verse with word timing: every word that has started is colored, like the exported video.
 // `cache` belongs to the caller's box; `isEditing(wordRef)` marks the word open in the word editor.
-export function renderWordFill(box: HTMLElement, verse: VerseWithWords, curTime: number, cache: WordFillCache, isEditing?: (ref: WordRef) => boolean): void {
+export function renderWordFill(
+  box: HTMLElement,
+  verse: VerseWithWords,
+  curTime: number,
+  cache: WordFillCache,
+  isEditing?: (ref: WordRef) => boolean,
+  untapped = Infinity,
+): void {
   const words = verseWords(verse);
   // NUL between words so changing word boundaries (e.g. "a" + "-" -> "a -") always invalidates the cached spans
   const key = `${verse.id}|${verse.lines.map((l) => l.words.map((w) => w.text).join("\0")).join("\n")}`;
@@ -73,7 +80,6 @@ export function renderWordFill(box: HTMLElement, verse: VerseWithWords, curTime:
     cache.key = key;
     cache.els = Array.from(box.querySelectorAll<HTMLElement>(".pw"));
   }
-  const untapped = firstUntappedWord(verse);
   cache.els.forEach((el, i) => {
     // The word fills in gradually from its start to its end (--fill is the colored share of the word)
     const { start_time: start, end_time: end } = words[i]!.word;
@@ -89,7 +95,14 @@ const previewWords: WordFillCache = { key: null, els: [] };
 
 function renderPreviewWords(box: HTMLElement, verse: VerseWithWords, curTime: number): void {
   const sel = selectedWordContext();
-  renderWordFill(box, verse, curTime, previewWords, (ref) => !!sel && sel.verse === verse && sel.ref.li === ref.li && sel.ref.wi === ref.wi);
+  renderWordFill(
+    box,
+    verse,
+    curTime,
+    previewWords,
+    (ref) => !!sel && sel.verse === verse && sel.ref.li === ref.li && sel.ref.wi === ref.wi,
+    firstUntappedWord(verse),
+  );
 }
 
 // Mark the words of the open verse editor that have started (and the one being sung now)
