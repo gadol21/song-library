@@ -18,6 +18,7 @@ import {
   takeToken,
   tokenStarts,
   unlinkAt,
+  useHeard,
 } from "./transcript-review.ts";
 import type { Placed, Review } from "./transcript-review.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -162,6 +163,7 @@ function chip(text: string, time: string, g: number | null, extra = ""): SafeHtm
 function boxHtml(r: Review, p: Placed, starts: number[]): SafeHtml {
   const { group } = p;
   const words = r.heard.slice(p.firstHeard, p.firstHeard + group.heard);
+  const heardText = words.map((w) => w.text).join(" ");
   const tokenIndexes = Array.from({ length: group.tokens }, (_, k) => p.firstToken + k);
   const hasNextHeard = r.groups.slice(p.index + 1).some((g) => g.heard > 0);
   const hasNextToken = r.groups.slice(p.index + 1).some((g) => g.tokens > 0);
@@ -170,6 +172,13 @@ function boxHtml(r: Review, p: Placed, starts: number[]): SafeHtml {
       ? html`<p class="tr-box-note">המילה הזו לא נמצאה בשיר, ולכן היא לא משפיעה על התוצאה. אפשר לחבר אותה למילה שליד.</p>`
       : html`<div class="tr-inputs">${tokenIndexes.map((ti) => html`<input dir="rtl" data-token="${ti}" value="${r.tokens[ti]!.text}" />`)}</div>
           <div class="tr-times">${tokenIndexes.map((ti, k) => html`<span>${k >= group.heard ? "~" : ""}${wordTime(starts[ti]!)}</span>`)}</div>`;
+  const useHeardBtn =
+    p.status === "fix"
+      ? html`<button type="button" class="btn btn-sm tr-use-heard" data-act="use-heard" data-g="${p.index}">
+          ${icon("check")}
+          <span>${group.heard > 1 ? "בחר במילים שנשמעו:" : "בחר במילה שנשמעה:"} <b>${heardText}</b></span>
+        </button>`
+      : null;
   const buttons: SafeHtml[] = [];
   if (hasNextHeard) buttons.push(html`<button type="button" class="btn btn-secondary btn-sm" data-act="join" data-g="${p.index}">חבר עם המילה הבאה</button>`);
   if (group.heard > 1)
@@ -182,12 +191,13 @@ function boxHtml(r: Review, p: Placed, starts: number[]): SafeHtml {
     buttons.push(html`<button type="button" class="btn btn-secondary btn-sm" data-act="drop" data-g="${p.index}">המילה הזו לא בשיר</button>`);
   return html`<div class="tr-box" data-box>
     <h4>${group.tokens === 0 ? "מילה שלא בשיר" : "מה המילה הנכונה?"}</h4>
-    <div class="tr-box-heard">שמענו: <b>${words.map((w) => w.text).join(" ")}</b> · הזמן נשמר: ${wordTime(words[0]!.start)}</div>
+    <div class="tr-box-heard">שמענו: <b>${heardText}</b> · הזמן נשמר: ${wordTime(words[0]!.start)}</div>
     ${inputs}
     <div class="tr-box-ok">
       ${group.tokens > 0 ? html`<button type="button" class="btn btn-primary btn-sm" data-act="ok" data-g="${p.index}">אישור (Enter)</button>` : null}
       <button type="button" class="btn btn-secondary btn-sm" data-play="${p.firstHeard}">${icon("play")} השמע</button>
     </div>
+    ${useHeardBtn}
     ${buttons.length > 0 ? html`<div class="tr-box-more"><span>אם זה לא מילה אחת:</span>${buttons}</div>` : null}
   </div>`;
 }
@@ -338,7 +348,10 @@ function onClick(e: MouseEvent): void {
   } else if (d.act !== undefined) {
     const g = Number(d.g);
     if (d.act === "ok") return confirmBox(g);
-    if (d.act === "join") {
+    if (d.act === "use-heard") {
+      useHeard(review, g);
+      open = null;
+    } else if (d.act === "join") {
       linkWithNext(review, g);
       open = null;
     } else if (d.act === "unjoin") {

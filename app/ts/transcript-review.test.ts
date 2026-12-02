@@ -4,6 +4,7 @@ import { round2 } from "./format.ts";
 import type { Verse } from "./types.ts";
 import {
   acceptAll,
+  acceptGroup,
   alignGroups,
   applyReview,
   dropGroupWords,
@@ -18,6 +19,7 @@ import {
   tokenStarts,
   tokensOf,
   unlinkAt,
+  useHeard,
 } from "./transcript-review.ts";
 
 // The song this was made for: Scribe heard some words wrong (and ran two words together or split them) but the times are right
@@ -323,4 +325,113 @@ test("a last word that was heard to end almost at once still lasts 0.3 s, and on
   assert.equal(vs[0]!.lines![0]!.words[0]!.end_time, 1.3);
   const missing = vs[1]!.lines![0]!.words[0]!;
   assert.equal(round2(missing.end_time - missing.start_time), 0.8);
+});
+
+test("useHeard replaces a mismatching lyric word with the heard word, keeping punctuation and timing", () => {
+  const vs = verses();
+  const review = startReview(vs, transcript);
+  const g = placed(review).find((p) => review.heard[p.firstHeard]?.text === "הר")!;
+  assert.equal(g.status, "fix");
+  const beforePending = pendingCount(review);
+  useHeard(review, g.index);
+  assert.equal(review.tokens[g.firstToken]!.text, "הר,");
+  assert.equal(placed(review)[g.index]!.status, "ok");
+  assert.equal(pendingCount(review), beforePending - 1);
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, [1]);
+  assert.equal(vs[1]!.text.split("\n")[1], "דגלנו הר, נכון,");
+  assert.equal(vs[1]!.lines![1]!.words[1]!.text, "הר,");
+  assert.equal(vs[1]!.lines![1]!.words[1]!.start_time, 25.54);
+});
+
+test("useHeard on a 2:1 group replaces the lyric word with both heard words and keeps later edits and acceptances aligned", () => {
+  const vs: Verse[] = [{ id: 1, text: "אחד שתיים, שלוש ארבע", start_time: null, end_time: null }];
+  const word = (text: string, start: number, end: number) => ({ text, start, end, type: "word" });
+  const review = {
+    heard: heardWordsOf({
+      offset_seconds: 0.2,
+      response: { words: [word("אחד", 1, 1.4), word("שתי", 2, 2.4), word("מילים", 3, 3.4), word("שלוש", 4, 4.4), word("חמש", 5, 5.4)] },
+    }),
+    tokens: tokensOf(vs),
+    groups: [
+      { heard: 1, tokens: 1 },
+      { heard: 2, tokens: 1 },
+      { heard: 1, tokens: 1 },
+      { heard: 1, tokens: 1 },
+    ],
+    edited: new Set<number>(),
+    accepted: new Set<string>(),
+  };
+  editToken(review, 2, "שלושה");
+  acceptGroup(review, 3);
+  useHeard(review, 1);
+
+  assert.deepEqual(
+    review.tokens.map((t) => t.text),
+    ["אחד", "שתי", "מילים,", "שלושה", "ארבע"],
+  );
+  assert.equal(placed(review)[1]!.status, "ok");
+  assert.equal(placed(review)[3]!.accepted, true);
+  assert.equal(review.edited.has(3), true);
+  assert.deepEqual(tokenStarts(review), [1, 2, 3, 4, 5]);
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, [0]);
+  assert.equal(vs[0]!.text, "אחד שתי מילים, שלושה ארבע");
+});
+
+test("useHeard on a 1:2 group collapses both lyric words into the single heard word and shifts later state", () => {
+  const vs: Verse[] = [{ id: 1, text: 'אחד "לא יודע", טוב', start_time: null, end_time: null }];
+  const word = (text: string, start: number, end: number) => ({ text, start, end, type: "word" });
+  const review = {
+    heard: heardWordsOf({
+      offset_seconds: 0.2,
+      response: { words: [word("אחד", 1, 1.4), word("אולי", 2, 2.5), word("רע", 3, 3.4)] },
+    }),
+    tokens: tokensOf(vs),
+    groups: [
+      { heard: 1, tokens: 1 },
+      { heard: 1, tokens: 2 },
+      { heard: 1, tokens: 1 },
+    ],
+    edited: new Set<number>(),
+    accepted: new Set<string>(),
+  };
+  acceptGroup(review, 2);
+  useHeard(review, 1);
+
+  assert.deepEqual(
+    review.tokens.map((t) => t.text),
+    ["אחד", '"אולי",', "טוב"],
+  );
+  assert.equal(placed(review)[1]!.status, "ok");
+  assert.equal(placed(review)[2]!.accepted, true);
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, [0]);
+  assert.equal(vs[0]!.text, 'אחד "אולי", טוב');
+  assert.deepEqual(
+    vs[0]!.lines![0]!.words.map((w) => [w.text, w.start_time]),
+    [
+      ["אחד", 1],
+      ['"אולי",', 2],
+      ["טוב", 3],
+    ],
+  );
+});
+
+test("useHeard is a no-op for extra or missing groups", () => {
+  const review = startReview([{ text: "אחד שתיים" }], {
+    offset_seconds: 0.2,
+    response: { words: [{ text: "אחד", start: 1, end: 1.5, type: "word" }] },
+  });
+  review.groups = [
+    { heard: 1, tokens: 0 },
+    { heard: 0, tokens: 2 },
+  ];
+  useHeard(review, 0);
+  useHeard(review, 1);
+  assert.deepEqual(
+    review.tokens.map((t) => t.text),
+    ["אחד", "שתיים"],
+  );
+  assert.equal(review.edited.size, 0);
 });
