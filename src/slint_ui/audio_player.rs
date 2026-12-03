@@ -283,6 +283,8 @@ impl PlaybackShared {
 /// Native audio player with streaming background decode, real-time resampling,
 /// sample-accurate playback position, and headless wall-clock fallback.
 pub struct AudioPlayer {
+    #[cfg(windows)]
+    win_media: Option<super::win_media::WinMediaPlayer>,
     buffer: Option<Arc<AudioBuffer>>,
     decode_cancel: Option<Arc<AtomicBool>>,
     shared: Option<Arc<PlaybackShared>>,
@@ -317,6 +319,8 @@ impl AudioPlayer {
     pub fn new() -> Self {
         let now = Instant::now();
         Self {
+            #[cfg(windows)]
+            win_media: None,
             buffer: None,
             decode_cancel: None,
             shared: None,
@@ -340,6 +344,10 @@ impl AudioPlayer {
     }
 
     pub fn clear(&mut self) {
+        #[cfg(windows)]
+        {
+            self.win_media = None;
+        }
         self.cancel_decode();
         self.stop_stream();
         self.buffer = None;
@@ -357,12 +365,86 @@ impl AudioPlayer {
         self.fallback_duration = duration.max(1.0);
     }
 
-    /// Starts streaming-decoding `path` on a background thread (or attaches immediately
-    /// from the in-memory PCM cache). Never blocks the UI thread on file decode or resampling.
+    /// Opens an MP4 video file with synchronized audio+video.
+    /// On Windows, uses native Media Foundation (`IMFMediaEngine`) in one engine;
+    /// on other platforms (or if Media Foundation fails), falls back to async audio decode.
+    pub fn load_video_async(&mut self, path: &Path, fallback_duration: f64) -> bool {
+        #[cfg(windows)]
+        {
+            self.clear();
+            match super::win_media::WinMediaPlayer::open_file(path, true, fallback_duration) {
+                Ok(wm) => {
+                    self.win_media = Some(wm);
+                    self.fallback_duration = fallback_duration.max(0.1);
+                    return true;
+                }
+                Err(e) => {
+                    crate::log::warn(&format!(
+                        "Windows Media Foundation video open failed, falling back: {}",
+                        e
+                    ));
+                }
+            }
+        }
+        self.load_file_async(path, fallback_duration)
+    }
+
+    /// True when the native OS media engine is serving synchronized video frames directly.
+    pub fn has_native_video(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.win_media.as_ref().is_some_and(|w| w.has_video())
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    /// Polls the latest synchronized video frame from the native OS media engine (Windows).
+    pub fn current_video_frame(&mut self) -> Option<slint::Image> {
+        #[cfg(windows)]
+        {
+            self.win_media.as_mut().and_then(|w| w.poll_video_frame())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    /// Starts playback loading for `path` without blocking the UI thread.
+    /// On Windows, opens via native Media Foundation (`IMFMediaEngine`, instant streaming + seek);
+    /// on other platforms (or fallback), stream-decodes on a background thread with an LRU cache.
     ///
     /// Returns `true` if the file exists and loading started (or hit cache), or `false` if the
     /// file is missing (in which case the player falls back to `fallback_duration` silence).
     pub fn load_file_async(&mut self, path: &Path, fallback_duration: f64) -> bool {
+        #[cfg(windows)]
+        {
+            self.clear();
+            if !path.exists() {
+                self.fallback_duration = fallback_duration.max(1.0);
+                return false;
+            }
+            match super::win_media::WinMediaPlayer::open_file(path, false, fallback_duration) {
+                Ok(wm) => {
+                    self.win_media = Some(wm);
+                    self.fallback_duration = fallback_duration.max(0.1);
+                    return true;
+                }
+                Err(e) => {
+                    crate::log::warn(&format!(
+                        "Windows Media Foundation audio open failed, falling back to cpal: {}",
+                        e
+                    ));
+                }
+            }
+        }
+        self.load_file_async_cpal(path, fallback_duration)
+    }
+
+    fn load_file_async_cpal(&mut self, path: &Path, fallback_duration: f64) -> bool {
         self.cancel_decode();
         self.stop_stream();
         self.shared = None;
@@ -415,6 +497,17 @@ impl AudioPlayer {
     }
 
     pub fn load_file(&mut self, path: &Path) -> Result<f64, String> {
+        #[cfg(windows)]
+        {
+            self.clear();
+            let probe_dur = audio::probe_duration(path).max(0.1);
+            if let Ok(wm) = super::win_media::WinMediaPlayer::open_file(path, false, probe_dur) {
+                let dur = wm.duration();
+                self.win_media = Some(wm);
+                self.fallback_duration = dur.max(0.1);
+                return Ok(dur);
+            }
+        }
         if let Some(key) = FileCacheKey::from_path(path) {
             if let Some(cached) = cache_get(&key) {
                 return Ok(self.attach_buffer(cached));
@@ -434,6 +527,26 @@ impl AudioPlayer {
         } else {
             format!(".{}", ext)
         };
+        #[cfg(windows)]
+        {
+            self.clear();
+            let tmp = tempfile::Builder::new().suffix(&ext).tempfile().ok();
+            let probed = tmp
+                .as_ref()
+                .and_then(|t| {
+                    std::fs::write(t.path(), bytes)
+                        .ok()
+                        .map(|_| audio::probe_duration(t.path()))
+                })
+                .unwrap_or(0.1);
+            if let Ok(wm) = super::win_media::WinMediaPlayer::open_bytes(bytes, &ext, false, probed)
+            {
+                let dur = wm.duration();
+                self.win_media = Some(wm);
+                self.fallback_duration = dur.max(0.1);
+                return Ok(dur);
+            }
+        }
         let tmp = tempfile::Builder::new()
             .suffix(&ext)
             .tempfile()
@@ -449,6 +562,10 @@ impl AudioPlayer {
     }
 
     fn attach_buffer(&mut self, buf: Arc<AudioBuffer>) -> f64 {
+        #[cfg(windows)]
+        {
+            self.win_media = None;
+        }
         self.cancel_decode();
         self.stop_stream();
         let dur = buf.duration_seconds();
@@ -464,10 +581,18 @@ impl AudioPlayer {
     }
 
     pub fn has_pcm(&self) -> bool {
+        #[cfg(windows)]
+        if self.win_media.is_some() {
+            return true;
+        }
         self.buffer.is_some()
     }
 
     pub fn duration(&self) -> f64 {
+        #[cfg(windows)]
+        if let Some(wm) = &self.win_media {
+            return wm.duration();
+        }
         if let Some(sh) = &self.shared {
             sh.duration_seconds()
         } else if let Some(buf) = &self.buffer {
@@ -480,6 +605,11 @@ impl AudioPlayer {
     pub fn set_range(&mut self, from: f64, to: Option<f64>) {
         self.range_from = from.max(0.0);
         self.range_to = to;
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            wm.set_range(from, to);
+            return;
+        }
         if let Some(sh) = &self.shared {
             sh.set_end_seconds(to);
         }
@@ -494,6 +624,11 @@ impl AudioPlayer {
     }
 
     pub fn play(&mut self) {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            wm.play();
+            return;
+        }
         self.fallback_finished = false;
         let effective_end = self.range_to.unwrap_or_else(|| self.duration());
         if effective_end > 0.1 && self.current_time() >= (effective_end - 0.05).max(self.range_from)
@@ -522,6 +657,11 @@ impl AudioPlayer {
     }
 
     pub fn pause(&mut self) {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            wm.pause();
+            return;
+        }
         if let Some(sh) = &self.shared {
             sh.playing.store(false, Ordering::Relaxed);
             self.fallback_pos = sh.current_seconds();
@@ -532,6 +672,11 @@ impl AudioPlayer {
     }
 
     pub fn seek(&mut self, seconds: f64) {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            wm.seek(seconds);
+            return;
+        }
         let dur = self.duration();
         let clamped = if dur > 0.0 {
             let max_t = self.range_to.unwrap_or(dur).max(self.range_from);
@@ -551,6 +696,10 @@ impl AudioPlayer {
     }
 
     pub fn is_playing(&mut self) -> bool {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            return wm.is_playing();
+        }
         if let Some(sh) = &self.shared {
             sh.playing.load(Ordering::Relaxed)
         } else {
@@ -560,6 +709,10 @@ impl AudioPlayer {
     }
 
     pub fn current_time(&mut self) -> f64 {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            return wm.current_time();
+        }
         if let Some(sh) = &self.shared {
             let raw = sh.current_seconds();
             if sh.playing.load(Ordering::Relaxed) {
@@ -587,6 +740,10 @@ impl AudioPlayer {
 
     /// Returns true once when playback naturally reaches the end of the track/cut range.
     pub fn take_finished(&mut self) -> bool {
+        #[cfg(windows)]
+        if let Some(wm) = &mut self.win_media {
+            return wm.take_finished();
+        }
         if let Some(sh) = &self.shared {
             sh.finished.swap(false, Ordering::Relaxed)
         } else {
@@ -1172,10 +1329,10 @@ mod tests {
 
         let mut player = AudioPlayer::new();
         let t0 = Instant::now();
-        assert!(player.load_file_async(tmp.path(), 1.0));
+        assert!(player.load_file_async_cpal(tmp.path(), 1.0));
         assert!(
             t0.elapsed().as_millis() < 100,
-            "load_file_async took {:?}",
+            "load_file_async_cpal took {:?}",
             t0.elapsed()
         );
         assert!(player.has_pcm());
@@ -1195,10 +1352,17 @@ mod tests {
 
         // Second load should hit the LRU cache immediately with done=true
         let mut player2 = AudioPlayer::new();
-        assert!(player2.load_file_async(tmp.path(), 1.0));
+        assert!(player2.load_file_async_cpal(tmp.path(), 1.0));
         assert!(player2
             .buffer
             .as_ref()
             .is_some_and(|b| b.done.load(Ordering::Acquire)));
+
+        // Public load_file_async (Media Foundation on Windows, cpal elsewhere) starts immediately
+        let mut player3 = AudioPlayer::new();
+        let t1 = Instant::now();
+        assert!(player3.load_file_async(tmp.path(), 1.0));
+        assert!(t1.elapsed().as_millis() < 250);
+        assert!(player3.has_pcm());
     }
 }

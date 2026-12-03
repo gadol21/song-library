@@ -814,8 +814,10 @@ pub fn load_stage_song_media(state: &mut AppState, autoplay: bool) {
     let is_video = song.source.as_deref() == Some("video");
     if is_video {
         if let Some(vpath) = storage::video_path(&song.id) {
-            state.stage.player.load_file_async(&vpath, fallback_dur);
-            state.stage.video.open(&vpath);
+            state.stage.player.load_video_async(&vpath, fallback_dur);
+            if !state.stage.player.has_native_video() {
+                state.stage.video.open(&vpath);
+            }
         } else {
             state.stage.player.set_silence_duration(fallback_dur);
         }
@@ -850,8 +852,13 @@ pub fn sync_stage_ui(ui: &AppWindow, state: &mut AppState) {
 
     ui.set_stage_is_video_song(is_video);
     if is_video {
-        state.stage.video.set_time(t, false);
-        if let Some(img) = state.stage.video.current_image() {
+        let frame = if state.stage.player.has_native_video() {
+            state.stage.player.current_video_frame()
+        } else {
+            state.stage.video.set_time(t, false);
+            state.stage.video.current_image()
+        };
+        if let Some(img) = frame {
             ui.set_stage_has_video_frame(true);
             ui.set_stage_video_frame(img);
         } else {
@@ -983,8 +990,13 @@ pub fn sync_preview_modal(ui: &AppWindow, state: &mut AppState) {
     );
 
     if is_video {
-        state.preview.video.set_time(t, false);
-        if let Some(img) = state.preview.video.current_image() {
+        let frame = if state.preview.player.has_native_video() {
+            state.preview.player.current_video_frame()
+        } else {
+            state.preview.video.set_time(t, false);
+            state.preview.video.current_image()
+        };
+        if let Some(img) = frame {
             ui.set_preview_modal_has_video_frame(true);
             ui.set_preview_modal_video_frame(img);
         } else {

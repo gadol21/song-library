@@ -4836,6 +4836,8 @@ dependencies = [
  "tokio-tungstenite",
  "ttf-parser",
  "unicode-general-category",
+ "windows",
+ "windows-core",
  "winresource",
  "zip",
 ]

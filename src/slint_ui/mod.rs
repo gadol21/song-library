@@ -10,6 +10,7 @@ pub mod importers;
 pub mod state;
 pub mod verses;
 pub mod video_player;
+pub mod win_media;
 
 #[cfg(test)]
 mod tests;
@@ -231,13 +232,21 @@ fn tick_ui(ui: &AppWindow, st: &mut AppState) {
     }
 
     // 8. Quick Preview Modal playback
-    if st.preview.open && (st.preview.player.is_playing() || st.preview.video.is_open()) {
+    if st.preview.open
+        && (st.preview.player.is_playing()
+            || st.preview.video.is_open()
+            || st.preview.player.has_native_video())
+    {
         let _ = st.preview.player.take_finished();
         sync_preview_modal(ui, st);
     }
 
     // 9. Fullscreen Live Stage playback + auto-advance to next song
-    if st.stage.open && (st.stage.player.is_playing() || st.stage.video.is_open()) {
+    if st.stage.open
+        && (st.stage.player.is_playing()
+            || st.stage.video.is_open()
+            || st.stage.player.has_native_video())
+    {
         if st.stage.player.take_finished() && st.stage.song_index + 1 < st.stage.songs.len() {
             st.stage.song_index += 1;
             st.stage.verse_index = 0;
@@ -423,8 +432,10 @@ fn wire_library_callbacks(
             };
             if is_video {
                 if let Some(vpath) = storage::video_path(&song.id) {
-                    prev.player.load_file_async(&vpath, fallback_dur);
-                    prev.video.open(&vpath);
+                    prev.player.load_video_async(&vpath, fallback_dur);
+                    if !prev.player.has_native_video() {
+                        prev.video.open(&vpath);
+                    }
                 } else {
                     prev.player.set_silence_duration(fallback_dur);
                 }
