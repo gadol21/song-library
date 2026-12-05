@@ -22,6 +22,17 @@ export type TimingVersions = Partial<Record<TimingSource, TimingVersion>>;
 
 export type ForcedAlignmentLevel = "good" | "partial" | "poor";
 
+export type ForcedAlignmentWordStatus = "ok" | "mismatch" | "collapsed" | "unheard";
+
+export interface ForcedAlignmentWordQuality {
+  text: string;
+  status: ForcedAlignmentWordStatus;
+  fa_start: number | null;
+  fa_end: number | null;
+  scribe_start: number | null;
+  scribe_end: number | null;
+}
+
 export interface ForcedAlignmentLineIssue {
   verse?: number;
   line: number;
@@ -38,6 +49,7 @@ export interface ForcedAlignmentVerseQuality {
   agreeing_anchors: number;
   reason: string;
   unfitted_lines: ForcedAlignmentLineIssue[];
+  lines?: ForcedAlignmentWordQuality[][];
 }
 
 export interface ForcedAlignmentQuality {
@@ -52,6 +64,23 @@ export interface ForcedAlignmentQuality {
   unfitted_verses: number[];
   unfitted_lines: ForcedAlignmentLineIssue[];
   verses: ForcedAlignmentVerseQuality[];
+}
+
+/** Counts ok, mismatch (diverged from Scribe), and bad (collapsed/unheard) words across all verses */
+export function countWordStatuses(q: ForcedAlignmentQuality): { ok: number; mismatch: number; bad: number } {
+  let ok = 0;
+  let mismatch = 0;
+  let bad = 0;
+  for (const v of q.verses) {
+    for (const line of v.lines ?? []) {
+      for (const w of line) {
+        if (w.status === "ok") ok++;
+        else if (w.status === "mismatch") mismatch++;
+        else bad++;
+      }
+    }
+  }
+  return { ok, mismatch, bad };
 }
 
 const FA_REASON_HE: Record<string, string> = {

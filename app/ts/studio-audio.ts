@@ -9,6 +9,7 @@ import { updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
+import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
 
@@ -153,6 +154,7 @@ function setSinger(file: File, url: string | null, autosave = true): void {
   if (studio.karaokeDerived && (studio.karaokeFile || hadSinger)) studio.karaokeStale = true;
   updateAudioUi();
   void refreshTranscriptReview(true);
+  void refreshForcedAlignmentReview(true);
   if (autosave) scheduleSongSave(true);
 }
 

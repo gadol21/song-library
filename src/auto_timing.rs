@@ -112,6 +112,73 @@ fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f6
     Some((offset, agreement))
 }
 
+/// Build the Forced Alignment quality review and both timing versions from a saved `transcript.json` and the song's
+/// current verses (returns `None` when no Forced Alignment is stored or the lyrics no longer match it).
+pub fn review_from_transcript(verses: &[String], transcript: &Value) -> Option<Value> {
+    if verses.is_empty() {
+        return None;
+    }
+    let stored_lyrics = transcript
+        .get("forced_alignment_lyrics_sha256")
+        .and_then(Value::as_str)?;
+    let align_text = scribe::alignment_text(verses);
+    if stored_lyrics != sha256_bytes(align_text.as_bytes()) {
+        return None;
+    }
+    let sc = scribe::parse_response(transcript.get("response")?).ok()?;
+    let fa = scribe::parse_forced_alignment(transcript.get("forced_alignment")?).ok()?;
+    let shift = transcript
+        .get("offset_seconds")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let fa_words = fa.to_words();
+    let sc_timed = word_timing::time_words(verses, &sc.words, shift, true).ok()?;
+    let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
+    let check = word_timing::evaluate_forced_alignment(verses, &fa_words, &sc.words);
+    let omitted_repeats = sc_timed.suggested_repeats.iter().any(|rep| {
+        let (Some(rs), Some(re)) = (
+            rep.get("start_time").and_then(Value::as_f64),
+            rep.get("end_time").and_then(Value::as_f64),
+        ) else {
+            return true;
+        };
+        let covered_by_fa = fa_timed.timings.iter().enumerate().any(|(vi, t)| {
+            let (Some(vs), Some(ve)) = (
+                t.get("start_time").and_then(Value::as_f64),
+                t.get("end_time").and_then(Value::as_f64),
+            ) else {
+                return false;
+            };
+            let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
+            ok_verse && vs < re && ve > rs
+        });
+        !covered_by_fa
+    });
+    let quality = check.to_json(fa.loss, omitted_repeats, shift);
+    let recommended = if check.accepted && !omitted_repeats {
+        "forced_alignment"
+    } else {
+        "scribe"
+    };
+    Some(json!({
+        "timing_source": recommended,
+        "forced_alignment_quality": quality,
+        "timing_versions": {
+            "forced_alignment": {
+                "verses": fa_timed.verses,
+                "timings": fa_timed.timings,
+                "lines": fa_timed.lines,
+            },
+            "scribe": {
+                "verses": sc_timed.verses,
+                "timings": sc_timed.timings,
+                "lines": sc_timed.lines,
+            },
+        },
+    }))
+}
+
 /// Time every verse, line and word. `karaoke` is None when the karaoke audio was made from the singer recording itself
 /// (the same timeline, nothing to line up). With `window` (from, to; on the karaoke timeline) only that piece of the
 /// singer recording is transcribed, which is how a single verse is timed again: `verses` then holds just that verse.
@@ -408,7 +475,7 @@ async fn time_song_at(
             ));
             check.accepted
         };
-        let quality = check.to_json(fa.loss, omitted_repeats);
+        let quality = check.to_json(fa.loss, omitted_repeats, shift);
         let fa_warnings = check.hebrew_warnings();
         Some((fa_timed, accepted, quality, fa_warnings))
     });

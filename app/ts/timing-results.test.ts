@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Line, Verse } from "./types.ts";
-import { applyRetiming, applyTimings, formatQualitySummary, insertSuggestedRepeats, positionAfterInsertions, verseQualityBadge } from "./timing-results.ts";
+import {
+  applyRetiming,
+  applyTimings,
+  countWordStatuses,
+  formatQualitySummary,
+  insertSuggestedRepeats,
+  positionAfterInsertions,
+  verseQualityBadge,
+} from "./timing-results.ts";
 import type { ForcedAlignmentQuality } from "./timing-results.ts";
 
 const verse = (id: number, text: string, start: number | null = null, end: number | null = null): Verse => ({ id, text, start_time: start, end_time: end });
@@ -96,7 +104,7 @@ test("applyTimings clones word lines so editing one version does not mutate cach
   assert.equal(cachedLines[0]![0]!.words[0]!.start_time, 1);
 });
 
-test("formatQualitySummary and verseQualityBadge highlight unfitted verses and lines", () => {
+test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight unfitted verses and lines", () => {
   const quality: ForcedAlignmentQuality = {
     accepted: true,
     level: "partial",
@@ -118,6 +126,10 @@ test("formatQualitySummary and verseQualityBadge highlight unfitted verses and l
         agreeing_anchors: 5,
         reason: "unfitted_lines",
         unfitted_lines: [{ line: 1, text: "bad line", reason: "mismatched_with_scribe" }],
+        lines: [
+          [{ text: "good", status: "ok", fa_start: 1, fa_end: 1.4, scribe_start: 1, scribe_end: 1.4 }],
+          [{ text: "bad", status: "mismatch", fa_start: 2, fa_end: 2.4, scribe_start: 4.5, scribe_end: 4.9 }],
+        ],
       },
       {
         verse: 1,
@@ -128,6 +140,7 @@ test("formatQualitySummary and verseQualityBadge highlight unfitted verses and l
         agreeing_anchors: 6,
         reason: "ok",
         unfitted_lines: [],
+        lines: [[{ text: "fine", status: "ok", fa_start: 6, fa_end: 6.4, scribe_start: 6, scribe_end: 6.4 }]],
       },
       {
         verse: 2,
@@ -138,6 +151,12 @@ test("formatQualitySummary and verseQualityBadge highlight unfitted verses and l
         agreeing_anchors: 0,
         reason: "not_heard_by_scribe",
         unfitted_lines: [],
+        lines: [
+          [
+            { text: "skip1", status: "collapsed", fa_start: null, fa_end: null, scribe_start: null, scribe_end: null },
+            { text: "skip2", status: "unheard", fa_start: 10, fa_end: 10.4, scribe_start: null, scribe_end: null },
+          ],
+        ],
       },
     ],
   };
@@ -146,6 +165,9 @@ test("formatQualitySummary and verseQualityBadge highlight unfitted verses and l
   assert.equal(summary.level, "partial");
   assert.ok(summary.label.includes("בית 3 לא הותאם"), summary.label);
   assert.ok(summary.label.includes("שורה 1 לא הותאמה"), summary.label);
+
+  const counts = countWordStatuses(quality);
+  assert.deepEqual(counts, { ok: 2, mismatch: 1, bad: 2 });
 
   const partialBadge = verseQualityBadge(quality.verses[0]);
   assert.equal(partialBadge?.kind, "partial");

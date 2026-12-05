@@ -1163,6 +1163,17 @@ const MIN_WORD_DURATION_SECONDS: f64 = 0.02;
 const MIN_UNSPACED_UNIT_DURATION_SECONDS: f64 = 0.01;
 const MAX_WORD_DURATION_SECONDS: f64 = 6.0;
 
+/// Fit quality of a single lyric word under forced alignment, with karaoke-timeline timestamps for inspection/playback.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordQuality {
+    pub text: String,
+    pub status: &'static str,
+    pub fa_start: Option<f64>,
+    pub fa_end: Option<f64>,
+    pub scribe_start: Option<f64>,
+    pub scribe_end: Option<f64>,
+}
+
 /// Fit quality of a single lyric line under forced alignment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LineQuality {
@@ -1186,11 +1197,12 @@ pub struct VerseQuality {
     pub shared_anchors: usize,
     pub agreeing_anchors: usize,
     pub unfitted_lines: Vec<LineQuality>,
+    pub lines: Vec<Vec<WordQuality>>,
     pub reason: &'static str,
 }
 
 /// Verdict on whether a parallel forced-alignment result is reliable enough to replace Scribe's word timings,
-/// along with per-verse and per-line fit diagnostics.
+/// along with per-verse, per-line, and per-word fit diagnostics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForcedAlignmentCheck {
     pub accepted: bool,
@@ -1251,8 +1263,10 @@ impl ForcedAlignmentCheck {
         out
     }
 
-    /// Serialize quality diagnostics for the `/api/ai/time-words` response.
-    pub fn to_json(&self, loss: f64, omitted_repeats: bool) -> Value {
+    /// Serialize quality diagnostics for `/api/ai/time-words` and `/api/songs/{id}/forced-alignment-review`.
+    /// `shift` moves singer-timeline timestamps onto the karaoke playback timeline.
+    pub fn to_json(&self, loss: f64, omitted_repeats: bool, shift: f64) -> Value {
+        let shift_opt = |t: Option<f64>| t.map(|v| round2((v + shift).max(0.0)));
         let accepted = self.accepted && !omitted_repeats;
         let reason = if omitted_repeats {
             "omitted_repeats"
@@ -1285,6 +1299,26 @@ impl ForcedAlignmentCheck {
             .verses
             .iter()
             .map(|v| {
+                let lines: Vec<Value> = v
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        Value::Array(
+                            line.iter()
+                                .map(|w| {
+                                    json!({
+                                        "text": w.text,
+                                        "status": w.status,
+                                        "fa_start": shift_opt(w.fa_start),
+                                        "fa_end": shift_opt(w.fa_end),
+                                        "scribe_start": shift_opt(w.scribe_start),
+                                        "scribe_end": shift_opt(w.scribe_end),
+                                    })
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect();
                 json!({
                     "verse": v.verse,
                     "status": v.status,
@@ -1298,6 +1332,7 @@ impl ForcedAlignmentCheck {
                         "text": l.text,
                         "reason": l.reason,
                     })).collect::<Vec<_>>(),
+                    "lines": lines,
                 })
             })
             .collect();
@@ -1389,12 +1424,18 @@ pub fn evaluate_forced_alignment(
     // Track per-word outcomes so we can aggregate per-line and per-verse quality accurately
     let mut word_valid = vec![false; lyrics.len()];
     let mut word_fa_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
+    let mut word_sc_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
     let mut word_shared = vec![false; lyrics.len()];
     let mut word_agreed = vec![false; lyrics.len()];
 
     for (j, lyric) in lyrics.iter().enumerate() {
         if !has_letters(lyric) {
             continue;
+        }
+        if let Some(sc_m) = sc_matched[j] {
+            let sc_word = &sc_units[sc_kept[sc_m.first_heard()]];
+            let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
+            word_sc_span[j] = Some((sc_start, sc_word.end.max(sc_start)));
         }
         let Some(fa_m) = fa_matched[j] else {
             continue;
@@ -1419,8 +1460,7 @@ pub fn evaluate_forced_alignment(
             word_fa_span[j] = Some((fa_start, fa_word.end.max(fa_start)));
             last_start = fa_start;
         }
-        if let Some(sc_m) = sc_matched[j] {
-            let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
+        if let Some((sc_start, _)) = word_sc_span[j] {
             shared_anchors += 1;
             word_shared[j] = true;
             if (fa_start - sc_start).abs() <= MAX_ANCHOR_DIFF_SECONDS {
@@ -1430,10 +1470,11 @@ pub fn evaluate_forced_alignment(
         }
     }
 
-    // Per-verse and per-line breakdown
+    // Per-verse, per-line, and per-word breakdown
     let mut verse_qualities = Vec::with_capacity(verses.len());
     let mut cursor = 0usize;
     for (vi, verse) in verses.iter().enumerate() {
+        let verse_start_cursor = cursor;
         let mut v_total = 0usize;
         let mut v_properly = 0usize;
         let mut v_shared = 0usize;
@@ -1540,6 +1581,40 @@ pub fn evaluate_forced_alignment(
             ("good", "ok")
         };
 
+        // Build per-word diagnostics for the "בדיקת התאמה אוטומטית" view
+        let mut word_cursor = verse_start_cursor;
+        let mut word_lines = Vec::with_capacity(verse.len());
+        for line in verse {
+            let mut row = Vec::with_capacity(line.len());
+            for (wi, lyric) in line.iter().enumerate() {
+                let idx = word_cursor + wi;
+                if !has_letters(lyric) {
+                    continue;
+                }
+                let word_status = if !word_valid[idx] {
+                    "collapsed"
+                } else if word_shared[idx] && !word_agreed[idx] {
+                    "mismatch"
+                } else if v_unheard {
+                    "unheard"
+                } else {
+                    "ok"
+                };
+                row.push(WordQuality {
+                    text: lyric.clone(),
+                    status: word_status,
+                    fa_start: word_fa_span[idx].map(|(s, _)| s),
+                    fa_end: word_fa_span[idx].map(|(_, e)| e),
+                    scribe_start: word_sc_span[idx].map(|(s, _)| s),
+                    scribe_end: word_sc_span[idx].map(|(_, e)| e),
+                });
+            }
+            word_cursor += line.len();
+            if !row.is_empty() {
+                word_lines.push(row);
+            }
+        }
+
         verse_qualities.push(VerseQuality {
             verse: vi,
             status,
@@ -1548,6 +1623,7 @@ pub fn evaluate_forced_alignment(
             shared_anchors: v_shared,
             agreeing_anchors: v_agreeing,
             unfitted_lines,
+            lines: word_lines,
             reason: v_reason,
         });
     }
@@ -2222,10 +2298,19 @@ mod tests {
             warnings
         );
 
-        let payload = check.to_json(0.18, false);
+        let payload = check.to_json(0.18, false, 0.0);
         assert_eq!(payload["unfitted_verses"], json!([2]));
         assert_eq!(payload["unfitted_lines"].as_array().unwrap().len(), 1);
         assert_eq!(payload["unfitted_lines"][0]["verse"], 0);
         assert_eq!(payload["unfitted_lines"][0]["line"], 1);
+        assert_eq!(payload["verses"][0]["lines"][0][0]["status"], json!("ok"));
+        assert_eq!(
+            payload["verses"][0]["lines"][1][0]["status"],
+            json!("mismatch")
+        );
+        assert_eq!(
+            payload["verses"][2]["lines"][0][0]["status"],
+            json!("unheard")
+        );
     }
 }

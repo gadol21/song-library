@@ -9,6 +9,7 @@ import { setupFullscreenStage } from "./stage.ts";
 import { setupAiLyrics, setupAutoTiming } from "./studio-ai.ts";
 import { setupSongTheme } from "./studio-theme.ts";
 import { setupStudio } from "./studio.ts";
+import { setupForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { setupTranscriptReview } from "./transcript-review-dialog.ts";
 import { setupThemeSelector } from "./theme-selector.ts";
 import { loadUiSettings } from "./ui-settings.ts";
@@ -44,6 +45,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupAutoTiming();
   setupAiLyrics();
   setupTranscriptReview();
+  setupForcedAlignmentReview();
   setupSongTheme();
   setupSetlist();
   setupFullscreenStage();

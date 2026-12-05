@@ -149,6 +149,9 @@ export function renderForcedAlignmentQuality(q: ForcedAlignmentQuality | undefin
       </div>
       <div class="fa-quality-detail">${summary.detail}</div>
       ${issues}
+      <div class="fa-quality-actions">
+        <button type="button" class="btn btn-sm btn-secondary" data-open-fa-review="1">${icon("check")}<span>בדיקת התאמה אוטומטית</span></button>
+      </div>
     </div>`;
 }
 

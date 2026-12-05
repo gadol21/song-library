@@ -32,6 +32,7 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { applyRetiming, applyTimings, formatQualitySummary, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
 import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
@@ -112,6 +113,8 @@ export function updateTimingSourceUi(): void {
   const available = !!(versions?.forced_alignment && versions?.scribe && studio.activeTimingSource);
   bar.hidden = !available;
   const pill = $("timing-quality-pill");
+  const reviewBtn = $("btn-review-alignment");
+  reviewBtn.hidden = !studio.forcedAlignmentQuality;
   if (!available) {
     pill.hidden = true;
     return;
@@ -127,9 +130,9 @@ export function updateTimingSourceUi(): void {
   if (quality) {
     const summary = formatQualitySummary(quality);
     pill.hidden = false;
-    pill.className = `timing-quality-pill ${summary.level}`;
+    pill.className = `timing-quality-pill ${summary.level} clickable`;
     pill.textContent = summary.label;
-    pill.title = summary.detail;
+    pill.title = `${summary.detail} (לחץ לבדיקת התאמה אוטומטית)`;
   } else {
     pill.hidden = true;
   }
@@ -222,6 +225,7 @@ async function runAiTiming(
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
+    void refreshForcedAlignmentReview(true);
     if (timed > 0 || data.transcript) scheduleSongSave(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
@@ -275,6 +279,7 @@ export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", () => void autoTimeWords());
   $("btn-source-forced").addEventListener("click", () => switchTimingSource("forced_alignment"));
   $("btn-source-scribe").addEventListener("click", () => switchTimingSource("scribe"));
+  $("timing-quality-pill").addEventListener("click", () => void openForcedAlignmentReview());
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
@@ -289,7 +294,14 @@ export function setupAutoTiming(): void {
     $("ai-timing-modal").classList.remove("active");
   });
   $("ai-modal-result").addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest<HTMLElement>("[data-add-repeat]");
+    const targetEl = e.target as Element;
+    if (targetEl.closest("[data-open-fa-review]")) {
+      pendingRepeats = null;
+      $("ai-timing-modal").classList.remove("active");
+      void openForcedAlignmentReview();
+      return;
+    }
+    const btn = targetEl.closest<HTMLElement>("[data-add-repeat]");
     if (!btn) return;
     void applySuggestedRepeats(btn.dataset.addRepeat!);
   });
