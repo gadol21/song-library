@@ -1,4 +1,5 @@
 import { errorDetail, sleep } from "./api.ts";
+import { clearImportArtistSuggestions } from "./artist-picker.ts";
 import { $ } from "./dom.ts";
 import { loadSongs } from "./library.ts";
 import { switchTab } from "./navigation.ts";
@@ -21,6 +22,7 @@ function updateImportSearchButton(): void {
 function openVideoImport(): void {
   if (!importBusy) {
     for (const id of ["import-title", "import-artist", "import-url", "import-request", "import-file"] as const) $(id).value = "";
+    clearImportArtistSuggestions();
     showSourceTab("source-import", "file");
     showImportError("");
     updateImportSearchButton();

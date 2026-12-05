@@ -116,6 +116,7 @@ export interface DomIds {
   "fs-verse-index": HTMLSpanElement;
   "fullscreen-stage": HTMLDivElement;
   "import-artist": HTMLInputElement;
+  "import-artist-suggestions": HTMLDivElement;
   "import-close": HTMLButtonElement;
   "import-details-hint": HTMLElement;
   "import-elapsed": HTMLSpanElement;
@@ -181,6 +182,7 @@ export interface DomIds {
   "singer-subtitle": HTMLElement;
   "singer-url": HTMLInputElement;
   "song-artist": HTMLInputElement;
+  "song-artist-suggestions": HTMLDivElement;
   "song-bg-color": HTMLInputElement;
   "song-bg-color-label": HTMLSpanElement;
   "song-glow-color": HTMLInputElement;

@@ -1,5 +1,6 @@
 //! Sing-Along Studio: song library, verse timing, PowerPoint decks and karaoke videos.
 
+pub mod artist_search;
 pub mod audio;
 pub mod auto_timing;
 pub mod background;

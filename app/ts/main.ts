@@ -1,5 +1,6 @@
 // Sing-Along Studio: the page's entry point. Every tab and dialog sets itself up here, then the library and the
 // performances are loaded.
+import { setupArtistPickers } from "./artist-picker.ts";
 import { setupCsvImport } from "./csv-import.ts";
 import { loadSongs, setupLibrary } from "./library.ts";
 import { setupNavigation } from "./navigation.ts";
@@ -41,6 +42,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupVideoImport();
   setupCsvImport();
   setupStudio();
+  setupArtistPickers();
   setupAutoTiming();
   setupAiLyrics();
   setupTranscriptReview();
