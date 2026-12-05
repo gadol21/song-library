@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   backgroundIsStale,
   colorLuminance,
+  defaultSongColors,
   effectiveBrightness,
   effectiveColor,
   noColors,
+  randomDarkColor,
   songHighlightColor,
   spotlightStageColor,
   validBrightness,
@@ -76,4 +78,36 @@ test("a picture is stale when it was made for another text color", () => {
   assert.ok(!backgroundIsStale(null, "#ffffff"));
   assert.ok(!backgroundIsStale("#FFFFFF", "#ffffff"));
   assert.ok(backgroundIsStale("#ffffff", "#eeeeee"));
+});
+
+test("randomDarkColor always picks a valid, genuinely dark color across all hues", () => {
+  for (let h = 0; h < 24; h++) {
+    for (const s of [0, 0.5, 0.999]) {
+      for (const l of [0, 0.5, 0.999]) {
+        const values = [h / 24, s, l];
+        let i = 0;
+        const color = randomDarkColor(() => values[i++]!);
+        assert.match(color, /^#[0-9a-f]{6}$/);
+        const lum = colorLuminance(color);
+        assert.ok(lum >= 0.03 && lum <= 0.23, `expected dark luminance for ${color}, got ${lum}`);
+        const maxCh = Math.max(parseInt(color.slice(1, 3), 16), parseInt(color.slice(3, 5), 16), parseInt(color.slice(5, 7), 16));
+        assert.ok(maxCh >= 38 && maxCh <= 125, `expected dark non-black channels for ${color}, max was ${maxCh}`);
+      }
+    }
+  }
+});
+
+test("randomDarkColor varies across calls and defaultSongColors uses it for text_color", () => {
+  const seen = new Set(Array.from({ length: 20 }, () => randomDarkColor()));
+  assert.ok(seen.size > 5, `expected varied random colors, got only ${seen.size}`);
+
+  const colors = defaultSongColors();
+  assert.equal(colors.bg_color, null);
+  assert.equal(colors.title_color, null);
+  assert.equal(colors.glow_color, null);
+  assert.equal(colors.light_color, null);
+  assert.ok(colors.text_color && validHex(colors.text_color));
+  assert.ok(colorLuminance(colors.text_color!) < 0.25);
+  assert.equal(effectiveBrightness(colors, null), 150);
+  assert.equal(songHighlightColor(null, colors.text_color!), "#D81B60");
 });

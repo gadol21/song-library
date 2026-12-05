@@ -53,6 +53,48 @@ export function validBrightness(value: number | null | undefined): number | null
 
 export const noColors = (): SongColors => ({ bg_color: null, text_color: null, title_color: null, glow_color: null, light_color: null });
 
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+/** A randomized dark #rrggbb color (clearly dark across all hues, rich enough not to be plain black) */
+export function randomDarkColor(random: () => number = Math.random): string {
+  const h = (((random() % 1) + 1) % 1) * 360;
+  const s = 0.25 + random() * 0.55;
+  const l = 0.12 + random() * 0.14;
+  let [r, g, b] = hslToRgb(h, s, l);
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  if (lum > 0.22) {
+    const scale = 0.22 / lum;
+    r *= scale;
+    g *= scale;
+    b *= scale;
+  }
+  const hex = (n: number) =>
+    Math.min(255, Math.max(0, Math.round(n)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+/** Starting colors for a new song (or after resetting): a fresh randomized dark lyrics color, other slots unset */
+export const defaultSongColors = (random: () => number = Math.random): SongColors => ({
+  ...noColors(),
+  text_color: randomDarkColor(random),
+});
+
 /** A color of the song as it will be exported (the default shows while the song has none of its own) */
 export function effectiveColor(colors: SongColors, key: ColorKey): string {
   if (key === "glow_color" || key === "light_color") return colors[key] || effectiveColor(colors, "title_color");
