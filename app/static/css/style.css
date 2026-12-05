@@ -2598,14 +2598,23 @@ main {
 }
 
 /* Simple rows (setlist queue / picker) */
+.setlist-layout .list {
+  gap: 0.25rem;
+}
+
+.list-queue {
+  overflow-anchor: none;
+  padding-inline-end: 2px;
+}
+
 .row-item {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0.75rem;
+  gap: 0.45rem;
+  padding: 0.3rem 0.55rem;
   background: var(--surface-raised);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   transition: border-color 0.15s, background-color 0.15s;
 }
 
@@ -2617,9 +2626,32 @@ main {
   background: var(--surface-muted);
 }
 
-.row-num {
+.row-item .bpm-badge {
+  height: 20px;
+  padding: 0 0.45rem;
+  font-size: 0.72rem;
+}
+
+.row-item .btn-add-to-set {
+  height: 26px;
+  padding: 0 0.5rem;
+  font-size: 0.78rem;
+}
+
+.row-item .btn-remove {
   width: 24px;
-  font-size: 0.85rem;
+  height: 24px;
+  font-size: 0.8rem;
+}
+
+.row-item .time-display {
+  font-size: 0.78rem;
+  flex-shrink: 0;
+}
+
+.row-num {
+  width: 20px;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
   text-align: center;
@@ -2634,14 +2666,16 @@ main {
 
 .row-title {
   font-weight: 600;
-  font-size: 0.93rem;
+  font-size: 0.86rem;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .row-sub {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
+  line-height: 1.2;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2658,11 +2692,121 @@ main {
 .row-status {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.78rem;
+  gap: 0.2rem;
+  font-size: 0.74rem;
   font-weight: 500;
   color: var(--text-secondary);
-  margin-inline-end: 0.25rem;
+  margin-inline-end: 0.15rem;
+}
+
+/* Performance queue: single-line compact rows with drag-to-reorder */
+.list-queue .row-item,
+.row-item.is-drag-ghost {
+  padding: 0.22rem 0.45rem;
+  min-height: 32px;
+  user-select: none;
+}
+
+.list-queue .row-item.is-draggable {
+  cursor: grab;
+}
+
+.list-queue .row-main,
+.row-item.is-drag-ghost .row-main {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.list-queue .row-title,
+.row-item.is-drag-ghost .row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.list-queue .row-sub,
+.row-item.is-drag-ghost .row-sub {
+  flex: 0 2 auto;
+  min-width: 0;
+  font-size: 0.78rem;
+}
+
+.row-artist-sep {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.list-queue .card-badge.small,
+.row-item.is-drag-ghost .card-badge.small {
+  flex: none;
+  margin-inline-start: 0.15rem;
+  align-self: center;
+}
+
+.drag-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: grab;
+  flex-shrink: 0;
+  touch-action: none;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.drag-handle .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.row-item:hover .drag-handle:not(:disabled) {
+  color: var(--text-secondary);
+}
+
+.drag-handle:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.drag-handle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  color: var(--text);
+}
+
+.drag-handle:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.row-item.is-drag-placeholder {
+  background: var(--surface-muted);
+  border: 1px dashed var(--border-hover);
+}
+
+.row-item.is-drag-placeholder > * {
+  visibility: hidden;
+}
+
+.row-item.is-drag-ghost {
+  background: var(--surface-hover);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+  opacity: 0.96;
+  cursor: grabbing;
+  transition: none;
+}
+
+body.is-dragging-setlist,
+body.is-dragging-setlist * {
+  user-select: none !important;
+  cursor: grabbing !important;
 }
 
 /* Live stage preview (a dark "screen" by design: it shows the output) */
@@ -4474,6 +4618,11 @@ main {
 
 [data-theme="original"] .perf-item.selected {
   background: rgba(56, 189, 248, 0.1);
+}
+
+[data-theme="original"] .row-item.is-drag-placeholder {
+  border-color: var(--primary);
+  background: rgba(56, 189, 248, 0.08);
 }
 
 /* ==================== RESPONSIVE ==================== */

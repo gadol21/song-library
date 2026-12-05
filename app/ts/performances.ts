@@ -43,6 +43,46 @@ export function moveItem<T>(items: T[], index: number, direction: -1 | 1): boole
   return true;
 }
 
+/** Moves the item at `from` to `to`, shifting everything between them. True when it moved. */
+export function reorderItem<T>(items: T[], from: number, to: number): boolean {
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return false;
+  if (from === to || from < 0 || from >= items.length || to < 0 || to >= items.length) return false;
+  const [item] = items.splice(from, 1);
+  items.splice(to, 0, item!);
+  return true;
+}
+
+/** Target index for a dragged row at vertical position `y`, given the vertical midpoints of the other rows in order. */
+export function dropIndexForY(y: number, otherCenters: readonly number[]): number {
+  let index = 0;
+  for (const center of otherCenters) {
+    if (y > center) index++;
+  }
+  return index;
+}
+
+/**
+ * Vertical auto-scroll speed (px/s) while dragging near or past the top/bottom edges of a scrollable list.
+ * Negative scrolls up, positive scrolls down, 0 means inside the stationary middle zone.
+ */
+export function autoScrollSpeed(pointerY: number, containerTop: number, containerBottom: number, edgeZone = 48, maxSpeed = 650): number {
+  const height = containerBottom - containerTop;
+  if (height <= 0 || edgeZone <= 0 || maxSpeed <= 0) return 0;
+  // Never let the top and bottom edge zones overlap, even in a very short list
+  const zone = Math.min(edgeZone, height / 3);
+  const topDepth = containerTop + zone - pointerY;
+  if (topDepth > 0) {
+    const t = Math.min(1, topDepth / zone);
+    return -maxSpeed * (0.2 + 0.8 * t * t);
+  }
+  const bottomDepth = pointerY - (containerBottom - zone);
+  if (bottomDepth > 0) {
+    const t = Math.min(1, bottomDepth / zone);
+    return maxSpeed * (0.2 + 0.8 * t * t);
+  }
+  return 0;
+}
+
 /** The whole minutes the songs last together */
 export function totalMinutes(songs: readonly Pick<Song, "duration">[]): number {
   return Math.round(songs.reduce((sum, s) => sum + (s.duration || 0), 0) / 60);
