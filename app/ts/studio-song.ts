@@ -1,5 +1,6 @@
 // The song in the studio as a whole: autosaving it as it is edited, opening a saved one, starting a new one.
 import { errorDetail } from "./api.ts";
+import { clearStudioArtistSuggestions } from "./artist-picker.ts";
 import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
@@ -420,6 +421,7 @@ export function resetStudio(): void {
   studio.tapProgress = null;
   $("song-title").value = "";
   $("song-artist").value = "";
+  clearStudioArtistSuggestions();
   updateAiLyricsButton();
   $("song-raw-lyrics").value = "";
   for (const id of ["karaoke-file", "singer-file", "karaoke-url", "singer-url", "karaoke-request", "singer-request"] as const) $(id).value = "";
