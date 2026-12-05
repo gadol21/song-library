@@ -305,10 +305,12 @@ pub struct Timed {
     /// Per verse a list of {text, start_time, end_time, words: [{text, start_time, end_time}]}, or null
     pub lines: Vec<Value>,
     pub warnings: Vec<String>,
-    /// The verses that were timed: the lyrics' own, plus a copy of the verse for each repeat the lyrics leave out
+    /// The verses that were timed (always the caller's own verses, unchanged)
     pub verses: Vec<String>,
-    /// {index, source_verse, start_time} of each verse added to the lyrics' own
+    /// Kept empty for response compatibility (repeats are suggested rather than auto-inserted)
     pub inserted: Vec<Value>,
+    /// Repeated verses (or repeated endings) heard in the recording that the lyrics leave out
+    pub suggested_repeats: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -614,7 +616,7 @@ pub fn time_words(
     let heard = heard_units(transcript);
     let transcript = &heard[..];
     let kept = drop_bunched(transcript);
-    let (mut timed, mut extras) = time_verses(
+    let (mut timed, extras) = time_verses(
         &verses,
         &line_texts,
         transcript,
@@ -624,68 +626,9 @@ pub fn time_words(
     );
     let time_of = |s: usize| transcript[kept[s]].start + karaoke_minus_singer - LEAD_SECONDS;
 
-    // Repeats the lyrics leave out become verses of their own (copies of the verse they repeat), and the song is timed again
-    // (first heard word, verse it follows, verse it repeats, first line of that verse it repeats)
-    let repeats: Vec<(usize, Option<usize>, usize, usize)> = extras
-        .iter()
-        .filter_map(|e| match e.kind {
-            ExtraKind::Repeat(v) => Some((e.first, e.after_verse, v, 0)),
-            ExtraKind::RepeatEnd { verse, from_line } => {
-                Some((e.first, e.after_verse, verse, from_line))
-            }
-            _ => None,
-        })
-        .collect();
-    let mut texts: Vec<String> = verse_texts.to_vec();
-    let mut inserted = Vec::new();
-    if !repeats.is_empty() {
-        texts.clear();
-        let mut augmented: Vec<Vec<Vec<String>>> = Vec::new();
-        let mut augmented_lines: Vec<Vec<String>> = Vec::new();
-        let mut add_repeats_after =
-            |after: Option<usize>,
-             texts: &mut Vec<String>,
-             augmented: &mut Vec<Vec<Vec<String>>>,
-             augmented_lines: &mut Vec<Vec<String>>| {
-                for &(first, _, v, from_line) in repeats.iter().filter(|r| r.1 == after) {
-                    inserted.push((texts.len(), v, time_of(first)));
-                    // A verse's ending repeated is a new verse of its last lines only
-                    texts.push(if from_line == 0 {
-                        verse_texts[v].clone()
-                    } else {
-                        line_texts[v][from_line..].join("\n")
-                    });
-                    augmented.push(verses[v][from_line..].to_vec());
-                    augmented_lines.push(line_texts[v][from_line..].to_vec());
-                }
-            };
-        add_repeats_after(None, &mut texts, &mut augmented, &mut augmented_lines);
-        for (i, text) in verse_texts.iter().enumerate() {
-            texts.push(text.clone());
-            augmented.push(verses[i].clone());
-            augmented_lines.push(line_texts[i].clone());
-            add_repeats_after(Some(i), &mut texts, &mut augmented, &mut augmented_lines);
-        }
-        (timed, extras) = time_verses(
-            &augmented,
-            &augmented_lines,
-            transcript,
-            &kept,
-            karaoke_minus_singer,
-            whole_song,
-        );
-        let list: Vec<String> = inserted
-            .iter()
-            .map(|&(index, _, at)| format!("בית {} ({})", index + 1, clock(at)))
-            .collect();
-        timed.warnings.insert(
-            0,
-            format!(
-                "בהקלטה יש חזרות שחסרות במילים, והן נוספו אוטומטית כבתים עם עותק של הבית (או של השורות האחרונות שלו) שחוזר: {}",
-                list.join(", ")
-            ),
-        );
-    }
+    // Repeats the lyrics leave out are returned as optional suggestions instead of modifying the lyrics automatically,
+    // because a misheard transcription can also look like a repeat.
+    let mut suggested_repeats = Vec::new();
     for e in &extras {
         let (a, b) = (e.after_verse.map(|v| v + 1), e.before_verse.map(|v| v + 1));
         let place = match (a, b) {
@@ -694,11 +637,9 @@ pub fn time_words(
             (None, Some(b)) => format!("לפני בית {}", b),
             (None, None) => String::new(),
         };
-        let when = format!(
-            "{}–{}",
-            clock(time_of(e.first)),
-            clock(transcript[kept[e.last]].end + karaoke_minus_singer)
-        );
+        let start = time_of(e.first).max(0.0);
+        let end = (transcript[kept[e.last]].end + karaoke_minus_singer).max(0.0);
+        let when = format!("{}–{}", clock(start), clock(end));
         let heard: Vec<&str> = (e.first..=e.last)
             .take(8)
             .map(|s| transcript[kept[s]].text.as_str())
@@ -708,16 +649,68 @@ pub fn time_words(
             heard.join(" "),
             if e.last - e.first >= 8 { "…" } else { "" }
         );
-        let message = match &e.kind {
-            ExtraKind::Repeat(v) => format!("{} ({}) נשמע שוב בית {} שאינו כתוב במילים: ״{}״", place, when, v + 1, heard),
-            ExtraKind::RepeatEnd { verse, from_line } => format!("{} ({}) נשמעות שוב השורות האחרונות של בית {} (משורה {}) שאינן כתובות במילים: ״{}״", place, when, verse + 1, from_line + 1, heard),
-            ExtraKind::Tail => format!("אחרי בית {} ({}) נשמעות עוד מילים שאינן במילים: ״{}״. הבית נשאר על המסך עד שהן נגמרות", e.after_verse.map_or(0, |v| v + 1), when, heard),
-            ExtraKind::Other => format!("{} ({}) נשמעו {} מילים שאינן במילים: ״{}״. בזמן הקטע הזה לא מוצג בית", place, when, e.last - e.first + 1, heard),
-        };
-        timed.warnings.push(message);
+        match &e.kind {
+            ExtraKind::Repeat(v) => {
+                let message = format!(
+                    "{} ({}) נשמע שוב בית {} שאינו כתוב במילים: ״{}״",
+                    place,
+                    when,
+                    v + 1,
+                    heard
+                );
+                suggested_repeats.push(json!({
+                    "after_verse": e.after_verse,
+                    "source_verse": v,
+                    "from_line": 0,
+                    "text": verse_texts[*v],
+                    "start_time": round2(start),
+                    "end_time": round2(end),
+                    "heard": heard,
+                    "message": message,
+                }));
+            }
+            ExtraKind::RepeatEnd { verse, from_line } => {
+                let message = format!(
+                    "{} ({}) נשמעות שוב השורות האחרונות של בית {} (משורה {}) שאינן כתובות במילים: ״{}״",
+                    place,
+                    when,
+                    verse + 1,
+                    from_line + 1,
+                    heard
+                );
+                suggested_repeats.push(json!({
+                    "after_verse": e.after_verse,
+                    "source_verse": verse,
+                    "from_line": from_line,
+                    "text": line_texts[*verse][*from_line..].join("\n"),
+                    "start_time": round2(start),
+                    "end_time": round2(end),
+                    "heard": heard,
+                    "message": message,
+                }));
+            }
+            ExtraKind::Tail => {
+                timed.warnings.push(format!(
+                    "אחרי בית {} ({}) נשמעות עוד מילים שאינן במילים: ״{}״. הבית נשאר על המסך עד שהן נגמרות",
+                    e.after_verse.map_or(0, |v| v + 1),
+                    when,
+                    heard
+                ));
+            }
+            ExtraKind::Other => {
+                timed.warnings.push(format!(
+                    "{} ({}) נשמעו {} מילים שאינן במילים: ״{}״. בזמן הקטע הזה לא מוצג בית",
+                    place,
+                    when,
+                    e.last - e.first + 1,
+                    heard
+                ));
+            }
+        }
     }
-    timed.verses = texts;
-    timed.inserted = inserted.iter().map(|&(index, source, at)| json!({"index": index, "source_verse": source, "start_time": round2(at.max(0.0))})).collect();
+    timed.verses = verse_texts.to_vec();
+    timed.inserted = Vec::new();
+    timed.suggested_repeats = suggested_repeats;
     Ok(timed)
 }
 
@@ -866,6 +859,7 @@ fn time_verses(
             warnings,
             verses: Vec::new(),
             inserted: Vec::new(),
+            suggested_repeats: Vec::new(),
         },
         extras,
     )
@@ -879,6 +873,10 @@ pub fn to_json(timed: Timed, extra: Map<String, Value>) -> Map<String, Value> {
     out.insert("warnings".into(), json!(timed.warnings));
     out.insert("verses".into(), json!(timed.verses));
     out.insert("inserted".into(), Value::Array(timed.inserted));
+    out.insert(
+        "suggested_repeats".into(),
+        Value::Array(timed.suggested_repeats),
+    );
     out.extend(extra);
     out
 }
@@ -1013,28 +1011,47 @@ mod tests {
         t.extend(sing(chorus, 10.0));
         t.extend(sing(v2, 20.0));
         t.extend(sing(chorus, 30.0));
-        // Written in full: the second chorus is a repeat the lyrics leave out, so it is added as a verse
+        // Written in full: the second chorus is suggested as an optional repeat, without modifying the lyrics
         let verses = vec![v1.to_string(), chorus.to_string(), v2.to_string()];
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
-        assert_eq!(timed.verses.len(), 4);
-        assert_eq!(timed.verses[3], chorus);
-        assert_eq!(timed.inserted.len(), 1);
-        assert_eq!(timed.inserted[0]["index"], 3);
-        assert_eq!(timed.inserted[0]["source_verse"], 1);
-        assert_eq!(timed.timings[3]["start_time"], 29.8);
+        assert_eq!(timed.verses, verses);
+        assert!(timed.inserted.is_empty());
+        assert_eq!(timed.timings.len(), 3);
         assert_eq!(timed.timings[1]["start_time"], 9.8);
+        assert_eq!(timed.suggested_repeats.len(), 1);
+        assert_eq!(timed.suggested_repeats[0]["after_verse"], 2);
+        assert_eq!(timed.suggested_repeats[0]["source_verse"], 1);
+        assert_eq!(timed.suggested_repeats[0]["from_line"], 0);
+        assert_eq!(timed.suggested_repeats[0]["text"], chorus);
+        assert_eq!(timed.suggested_repeats[0]["start_time"], 29.8);
         assert!(
-            timed.warnings[0].contains("נוספו אוטומטית")
-                && timed.warnings[0].contains("בית 4 (0:30)"),
+            timed.suggested_repeats[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("בית 2"),
             "{:?}",
-            timed.warnings
+            timed.suggested_repeats
         );
 
-        // Only the start of the chorus is written: its omitted rest is a tail of it, and the second chorus is added
+        // Accepting the suggestion (adding the chorus after verse 3) and re-timing times all 4 verses cleanly
+        let expanded = vec![
+            v1.to_string(),
+            chorus.to_string(),
+            v2.to_string(),
+            chorus.to_string(),
+        ];
+        let retimed = time_words(&expanded, &t, 0.0, true).unwrap();
+        assert_eq!(retimed.verses, expanded);
+        assert!(retimed.suggested_repeats.is_empty());
+        assert_eq!(retimed.timings[1]["start_time"], 9.8);
+        assert_eq!(retimed.timings[3]["start_time"], 29.8);
+
+        // Only the start of the chorus is written: its omitted rest is a tail of it, and the second chorus is suggested
         let verses = vec![v1.to_string(), "hey jude dont".to_string(), v2.to_string()];
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
-        assert_eq!(timed.verses.len(), 4);
-        assert_eq!(timed.verses[3], "hey jude dont");
+        assert_eq!(timed.verses, verses);
+        assert_eq!(timed.suggested_repeats.len(), 1);
+        assert_eq!(timed.suggested_repeats[0]["text"], "hey jude dont");
         // The chorus stays up while its omitted lines are sung (the last of them starts at 10 + 0.4 * 9 - 0.2)
         let end = timed.timings[1]["end_time"].as_f64().unwrap();
         assert!(end > 13.4 && end < 20.0, "{}", end);
@@ -1071,46 +1088,64 @@ mod tests {
         );
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
         assert_eq!(timed.verses, verses);
+        assert!(timed.suggested_repeats.is_empty());
         // A window of the song holds words of the neighbours, not extra passages
         let t = sing(
             "one two three four five six and then seven more words follow here",
             0.0,
         );
-        assert_eq!(time_words(&verses, &t, 0.0, false).unwrap().verses, verses);
+        let windowed = time_words(&verses, &t, 0.0, false).unwrap();
+        assert_eq!(windowed.verses, verses);
+        assert!(windowed.suggested_repeats.is_empty());
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
         assert_eq!(timed.verses, verses);
         assert!(timed.warnings.iter().any(|m| m.contains("אחרי בית 1")));
     }
 
     #[test]
-    fn the_last_lines_of_a_verse_sung_again_become_a_verse_of_their_own() {
+    fn the_last_lines_of_a_verse_sung_again_are_suggested_as_repeats() {
         let v1 = "one two three four\nfive six seven eight";
         let v2 = "alpha beta gamma delta epsilon zeta";
         let ending = "five six seven eight";
-        // The last line is sung a second and a third time: two short verses are added, not two copies of the whole verse
+        // The last line is sung a second and a third time: two short verse suggestions, lyrics untouched
         let mut t = sing("one two three four five six seven eight", 0.0);
         t.extend(sing(ending, 5.0));
         t.extend(sing(ending, 8.0));
         t.extend(sing(v2, 20.0));
         let verses = vec![v1.to_string(), v2.to_string()];
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
-        assert_eq!(timed.verses.len(), 4, "{:?}", timed.verses);
-        assert_eq!(timed.verses[1], ending);
-        assert_eq!(timed.verses[2], ending);
-        assert_eq!(timed.verses[3], v2);
-        assert_eq!(timed.inserted.len(), 2);
-        assert_eq!(timed.inserted[0]["source_verse"], 0);
-        assert_eq!(timed.timings[1]["start_time"], 4.8);
-        assert_eq!(timed.timings[2]["start_time"], 7.8);
+        assert_eq!(timed.verses, verses);
+        assert!(timed.inserted.is_empty());
+        assert_eq!(timed.suggested_repeats.len(), 2);
+        assert_eq!(timed.suggested_repeats[0]["after_verse"], 0);
+        assert_eq!(timed.suggested_repeats[0]["source_verse"], 0);
+        assert_eq!(timed.suggested_repeats[0]["from_line"], 1);
+        assert_eq!(timed.suggested_repeats[0]["text"], ending);
+        assert_eq!(timed.suggested_repeats[0]["start_time"], 4.8);
+        assert_eq!(timed.suggested_repeats[1]["text"], ending);
+        assert_eq!(timed.suggested_repeats[1]["start_time"], 7.8);
         assert!(timed.timings.iter().all(|t| !t["start_time"].is_null()));
+
+        // Accepting both suggested endings and re-timing times all 4 verses cleanly
+        let expanded = vec![
+            v1.to_string(),
+            ending.to_string(),
+            ending.to_string(),
+            v2.to_string(),
+        ];
+        let retimed = time_words(&expanded, &t, 0.0, true).unwrap();
+        assert!(retimed.suggested_repeats.is_empty());
+        assert_eq!(retimed.timings[1]["start_time"], 4.8);
+        assert_eq!(retimed.timings[2]["start_time"], 7.8);
 
         // Three words sung again is below the usual size of an extra passage, but it is the end of the verse just before
         let mut t = sing("one two three four five six seven eight", 0.0);
         t.extend(sing("six seven eight", 6.0));
         t.extend(sing(v2, 20.0));
         let timed = time_words(&[v1.to_string(), v2.to_string()], &t, 0.0, true).unwrap();
-        assert_eq!(timed.verses.len(), 3, "{:?}", timed.verses);
-        assert_eq!(timed.verses[1], "five six seven eight");
+        assert_eq!(timed.verses.len(), 2, "{:?}", timed.verses);
+        assert_eq!(timed.suggested_repeats.len(), 1);
+        assert_eq!(timed.suggested_repeats[0]["text"], "five six seven eight");
     }
 
     #[test]
@@ -1127,12 +1162,30 @@ mod tests {
             "you are".to_string(),
         ];
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
-        // The chorus is added twice (the second and third time it is sung) before the verse that stands for the fourth
-        assert_eq!(timed.verses.len(), 5, "{:?}", timed.verses);
-        assert_eq!(timed.inserted.len(), 2);
+        // The chorus is suggested twice without mutating the lyrics
+        assert_eq!(timed.verses, verses);
+        assert!(timed.inserted.is_empty());
+        assert_eq!(timed.suggested_repeats.len(), 2);
+        assert_eq!(timed.suggested_repeats[0]["after_verse"], 0);
+        assert_eq!(timed.suggested_repeats[0]["source_verse"], 1);
+        assert_eq!(timed.suggested_repeats[0]["text"], chorus);
+        assert_eq!(timed.suggested_repeats[1]["after_verse"], 0);
         assert!(timed.timings.iter().all(|t| !t["start_time"].is_null()));
         // The last verse stays on screen through the rest of the chorus
-        assert!(timed.timings[4]["end_time"].as_f64().unwrap() > 43.5);
+        assert!(timed.timings[2]["end_time"].as_f64().unwrap() > 43.5);
+
+        // Accepting both suggestions produces the full 5-verse song with all choruses timed
+        let expanded = vec![
+            "a b c d e f g h".to_string(),
+            chorus.to_string(),
+            chorus.to_string(),
+            chorus.to_string(),
+            "you are".to_string(),
+        ];
+        let retimed = time_words(&expanded, &t, 0.0, true).unwrap();
+        assert!(retimed.suggested_repeats.is_empty());
+        assert!(retimed.timings.iter().all(|t| !t["start_time"].is_null()));
+        assert!(retimed.timings[4]["end_time"].as_f64().unwrap() > 43.5);
     }
 
     #[test]

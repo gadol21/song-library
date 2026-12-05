@@ -15,7 +15,7 @@ import {
 import { errorDetail, sendJson } from "./api.ts";
 import { $, icon } from "./dom.ts";
 import { formatTime, formatVideoLength } from "./format.ts";
-import { SafeHtml, html } from "./html.ts";
+import { NO_HTML, SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import {
   WORD_LEAD_SECONDS,
@@ -31,8 +31,8 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import { applyRetiming, applyTimings, positionAfterInsertions } from "./timing-results.ts";
-import type { VerseTiming } from "./timing-results.ts";
+import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
+import type { SuggestedRepeat, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -47,27 +47,60 @@ interface TimingResponse {
   timings: VerseTiming[];
   lines?: (Line[] | null)[];
   warnings: string[];
-  /** The verse texts after repeats the lyrics leave out were added */
+  /** The verse texts that were timed */
   verses?: string[];
   inserted?: { index: number }[];
+  suggested_repeats?: SuggestedRepeat[];
   transcript?: unknown;
   reused_transcript?: boolean;
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
 
+/** Repeat suggestions from the last automatic timing, while the result dialog is open */
+let pendingRepeats: { sentTexts: string[]; items: SuggestedRepeat[] } | null = null;
+
+function renderSuggestedRepeats(repeats: readonly SuggestedRepeat[]): SafeHtml {
+  if (!repeats.length) return NO_HTML;
+  const addAll =
+    repeats.length > 1
+      ? html`<button type="button" class="btn btn-sm btn-secondary" data-add-repeat="all">${icon("plus")}<span>הוסף הכל (${repeats.length})</span></button>`
+      : "";
+  return html`
+    <div class="ai-repeat-suggestions">
+      <div class="ai-repeat-head">
+        <div class="ai-repeat-title">${icon("alert")}<span>נשמעו בהקלטה חזרות שאינן כתובות במילים (המילים לא שונו):</span></div>
+        ${addAll}
+      </div>
+      ${repeats.map(
+        (r, i) => html`
+          <div class="ai-repeat-item">
+            <span>${r.message}</span>
+            <button type="button" class="btn btn-sm btn-secondary" data-add-repeat="${i}">${icon("plus")}<span>הוסף</span></button>
+          </div>`,
+      )}
+      <small class="ai-repeat-hint">אם מדובר בתמלול שגוי, התעלם מהצעה זו — המילים שלך נשארו כפי שכתבת.</small>
+    </div>`;
+}
+
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
-async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: string[]) => Promise<Response>, rematch = false): Promise<void> {
+async function runAiTiming(
+  progressMessage: string,
+  sendRequest: (verseTexts: string[]) => Promise<Response>,
+  rematch = false,
+  skipConfirm = false,
+): Promise<void> {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
     return;
   }
-  if (studio.verses.some(isVerseTimed) && !confirm("התזמונים הקיימים יוחלפו בתזמון האוטומטי. להמשיך?")) {
+  if (!skipConfirm && studio.verses.some(isVerseTimed) && !confirm("התזמונים הקיימים יוחלפו בתזמון האוטומטי. להמשיך?")) {
     return;
   }
 
+  pendingRepeats = null;
   const sentTexts = studio.verses.map((v) => v.text);
   setAiDialogText(rematch ? AI_DIALOG_REMATCH : AI_DIALOG_TIMING);
   showAiProgress(progressMessage);
@@ -80,16 +113,8 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
       studio.transcript = data.transcript;
       updateTimingHint();
     }
-    // Passages sung again that the lyrics leave out come back as extra verses (copies of the verse that repeats): the
-    // lyrics get them, then every verse gets its times by position
     const notes = [...data.warnings];
-    const verseTexts = data.verses || sentTexts;
-    const unchanged = studio.verses.length === sentTexts.length && studio.verses.every((v, i) => v.text === sentTexts[i]);
-    if (verseTexts.length !== sentTexts.length && unchanged) {
-      $("song-raw-lyrics").value = verseTexts.join("\n\n");
-      syncVersesFromLyrics();
-    }
-    const edited = studio.verses.length !== verseTexts.length || studio.verses.some((v, i) => v.text !== verseTexts[i]);
+    const edited = studio.verses.length !== sentTexts.length || studio.verses.some((v, i) => v.text !== sentTexts[i]);
     let timed = 0;
     if (!edited) {
       timed = applyTimings(studio.verses, data.timings, data.lines);
@@ -105,7 +130,9 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
-    const added = verseTexts.length - sentTexts.length;
+
+    const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
+    if (repeats.length > 0) pendingRepeats = { sentTexts, items: repeats };
 
     const usageBlock = data.reused_transcript
       ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים והתאמנו רק את המילים מחדש (ללא תמלול מחדש וללא עלות נוספת).</p>`
@@ -114,8 +141,9 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
         : renderTranscriptionUsage(data.usage);
 
     showAiResult(html`
-      <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
+      <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${renderAiWarnings(notes)}
+      ${renderSuggestedRepeats(repeats)}
       <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${usageBlock}
     `);
@@ -124,16 +152,42 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
   }
 }
 
+async function applySuggestedRepeats(target: string): Promise<void> {
+  const pending = pendingRepeats;
+  if (!pending) return;
+  syncVersesFromLyrics();
+  const unchanged = studio.verses.length === pending.sentTexts.length && studio.verses.every((v, i) => v.text === pending.sentTexts[i]);
+  if (!unchanged) {
+    showToast("המילים שונו מאז התזמון, לא ניתן להוסיף את החזרה אוטומטית", "error");
+    return;
+  }
+  const chosen = target === "all" ? pending.items : [pending.items[Number(target)]].filter((r): r is SuggestedRepeat => !!r);
+  if (chosen.length === 0) return;
+  pendingRepeats = null;
+  const nextTexts = insertSuggestedRepeats(pending.sentTexts, chosen);
+  $("song-raw-lyrics").value = nextTexts.join("\n\n");
+  syncVersesFromLyrics();
+  await autoTimeWords(true);
+}
+
 // ---------- Automatic timing of the words ----------
 export function setupAutoTiming(): void {
-  $("btn-ai-timing").addEventListener("click", autoTimeWords);
+  $("btn-ai-timing").addEventListener("click", () => void autoTimeWords());
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
   });
   $("song-raw-lyrics").addEventListener("input", updateTimingHint);
   // The dialog shared by every AI feature
-  $("ai-modal-close").addEventListener("click", () => $("ai-timing-modal").classList.remove("active"));
+  $("ai-modal-close").addEventListener("click", () => {
+    pendingRepeats = null;
+    $("ai-timing-modal").classList.remove("active");
+  });
+  $("ai-modal-result").addEventListener("click", (e) => {
+    const btn = (e.target as Element).closest<HTMLElement>("[data-add-repeat]");
+    if (!btn) return;
+    void applySuggestedRepeats(btn.dataset.addRepeat!);
+  });
   updateAudioUi();
 }
 
@@ -154,7 +208,7 @@ function timingPrerequisitesMissing(): boolean {
   return false;
 }
 
-function autoTimeWords(): Promise<void> | undefined {
+function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
@@ -172,6 +226,7 @@ function autoTimeWords(): Promise<void> | undefined {
       return fetch("/api/ai/time-words", { method: "POST", body: form });
     },
     rematch,
+    skipConfirm,
   );
 }
 
