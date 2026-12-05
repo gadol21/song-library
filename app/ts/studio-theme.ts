@@ -15,6 +15,7 @@ import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, SongTheme } from "./types.ts";
@@ -229,6 +230,7 @@ export function setupSongTheme(): void {
       studio.theme = songTheme(radio.value);
       if (studio.theme !== "ai") cancelAutoBackground();
       updateSongThemeUi();
+      recordStudioChange();
       scheduleSongSave();
     });
   }
@@ -239,22 +241,26 @@ export function setupSongTheme(): void {
     $(SONG_COLOR_INPUTS[key]).addEventListener("input", (e) => {
       studio.colors[key] = (e.target as HTMLInputElement).value;
       updateSongThemeUi();
+      recordStudioChange(`color:${key}`);
       scheduleSongSave();
     });
   }
   $("song-text-bg-on").addEventListener("change", (e) => {
     studio.textBg = (e.target as HTMLInputElement).checked ? $("song-text-bg-color").value : null;
     updateSongThemeUi();
+    recordStudioChange();
     scheduleSongSave();
   });
   $("song-text-bg-color").addEventListener("input", (e) => {
     studio.textBg = (e.target as HTMLInputElement).value;
     updateSongThemeUi();
+    recordStudioChange("color:text_bg");
     scheduleSongSave();
   });
   $("song-stage-brightness").addEventListener("input", (e) => {
     studio.brightness = Number((e.target as HTMLInputElement).value);
     updateSongThemeUi();
+    recordStudioChange("stage-brightness");
     scheduleSongSave();
   });
   $("btn-reset-colors").addEventListener("click", () => {
@@ -262,6 +268,7 @@ export function setupSongTheme(): void {
     studio.textBg = null;
     studio.brightness = null;
     updateSongThemeUi();
+    recordStudioChange();
     scheduleSongSave();
   });
   $("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
@@ -321,6 +328,7 @@ export function maybeAutoGenerateBackground(params: { title: string; artist: str
         studio.theme = "ai";
         studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
         updateSongThemeUi();
+        recordStudioChange();
         scheduleSongSave(true);
         showToast("נוצר רקע מותאם למילים", "success");
       } else {
@@ -365,6 +373,7 @@ async function generateBackgroundWithAi(): Promise<void> {
 
     studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
     updateSongThemeUi();
+    recordStudioChange();
     scheduleSongSave(true);
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} הרקע נוצר</p>

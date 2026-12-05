@@ -6,6 +6,7 @@ import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { updateCutUi } from "./studio-cut.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -208,6 +209,7 @@ function fillDetailsIfEmpty(title: string, artist: string): void {
   if (title && !titleInput.value.trim()) titleInput.value = title;
   if (artist && !artistInput.value.trim()) artistInput.value = artist;
   updateAiLyricsButton(); // setting a value from code fires no input event
+  recordStudioChange();
 }
 
 export function showSourceTab(boxId: string, pane: string): void {
@@ -254,6 +256,7 @@ export function setupAudioSources(): void {
     radio.addEventListener("change", () => {
       studio.audioMode = radio.value as AudioMode;
       updateAudioUi();
+      recordStudioChange();
       scheduleSongSave();
     });
   }

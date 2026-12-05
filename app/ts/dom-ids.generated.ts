@@ -54,6 +54,8 @@ export interface DomIds {
   "btn-launch-fullscreen": HTMLButtonElement;
   "btn-new-performance": HTMLButtonElement;
   "btn-order-by-bpm": HTMLButtonElement;
+  "btn-perf-redo": HTMLButtonElement;
+  "btn-perf-undo": HTMLButtonElement;
   "btn-play-pause": HTMLButtonElement;
   "btn-rec-modal-cancel": HTMLButtonElement;
   "btn-rec-modal-stop": HTMLButtonElement;
@@ -72,7 +74,9 @@ export interface DomIds {
   "btn-source-scribe": HTMLButtonElement;
   "btn-stop": HTMLButtonElement;
   "btn-studio-export-video": HTMLButtonElement;
+  "btn-studio-redo": HTMLButtonElement;
   "btn-studio-reset": HTMLButtonElement;
+  "btn-studio-undo": HTMLButtonElement;
   "btn-tap-sync": HTMLButtonElement;
   "btn-theme": HTMLButtonElement;
   "btn-timing-unlock": HTMLButtonElement;

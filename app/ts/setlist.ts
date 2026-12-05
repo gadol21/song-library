@@ -5,6 +5,7 @@ import { setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
+import { UndoHistory, matchHistoryShortcut } from "./history.ts";
 import { html, setHtml } from "./html.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
 import { orderByBpm, performanceColors, reorderItem, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
@@ -19,21 +20,109 @@ let isDraggingQueue = false;
 let pendingQueueRender = false;
 let currentQueueEntries: { song: Song; songIdIndex: number }[] = [];
 
+interface PerformanceSnapshot {
+  title: string;
+  date: string;
+  song_ids: string[];
+}
+
+const PERF_TRACKED_INPUT_IDS = new Set(["perf-title", "perf-date"]);
+const perfHistory = new UndoHistory<PerformanceSnapshot>();
+
+function capturePerformanceSnapshot(): PerformanceSnapshot {
+  return {
+    title: perfState.current.title,
+    date: perfState.current.date,
+    song_ids: [...(perfState.current.song_ids || [])],
+  };
+}
+
+function updatePerfHistoryButtons(): void {
+  const undoBtn = document.getElementById("btn-perf-undo") as HTMLButtonElement | null;
+  const redoBtn = document.getElementById("btn-perf-redo") as HTMLButtonElement | null;
+  if (undoBtn) undoBtn.disabled = !perfHistory.canUndo();
+  if (redoBtn) redoBtn.disabled = !perfHistory.canRedo();
+}
+
+function resetPerformanceHistory(): void {
+  perfHistory.reset(capturePerformanceSnapshot());
+  updatePerfHistoryButtons();
+}
+
+function recordPerformanceChange(coalesceKey?: string): void {
+  perfHistory.push(capturePerformanceSnapshot(), coalesceKey ? { coalesceKey } : undefined);
+  updatePerfHistoryButtons();
+}
+
+function applyPerformanceSnapshot(snap: PerformanceSnapshot): void {
+  perfState.current.title = snap.title;
+  perfState.current.date = snap.date;
+  perfState.current.song_ids = [...snap.song_ids];
+  $("perf-title").value = perfState.current.title;
+  $("perf-date").value = isoToDmy(perfState.current.date);
+  renderSetlistQueue();
+  renderSetlistAvailableSongs();
+  schedulePerformanceSave();
+  updatePerfHistoryButtons();
+}
+
+function undoPerformance(): void {
+  const target = perfHistory.undo();
+  if (target) applyPerformanceSnapshot(target);
+}
+
+function redoPerformance(): void {
+  const target = perfHistory.redo();
+  if (target) applyPerformanceSnapshot(target);
+}
+
+function canHandlePerfShortcut(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return true;
+  if (target.isContentEditable) return false;
+  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") {
+    return PERF_TRACKED_INPUT_IDS.has(target.id);
+  }
+  return true;
+}
+
 export function setupSetlist(): void {
   $("setlist-search").addEventListener("input", () => renderSetlistAvailableSongs());
   $("perf-search").addEventListener("input", () => renderPerformanceList());
   $("perf-title").addEventListener("input", (e) => {
     perfState.current.title = (e.target as HTMLInputElement).value;
+    recordPerformanceChange("perf-title");
     schedulePerformanceSave();
   });
   $("perf-date").addEventListener("input", (e) => {
     const iso = dmyToIso((e.target as HTMLInputElement).value);
     if (!iso) return; // still typing, or not a date: keep the last good one
     perfState.current.date = iso;
+    recordPerformanceChange("perf-date");
     schedulePerformanceSave();
   });
   $("perf-date").addEventListener("blur", () => {
     $("perf-date").value = isoToDmy(perfState.current.date);
+  });
+  $("btn-perf-undo").addEventListener("click", (e) => {
+    (e.currentTarget as HTMLButtonElement).blur();
+    undoPerformance();
+  });
+  $("btn-perf-redo").addEventListener("click", (e) => {
+    (e.currentTarget as HTMLButtonElement).blur();
+    redoPerformance();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (app.activeTab !== "setlist" || $("perf-editor-view").hidden) return;
+    if (document.querySelector(".modal-overlay.active, #fullscreen-stage.active")) return;
+    const action = matchHistoryShortcut(e);
+    if (!action || !canHandlePerfShortcut(e.target)) return;
+    if (action === "undo" && perfHistory.canUndo()) {
+      e.preventDefault();
+      undoPerformance();
+    } else if (action === "redo" && perfHistory.canRedo()) {
+      e.preventDefault();
+      redoPerformance();
+    }
   });
   $("btn-new-performance").addEventListener("click", async () => {
     await flushPerformanceSave();
@@ -65,6 +154,7 @@ export function setupSetlist(): void {
       perfState.current.song_ids = orderByBpm(ids, bpms);
       renderSetlistQueue();
       renderSetlistAvailableSongs();
+      recordPerformanceChange();
       schedulePerformanceSave();
       const missing = ids.filter((id) => typeof bpms[id] !== "number").length;
       showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא קצב הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
@@ -73,9 +163,11 @@ export function setupSetlist(): void {
     }
   });
   $("btn-clear-setlist-queue").addEventListener("click", () => {
+    if (!perfState.current.song_ids || perfState.current.song_ids.length === 0) return;
     perfState.current.song_ids = [];
     renderSetlistQueue();
     renderSetlistAvailableSongs();
+    recordPerformanceChange();
     schedulePerformanceSave();
     showToast("רשימת השירים בהופעה רוקנה", "info");
   });
@@ -217,6 +309,7 @@ function loadPerformanceIntoState(perf: Performance): void {
   renderSetlistAvailableSongs();
   renderPerformanceList();
   setPerformanceSaveStatus("saved");
+  resetPerformanceHistory();
 }
 
 function resetPerformance(): void {
@@ -234,6 +327,7 @@ function resetPerformance(): void {
   renderSetlistAvailableSongs();
   renderPerformanceList();
   setPerformanceSaveStatus("new");
+  resetPerformanceHistory();
 }
 
 /** A video song's mark next to its title in the lists */
@@ -275,6 +369,7 @@ export function renderSetlistAvailableSongs(): void {
       perfState.current.song_ids.push(song.id);
       renderSetlistQueue();
       renderSetlistAvailableSongs();
+      recordPerformanceChange();
       schedulePerformanceSave();
       showToast(`נוסף להופעה: ${song.title}`, "info");
     };
@@ -330,6 +425,7 @@ export function renderSetlistQueue(): void {
   const changed = () => {
     renderSetlistQueue();
     renderSetlistAvailableSongs();
+    recordPerformanceChange();
     schedulePerformanceSave();
   };
   const canDrag = entries.length > 1;

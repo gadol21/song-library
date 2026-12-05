@@ -3,6 +3,7 @@ import { formatTime } from "./format.ts";
 import { NO_HTML, SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateTimingSourceUi } from "./studio-ai.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -166,6 +167,7 @@ function applyScribeToVerse(vi: number): void {
   selected = null;
   renderVersesList();
   updateLivePreview($("studio-audio").currentTime);
+  recordStudioChange();
   scheduleSongSave(true);
   render();
   showToast(`בית ${vi + 1} הוחלף לתזמון לפי Scribe`, "success");

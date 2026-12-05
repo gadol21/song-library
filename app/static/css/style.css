@@ -747,6 +747,60 @@ main {
   font-size: 0.84rem;
 }
 
+/* Joined undo/redo button pair in studio and performance headers */
+.history-actions {
+  display: inline-flex;
+  align-items: stretch;
+  height: 38px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.history-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  padding: 0 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.history-btn + .history-btn {
+  border-inline-start: 1px solid var(--border);
+}
+
+.history-btn:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.history-btn:active:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.history-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.history-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 /* Square icon-only buttons */
 .icon-btn {
   width: 34px;

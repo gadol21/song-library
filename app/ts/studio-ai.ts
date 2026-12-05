@@ -28,6 +28,7 @@ import {
   updateTimingHint,
   updateTimingLock,
 } from "./studio-audio.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
@@ -160,6 +161,7 @@ function switchTimingSource(source: TimingSource): void {
   updateLivePreview($("studio-audio").currentTime);
   updateTimingSourceUi();
   void refreshTranscriptReview();
+  recordStudioChange();
   scheduleSongSave(true);
   showToast(`הוחלף לתזמון לפי ${TIMING_SOURCE_LABELS[source]}`, "info");
 }
@@ -226,6 +228,7 @@ async function runAiTiming(
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
     void refreshForcedAlignmentReview(true);
+    if (timed > 0) recordStudioChange();
     if (timed > 0 || data.transcript) scheduleSongSave(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
@@ -283,6 +286,7 @@ export function setupAutoTiming(): void {
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
+    recordStudioChange();
   });
   $("song-raw-lyrics").addEventListener("input", () => {
     clearTimingVersions();
@@ -419,6 +423,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       studio.tapProgress = null;
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      recordStudioChange();
       scheduleSongSave(true);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
@@ -559,6 +564,7 @@ async function findLyricsWithAi(): Promise<void> {
     clearTimingVersions();
     syncVersesFromLyrics();
     updateSongThemeUi();
+    recordStudioChange();
     scheduleSongSave(true);
     const autoBgStarted = maybeAutoGenerateBackground({ title, artist, lyrics: data.lyrics });
     showAiResult(html`

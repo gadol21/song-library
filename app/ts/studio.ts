@@ -6,6 +6,7 @@ import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
 import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
+import { recordStudioChange, setupStudioHistory, syncStudioHistoryPresent } from "./studio-history.ts";
 import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
@@ -27,16 +28,21 @@ export function setupStudio(): void {
 
   // Verses are split automatically from the lyrics box as it is edited
   rawLyrics.addEventListener("input", () => {
-    scheduleVerseSync();
+    recordStudioChange("raw-lyrics");
+    scheduleVerseSync(syncStudioHistoryPresent);
     scheduleSongSave();
   });
   for (const id of ["song-title", "song-artist", "theme-prompt"] as const) {
-    $(id).addEventListener("input", () => scheduleSongSave());
+    $(id).addEventListener("input", () => {
+      recordStudioChange(id);
+      scheduleSongSave();
+    });
   }
 
   setupAudioSources();
   setupSingerRecording();
   setupAudioCut();
+  setupStudioHistory();
   document.querySelectorAll<HTMLInputElement>(".file-picker input[type=file]").forEach((input) => {
     input.addEventListener("change", () => syncFilePicker(input));
   });
@@ -135,6 +141,7 @@ export function setupStudio(): void {
     studio.tapProgress = null;
     renderVersesList();
     updateLivePreview(audio.currentTime);
+    recordStudioChange();
     scheduleSongSave();
     showToast("התזמונים אופסו", "info");
   });
@@ -239,6 +246,7 @@ function recordTapTimestamp(): void {
   }
   renderVersesList();
   updateLivePreview(curTime);
+  recordStudioChange();
   scheduleSongSave();
 
   // Scroll to active verse in list
