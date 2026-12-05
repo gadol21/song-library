@@ -3,6 +3,7 @@ export interface DomIds {
   "ai-background-box": HTMLDivElement;
   "ai-background-hint": HTMLElement;
   "ai-background-preview": HTMLImageElement;
+  "ai-background-status": HTMLDivElement;
   "ai-background-warning": HTMLElement;
   "ai-karaoke-hint": HTMLElement;
   "ai-lyrics-hint": HTMLElement;
@@ -22,6 +23,8 @@ export interface DomIds {
   "audio-time-display": HTMLDivElement;
   "btn-add-new-song": HTMLButtonElement;
   "btn-ai-background": HTMLButtonElement;
+  "btn-ai-background-icon": SVGSVGElement;
+  "btn-ai-background-spinner": HTMLSpanElement;
   "btn-ai-background-text": HTMLSpanElement;
   "btn-ai-karaoke": HTMLButtonElement;
   "btn-ai-lyrics": HTMLButtonElement;
@@ -199,6 +202,7 @@ export interface DomIds {
   "source-import": HTMLDivElement;
   "source-karaoke": HTMLDivElement;
   "source-singer": HTMLDivElement;
+  "stage-preview-bg-loading": HTMLDivElement;
   "stage-preview-box": HTMLDivElement;
   "stage-preview-next": HTMLDivElement;
   "stage-preview-text": HTMLDivElement;
@@ -208,6 +212,10 @@ export interface DomIds {
   "tab-library": HTMLElement;
   "tab-setlist": HTMLElement;
   "tab-studio": HTMLElement;
+  "theme-ai-icon": SVGSVGElement;
+  "theme-ai-spinner": HTMLSpanElement;
+  "theme-ai-subtitle": HTMLElement;
+  "theme-card-ai": HTMLLabelElement;
   "theme-menu": HTMLDivElement;
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
