@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::audio;
 use crate::background;
@@ -16,8 +17,8 @@ use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
 use crate::song::{Song, Verse};
 use crate::storage::detect_language;
-use crate::text_fit::{fit_font_size, line_height_em, text_width_em};
-use crate::theme::{resolve_theme, Theme};
+use crate::text_fit::{bold_arial_candidates, fit_font_size, line_height_em};
+use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
 // Text box geometry (inches). python-pptx text boxes have 0.1in side and 0.05in top/bottom insets.
 const INSET_X: f64 = 0.1;
@@ -410,48 +411,15 @@ impl SlideXml {
         id
     }
 
-    /// Single-line lyrics box with zero insets, no wrapping, and no autofit so base and highlight align pixel-for-pixel.
-    fn line_textbox(&mut self, b: (f64, f64, f64, f64), para: &str) -> u32 {
+    /// Embedded PNG picture placed at exact EMU coordinates `(x, y, cx, cy)`.
+    fn pic(&mut self, media_name: &str, x: i64, y: i64, cx: i64, cy: i64) -> u32 {
+        let rid = self.rel(RT_IMAGE, &format!("../media/{}", media_name));
         let id = self.next_id;
         self.next_id += 1;
         self.shapes.push_str(&format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="TextBox {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {n}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
             id = id,
             n = id - 1,
-            x = inches(b.0),
-            y = inches(b.1),
-            cx = inches(b.2),
-            cy = inches(b.3),
-            p = para
-        ));
-        id
-    }
-
-    /// Highlight overlay box for a sharp `box(out)` vertical sweep: double the width of `base` (text pinned in the
-    /// right half via `lIns` for LTR, or left half via `rIns` for Hebrew RTL) so `box(out)` expands a single hard
-    /// vertical edge across the line with zero gradient, and tall enough that vertical clipping clears the letters
-    /// inside the leading padding strip before the first letter's ink begins.
-    fn box_highlight_textbox(&mut self, base: (f64, f64, f64, f64), rtl: bool, para: &str) -> u32 {
-        let (x, y, w, h) = base;
-        let hi_w = 2.0 * w;
-        let hi_h = (h * 32.0).min(54.0);
-        let hi_y = y + (h - hi_h) / 2.0;
-        let (hi_x, l_ins, r_ins) = if rtl {
-            (x, 0, inches(w))
-        } else {
-            (x - w, inches(w), 0)
-        };
-        let id = self.next_id;
-        self.next_id += 1;
-        self.shapes.push_str(&format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="TextBox {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="{l_ins}" tIns="0" rIns="{r_ins}" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
-            id = id,
-            n = id - 1,
-            x = inches(hi_x),
-            y = inches(hi_y),
-            cx = inches(hi_w),
-            cy = inches(hi_h),
-            p = para
         ));
         id
     }
@@ -795,8 +763,462 @@ fn auto_advance(seconds: f64) -> String {
 const MIN_BOOKMARK_MS: i64 = 50;
 /// Shortest wipe duration (ms); shorter highlights use an instant Appear instead of a degenerate wipe.
 const MIN_WIPE_MS: i64 = 20;
-/// Horizontal padding on each side of a tight single-line box (in em units) so overhang glyphs never clip.
-const LINE_PAD_EM: f64 = 0.12;
+/// Canvas resolution used to rasterize pixel-aligned base verses and per-word highlight overlays (144 px/in = 2 px/pt).
+const RASTER_W: f64 = 1920.0;
+const RASTER_H: f64 = 1080.0;
+const PX_PER_IN: f64 = RASTER_H / 7.5; // 144.0
+
+/// Bold Arial font loaded once for shaping and rasterizing pixel-aligned verse + per-word highlight PNGs.
+struct BoldFont {
+    data: &'static [u8],
+    upem: f64,
+    ascender: f64,
+    descender: f64,
+}
+
+fn bold_font() -> Option<&'static BoldFont> {
+    static FONT: OnceLock<Option<BoldFont>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        for path in bold_arial_candidates() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let data: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+                if let Ok(face) = ttf_parser::Face::parse(data, 0) {
+                    return Some(BoldFont {
+                        data,
+                        upem: face.units_per_em() as f64,
+                        ascender: face.ascender() as f64,
+                        descender: (-face.descender() as f64).max(0.0),
+                    });
+                }
+            }
+        }
+        None
+    })
+    .as_ref()
+}
+
+struct GlyphSink<'a> {
+    pb: &'a mut tiny_skia::PathBuilder,
+    x: f32,
+    y: f32,
+    scale: f32,
+}
+
+impl ttf_parser::OutlineBuilder for GlyphSink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb
+            .move_to(self.x + x * self.scale, self.y - y * self.scale);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb
+            .line_to(self.x + x * self.scale, self.y - y * self.scale);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.pb.quad_to(
+            self.x + x1 * self.scale,
+            self.y - y1 * self.scale,
+            self.x + x * self.scale,
+            self.y - y * self.scale,
+        );
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.pb.cubic_to(
+            self.x + x1 * self.scale,
+            self.y - y1 * self.scale,
+            self.x + x2 * self.scale,
+            self.y - y2 * self.scale,
+            self.x + x * self.scale,
+            self.y - y * self.scale,
+        );
+    }
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
+/// One cropped RGBA PNG positioned on the 1920x1080 slide canvas.
+struct RasterImage {
+    left: i64,
+    top: i64,
+    w: usize,
+    h: usize,
+    png: Vec<u8>,
+}
+
+impl RasterImage {
+    fn emu_rect(&self) -> (i64, i64, i64, i64) {
+        let sx = SLIDE_WIDTH as f64 / RASTER_W;
+        let sy = SLIDE_HEIGHT as f64 / RASTER_H;
+        let x = (self.left as f64 * sx).round() as i64;
+        let y = (self.top as f64 * sy).round() as i64;
+        let r = ((self.left + self.w as i64) as f64 * sx).round() as i64;
+        let b = ((self.top + self.h as i64) as f64 * sy).round() as i64;
+        (x, y, (r - x).max(1), (b - y).max(1))
+    }
+}
+
+/// Encode straight-alpha RGBA pixels as a fast PNG.
+fn encode_rgba_png(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_filter(png::Filter::Sub);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// Rasterize a single-color vector path into a tightly cropped transparent RGBA PNG.
+fn rasterize_path(
+    path: &tiny_skia::Path,
+    rgb: (u8, u8, u8),
+) -> Result<Option<RasterImage>, String> {
+    let b = path.bounds();
+    let left = (b.left() as f64).floor() as i64 - 1;
+    let top = (b.top() as f64).floor() as i64 - 1;
+    let right = (b.right() as f64).ceil() as i64 + 1;
+    let bottom = (b.bottom() as f64).ceil() as i64 + 1;
+    let (w, h) = (
+        (right - left).max(1) as usize,
+        (bottom - top).max(1) as usize,
+    );
+    let Some(mut mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    let transform = tiny_skia::Transform::from_translate(-left as f32, -top as f32);
+    mask.fill_path(path, tiny_skia::FillRule::Winding, true, transform);
+    let mut rgba = vec![0u8; w * h * 4];
+    for (px, &a) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.data()) {
+        if a != 0 {
+            px[0] = rgb.0;
+            px[1] = rgb.1;
+            px[2] = rgb.2;
+            px[3] = a;
+        }
+    }
+    Ok(Some(RasterImage {
+        left,
+        top,
+        w,
+        h,
+        png: encode_rgba_png(&rgba, w, h)?,
+    }))
+}
+
+/// Rasterize the base verse text (and optional per-line rounded background pills) into one transparent RGBA PNG.
+fn rasterize_base_verse(
+    text_path: &tiny_skia::Path,
+    text_rgb: (u8, u8, u8),
+    bg_path: Option<(&tiny_skia::Path, (u8, u8, u8))>,
+) -> Result<Option<RasterImage>, String> {
+    let Some((bg, bg_rgb)) = bg_path else {
+        return rasterize_path(text_path, text_rgb);
+    };
+    let tb = text_path.bounds();
+    let bb = bg.bounds();
+    let left = (tb.left().min(bb.left()) as f64).floor() as i64 - 1;
+    let top = (tb.top().min(bb.top()) as f64).floor() as i64 - 1;
+    let right = (tb.right().max(bb.right()) as f64).ceil() as i64 + 1;
+    let bottom = (tb.bottom().max(bb.bottom()) as f64).ceil() as i64 + 1;
+    let (w, h) = (
+        (right - left).max(1) as usize,
+        (bottom - top).max(1) as usize,
+    );
+    let transform = tiny_skia::Transform::from_translate(-left as f32, -top as f32);
+
+    let Some(mut bg_mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    bg_mask.fill_path(bg, tiny_skia::FillRule::Winding, true, transform);
+    let Some(mut tx_mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    tx_mask.fill_path(text_path, tiny_skia::FillRule::Winding, true, transform);
+
+    let mut rgba = vec![0u8; w * h * 4];
+    for (px, (&ba, &ta)) in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(bg_mask.data().iter().zip(tx_mask.data()))
+    {
+        if ba == 0 && ta == 0 {
+            continue;
+        }
+        // Straight-alpha source-over: text over background pill
+        let a_t = ta as f32 / 255.0;
+        let a_b = ba as f32 / 255.0;
+        let a_out = a_t + a_b * (1.0 - a_t);
+        if a_out > 0.0 {
+            let blend = |ct: u8, cb: u8| {
+                ((ct as f32 * a_t + cb as f32 * a_b * (1.0 - a_t)) / a_out).round() as u8
+            };
+            px[0] = blend(text_rgb.0, bg_rgb.0);
+            px[1] = blend(text_rgb.1, bg_rgb.1);
+            px[2] = blend(text_rgb.2, bg_rgb.2);
+            px[3] = (a_out * 255.0).round() as u8;
+        }
+    }
+    Ok(Some(RasterImage {
+        left,
+        top,
+        w,
+        h,
+        png: encode_rgba_png(&rgba, w, h)?,
+    }))
+}
+
+struct ShapedGlyph {
+    glyph: u16,
+    x: f64,
+    dx: f64,
+    dy: f64,
+    cluster: usize,
+}
+
+fn shape_run(
+    face: &rustybuzz::Face<'_>,
+    slice: &str,
+    byte_offset: usize,
+    rtl: bool,
+    pen: &mut f64,
+    out_glyphs: &mut Vec<ShapedGlyph>,
+) {
+    if slice.is_empty() {
+        return;
+    }
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(slice);
+    buffer.set_direction(if rtl {
+        rustybuzz::Direction::RightToLeft
+    } else {
+        rustybuzz::Direction::LeftToRight
+    });
+    let out = rustybuzz::shape(face, &[], buffer);
+    for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+        out_glyphs.push(ShapedGlyph {
+            glyph: info.glyph_id as u16,
+            x: *pen,
+            dx: pos.x_offset as f64,
+            dy: pos.y_offset as f64,
+            cluster: byte_offset + info.cluster as usize,
+        });
+        *pen += pos.x_advance as f64;
+    }
+}
+
+/// Split an RTL line into alternating RTL and embedded ASCII-alphanumeric LTR runs so numbers/English words
+/// (e.g. "שיר 2025 חדש") stay readable left-to-right while the line flows right-to-left.
+fn split_rtl_runs(text: &str) -> Vec<(usize, usize, bool)> {
+    let mut runs = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0;
+    let mut rtl_start = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_alphanumeric() {
+            let ltr_start = chars[i].0;
+            let mut j = i + 1;
+            let mut last_alnum = i;
+            while j < chars.len() {
+                let c = chars[j].1;
+                if c.is_ascii_alphanumeric() {
+                    last_alnum = j;
+                    j += 1;
+                } else if matches!(c, '\'' | '.' | ':' | '-')
+                    && j + 1 < chars.len()
+                    && chars[j + 1].1.is_ascii_alphanumeric()
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let ltr_end = chars
+                .get(last_alnum + 1)
+                .map_or(text.len(), |&(idx, _)| idx);
+            if ltr_start > rtl_start {
+                runs.push((rtl_start, ltr_start, true));
+            }
+            runs.push((ltr_start, ltr_end, false));
+            i = last_alnum + 1;
+            rtl_start = ltr_end;
+        } else {
+            i += 1;
+        }
+    }
+    if rtl_start < text.len() {
+        runs.push((rtl_start, text.len(), true));
+    }
+    runs
+}
+
+fn shape_pptx_line(font: &BoldFont, text: &str, rtl: bool) -> (Vec<ShapedGlyph>, f64) {
+    let face = rustybuzz::Face::from_slice(font.data, 0).expect("font parsed before");
+    let mut glyphs = Vec::new();
+    let mut pen = 0.0;
+    if !rtl || !text.chars().any(|c| c.is_ascii_alphanumeric()) {
+        shape_run(&face, text, 0, rtl, &mut pen, &mut glyphs);
+        return (glyphs, pen);
+    }
+    for (start, end, run_rtl) in split_rtl_runs(text).into_iter().rev() {
+        shape_run(
+            &face,
+            &text[start..end],
+            start,
+            run_rtl,
+            &mut pen,
+            &mut glyphs,
+        );
+    }
+    (glyphs, pen)
+}
+
+/// One rasterized highlight word together with its clamped start/end timestamps (seconds) and sweep direction.
+struct RasterWord {
+    image: RasterImage,
+    start_s: f64,
+    end_s: f64,
+    rtl: bool,
+}
+
+/// One rasterized line's highlight words (grouped so all words on a line share one audio bookmark).
+struct RasterLine {
+    words: Vec<RasterWord>,
+}
+
+/// Rasterized base image for a whole verse plus its pixel-aligned per-word highlight overlays.
+struct RasterVerse {
+    base: RasterImage,
+    lines: Vec<RasterLine>,
+}
+
+/// Rasterize an animated verse into 1 base transparent PNG plus 1 tightly-cropped highlight PNG per timed word,
+/// guaranteed to sit at 0.0 px alignment error with zero next-word bleed.
+fn rasterize_animated_verse(
+    timed_lines: &[TimedLine],
+    size_pt: f64,
+    text_color: &str,
+    highlight_color: &str,
+    text_bg_color: Option<&str>,
+    min_time: f64,
+    max_time: Option<f64>,
+) -> Result<Option<RasterVerse>, String> {
+    let Some(font) = bold_font() else {
+        return Ok(None);
+    };
+    let face = ttf_parser::Face::parse(font.data, 0).map_err(|e| e.to_string())?;
+    let font_px = size_pt * (PX_PER_IN / 72.0); // 2.0 px per pt on 1920x1080
+    let scale = font_px / font.upem;
+    let asc = font.ascender * scale;
+    let desc = font.descender * scale;
+    let line_h = size_pt * line_height_em() * (PX_PER_IN / 72.0);
+    let step = line_h * VERSE_LINE_SPACING;
+    let box_center_x = (VERSE_BOX.0 + VERSE_BOX.2 / 2.0) * PX_PER_IN;
+    let box_top = VERSE_BOX.1 * PX_PER_IN;
+    let box_h = VERSE_BOX.3 * PX_PER_IN;
+    let total_h = step * timed_lines.len().saturating_sub(1) as f64 + (asc + desc);
+    let first_baseline = box_top + (box_h - total_h) / 2.0 + asc;
+
+    let mut base_pb = tiny_skia::PathBuilder::new();
+    let mut bg_pb = text_bg_color.map(|_| tiny_skia::PathBuilder::new());
+    let hi_rgb = hex_to_rgb(highlight_color);
+    let mut out_lines = Vec::with_capacity(timed_lines.len());
+
+    let clamp_t = |t: f64| {
+        let t = t.max(min_time);
+        max_time.map_or(t, |hi| t.min(hi))
+    };
+
+    for (i, tl) in timed_lines.iter().enumerate() {
+        let rtl = detect_language(&tl.text) == "he";
+        let (glyphs, width_units) = shape_pptx_line(font, &tl.text, rtl);
+        let width_px = width_units * scale;
+        let x0 = box_center_x - width_px / 2.0;
+        let baseline = first_baseline + i as f64 * step;
+
+        if let Some(pb) = bg_pb.as_mut() {
+            if !tl.text.trim().is_empty() && width_px > 0.0 {
+                let pad_x = line_h * 0.25;
+                let pad_y = line_h * 0.04;
+                let l = (x0 - pad_x) as f32;
+                let t = (baseline - asc - pad_y) as f32;
+                let r = (x0 + width_px + pad_x) as f32;
+                let b = (baseline + desc + pad_y) as f32;
+                if let Some(rect) = tiny_skia::Rect::from_ltrb(l, t, r, b) {
+                    pb.push_rect(rect);
+                }
+            }
+        }
+
+        for g in &glyphs {
+            let mut sink = GlyphSink {
+                pb: &mut base_pb,
+                x: (x0 + (g.x + g.dx) * scale) as f32,
+                y: (baseline - g.dy * scale) as f32,
+                scale: scale as f32,
+            };
+            face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+        }
+
+        let mut words = Vec::with_capacity(tl.spans.len());
+        for span in &tl.spans {
+            let start_s = span.start.max(min_time);
+            if max_time.is_some_and(|hi| start_s >= hi) {
+                continue;
+            }
+            let end_s = clamp_t(span.end).max(start_s);
+            let mut w_pb = tiny_skia::PathBuilder::new();
+            for g in &glyphs {
+                if g.cluster >= span.byte_start && g.cluster < span.byte_end {
+                    let mut sink = GlyphSink {
+                        pb: &mut w_pb,
+                        x: (x0 + (g.x + g.dx) * scale) as f32,
+                        y: (baseline - g.dy * scale) as f32,
+                        scale: scale as f32,
+                    };
+                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                }
+            }
+            if let Some(w_path) = w_pb.finish() {
+                if let Some(image) = rasterize_path(&w_path, hi_rgb)? {
+                    let word_text = &tl.text[span.byte_start..span.byte_end];
+                    let word_rtl = if rtl {
+                        detect_language(word_text) == "he"
+                            || !word_text.chars().any(|c| c.is_ascii_alphanumeric())
+                    } else {
+                        false
+                    };
+                    words.push(RasterWord {
+                        image,
+                        start_s,
+                        end_s,
+                        rtl: word_rtl,
+                    });
+                }
+            }
+        }
+        if !words.is_empty() {
+            out_lines.push(RasterLine { words });
+        }
+    }
+
+    let Some(base_path) = base_pb.finish() else {
+        return Ok(None);
+    };
+    let bg_finished = bg_pb.and_then(|pb| pb.finish());
+    let bg_arg = bg_finished.as_ref().zip(text_bg_color.map(hex_to_rgb));
+    let Some(base) = rasterize_base_verse(&base_path, hex_to_rgb(text_color), bg_arg)? else {
+        return Ok(None);
+    };
+    Ok(Some(RasterVerse {
+        base,
+        lines: out_lines,
+    }))
+}
 
 /// One timed word (or whole line when only line timing exists) located inside its line's text.
 #[derive(Debug, Clone, PartialEq)]
@@ -887,243 +1309,40 @@ fn verse_timed_lines(verse: &Verse) -> Option<Vec<TimedLine>> {
     Some(out)
 }
 
-/// Minimum side padding fraction of a line's text width so `box(out)`'s vertical opening clears the full letter height
-/// before the horizontal sweep edge reaches the first letter's ink.
-const LINE_PAD_FRAC: f64 = 0.04;
-
-/// Tight bounding boxes `(left, top, width, height)` in inches for each line of a verse, centered vertically inside
-/// `VERSE_BOX` and horizontally around each line's measured width.
-fn line_boxes(lines: &[String], size_pt: f64) -> Vec<(f64, f64, f64, f64)> {
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    let line_h_in = size_pt * line_height_em() / 72.0;
-    let step_in = line_h_in * VERSE_LINE_SPACING;
-    let box_h_in = line_h_in * 1.15;
-    let total_h = step_in * (lines.len() - 1) as f64 + box_h_in;
-    let top_y = VERSE_BOX.1 + (VERSE_BOX.3 - total_h) / 2.0;
-    let min_pad_in = size_pt * LINE_PAD_EM / 72.0;
-    lines
-        .iter()
-        .enumerate()
-        .map(|(i, line)| {
-            let text_w_in = text_width_em(line) * size_pt / 72.0;
-            let pad_in = (text_w_in * LINE_PAD_FRAC).max(min_pad_in);
-            let box_w_in = (text_w_in + 2.0 * pad_in).max(0.1);
-            let box_x_in = VERSE_BOX.0 + (VERSE_BOX.2 - box_w_in) / 2.0;
-            let box_y_in = top_y + i as f64 * step_in;
-            (box_x_in, box_y_in, box_w_in, box_h_in)
-        })
-        .collect()
-}
-
-/// Planned Wipe animation for one highlight line.
-#[derive(Debug, Clone, PartialEq)]
-struct LineWipe {
-    start_ms: i64,
-    dur_ms: i64,
-    rtl: bool,
-    tm_filter: Option<String>,
-}
-
-/// Format a normalized `tmFilter` coordinate in `[0, 1]` cleanly (up to 4 decimals, no trailing zeros).
-fn fmt_filter_num(v: f64) -> String {
-    let s = format!("{:.4}", v.clamp(0.0, 1.0));
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" {
-        "0".to_string()
-    } else {
-        s.to_string()
-    }
-}
-
-/// Build a piecewise-linear `tmFilter` string (`"t0,p0; t1,p1; ..."`) from `(t_start, t_end, p_start, p_end)` segments
-/// in `[0, 1]`. Guarantees strictly increasing `t`, non-decreasing `p`, starting at `0,0` and ending at `1,1`.
-/// Returns `None` when the curve is purely linear (`0,0; 1,1`).
-fn build_tm_filter(segments: &[(f64, f64, f64, f64)]) -> Option<String> {
-    const EPS: f64 = 1e-4;
-    const STEP: f64 = 0.001;
-
-    let mut pts: Vec<(f64, f64)> = vec![(0.0, 0.0)];
-    let push_pt = |pts: &mut Vec<(f64, f64)>, t: f64, p: f64| {
-        let t = t.clamp(0.0, 1.0);
-        let last = *pts.last().unwrap();
-        let p = p.clamp(last.1, 1.0);
-        if t <= last.0 + EPS {
-            pts.last_mut().unwrap().1 = p;
-        } else {
-            pts.push((t, p));
-        }
-    };
-
-    for (k, &(ts, te, p0, p1)) in segments.iter().enumerate() {
-        let ts = ts.clamp(0.0, 1.0);
-        let te = te.clamp(ts, 1.0);
-        if k > 0 {
-            let prev = *pts.last().unwrap();
-            if ts > prev.0 + 2.0 * STEP {
-                // Hold at the previous word's end during silent gaps, then step over the invisible space
-                push_pt(&mut pts, ts - STEP, prev.1);
-                push_pt(&mut pts, ts, p0);
-            } else {
-                push_pt(&mut pts, ts, p0);
-            }
-        } else if p0 > EPS {
-            // Jump across the leading transparent padding strip immediately so the vertical edge begins right on word 0
-            let lead_t = if ts > EPS { ts } else { STEP.min(te) };
-            push_pt(&mut pts, lead_t, p0);
-        }
-        if te > pts.last().unwrap().0 + EPS {
-            // Leave room for a final snap to (1.0, 1.0) if the last word finishes before the trailing padding edge
-            let end_t = if te >= 1.0 - EPS && p1 < 1.0 - EPS {
-                (1.0 - STEP).max(pts.last().unwrap().0 + STEP)
-            } else {
-                te
-            };
-            push_pt(&mut pts, end_t, p1);
-        } else {
-            let next_t = (pts.last().unwrap().0 + STEP).min(1.0);
-            push_pt(&mut pts, next_t, p1);
-        }
-    }
-
-    if pts.last().unwrap().0 < 1.0 - EPS {
-        pts.push((1.0, 1.0));
-    } else {
-        let last = pts.last_mut().unwrap();
-        last.0 = 1.0;
-        last.1 = 1.0;
-    }
-
-    // Drop collinear interior points so a single uniform sweep stays clean (or None if purely linear)
-    let mut simplified: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
-    for pt in pts {
-        while simplified.len() >= 2 {
-            let a = simplified[simplified.len() - 2];
-            let b = simplified[simplified.len() - 1];
-            let c = pt;
-            let expected = a.1 + (c.1 - a.1) * ((b.0 - a.0) / (c.0 - a.0));
-            if (b.1 - expected).abs() < 5e-4 {
-                simplified.pop();
-            } else {
-                break;
-            }
-        }
-        simplified.push(pt);
-    }
-
-    if simplified.len() <= 2 {
-        return None;
-    }
-    Some(
-        simplified
-            .iter()
-            .map(|&(t, p)| format!("{},{}", fmt_filter_num(t), fmt_filter_num(p)))
-            .collect::<Vec<_>>()
-            .join("; "),
-    )
-}
-
-/// Compute the smooth Wipe animation for one timed line inside a tight box of width `box_w_in` inches.
-/// Returns None if the line has no spans or starts at/after `max_time` (the next verse appearing).
-fn line_wipe_plan(
-    line: &TimedLine,
-    box_w_in: f64,
-    size_pt: f64,
-    min_time: f64,
-    max_time: Option<f64>,
-) -> Option<LineWipe> {
-    if line.spans.is_empty() {
-        return None;
-    }
-    let first_start = line.spans[0].start.max(min_time);
-    if max_time.is_some_and(|hi| first_start >= hi) {
-        return None;
-    }
-    let clamp_t = |t: f64| {
-        let t = t.max(min_time);
-        max_time.map_or(t, |hi| t.min(hi))
-    };
-    let clamped: Vec<(usize, usize, f64, f64)> = line
-        .spans
-        .iter()
-        .map(|s| {
-            let st = clamp_t(s.start);
-            let en = clamp_t(s.end).max(st);
-            (s.byte_start, s.byte_end, st, en)
-        })
-        .collect();
-    let t0 = clamped[0].2;
-    let t1 = clamped.iter().map(|c| c.3).fold(t0, f64::max);
-    let dur = (t1 - t0).max(0.0);
-    let start_ms = py::round_int((t0 * 1000.0).max(0.0));
-    let dur_ms = py::round_int(dur * 1000.0);
-    let rtl = detect_language(&line.text) == "he";
-    if dur_ms < MIN_WIPE_MS {
-        return Some(LineWipe {
-            start_ms,
-            dur_ms: 0,
-            rtl,
-            tm_filter: None,
-        });
-    }
-
-    let total_em = text_width_em(&line.text);
-    let text_w_in = total_em * size_pt / 72.0;
-    let text_frac = if box_w_in > 0.0 {
-        (text_w_in / box_w_in).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let pad_frac = (1.0 - text_frac) / 2.0;
-    let total_bytes = line.text.len().max(1) as f64;
-    let m = clamped.len();
-    let mut segments = Vec::with_capacity(m);
-    for &(bs, be, st, en) in &clamped {
-        let (f0, f1) = if total_em > 0.0 {
-            (
-                text_width_em(&line.text[..bs]) / total_em,
-                text_width_em(&line.text[..be]) / total_em,
-            )
-        } else {
-            (bs as f64 / total_bytes, be as f64 / total_bytes)
-        };
-        let p0 = (pad_frac + f0 * text_frac).clamp(0.0, 1.0);
-        let p1 = (pad_frac + f1 * text_frac).clamp(p0, 1.0);
-        let ts = ((st - t0) / dur).clamp(0.0, 1.0);
-        let te = ((en - t0) / dur).clamp(ts, 1.0);
-        segments.push((ts, te, p0, p1));
-    }
-    let tm_filter = build_tm_filter(&segments);
-    Some(LineWipe {
-        start_ms,
-        dur_ms,
-        rtl,
-        tm_filter,
-    })
-}
-
-/// One animation action triggered at a specific song timestamp on a bookmark-driven song slide.
+/// One animation action triggered at a cue timestamp (plus an optional `delay_ms` offset within a line bookmark).
 #[derive(Debug, Clone, PartialEq)]
 enum SlideEffect {
     Show {
         spid: u32,
         grp_id: u32,
+        delay_ms: i64,
     },
     Hide {
         spid: u32,
         grp_id: u32,
+        delay_ms: i64,
     },
-    /// Razor-sharp vertical sweep via `box(out)` on a double-width tall overlay box (`presetID="6" presetClass="entr"`)
-    Sweep {
+    /// Tight per-word Wipe (`presetID="22" presetClass="entr"`) so only the active word fills and the next stays hidden.
+    Wipe {
         spid: u32,
         grp_id: u32,
+        delay_ms: i64,
         dur_ms: i64,
-        tm_filter: Option<String>,
+        rtl: bool,
     },
 }
 
-/// Simultaneous effects fired at one timestamp on the song's audio timeline.
+impl SlideEffect {
+    fn delay_ms(&self) -> i64 {
+        match *self {
+            SlideEffect::Show { delay_ms, .. }
+            | SlideEffect::Hide { delay_ms, .. }
+            | SlideEffect::Wipe { delay_ms, .. } => delay_ms,
+        }
+    }
+}
+
+/// Simultaneous (or line-grouped) effects fired by one timestamp on the song's audio timeline.
 #[derive(Debug, Clone, PartialEq)]
 struct TimedCue {
     time_ms: i64,
@@ -1138,9 +1357,10 @@ struct SongTimeline {
     builds: Vec<(u32, u32)>,
 }
 
-/// Build one slide holding the entire timed song: the audio plays continuously from 0, audio bookmarks swap verses
-/// cleanly without slide-transition drift, and each timed lyric line fills smoothly word-by-word via a single Wipe
-/// shape with a piecewise-linear `tmFilter`.
+/// Build one slide holding the entire timed song: the audio plays continuously from 0, audio bookmarks lock verse
+/// swaps and line starts to the audio clock, and each timed word is its own tightly-cropped transparent PNG wiped
+/// smoothly from start to end so the next word never colors early.
+#[allow(clippy::too_many_arguments)]
 fn bookmark_song_slide(
     song: &Song,
     theme: &Theme,
@@ -1149,6 +1369,8 @@ fn bookmark_song_slide(
     bg: Option<&str>,
     plan: &SlidePlan,
     audio_name: &str,
+    media: &mut Vec<Media>,
+    img_seq: &mut usize,
 ) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
     match bg {
@@ -1161,7 +1383,7 @@ fn bookmark_song_slide(
 
     let mut grp_counts: HashMap<u32, u32> = HashMap::new();
     let mut builds: Vec<(u32, u32)> = Vec::new();
-    // (time_ms, priority [0=Hide, 1=Show, 2=Wipe], effect)
+    // (bookmark_time_ms, priority [0=Hide, 1=Show, 2=Word], effect)
     let mut raw_cues: Vec<(i64, u8, SlideEffect)> = Vec::new();
 
     let alloc_grp =
@@ -1172,6 +1394,19 @@ fn bookmark_song_slide(
             g
         };
 
+    let mut push_png = |slide: &mut SlideXml, img: RasterImage| -> u32 {
+        *img_seq += 1;
+        let name = format!("karaoke{}.png", *img_seq);
+        let (x, y, cx, cy) = img.emu_rect();
+        let spid = slide.pic(&name, x, y, cx, cy);
+        media.push(Media {
+            name,
+            content_type: Some("image/png"),
+            data: img.png,
+        });
+        spid
+    };
+
     let verses = &song.verses;
     let v0_ms = py::round_int((plan.verse_appears[0] * 1000.0).max(0.0));
 
@@ -1179,7 +1414,15 @@ fn bookmark_song_slide(
     if plan.audio_on_title {
         for spid in add_title_content(&mut s, song, theme, sizes, perf_title)? {
             let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
-            raw_cues.push((v0_ms, 0, SlideEffect::Hide { spid, grp_id }));
+            raw_cues.push((
+                v0_ms,
+                0,
+                SlideEffect::Hide {
+                    spid,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
         }
     }
 
@@ -1199,6 +1442,7 @@ fn bookmark_song_slide(
             SlideEffect::Show {
                 spid: divider_spid,
                 grp_id,
+                delay_ms: 0,
             },
         ));
     }
@@ -1236,25 +1480,29 @@ fn bookmark_song_slide(
                 SlideEffect::Show {
                     spid: hdr_spid,
                     grp_id,
+                    delay_ms: 0,
                 },
             ));
         }
 
-        // Per-line base textboxes + optional highlight Wipe overlay
-        let lines = verse.text_lines();
-        let timed_lines = verse_timed_lines(verse);
-        let geoms = line_boxes(&lines, sizes.verse);
-        for (l, (line_text, &geom)) in lines.iter().zip(&geoms).enumerate() {
-            let base_p = paragraph(&Para {
-                text: line_text,
-                size_pt: sizes.verse,
-                bold: true,
-                color: &theme.text_color,
-                highlight: theme.text_bg_color.as_deref(),
-                space_before_pt: None,
-                line_spacing: None,
-            })?;
-            let base_spid = s.line_textbox(geom, &base_p);
+        // Animated verse: 1 base PNG + 1 tightly-cropped highlight PNG per timed word (1 audio bookmark per line)
+        let raster = verse_timed_lines(verse)
+            .map(|tl| {
+                rasterize_animated_verse(
+                    &tl,
+                    sizes.verse,
+                    &theme.text_color,
+                    &highlight_color,
+                    theme.text_bg_color.as_deref(),
+                    appears_s,
+                    next_appears_s,
+                )
+            })
+            .transpose()?
+            .flatten();
+
+        if let Some(rv) = raster {
+            let base_spid = push_png(&mut s, rv.base);
             verse_spids.push(base_spid);
             if !initially_visible {
                 let grp_id = alloc_grp(&mut grp_counts, &mut builds, base_spid);
@@ -1264,60 +1512,80 @@ fn bookmark_song_slide(
                     SlideEffect::Show {
                         spid: base_spid,
                         grp_id,
+                        delay_ms: 0,
                     },
                 ));
             }
-
-            if let Some(wipe) = timed_lines.as_ref().and_then(|tl| {
-                line_wipe_plan(&tl[l], geom.2, sizes.verse, appears_s, next_appears_s)
-            }) {
-                let hi_p = paragraph(&Para {
-                    text: line_text,
-                    size_pt: sizes.verse,
-                    bold: true,
-                    color: &highlight_color,
-                    highlight: None,
-                    space_before_pt: None,
-                    line_spacing: None,
-                })?;
-                let (hi_spid, eff) = if wipe.dur_ms >= MIN_WIPE_MS {
-                    let hi_spid = s.box_highlight_textbox(geom, wipe.rtl, &hi_p);
-                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, hi_spid);
-                    (
-                        hi_spid,
-                        SlideEffect::Sweep {
-                            spid: hi_spid,
+            for line in rv.lines {
+                let line_start_ms = py::round_int((line.words[0].start_s * 1000.0).max(0.0));
+                for word in line.words {
+                    let word_spid = push_png(&mut s, word.image);
+                    verse_spids.push(word_spid);
+                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, word_spid);
+                    let start_ms = py::round_int((word.start_s * 1000.0).max(0.0));
+                    let end_ms = py::round_int((word.end_s * 1000.0).max(0.0)).max(start_ms);
+                    let delay_ms = (start_ms - line_start_ms).max(0);
+                    let dur_ms = end_ms - start_ms;
+                    let eff = if dur_ms >= MIN_WIPE_MS {
+                        SlideEffect::Wipe {
+                            spid: word_spid,
                             grp_id,
-                            dur_ms: wipe.dur_ms,
-                            tm_filter: wipe.tm_filter,
-                        },
-                    )
-                } else {
-                    let hi_spid = s.line_textbox(geom, &hi_p);
-                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, hi_spid);
-                    (
-                        hi_spid,
+                            delay_ms,
+                            dur_ms,
+                            rtl: word.rtl,
+                        }
+                    } else {
                         SlideEffect::Show {
-                            spid: hi_spid,
+                            spid: word_spid,
                             grp_id,
-                        },
-                    )
-                };
-                verse_spids.push(hi_spid);
-                raw_cues.push((wipe.start_ms, 2, eff));
+                            delay_ms,
+                        }
+                    };
+                    raw_cues.push((line_start_ms, 2, eff));
+                }
+            }
+        } else {
+            // Untimed-word verse (or missing system font): plain native lyrics textbox
+            let paras = verse_paragraphs(
+                verse,
+                sizes,
+                &theme.text_color,
+                theme.text_bg_color.as_deref(),
+            )?;
+            let box_spid = s.textbox(VERSE_BOX, &paras);
+            verse_spids.push(box_spid);
+            if !initially_visible {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, box_spid);
+                raw_cues.push((
+                    appears_ms,
+                    1,
+                    SlideEffect::Show {
+                        spid: box_spid,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
             }
         }
 
         if let Some(exit_ms) = next_appears_ms {
             for spid in verse_spids {
                 let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
-                raw_cues.push((exit_ms, 0, SlideEffect::Hide { spid, grp_id }));
+                raw_cues.push((
+                    exit_ms,
+                    0,
+                    SlideEffect::Hide {
+                        spid,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
             }
         }
     }
 
-    // Merge simultaneous cues into one timestamped bucket (Hide -> Show -> Wipe)
-    raw_cues.sort_by_key(|(t, prio, _)| (*t, *prio));
+    // Merge simultaneous cues into one timestamped bucket (Hide -> Show -> Word wipes ordered by offset)
+    raw_cues.sort_by_key(|(t, prio, eff)| (*t, *prio, eff.delay_ms()));
     let mut cues: Vec<TimedCue> = Vec::new();
     for (time_ms, _, eff) in raw_cues {
         if let Some(last) = cues.last_mut().filter(|c| c.time_ms == time_ms) {
@@ -1355,33 +1623,36 @@ fn bookmark_song_slide(
 fn effect_xml(
     eff: &SlideEffect,
     node_type: &str,
-    delay: i64,
+    base_delay: i64,
     next: &mut impl FnMut() -> u32,
 ) -> String {
+    let delay = base_delay + eff.delay_ms();
     match eff {
-        SlideEffect::Show { spid, grp_id } => format!(
+        SlideEffect::Show { spid, grp_id, .. } => format!(
             r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
             a = next(),
             b = next(),
         ),
-        SlideEffect::Hide { spid, grp_id } => format!(
+        SlideEffect::Hide { spid, grp_id, .. } => format!(
             r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="exit" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
             a = next(),
             b = next(),
         ),
-        SlideEffect::Sweep {
+        SlideEffect::Wipe {
             spid,
             grp_id,
             dur_ms,
-            tm_filter,
+            rtl,
+            ..
         } => {
-            // `box(out)` has a hard 1-pixel edge (unlike `wipe`, which adds a soft ~12.5% gradient that bleeds into the
-            // next word). Direction (LTR vs RTL) is encoded in `box_highlight_textbox`'s half-frame offset and inset.
-            let tm_attr = tm_filter
-                .as_deref()
-                .map_or(String::new(), |f| format!(r#" tmFilter="{}""#, f));
+            // In PowerPoint OOXML: wipe(left) sweeps left-to-right (LTR), wipe(right) sweeps right-to-left (Hebrew RTL)
+            let (subtype, filter) = if *rtl {
+                (2, "wipe(right)")
+            } else {
+                (8, "wipe(left)")
+            };
             format!(
-                r#"<p:par><p:cTn id="{a}" presetID="6" presetClass="entr" presetSubtype="32" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="box(out)"><p:cBhvr><p:cTn id="{c}" dur="{dur_ms}"{tm_attr}/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
+                r#"<p:par><p:cTn id="{a}" presetID="22" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="{filter}"><p:cBhvr><p:cTn id="{c}" dur="{dur_ms}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
                 a = next(),
                 b = next(),
                 c = next(),
@@ -1710,6 +1981,7 @@ pub fn generate_presentation(
     let mut slides: Vec<SlideXml> = Vec::new();
     let mut media: Vec<Media> = Vec::new();
     let mut icon_used = false;
+    let mut img_seq = 0usize;
     let mut backgrounds: Vec<(String, String)> = Vec::new(); // (picture key, media part name), one entry per distinct picture
 
     for song in songs {
@@ -1755,7 +2027,15 @@ pub fn generate_presentation(
                     slides.push(intro);
                 }
                 slides.push(bookmark_song_slide(
-                    song, &theme, &sizes, title, bg, plan, &name,
+                    song,
+                    &theme,
+                    &sizes,
+                    title,
+                    bg,
+                    plan,
+                    &name,
+                    &mut media,
+                    &mut img_seq,
                 )?);
                 media.push(Media {
                     name,
@@ -1913,12 +2193,14 @@ fn write_package(
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    // Videos and sound are compressed already: storing them saves minutes on a big deck and costs nothing in size
+    // Videos, sound and PNGs are compressed already: storing them saves time on big decks and costs nothing in size
     let stored =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut put = |name: &str, data: &[u8]| -> Result<(), String> {
-        let compressed =
-            !(name.ends_with(".mp4") || name.ends_with(".mp3") || name.ends_with(".m4a"));
+        let compressed = !(name.ends_with(".mp4")
+            || name.ends_with(".mp3")
+            || name.ends_with(".m4a")
+            || name.ends_with(".png"));
         zip.start_file(name, if compressed { options } else { stored })
             .map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
@@ -2027,15 +2309,6 @@ mod tests {
         })
     }
 
-    fn parse_tm_filter(s: &str) -> Vec<(f64, f64)> {
-        s.split(';')
-            .map(|pair| {
-                let (t, p) = pair.trim().split_once(',').expect("t,p pair");
-                (t.parse::<f64>().unwrap(), p.parse::<f64>().unwrap())
-            })
-            .collect()
-    }
-
     #[test]
     fn the_text_background_is_a_highlight_on_the_runs_only() {
         let mut para = Para {
@@ -2106,67 +2379,73 @@ mod tests {
     }
 
     #[test]
-    fn tm_filter_holds_across_gaps_and_sweeps_smoothly_across_words() {
-        // Uniform single span simplifies to None (linear wipe)
-        assert_eq!(build_tm_filter(&[(0.0, 1.0, 0.0, 1.0)]), None);
+    fn rasterize_animated_verse_aligns_words_inside_base_and_respects_rtl() {
+        if bold_font().is_none() {
+            return;
+        }
+        // English LTR: word 0 ("Listen,") sits to the LEFT of word 1 ("baby")
+        let en_tl = verse_timed_lines(&Verse::from_value(sample_verse())).unwrap();
+        let rv = rasterize_animated_verse(
+            &en_tl,
+            60.0,
+            "#FFFFFF",
+            "#FFD84D",
+            Some("#1E3A8A"),
+            8.0,
+            Some(15.5),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(rv.lines.len(), 2);
+        assert_eq!(rv.lines[0].words.len(), 2);
+        let w0 = &rv.lines[0].words[0];
+        let w1 = &rv.lines[0].words[1];
+        assert!(!w0.rtl && !w1.rtl);
+        assert!(w0.image.left + (w0.image.w as i64) <= w1.image.left + 2);
+        // Every word sits inside the base verse bounding box
+        assert!(w0.image.left >= rv.base.left && w0.image.top >= rv.base.top);
+        assert!(w1.image.left + w1.image.w as i64 <= rv.base.left + rv.base.w as i64);
 
-        // Two words with a gap in the middle: 0..0.3 -> 0..0.45, hold during 0.3..0.7, 0.7..1.0 -> 0.50..1.0
-        let f = build_tm_filter(&[(0.0, 0.3, 0.0, 0.45), (0.7, 1.0, 0.50, 1.0)]).unwrap();
-        let pts = parse_tm_filter(&f);
-        assert_eq!(pts.first(), Some(&(0.0, 0.0)));
-        assert_eq!(pts.last(), Some(&(1.0, 1.0)));
-        // Strictly increasing t, non-decreasing p
-        assert!(pts.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 >= w[0].1));
-        // Holds at 0.45 across the silent gap
-        assert!(pts
-            .iter()
-            .any(|&(t, p)| (t - 0.3).abs() < 1e-3 && (p - 0.45).abs() < 1e-3));
-        assert!(pts
-            .iter()
-            .any(|&(t, p)| (t - 0.699).abs() < 1e-3 && (p - 0.45).abs() < 1e-3));
+        // Hebrew RTL: word 0 ("עוד") sits to the RIGHT of word 1 ("לא")
+        let he_tl = verse_timed_lines(&Verse::from_value(hebrew_verse())).unwrap();
+        let hrv = rasterize_animated_verse(&he_tl, 60.0, "#FFFFFF", "#FFD84D", None, 15.0, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hrv.lines.len(), 1);
+        assert_eq!(hrv.lines[0].words.len(), 5);
+        let hw0 = &hrv.lines[0].words[0];
+        let hw1 = &hrv.lines[0].words[1];
+        assert!(hw0.rtl && hw1.rtl);
+        assert!(hw0.image.left >= hw1.image.left + hw1.image.w as i64 - 2);
 
-        // Instant words still produce strictly increasing t without divide-by-zero
-        let inst = build_tm_filter(&[(0.0, 0.0, 0.0, 0.45), (0.5, 0.5, 0.50, 1.0)]).unwrap();
-        let ipts = parse_tm_filter(&inst);
-        assert_eq!(ipts.first(), Some(&(0.0, 0.0)));
-        assert_eq!(ipts.last(), Some(&(1.0, 1.0)));
-        assert!(ipts.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 >= w[0].1));
-    }
-
-    #[test]
-    fn line_wipe_plan_sets_direction_and_clamps_to_verse_bounds() {
-        let en = verse_timed_lines(&Verse::from_value(sample_verse())).unwrap();
-        let boxes = line_boxes(&["Listen, baby".into(), "No way".into()], 60.0);
-        let w0 = line_wipe_plan(&en[0], boxes[0].2, 60.0, 8.0, Some(15.5)).unwrap();
-        assert_eq!((w0.start_ms, w0.dur_ms, w0.rtl), (10000, 2000, false));
-        let pts = parse_tm_filter(w0.tm_filter.as_deref().unwrap());
-        assert_eq!(pts.first(), Some(&(0.0, 0.0)));
-        assert_eq!(pts.last(), Some(&(1.0, 1.0)));
-        assert!(pts.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 >= w[0].1));
-
-        // Hebrew line gets rtl = true (wipe(right))
-        let he = verse_timed_lines(&Verse::from_value(hebrew_verse())).unwrap();
-        let hboxes = line_boxes(&["עוד לא תמו כל פלאייך".into()], 60.0);
-        let hw = line_wipe_plan(&he[0], hboxes[0].2, 60.0, 15.0, None).unwrap();
-        assert_eq!((hw.start_ms, hw.dur_ms, hw.rtl), (16000, 3000, true));
-        assert!(hw.tm_filter.is_some());
-
-        // Line starting at or after the next verse appears is skipped
-        assert!(line_wipe_plan(&en[0], boxes[0].2, 60.0, 8.0, Some(10.0)).is_none());
-
-        // Instant line produces dur_ms = 0 (rendered as Appear)
-        let instant = serde_json::json!({
-            "text": "שלום", "start_time": 1.0,
-            "lines": [{"text": "שלום", "start_time": 1.0, "end_time": 1.0, "words": [
-                {"text": "שלום", "start_time": 1.0, "end_time": 1.0}]}]
+        // Mixed Hebrew + digits keeps embedded digits LTR while preserving RTL word order
+        let mixed = serde_json::json!({
+            "text": "שיר 2025 חדש",
+            "start_time": 1.0, "end_time": 4.0,
+            "lines": [{"text": "שיר 2025 חדש", "start_time": 1.0, "end_time": 4.0, "words": [
+                {"text": "שיר", "start_time": 1.0, "end_time": 1.8},
+                {"text": "2025", "start_time": 2.0, "end_time": 2.8},
+                {"text": "חדש", "start_time": 3.0, "end_time": 3.8}
+            ]}]
         });
-        let itl = verse_timed_lines(&Verse::from_value(instant)).unwrap();
-        let iw = line_wipe_plan(&itl[0], 3.0, 60.0, 0.0, None).unwrap();
-        assert_eq!((iw.start_ms, iw.dur_ms, iw.tm_filter), (1000, 0, None));
+        let mtl = verse_timed_lines(&Verse::from_value(mixed)).unwrap();
+        let mrv = rasterize_animated_verse(&mtl, 60.0, "#FFFFFF", "#FFD84D", None, 0.0, None)
+            .unwrap()
+            .unwrap();
+        let mw = &mrv.lines[0].words;
+        assert!(mw[0].rtl && !mw[1].rtl && mw[2].rtl);
+        assert!(mw[0].image.left > mw[1].image.left && mw[1].image.left > mw[2].image.left);
+
+        // Words starting at or after max_time are omitted
+        let clipped =
+            rasterize_animated_verse(&en_tl, 60.0, "#FFFFFF", "#FFD84D", None, 8.0, Some(10.0))
+                .unwrap()
+                .unwrap();
+        assert!(clipped.lines.is_empty());
     }
 
     #[test]
-    fn bookmark_song_slide_uses_bookmarks_and_per_line_wipes() {
+    fn bookmark_song_slide_uses_line_bookmarks_and_per_word_wipes() {
         let song = Song::from_value(serde_json::json!({
             "title": "Test Song",
             "artist": "Singer",
@@ -2177,8 +2456,20 @@ mod tests {
         let plan = slide_durations(&song, 22.0).unwrap();
         assert!(plan.audio_on_title);
 
-        let slide =
-            bookmark_song_slide(&song, &theme, &sizes, "Show", None, &plan, "audio1.mp3").unwrap();
+        let mut media = Vec::new();
+        let mut img_seq = 0;
+        let slide = bookmark_song_slide(
+            &song,
+            &theme,
+            &sizes,
+            "Show",
+            None,
+            &plan,
+            "audio1.mp3",
+            &mut media,
+            &mut img_seq,
+        )
+        .unwrap();
         let xml = slide.xml();
 
         // Bookmarks declared inside p14:media and referenced via p14:bmkTgt in AlternateContent
@@ -2188,19 +2479,17 @@ mod tests {
         assert!(xml.contains("<p14:bmkTgt "));
         assert!(xml.contains("<mc:Fallback>"));
 
-        // Smooth hard-edge sweeps via box(out) + tmFilter; LTR uses lIns>0 & rIns=0, Hebrew RTL uses lIns=0 & rIns>0
-        assert!(xml.contains(r#"filter="box(out)""#));
-        assert!(!xml.contains(r#"filter="wipe("#));
-        assert!(xml.contains(r#"tmFilter="0,0;"#));
-        assert!(!xml.contains("charRg"));
-        assert!(
-            xml.contains(r#"tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr>"#)
-        );
-        assert!(xml.contains(r#"lIns="0" tIns="0" rIns=""#));
-
-        // Low shape count: 3 lines total => only 3 base + 3 highlight boxes (nowhere near 100+ boxes!)
-        let sweep_count = xml.matches(r#"presetID="6" presetClass="entr""#).count();
-        assert_eq!(sweep_count, 3);
+        if bold_font().is_some() {
+            // 2 base verse PNGs + 9 per-word highlight PNGs (2 + 2 + 5)
+            assert_eq!(media.len(), 2 + 9);
+            // Per-word wipes: 4 English wipe(left) + 5 Hebrew wipe(right)
+            assert_eq!(xml.matches(r#"filter="wipe(left)""#).count(), 4);
+            assert_eq!(xml.matches(r#"filter="wipe(right)""#).count(), 5);
+            // Word 2 of line 1 ("baby" at 11.5s vs line start 10.0s) carries delay="1500" under line 1's bookmark
+            assert!(xml.contains(r#"<p:cond delay="1500"/>"#));
+            // Only 1 bookmark per distinct verse/line start (V0=7s, L0_0=10s, L0_1=13s, V1=14.15s, L1_0=16s => 5 bookmarks, NOT 9+!)
+            assert_eq!(xml.matches("<p14:bmk ").count(), 5);
+        }
 
         // Every <p:cTn id="..."> inside <mc:Choice> is unique
         let choice = xml
@@ -2220,7 +2509,7 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
 
-        // Verse 0 starting at t = 0 (audio_on_title = false): no title hide, early (<50ms) cue goes in mainSeq
+        // Verse 0 starting at t = 0 (audio_on_title = false): early (<50ms) line runs in mainSeq with per-word delays
         let early_song = Song::from_value(serde_json::json!({
             "title": "Immediate",
             "verses": [{
@@ -2233,6 +2522,8 @@ mod tests {
         }));
         let eplan = slide_durations(&early_song, 4.0).unwrap();
         assert!(!eplan.audio_on_title);
+        let mut emedia = Vec::new();
+        let mut eseq = 0;
         let eslide = bookmark_song_slide(
             &early_song,
             &theme,
@@ -2241,11 +2532,16 @@ mod tests {
             None,
             &eplan,
             "audio1.mp3",
+            &mut emedia,
+            &mut eseq,
         )
         .unwrap();
         let exml = eslide.xml();
-        assert!(exml.contains(r#"filter="box(out)""#));
-        assert!(!exml.contains("<p14:bmkLst>")); // single cue at t = 0 runs directly in mainSeq
+        if bold_font().is_some() {
+            assert_eq!(exml.matches(r#"filter="wipe(left)""#).count(), 2);
+            assert!(exml.contains(r#"<p:cond delay="1000"/>"#));
+        }
+        assert!(!exml.contains("<p14:bmkLst>")); // single line starting at t = 0 runs directly in mainSeq
     }
 
     #[test]
@@ -2317,6 +2613,12 @@ mod tests {
         let theme = resolve_theme(None);
         let sizes = song_font_sizes(&song);
         let plan = slide_durations(&song, 8.0).unwrap();
+        let mut media = vec![Media {
+            name: "audio1.wav".into(),
+            content_type: Some("audio/wav"),
+            data: wav,
+        }];
+        let mut img_seq = 0;
         let song_slide = bookmark_song_slide(
             &song,
             &theme,
@@ -2325,13 +2627,10 @@ mod tests {
             None,
             &plan,
             "audio1.wav",
+            &mut media,
+            &mut img_seq,
         )
         .unwrap();
-        let media = vec![Media {
-            name: "audio1.wav".into(),
-            content_type: Some("audio/wav"),
-            data: wav,
-        }];
         let out = std::env::temp_dir().join("singalong_bmk_test.pptx");
         write_package(&out, &[song_slide], &media, true).unwrap();
 
@@ -2345,6 +2644,9 @@ mod tests {
         .unwrap();
         assert!(s1.contains("<p14:bmkLst>") && s1.contains("<p14:bmkTgt "));
         assert!(archive.by_name("ppt/media/audio1.wav").is_ok());
+        if bold_font().is_some() {
+            assert!(archive.by_name("ppt/media/karaoke1.png").is_ok());
+        }
         let _ = std::fs::remove_file(&out);
     }
 }
