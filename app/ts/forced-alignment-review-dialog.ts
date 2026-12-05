@@ -6,7 +6,7 @@ import { updateTimingSourceUi } from "./studio-ai.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
-import { countWordStatuses, formatQualitySummary, verseQualityBadge } from "./timing-results.ts";
+import { countWordStatuses, formatConfidenceLabel, formatQualitySummary, verseQualityBadge } from "./timing-results.ts";
 import type { ForcedAlignmentQuality, ForcedAlignmentVerseQuality, ForcedAlignmentWordQuality, TimingSource, TimingVersions } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import { firstUntimedVerseIndex } from "./verses.ts";
@@ -184,7 +184,7 @@ function clearVerseInReview(vi: number): void {
 
 function wordKind(w: ForcedAlignmentWordQuality): "ok" | "warn" | "bad" {
   if (w.status === "ok") return "ok";
-  if (w.status === "mismatch") return "warn";
+  if (w.status === "mismatch" || w.status === "low_confidence") return "warn";
   return "bad";
 }
 
@@ -194,15 +194,33 @@ function wordSubLabel(w: ForcedAlignmentWordQuality): string {
   return w.fa_start !== null ? formatTime(w.fa_start) : "חסר";
 }
 
-function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality): SafeHtml {
+function confidenceBadgeHtml(w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
+  const label = formatConfidenceLabel(w.confidence);
+  if (!label || !w.confidence) return NO_HTML;
+  const pillCls = w.confidence === "high" ? "tr-pill-ok" : w.confidence === "medium" ? "tr-pill-warn" : "tr-pill-fix";
+  const detail =
+    typeof w.loss === "number" && typeof medianLoss === "number"
+      ? html`<span class="fa-conf-detail">(<bdi dir="ltr">loss ${w.loss.toFixed(2)}</bdi> · חציון השיר <bdi dir="ltr">${medianLoss.toFixed(2)}</bdi>)</span>`
+      : typeof w.loss === "number"
+        ? html`<span class="fa-conf-detail">(<bdi dir="ltr">loss ${w.loss.toFixed(2)}</bdi>)</span>`
+        : NO_HTML;
+  return html`<div class="fa-conf-row">
+    <span class="tr-pill ${pillCls}">ביטחון התאמה: ${label}</span>
+    ${detail}
+  </div>`;
+}
+
+function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
   const title =
     w.status === "mismatch"
       ? `פער בזמן מול התמלול: "${w.text}"`
-      : w.status === "collapsed"
-        ? `המילה נדחסה או חסרה: "${w.text}"`
-        : w.status === "unheard"
-          ? `לא זוהתה שירה בחלון זה: "${w.text}"`
-          : `מילה תקינה: "${w.text}"`;
+      : w.status === "low_confidence"
+        ? `ביטחון התאמה נמוך: "${w.text}"`
+        : w.status === "collapsed"
+          ? `המילה נדחסה או חסרה: "${w.text}"`
+          : w.status === "unheard"
+            ? `לא זוהתה שירה בחלון זה: "${w.text}"`
+            : `מילה תקינה: "${w.text}"`;
   const parts: string[] = [];
   if (w.fa_start !== null) parts.push(`התאמה ישירה: ${formatTime(w.fa_start)}`);
   else parts.push("התאמה ישירה: נדחס / לא תוזמן");
@@ -216,6 +234,7 @@ function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality): SafeHtml {
   return html`<div class="tr-box" data-box>
     <h4>${title}</h4>
     <div class="tr-box-heard">${parts.join(" · ")}</div>
+    ${confidenceBadgeHtml(w, medianLoss)}
     <div class="tr-box-ok">
       ${w.fa_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.fa_start}" data-play-end="${w.fa_end ?? ""}">${icon("play")} השמע (התאמה ישירה)</button>` : NO_HTML}
       ${w.scribe_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.scribe_start}" data-play-end="${w.scribe_end ?? ""}">${icon("play")} השמע (Scribe)</button>` : NO_HTML}
@@ -232,24 +251,34 @@ function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality): SafeHtml {
   </div>`;
 }
 
-function wordHtml(vi: number, li: number, wi: number, w: ForcedAlignmentWordQuality): SafeHtml {
+function wordTooltip(w: ForcedAlignmentWordQuality): string {
+  const label = formatConfidenceLabel(w.confidence);
+  if (!label) return "";
+  return typeof w.loss === "number" ? `ביטחון התאמה: ${label} (loss ${w.loss.toFixed(2)})` : `ביטחון התאמה: ${label}`;
+}
+
+function wordHtml(vi: number, li: number, wi: number, w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
   const isSel = sameKey(selected, { v: vi, l: li, w: wi });
   const kind = wordKind(w);
+  const medCls = w.status === "ok" && w.confidence === "medium" ? " fa-conf-med" : "";
+  const tip = wordTooltip(w);
   const under =
     w.status === "mismatch" && w.scribe_start !== null
       ? html`<div class="tr-note" dir="ltr">Scribe ${formatTime(w.scribe_start)}</div>`
-      : w.status === "unheard"
-        ? html`<div class="tr-note">לא זוהה</div>`
-        : NO_HTML;
+      : w.status === "low_confidence"
+        ? html`<div class="tr-note">ביטחון נמוך</div>`
+        : w.status === "unheard"
+          ? html`<div class="tr-note">לא זוהה</div>`
+          : NO_HTML;
   return html`<div class="tr-w tr-${kind}${isSel ? " sel" : ""}">
     <div class="tr-chips">
-      <button type="button" class="tr-c" data-word-v="${vi}" data-word-l="${li}" data-word-w="${wi}">
+      <button type="button" class="tr-c${medCls}" title="${tip}" data-word-v="${vi}" data-word-l="${li}" data-word-w="${wi}">
         <span>${w.text}</span>
         <small>${wordSubLabel(w)}</small>
       </button>
     </div>
     ${under}
-    ${isSel ? inspectorHtml(vi, w) : NO_HTML}
+    ${isSel ? inspectorHtml(vi, w, medianLoss) : NO_HTML}
   </div>`;
 }
 
@@ -285,6 +314,7 @@ function render(): void {
   $("fa-review-summary").innerHTML = html`
     <span class="tr-pill tr-pill-ok">${counts.ok} תקינות</span>
     ${counts.mismatch > 0 ? html`<span class="tr-pill tr-pill-warn">${counts.mismatch} בפער מול תמלול</span>` : NO_HTML}
+    ${counts.lowConfidence > 0 ? html`<span class="tr-pill tr-pill-warn">${counts.lowConfidence} בביטחון נמוך</span>` : NO_HTML}
     ${counts.bad > 0 ? html`<span class="tr-pill tr-pill-fix">${counts.bad} לא הותאמו</span>` : NO_HTML}
   `.value;
 
@@ -324,7 +354,7 @@ function render(): void {
       <div class="fa-lines-stack">
         ${lines.map(
           (line, li) =>
-            html`<div class="fa-line-row${unfittedLineSet.has(li) ? " fa-line-issue" : ""}">${line.map((w, wi) => wordHtml(v.verse, li, wi, w))}</div>`,
+            html`<div class="fa-line-row${unfittedLineSet.has(li) ? " fa-line-issue" : ""}">${line.map((w, wi) => wordHtml(v.verse, li, wi, w, quality.median_loss))}</div>`,
         )}
       </div>
     </div>`;

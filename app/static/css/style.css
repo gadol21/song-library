@@ -4788,6 +4788,24 @@ main {
   gap: 0.4rem;
 }
 
+.fa-conf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+.fa-conf-detail {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.tr-ok .tr-c.fa-conf-med {
+  border-style: dashed;
+}
+
 .timing-quality-pill.clickable {
   cursor: pointer;
 }

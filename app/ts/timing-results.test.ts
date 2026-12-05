@@ -5,6 +5,7 @@ import {
   applyRetiming,
   applyTimings,
   countWordStatuses,
+  formatConfidenceLabel,
   formatQualitySummary,
   insertSuggestedRepeats,
   positionAfterInsertions,
@@ -140,7 +141,12 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
         agreeing_anchors: 6,
         reason: "ok",
         unfitted_lines: [],
-        lines: [[{ text: "fine", status: "ok", fa_start: 6, fa_end: 6.4, scribe_start: 6, scribe_end: 6.4 }]],
+        lines: [
+          [
+            { text: "fine", status: "ok", fa_start: 6, fa_end: 6.4, scribe_start: 6, scribe_end: 6.4, loss: 1.2, confidence: "high" },
+            { text: "uncertain", status: "low_confidence", fa_start: 6.5, fa_end: 6.9, scribe_start: null, scribe_end: null, loss: 6.4, confidence: "low" },
+          ],
+        ],
       },
       {
         verse: 2,
@@ -167,7 +173,12 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
   assert.ok(summary.label.includes("שורה 1 לא הותאמה"), summary.label);
 
   const counts = countWordStatuses(quality);
-  assert.deepEqual(counts, { ok: 2, mismatch: 1, bad: 2 });
+  assert.deepEqual(counts, { ok: 2, mismatch: 1, lowConfidence: 1, bad: 2 });
+
+  assert.equal(formatConfidenceLabel("high"), "גבוה");
+  assert.equal(formatConfidenceLabel("medium"), "בינוני");
+  assert.equal(formatConfidenceLabel("low"), "נמוך");
+  assert.equal(formatConfidenceLabel(null), null);
 
   const partialBadge = verseQualityBadge(quality.verses[0]);
   assert.equal(partialBadge?.kind, "partial");

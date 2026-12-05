@@ -135,7 +135,7 @@ pub fn review_from_transcript(verses: &[String], transcript: &Value) -> Option<V
     let fa_words = fa.to_words();
     let sc_timed = word_timing::time_words(verses, &sc.words, shift, true).ok()?;
     let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
-    let check = word_timing::evaluate_forced_alignment(verses, &fa_words, &sc.words);
+    let check = word_timing::evaluate_forced_alignment_with_losses(verses, &fa.words, &sc.words);
     let omitted_repeats = sc_timed.suggested_repeats.iter().any(|rep| {
         let (Some(rs), Some(re)) = (
             rep.get("start_time").and_then(Value::as_f64),
@@ -433,7 +433,11 @@ async fn time_song_at(
     let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
         let fa_words = fa.to_words();
         let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
-        let check = word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
+        let check = word_timing::evaluate_forced_alignment_with_losses(
+            verses,
+            &fa.words,
+            &transcript.words,
+        );
         // Only treat Scribe's suggested repeats as genuinely omitted from the lyrics if they sit outside
         // spans already cleanly timed by Forced Alignment (when Scribe mishears unusual words like
         // Bet-language choruses, its unmatched stretches can falsely look like repeats of other verses).

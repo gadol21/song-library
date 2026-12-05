@@ -22,7 +22,9 @@ export type TimingVersions = Partial<Record<TimingSource, TimingVersion>>;
 
 export type ForcedAlignmentLevel = "good" | "partial" | "poor";
 
-export type ForcedAlignmentWordStatus = "ok" | "mismatch" | "collapsed" | "unheard";
+export type ForcedAlignmentWordStatus = "ok" | "mismatch" | "low_confidence" | "collapsed" | "unheard";
+
+export type ForcedAlignmentConfidence = "high" | "medium" | "low";
 
 export interface ForcedAlignmentWordQuality {
   text: string;
@@ -31,6 +33,8 @@ export interface ForcedAlignmentWordQuality {
   fa_end: number | null;
   scribe_start: number | null;
   scribe_end: number | null;
+  loss?: number | null;
+  confidence?: ForcedAlignmentConfidence | null;
 }
 
 export interface ForcedAlignmentLineIssue {
@@ -61,26 +65,37 @@ export interface ForcedAlignmentQuality {
   shared_anchors: number;
   agreeing_anchors: number;
   loss: number;
+  median_loss?: number | null;
   unfitted_verses: number[];
   unfitted_lines: ForcedAlignmentLineIssue[];
   verses: ForcedAlignmentVerseQuality[];
 }
 
-/** Counts ok, mismatch (diverged from Scribe), and bad (collapsed/unheard) words across all verses */
-export function countWordStatuses(q: ForcedAlignmentQuality): { ok: number; mismatch: number; bad: number } {
+/** Human-readable Hebrew label for a word's relative alignment confidence */
+export function formatConfidenceLabel(confidence: ForcedAlignmentConfidence | null | undefined): string | null {
+  if (confidence === "high") return "גבוה";
+  if (confidence === "medium") return "בינוני";
+  if (confidence === "low") return "נמוך";
+  return null;
+}
+
+/** Counts ok, mismatch (diverged from Scribe), lowConfidence (high relative loss), and bad (collapsed/unheard) words */
+export function countWordStatuses(q: ForcedAlignmentQuality): { ok: number; mismatch: number; lowConfidence: number; bad: number } {
   let ok = 0;
   let mismatch = 0;
+  let lowConfidence = 0;
   let bad = 0;
   for (const v of q.verses) {
     for (const line of v.lines ?? []) {
       for (const w of line) {
         if (w.status === "ok") ok++;
         else if (w.status === "mismatch") mismatch++;
+        else if (w.status === "low_confidence") lowConfidence++;
         else bad++;
       }
     }
   }
-  return { ok, mismatch, bad };
+  return { ok, mismatch, lowConfidence, bad };
 }
 
 const FA_REASON_HE: Record<string, string> = {
@@ -90,6 +105,7 @@ const FA_REASON_HE: Record<string, string> = {
   unfitted_lines: "חלק מהשורות לא הותאמו היטב",
   low_properly_timed_share: "חלק מהמילים לא תוזמנו היטב",
   low_anchor_agreement: "פער מול התמלול",
+  low_confidence: "ביטחון התאמה נמוך בחלק מהמילים",
   too_few_scribe_anchors: "מעט מדי מילים משותפות עם התמלול",
   omitted_repeats: "זוהו חזרות חסרות במילים",
 };
