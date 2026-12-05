@@ -18,8 +18,8 @@ use crate::log;
 use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
-    audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs,
-    karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
+    artist_search, audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics,
+    jobs, karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
 };
 
 /// The page and its styles
@@ -759,6 +759,20 @@ fn string_list(v: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
+#[derive(Deserialize)]
+struct ArtistLookupQuery {
+    title: Option<String>,
+}
+
+async fn find_artists(Query(q): Query<ArtistLookupQuery>) -> Json<Value> {
+    let title = q.title.unwrap_or_default();
+    let trimmed = py::strip(&title);
+    let artists = artist_search::find_artists(trimmed).await;
+    Json(json!({
+        "title": trimmed,
+        "artists": artists,
+    }))
+}
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
     let (title, artist) = (
@@ -1753,6 +1767,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/transcript", get(song_transcript))
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
+        .route("/api/find-artists", get(find_artists))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
         .route("/api/ai/find-karaoke", post(ai_find_karaoke))
         .route("/api/ai/find-singer", post(ai_find_singer))

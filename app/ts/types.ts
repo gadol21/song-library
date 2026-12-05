@@ -158,6 +158,12 @@ export interface FoundVideo {
   views?: number;
 }
 
+export interface ArtistSuggestion {
+  artist: string;
+  matched_title?: string;
+  source?: string;
+}
+
 /** A word of a verse being edited: its place (line, word in the line) and the word itself */
 export interface WordRef {
   li: number;
