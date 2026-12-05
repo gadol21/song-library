@@ -17,6 +17,7 @@ pub mod html_text;
 pub mod jobs;
 pub mod karaoke_search;
 pub mod log;
+pub mod lyrics_search;
 pub mod mp4;
 pub mod notes;
 pub mod pptx;
