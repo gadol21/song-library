@@ -318,47 +318,57 @@ async fn time_song_at(
     };
 
     let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
-    let mut timing_source = "scribe";
-    let timed = if scribe_timed.inserted.is_empty() {
-        if let Some(ref fa) = forced_alignment {
-            let fa_words = fa.to_words();
-            let check =
-                word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
+    let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
+        let fa_words = fa.to_words();
+        let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
+        let check = if scribe_timed.inserted.is_empty() {
+            let c = word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
             crate::log::info(&format!(
                 "auto timing: forced alignment check accepted={} reason={} properly_timed={}/{} anchors={}/{} loss={:.3}",
-                check.accepted,
-                check.reason,
-                check.properly_timed,
-                check.total_words,
-                check.agreeing_anchors,
-                check.shared_anchors,
+                c.accepted,
+                c.reason,
+                c.properly_timed,
+                c.total_words,
+                c.agreeing_anchors,
+                c.shared_anchors,
                 fa.loss,
             ));
-            if check.accepted {
-                match word_timing::time_words(verses, &fa_words, shift, false) {
-                    Ok(fa_timed) => {
-                        timing_source = "forced_alignment";
-                        fa_timed
-                    }
-                    Err(_) => scribe_timed,
-                }
-            } else {
-                scribe_timed
-            }
+            c.accepted
         } else {
-            scribe_timed
-        }
-    } else {
-        if forced_alignment.is_some() {
             crate::log::info(
                 "auto timing: Scribe detected omitted repeats in lyrics, keeping Scribe result",
             );
-        }
-        scribe_timed
+            false
+        };
+        Some((fa_timed, check))
+    });
+
+    let timing_versions = match (&fa_candidate, window) {
+        (Some((fa_timed, _)), None) => Some(json!({
+            "forced_alignment": {
+                "verses": fa_timed.verses,
+                "timings": fa_timed.timings,
+                "lines": fa_timed.lines,
+            },
+            "scribe": {
+                "verses": scribe_timed.verses,
+                "timings": scribe_timed.timings,
+                "lines": scribe_timed.lines,
+            },
+        })),
+        _ => None,
+    };
+
+    let (timing_source, timed) = match fa_candidate {
+        Some((fa_timed, true)) => ("forced_alignment", fa_timed),
+        _ => ("scribe", scribe_timed),
     };
 
     let mut extra = Map::new();
     extra.insert("timing_source".into(), json!(timing_source));
+    if let Some(versions) = timing_versions {
+        extra.insert("timing_versions".into(), versions);
+    }
     if reused_transcript {
         extra.insert("reused_transcript".into(), json!(true));
     } else {
@@ -658,6 +668,18 @@ mod tests {
         // "three" got its exact forced-alignment time 2.6 - 0.2 lead = 2.4
         let words = out["lines"][0][0]["words"].as_array().unwrap();
         assert_eq!(words[2]["start_time"], json!(2.4));
+        // Both versions are returned so the user can switch back to Scribe without re-transcribing
+        let versions = out.get("timing_versions").unwrap();
+        assert_eq!(
+            versions["forced_alignment"]["lines"][0][0]["words"][2]["start_time"],
+            json!(2.4)
+        );
+        assert!(
+            versions["scribe"]["lines"][0][0]["words"][2]["start_time"]
+                .as_f64()
+                .unwrap()
+                < 2.3
+        );
         // Combined usage includes both Scribe + Forced Alignment
         let usage = out.get("usage").unwrap();
         assert_eq!(
@@ -683,6 +705,7 @@ mod tests {
             Some(&json!("forced_alignment"))
         );
         assert_eq!(reused["lines"][0][0]["words"][2]["start_time"], json!(2.4));
+        assert!(reused.get("timing_versions").is_some());
     }
 
     #[tokio::test]
@@ -730,6 +753,11 @@ mod tests {
             .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
         assert_eq!(out["timings"][0]["start_time"], json!(0.8));
+        // Even when Scribe was recommended, both versions remain available to switch between
+        assert!(out
+            .get("timing_versions")
+            .and_then(|v| v.get("forced_alignment"))
+            .is_some());
 
         // HTTP 500 on /v1/forced-alignment falls back cleanly to Scribe without charging FA cost
         let err_url = start_mock_elevenlabs(
@@ -750,6 +778,7 @@ mod tests {
         .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
         assert!(out["usage"].get("forced_alignment_cost_usd").is_none());
+        assert!(out.get("timing_versions").is_none());
     }
 
     #[tokio::test]

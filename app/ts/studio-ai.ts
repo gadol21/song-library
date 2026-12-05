@@ -33,7 +33,7 @@ import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { applyRetiming, applyTimings, positionAfterInsertions } from "./timing-results.ts";
-import type { VerseTiming } from "./timing-results.ts";
+import type { TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -53,9 +53,65 @@ interface TimingResponse {
   inserted?: { index: number }[];
   transcript?: unknown;
   reused_transcript?: boolean;
-  timing_source?: "forced_alignment" | "scribe";
+  timing_source?: TimingSource;
+  timing_versions?: TimingVersions;
   usage?: TranscriptionUsage;
   cost?: AiCost;
+}
+
+const TIMING_SOURCE_LABELS: Record<TimingSource, string> = {
+  forced_alignment: "התאמה ישירה",
+  scribe: "תמלול (Scribe)",
+};
+
+/** Clears the cached alternative timing versions (e.g. when audio, lyrics, or song changes) */
+export function clearTimingVersions(): void {
+  studio.timingVersions = null;
+  studio.activeTimingSource = null;
+  studio.recommendedTimingSource = null;
+  updateTimingSourceUi();
+}
+
+/** Shows the Forced Alignment / Scribe switcher bar whenever both versions are available */
+export function updateTimingSourceUi(): void {
+  const bar = $("timing-source-bar");
+  const versions = studio.timingVersions;
+  const available = !!(versions?.forced_alignment && versions?.scribe && studio.activeTimingSource);
+  bar.hidden = !available;
+  if (!available) return;
+  const active = studio.activeTimingSource!;
+  const forcedBtn = $("btn-source-forced");
+  const scribeBtn = $("btn-source-scribe");
+  forcedBtn.classList.toggle("active", active === "forced_alignment");
+  forcedBtn.setAttribute("aria-pressed", String(active === "forced_alignment"));
+  scribeBtn.classList.toggle("active", active === "scribe");
+  scribeBtn.setAttribute("aria-pressed", String(active === "scribe"));
+  const rec = studio.recommendedTimingSource;
+  $("timing-source-note").textContent = rec ? `מומלץ אוטומטית: ${TIMING_SOURCE_LABELS[rec]}` : "";
+}
+
+/** Instantly switches between the Forced Alignment and Scribe v2 timing results with zero API calls */
+function switchTimingSource(source: TimingSource): void {
+  const version = studio.timingVersions?.[source];
+  if (!version || studio.activeTimingSource === source) return;
+  const currentTexts = studio.verses.map((v) => v.text);
+  const textsChanged = version.verses.length !== currentTexts.length || version.verses.some((t, i) => t !== currentTexts[i]);
+  if (textsChanged) {
+    $("song-raw-lyrics").value = version.verses.join("\n\n");
+    syncVersesFromLyrics();
+  }
+  applyTimings(studio.verses, version.timings, version.lines);
+  studio.activeTimingSource = source;
+  studio.selectedWord = null;
+  studio.expandedVerseId = null;
+  studio.tapProgress = null;
+  studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+  renderVersesList();
+  updateLivePreview($("studio-audio").currentTime);
+  updateTimingSourceUi();
+  void refreshTranscriptReview();
+  scheduleSongSave(true);
+  showToast(`הוחלף לתזמון לפי ${TIMING_SOURCE_LABELS[source]}`, "info");
 }
 
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
@@ -96,8 +152,19 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     let timed = 0;
     if (!edited) {
       timed = applyTimings(studio.verses, data.timings, data.lines);
+      if (data.timing_versions?.forced_alignment && data.timing_versions?.scribe) {
+        studio.timingVersions = data.timing_versions;
+        studio.activeTimingSource = data.timing_source ?? "scribe";
+        studio.recommendedTimingSource = studio.activeTimingSource;
+      } else {
+        studio.timingVersions = null;
+        studio.activeTimingSource = null;
+        studio.recommendedTimingSource = null;
+      }
+      updateTimingSourceUi();
     } else {
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
+      clearTimingVersions();
     }
     if (timed > 0) {
       studio.timingNeeded = false;
@@ -120,11 +187,13 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
       data.timing_source === "forced_alignment"
         ? "התזמון מבוסס על התאמה ישירה למילים (Forced Alignment) לאחר שרוב המילים תוזמנו בהצלחה."
         : "התזמון מבוסס על תמלול של גרסת הזמר.";
+    const switchHint =
+      studio.timingVersions?.forced_alignment && studio.timingVersions?.scribe ? " אפשר להחליף בכל רגע בין ההתאמה הישירה לתמלול (Scribe) בסרגל שמעל הנגן." : "";
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
       ${renderAiWarnings(notes)}
-      <p class="ai-note">${sourceNote} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${usageBlock}
     `);
   } catch (err) {
@@ -135,13 +204,19 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
 // ---------- Automatic timing of the words ----------
 export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", autoTimeWords);
+  $("btn-source-forced").addEventListener("click", () => switchTimingSource("forced_alignment"));
+  $("btn-source-scribe").addEventListener("click", () => switchTimingSource("scribe"));
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
   });
-  $("song-raw-lyrics").addEventListener("input", updateTimingHint);
+  $("song-raw-lyrics").addEventListener("input", () => {
+    clearTimingVersions();
+    updateTimingHint();
+  });
   // The dialog shared by every AI feature
   $("ai-modal-close").addEventListener("click", () => $("ai-timing-modal").classList.remove("active"));
+  updateTimingSourceUi();
   updateAudioUi();
 }
 
@@ -399,6 +474,7 @@ async function findLyrics(): Promise<void> {
     const data: { lyrics: string; source_url?: string; source_name?: string; matched_title?: string; matched_artist?: string } = await res.json();
 
     box.value = data.lyrics;
+    clearTimingVersions();
     syncVersesFromLyrics();
     updateSongThemeUi();
     const sourceLabel = data.source_name || (data.source_url ? new URL(data.source_url).hostname.replace(/^www\./, "") : "");
@@ -433,6 +509,7 @@ async function findLyricsWithAi(skipConfirm: boolean): Promise<void> {
     const data: { lyrics: string; source_url?: string; cost: AiCost } = await res.json();
 
     box.value = data.lyrics;
+    clearTimingVersions();
     syncVersesFromLyrics();
     updateSongThemeUi();
     scheduleSongSave(true);

@@ -71,3 +71,11 @@ test("the verse before makes room, and words keep to the new start", () => {
   assert.equal(middle.lines![0]!.start_time, words[0]!.start_time);
   assert.equal(before.end_time, 9.1);
 });
+
+test("applyTimings clones word lines so editing one version does not mutate cached alternatives", () => {
+  const verses = [verse(1, "a b")];
+  const cachedLines = [[lineOf("a b", 1)]];
+  applyTimings(verses, [{ start_time: 1, end_time: 2 }], cachedLines);
+  verses[0]!.lines![0]!.words[0]!.start_time = 9.9;
+  assert.equal(cachedLines[0]![0]!.words[0]!.start_time, 1);
+});

@@ -522,6 +522,16 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
           </div>
 
+          <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
+          <div class="timing-source-bar" id="timing-source-bar" hidden>
+            <span class="timing-source-label">גרסת תזמון:</span>
+            <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
+              <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
+              <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+            </div>
+            <small class="timing-source-note" id="timing-source-note"></small>
+          </div>
+
           <!-- The transcript heard words that differ from the lyrics -->
           <div class="transcript-banner" id="transcript-banner" hidden>
             <p id="transcript-banner-text"></p>

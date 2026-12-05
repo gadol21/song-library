@@ -58,6 +58,8 @@ export interface DomIds {
   "btn-review-transcript": HTMLButtonElement;
   "btn-save-song": HTMLButtonElement;
   "btn-singer-url": HTMLButtonElement;
+  "btn-source-forced": HTMLButtonElement;
+  "btn-source-scribe": HTMLButtonElement;
   "btn-stop": HTMLButtonElement;
   "btn-studio-export-video": HTMLButtonElement;
   "btn-studio-reset": HTMLButtonElement;
@@ -209,6 +211,8 @@ export interface DomIds {
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
   "timing-lock-banner": HTMLDivElement;
+  "timing-source-bar": HTMLDivElement;
+  "timing-source-note": HTMLElement;
   "toast-container": HTMLDivElement;
   "tr-accept-all": HTMLButtonElement;
   "tr-apply": HTMLButtonElement;
