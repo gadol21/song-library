@@ -6,7 +6,7 @@ import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
 import { setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
-import { resetStudio, saveCurrentSong } from "./studio-song.ts";
+import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import { scheduleVerseSync } from "./verse-sync.ts";
@@ -28,7 +28,11 @@ export function setupStudio(): void {
   // Verses are split automatically from the lyrics box as it is edited
   rawLyrics.addEventListener("input", () => {
     scheduleVerseSync();
+    scheduleSongSave();
   });
+  for (const id of ["song-title", "song-artist", "theme-prompt"] as const) {
+    $(id).addEventListener("input", () => scheduleSongSave());
+  }
 
   setupAudioSources();
   setupSingerRecording();
@@ -109,6 +113,10 @@ export function setupStudio(): void {
 
   audio.addEventListener("loadedmetadata", () => {
     $("audio-time-display").innerText = `00:00.0 / ${formatTime(audio.duration)}`;
+    // If an immediate autosave ran right after uploading audio before metadata loaded, update the stored duration
+    if (studio.song && !(studio.song.duration && studio.song.duration > 0) && Number.isFinite(audio.duration) && audio.duration > 0) {
+      scheduleSongSave();
+    }
   });
 
   scrubber.addEventListener("input", () => {
@@ -127,11 +135,15 @@ export function setupStudio(): void {
     studio.tapProgress = null;
     renderVersesList();
     updateLivePreview(audio.currentTime);
+    scheduleSongSave();
     showToast("התזמונים אופסו", "info");
   });
 
   $("btn-save-song").addEventListener("click", () => saveCurrentSong(true));
-  $("btn-studio-reset").addEventListener("click", () => resetStudio());
+  $("btn-studio-reset").addEventListener("click", async () => {
+    await flushSongSave();
+    resetStudio();
+  });
   $("btn-studio-export-video").addEventListener("click", async () => {
     const options = await askVideoOptions();
     if (!options) return;
@@ -140,6 +152,15 @@ export function setupStudio(): void {
       exportSongVideo(saved.id, options);
     }
   });
+
+  // Leaving or hiding the page must not lose a change made in the last moment
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flushSongSave();
+  });
+  window.addEventListener("pagehide", () => {
+    void flushSongSave();
+  });
+  setSongSaveStatus("new");
 }
 
 // The custom file pickers show the chosen file's name (or their prompt when there is none)
@@ -218,6 +239,7 @@ function recordTapTimestamp(): void {
   }
   renderVersesList();
   updateLivePreview(curTime);
+  scheduleSongSave();
 
   // Scroll to active verse in list
   const activeEl = document.getElementById(`verse-row-${verse.id}`);

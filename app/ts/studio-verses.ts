@@ -4,6 +4,7 @@ import { html, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { retimeVerseWithAi } from "./studio-ai.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { isVerseTimed } from "./verses.ts";
 import {
   clearVerseTiming,
@@ -74,6 +75,7 @@ export function renderVersesList(): void {
       moveVerseStart(verse, newStart);
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      scheduleSongSave();
     };
     $one(".btn-nudge-minus", row).onclick = () => {
       if (verse.start_time !== null) moveVerse(Number((verse.start_time - 0.5).toFixed(2)));

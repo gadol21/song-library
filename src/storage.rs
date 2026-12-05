@@ -104,7 +104,7 @@ pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
     let _refresh = RefreshOnDrop(song_id.to_string());
-    std::fs::write(folder.join(BACKGROUND_FILE), png)
+    write_atomic(&folder.join(BACKGROUND_FILE), png)
 }
 
 /// The song's raw speech-to-text response (with the shift that was used to move it onto the karaoke timeline)
@@ -114,9 +114,9 @@ pub fn save_transcript(song_id: &str, json: &Value) -> std::io::Result<()> {
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
     let _refresh = RefreshOnDrop(song_id.to_string());
-    std::fs::write(
-        folder.join(TRANSCRIPT_FILE),
-        serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?,
+    write_atomic(
+        &folder.join(TRANSCRIPT_FILE),
+        &serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?,
     )
 }
 
@@ -192,11 +192,18 @@ pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Re
     let _guard = song_file_lock();
     let _refresh = RefreshOnDrop(song_id.to_string());
     let folder = paths().songs.join(song_id);
-    for old in full_audio_files(&folder) {
-        let _ = std::fs::remove_file(old);
-    }
     if let Some((bytes, ext)) = full {
-        std::fs::write(folder.join(format!("audio-full{}", ext)), bytes)?;
+        let target = folder.join(format!("audio-full{}", ext));
+        write_atomic(&target, bytes)?;
+        for old in full_audio_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    } else {
+        for old in full_audio_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
     }
     Ok(())
 }
@@ -219,9 +226,9 @@ pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
         map.insert("offset_seconds".into(), Value::from(offset + delta));
         map.remove("karaoke_sha256");
         map.remove("sync_agreement");
-        std::fs::write(
+        write_atomic(
             &path,
-            serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,
+            &serde_json::to_vec_pretty(&transcript).map_err(std::io::Error::other)?,
         )?;
     }
     Ok(())
@@ -369,8 +376,30 @@ impl Drop for RefreshOnDrop {
     }
 }
 
+/// Writes `bytes` to a dot-prefixed temp file in the same directory, flushes it to disk, and renames it into place
+/// so a power outage mid-write never leaves a truncated file (nor a temp file matching `audio.*`, `singer.*`, or `*.json`).
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_file_name(format!(".{}.tmp", file_name(path)));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::write(path, py::text_file_bytes(text))
+    write_atomic(path, &py::text_file_bytes(text))
 }
 
 fn file_name(path: &Path) -> String {
@@ -550,21 +579,33 @@ pub fn save_song(
     }
 
     if let Some((bytes, ext)) = audio.filter(|(b, _)| !b.is_empty()) {
-        for old in audio_files(&folder) {
-            let _ = std::fs::remove_file(old);
-        }
         let target = folder.join(format!("audio{}", ext));
-        std::fs::write(&target, bytes)?;
+        write_atomic(&target, bytes)?;
+        for old in audio_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
         song.has_audio = Some(true);
         song.audio_filename = Some(file_name(&target));
         song.audio_path = Some(target.to_string_lossy().into_owned());
+    } else {
+        let existing = audio_files(&folder);
+        song.has_audio = Some(!existing.is_empty());
+        if let Some(first) = existing.first() {
+            song.audio_filename = Some(file_name(first));
+            song.audio_path = Some(first.to_string_lossy().into_owned());
+        }
     }
 
     if let Some((bytes, ext)) = singer.filter(|(b, _)| !b.is_empty()) {
+        let target = folder.join(format!("singer{}", ext));
+        write_atomic(&target, bytes)?;
         for old in singer_files(&folder) {
-            let _ = std::fs::remove_file(old);
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
         }
-        std::fs::write(folder.join(format!("singer{}", ext)), bytes)?;
     }
     // Older studios sent `drop_singer` when the singer version was not kept; it is always kept now
     song.extra.remove("drop_singer");
@@ -817,6 +858,25 @@ mod tests {
         assert_eq!(titles(Some("adele")), ["Hello"]);
         assert!(titles(Some("zzz")).is_empty());
         assert_eq!(library.songs["a"].has_audio, Some(false));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_replaces_file_without_leaving_temp() {
+        let dir = std::env::temp_dir().join(format!("sing-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("song.json");
+        write_atomic(&target, b"first").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        write_atomic(&target, b"second version").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second version");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| file_name(&e.path()))
+            .collect();
+        assert_eq!(names, vec!["song.json"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

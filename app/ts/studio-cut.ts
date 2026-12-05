@@ -3,11 +3,12 @@ import { $ } from "./dom.ts";
 import { formatClock } from "./format.ts";
 import { studio } from "./state.ts";
 import { studioHasKaraoke } from "./studio-audio.ts";
+import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 
-// Cutting the start and/or the end off the song's audio by hand. Nothing is cut until the song is saved (the server cuts
-// the audio, moves the verse times and keeps the full-length audio); until then the player plays all of it, except that
-// it starts at the cut start and stops at the cut end, so the result can be heard.
+// Cutting the start and/or the end off the song's audio by hand. Nothing is cut until the user clicks "החל חיתוך"
+// (or explicitly saves / exports), so autosave never truncates the audio while the user is still choosing edges.
+// Until then the player plays all of it, except that it starts at the cut start and stops at the cut end.
 
 /** The cut the song is saved with, or null (nothing is cut) */
 export function cutToSave(): { from: number; to: number | null } | null {
@@ -26,8 +27,14 @@ export function updateCutUi(): void {
   const known = Number.isFinite(duration) && duration > 0;
   $("cut-box").hidden = !studioHasKaraoke();
   const cut = known ? effectiveCut(studio.cut, duration) : null;
-  const pendingRecordingCut = studio.recordingTrimSeconds !== null && studio.singerRecorded && !studio.recordingStale && $("record-trim").checked;
+  const pendingRecordingCut =
+    studio.recordingTrimSeconds !== null &&
+    studio.recordingTrimSeconds !== studio.recordingTrimApplied &&
+    studio.singerRecorded &&
+    !studio.recordingStale &&
+    $("record-trim").checked;
   for (const id of ["btn-cut-start", "btn-cut-end"] as const) $(id).disabled = !known || pendingRecordingCut;
+  $("btn-cut-apply").hidden = !cut;
   $("btn-cut-clear").hidden = !cut;
   $("cut-track").hidden = !cut;
   const status = $("cut-status");
@@ -62,8 +69,15 @@ export function setupAudioCut(): void {
   const audio = $("studio-audio");
   $("btn-cut-start").addEventListener("click", () => setEdge("from"));
   $("btn-cut-end").addEventListener("click", () => setEdge("to"));
+  $("btn-cut-apply").addEventListener("click", () => {
+    if (!cutToSave()) return;
+    void saveCurrentSong(false, { applyCut: true, validate: false });
+  });
   $("btn-cut-clear").addEventListener("click", clearCut);
-  $("record-trim").addEventListener("change", updateCutUi);
+  $("record-trim").addEventListener("change", () => {
+    updateCutUi();
+    scheduleSongSave(true);
+  });
   audio.addEventListener("loadedmetadata", updateCutUi);
   // Playing starts at the cut start, and stops at the cut end
   audio.addEventListener("play", () => {

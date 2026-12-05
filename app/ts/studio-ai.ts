@@ -28,6 +28,7 @@ import {
   updateTimingLock,
 } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
@@ -78,6 +79,7 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
 
     if (data.transcript) {
       studio.transcript = data.transcript;
+      studio.transcriptFresh = true;
       updateTimingHint();
     }
     // Passages sung again that the lyrics leave out come back as extra verses (copies of the verse that repeats): the
@@ -105,6 +107,7 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
+    if (timed > 0 || data.transcript) scheduleSongSave(true);
     const added = verseTexts.length - sentTexts.length;
 
     const usageBlock = data.reused_transcript
@@ -246,6 +249,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       studio.tapProgress = null;
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      scheduleSongSave(true);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
     if (data.transcript) {
@@ -384,6 +388,7 @@ async function findLyricsWithAi(): Promise<void> {
     box.value = data.lyrics;
     syncVersesFromLyrics();
     updateSongThemeUi();
+    scheduleSongSave(true);
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
       ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}

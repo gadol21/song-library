@@ -46,6 +46,8 @@ export const studio = {
   cut: { from: 0, to: null } as { from: number; to: number | null },
   /** where the song would be cut after the last recording (it stopped much earlier than the song); null: nothing to offer */
   recordingTrimSeconds: null as number | null,
+  /** trim length already applied on the server in this session (null when full audio is stored) */
+  recordingTrimApplied: null as number | null,
   /** link the singer version came from */
   singerUrl: null as string | null,
   /** the karaoke version is being made from the singer version */
@@ -60,6 +62,8 @@ export const studio = {
   textBg: null as string | null,
   /** the raw speech-to-text response of the last automatic timing, sent with the next save */
   transcript: null as unknown,
+  /** true while the latest transcript came from automatic timing in this session and has not been reviewed yet */
+  transcriptFresh: false,
   background: null as StudioBackground | null,
   /** set when the song's audio came from a YouTube link (enables AI timing) */
   youtubeUrl: null as string | null,
