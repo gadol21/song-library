@@ -1474,17 +1474,15 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
-    let (songs, title, prefix, theme): (Vec<Song>, String, String, Option<Dict>);
+    let (songs, prefix, theme): (Vec<Song>, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
         songs = storage::performance_songs(&perf);
-        title = py::get_str(&perf, "title", "שירה בציבור").to_string();
         prefix = py::get_str(&perf, "id", "performance").to_string();
         theme = Some(perf);
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
-        title = song.title().to_string();
         prefix = song_id_or(&song, "song").to_string();
         songs = vec![song];
         theme = None;
@@ -1498,7 +1496,6 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let path = tokio::task::spawn_blocking(move || {
         pptx::generate_presentation(
             &songs,
-            &title,
             &prefix,
             theme.as_ref(),
             wait_for_click,

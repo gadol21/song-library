@@ -542,13 +542,12 @@ fn paragraph(p: &Para) -> Result<String, String> {
     Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
 }
 
-/// Add the title slide's foreground shapes (accent bar + title/artist/show box) and return their shape ids.
+/// Add the title slide's foreground shapes (accent bar + title/artist box) and return their shape ids.
 fn add_title_content(
     s: &mut SlideXml,
     song: &Song,
     theme: &Theme,
     sizes: &Sizes,
-    perf_title: &str,
 ) -> Result<Vec<u32>, String> {
     let bar = s.rect(
         inches(1.5),
@@ -557,27 +556,15 @@ fn add_title_content(
         inches(0.08),
         &theme.title_color,
     );
-    let mut paras = Vec::new();
-    if !perf_title.is_empty() {
-        paras.push(paragraph(&Para {
-            text: perf_title,
-            size_pt: 20.0,
-            bold: false,
-            color: &theme.text_color,
-            highlight: theme.text_bg_color.as_deref(),
-            space_before_pt: None,
-            line_spacing: None,
-        })?);
-    }
-    paras.push(paragraph(&Para {
+    let mut paras = vec![paragraph(&Para {
         text: song_title(song),
         size_pt: sizes.title,
         bold: true,
         color: &theme.title_color,
         highlight: theme.text_bg_color.as_deref(),
-        space_before_pt: Some(14.0),
+        space_before_pt: None,
         line_spacing: None,
-    })?);
+    })?];
     let artist = song.artist();
     if !artist.is_empty() {
         paras.push(paragraph(&Para {
@@ -599,7 +586,6 @@ fn title_slide(
     song: &Song,
     theme: &Theme,
     sizes: &Sizes,
-    perf_title: &str,
     bg: Option<&str>,
 ) -> Result<SlideXml, String> {
     let mut s = SlideXml::new();
@@ -610,7 +596,7 @@ fn title_slide(
         }
     }
     s.music_notes(theme);
-    add_title_content(&mut s, song, theme, sizes, perf_title)?;
+    add_title_content(&mut s, song, theme, sizes)?;
     Ok(s)
 }
 
@@ -1365,7 +1351,6 @@ fn bookmark_song_slide(
     song: &Song,
     theme: &Theme,
     sizes: &Sizes,
-    perf_title: &str,
     bg: Option<&str>,
     plan: &SlidePlan,
     audio_name: &str,
@@ -1412,7 +1397,7 @@ fn bookmark_song_slide(
 
     // When the audio begins during the intro, show the title shapes from t = 0 and hide them when Verse 1 appears.
     if plan.audio_on_title {
-        for spid in add_title_content(&mut s, song, theme, sizes, perf_title)? {
+        for spid in add_title_content(&mut s, song, theme, sizes)? {
             let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
             raw_cues.push((
                 v0_ms,
@@ -1852,7 +1837,6 @@ fn video_song_slides(
     song: &Song,
     video: &Path,
     theme: &Theme,
-    title: &str,
     wait_for_click: bool,
     media: &mut Vec<Media>,
 ) -> Result<Vec<SlideXml>, String> {
@@ -1879,7 +1863,7 @@ fn video_song_slides(
     });
 
     let sizes = song_font_sizes(song);
-    let mut intro = title_slide(song, theme, &sizes, title, None)?;
+    let mut intro = title_slide(song, theme, &sizes, None)?;
     // Waits for a click, or moves on by itself after a few seconds
     if !wait_for_click {
         intro.transition = Some(auto_advance(LEAD_IN_SECONDS));
@@ -1968,7 +1952,6 @@ fn song_background(
 /// word timing, like the video).
 pub fn generate_presentation(
     songs: &[Song],
-    title: &str,
     filename_prefix: &str,
     theme: Option<&Dict>,
     wait_for_click: bool,
@@ -1991,7 +1974,6 @@ pub fn generate_presentation(
                 song,
                 &video,
                 &theme,
-                title,
                 wait_for_click,
                 &mut media,
             )?);
@@ -2020,7 +2002,7 @@ pub fn generate_presentation(
             };
             if let (true, Some(plan)) = (word_animation, &plan) {
                 if wait_for_click || !plan.audio_on_title {
-                    let mut intro = title_slide(song, &theme, &sizes, title, bg)?;
+                    let mut intro = title_slide(song, &theme, &sizes, bg)?;
                     if !wait_for_click {
                         intro.transition = Some(auto_advance(LEAD_IN_SECONDS));
                     }
@@ -2030,7 +2012,6 @@ pub fn generate_presentation(
                     song,
                     &theme,
                     &sizes,
-                    title,
                     bg,
                     plan,
                     &name,
@@ -2047,7 +2028,7 @@ pub fn generate_presentation(
             }
 
             let first = slides.len();
-            slides.push(title_slide(song, &theme, &sizes, title, bg)?);
+            slides.push(title_slide(song, &theme, &sizes, bg)?);
             for (i, verse) in verses.iter().enumerate() {
                 slides.push(verse_slide(
                     song,
@@ -2076,7 +2057,7 @@ pub fn generate_presentation(
                 // The first title slide waits for a click; the audio starts on the slide after it
                 if plan.as_ref().is_some_and(|p| p.audio_on_title) {
                     // An identical copy of the title carries the audio and the intro time, so nothing changes on screen
-                    slides.insert(first + 1, title_slide(song, &theme, &sizes, title, bg)?);
+                    slides.insert(first + 1, title_slide(song, &theme, &sizes, bg)?);
                     count += 1;
                     if let Some(d) = durations.as_mut() {
                         d.insert(0, None);
@@ -2107,7 +2088,7 @@ pub fn generate_presentation(
             continue;
         }
 
-        slides.push(title_slide(song, &theme, &sizes, title, bg)?);
+        slides.push(title_slide(song, &theme, &sizes, bg)?);
         for (i, verse) in verses.iter().enumerate() {
             slides.push(verse_slide(
                 song,
@@ -2462,7 +2443,6 @@ mod tests {
             &song,
             &theme,
             &sizes,
-            "Show",
             None,
             &plan,
             "audio1.mp3",
@@ -2528,7 +2508,6 @@ mod tests {
             &early_song,
             &theme,
             &song_font_sizes(&early_song),
-            "",
             None,
             &eplan,
             "audio1.mp3",
@@ -2554,6 +2533,21 @@ mod tests {
                 && !audio.contains("bldLst")
         );
         assert!(slide_timing(None).is_none());
+    }
+
+    #[test]
+    fn title_slide_contains_only_song_title_and_artist() {
+        let song = Song::from_value(serde_json::json!({
+            "title": "My Song",
+            "artist": "My Artist",
+            "verses": []
+        }));
+        let theme = resolve_theme(None);
+        let sizes = song_font_sizes(&song);
+        let xml = title_slide(&song, &theme, &sizes, None).unwrap().xml();
+        assert_eq!(xml.matches("<a:t>My Song</a:t>").count(), 1);
+        assert_eq!(xml.matches("<a:t>My Artist</a:t>").count(), 1);
+        assert_eq!(xml.matches("<a:t>").count(), 2);
     }
 
     #[test]
@@ -2623,7 +2617,6 @@ mod tests {
             &song,
             &theme,
             &sizes,
-            "Sing-Along",
             None,
             &plan,
             "audio1.wav",
