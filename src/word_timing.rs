@@ -1154,6 +1154,167 @@ pub fn to_json(timed: Timed, extra: Map<String, Value>) -> Map<String, Value> {
     out
 }
 
+/// Share of lyric words that must have clean, non-bunched, finite, in-range forced-alignment timings
+const MIN_FORCED_PROPERLY_TIMED_SHARE: f64 = 0.85;
+/// Share of Scribe-matched anchor words whose timestamps must agree with forced alignment
+const MIN_FORCED_ANCHOR_AGREEMENT: f64 = 0.85;
+/// Maximum allowed difference between a forced-aligned word start and a Scribe anchor start
+const MAX_ANCHOR_DIFF_SECONDS: f64 = 0.60;
+/// Realistic per-word duration bounds: rejects zero-length collapses and words stretched over skipped gaps
+const MIN_WORD_DURATION_SECONDS: f64 = 0.02;
+const MIN_UNSPACED_UNIT_DURATION_SECONDS: f64 = 0.01;
+const MAX_WORD_DURATION_SECONDS: f64 = 6.0;
+
+/// Verdict on whether a parallel forced-alignment result is reliable enough to replace Scribe's word timings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForcedAlignmentCheck {
+    pub accepted: bool,
+    pub properly_timed: usize,
+    pub total_words: usize,
+    pub shared_anchors: usize,
+    pub agreeing_anchors: usize,
+    pub reason: &'static str,
+}
+
+fn match_start_seconds(m: WordMatch, transcript: &[Word], kept: &[usize]) -> f64 {
+    match m {
+        WordMatch::Direct { heard, .. } => transcript[kept[heard]].start,
+        WordMatch::Split {
+            heard,
+            weight_before,
+            weight_total,
+        } => {
+            let w = &transcript[kept[heard]];
+            let span = (w.end - w.start).max(0.0);
+            w.start + span * (weight_before as f64 / weight_total as f64)
+        }
+    }
+}
+
+/// Evaluate whether `forced` properly timed the vast majority of `verses`' words AND agrees with Scribe's own
+/// matched anchor words (so skipped verses, extra repeats, or wrong-song recordings fall back safely to Scribe).
+pub fn evaluate_forced_alignment(
+    verse_texts: &[String],
+    forced: &[Word],
+    scribe: &[Word],
+) -> ForcedAlignmentCheck {
+    let verses: Vec<Vec<Vec<String>>> = verse_texts.iter().map(|t| split_verse(t)).collect();
+    let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
+    let verse_of: Vec<usize> = verses
+        .iter()
+        .enumerate()
+        .flat_map(|(v, verse)| std::iter::repeat_n(v, verse.iter().map(|l| l.len()).sum()))
+        .collect();
+    let total_words = lyrics.iter().filter(|w| has_letters(w)).count();
+    if total_words == 0 || forced.is_empty() {
+        return ForcedAlignmentCheck {
+            accepted: false,
+            properly_timed: 0,
+            total_words,
+            shared_anchors: 0,
+            agreeing_anchors: 0,
+            reason: "empty_alignment",
+        };
+    }
+
+    let fa_units = heard_units(forced);
+    let fa_kept = drop_bunched(&fa_units);
+    let fa_sung: Vec<String> = fa_kept.iter().map(|&k| fa_units[k].text.clone()).collect();
+    let fa_matched = align_verses_detailed(&fa_sung, &lyrics, &verse_of);
+
+    let sc_units = heard_units(scribe);
+    let sc_kept = drop_bunched(&sc_units);
+    let sc_sung: Vec<String> = sc_kept.iter().map(|&k| sc_units[k].text.clone()).collect();
+    let sc_matched = align_verses_detailed(&sc_sung, &lyrics, &verse_of);
+
+    let mut properly_timed = 0usize;
+    let mut last_start = f64::NEG_INFINITY;
+    let mut shared_anchors = 0usize;
+    let mut agreeing_anchors = 0usize;
+
+    for (j, lyric) in lyrics.iter().enumerate() {
+        if !has_letters(lyric) {
+            continue;
+        }
+        let Some(fa_m) = fa_matched[j] else {
+            continue;
+        };
+        let fa_word = &fa_units[fa_kept[fa_m.first_heard()]];
+        let fa_start = match_start_seconds(fa_m, &fa_units, &fa_kept);
+        let dur = fa_word.end - fa_word.start;
+        let min_dur = if lyric.chars().any(is_unspaced) {
+            MIN_UNSPACED_UNIT_DURATION_SECONDS
+        } else {
+            MIN_WORD_DURATION_SECONDS
+        };
+        let valid_time = fa_word.start.is_finite()
+            && fa_word.end.is_finite()
+            && fa_word.start >= 0.0
+            && dur >= min_dur
+            && dur <= MAX_WORD_DURATION_SECONDS
+            && fa_start >= last_start - 1e-6;
+        if valid_time {
+            properly_timed += 1;
+            last_start = fa_start;
+        }
+        if let Some(sc_m) = sc_matched[j] {
+            let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
+            shared_anchors += 1;
+            if (fa_start - sc_start).abs() <= MAX_ANCHOR_DIFF_SECONDS {
+                agreeing_anchors += 1;
+            }
+        }
+    }
+
+    let properly_timed_share = properly_timed as f64 / total_words as f64;
+    if properly_timed_share < MIN_FORCED_PROPERLY_TIMED_SHARE {
+        return ForcedAlignmentCheck {
+            accepted: false,
+            properly_timed,
+            total_words,
+            shared_anchors,
+            agreeing_anchors,
+            reason: "low_properly_timed_share",
+        };
+    }
+
+    let min_anchors = if total_words >= 5 {
+        3.max((total_words as f64 * 0.15).ceil() as usize)
+    } else {
+        total_words.min(1)
+    };
+    if shared_anchors < min_anchors {
+        return ForcedAlignmentCheck {
+            accepted: false,
+            properly_timed,
+            total_words,
+            shared_anchors,
+            agreeing_anchors,
+            reason: "too_few_scribe_anchors",
+        };
+    }
+    let anchor_agreement = agreeing_anchors as f64 / shared_anchors as f64;
+    if anchor_agreement < MIN_FORCED_ANCHOR_AGREEMENT {
+        return ForcedAlignmentCheck {
+            accepted: false,
+            properly_timed,
+            total_words,
+            shared_anchors,
+            agreeing_anchors,
+            reason: "low_anchor_agreement",
+        };
+    }
+
+    ForcedAlignmentCheck {
+        accepted: true,
+        properly_timed,
+        total_words,
+        shared_anchors,
+        agreeing_anchors,
+        reason: "ok",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1615,5 +1776,51 @@ mod tests {
         assert_eq!(timed.verses.len(), 4);
         assert_eq!(timed.inserted.len(), 1);
         assert_eq!(timed.timings[3]["start_time"], 29.8);
+    }
+
+    #[test]
+    fn forced_alignment_quality_gate_accepts_clean_alignment_and_rejects_broken_ones() {
+        let verses = vec![
+            "one two three four five".to_string(),
+            "six seven eight nine ten".to_string(),
+        ];
+        let mut clean_fa = sing("one two three four five", 1.0);
+        clean_fa.extend(sing("six seven eight nine ten", 6.0));
+        // Scribe misheard 3 words completely, but its remaining 7 anchors match clean_fa closely
+        let mut noisy_scribe = sing("one foo three bar five", 1.05);
+        noisy_scribe.extend(sing("six seven baz nine ten", 6.05));
+        let ok = evaluate_forced_alignment(&verses, &clean_fa, &noisy_scribe);
+        assert!(ok.accepted, "{:?}", ok);
+        assert_eq!(ok.properly_timed, 10);
+        assert_eq!(ok.agreeing_anchors, ok.shared_anchors);
+
+        // Collapsed / bunched second verse (as if the singer skipped verse 2): must be rejected
+        let mut bunched_fa = sing("one two three four five", 1.0);
+        for (i, word) in ["six", "seven", "eight", "nine", "ten"].iter().enumerate() {
+            bunched_fa.push(Word {
+                text: (*word).into(),
+                start: 3.5 + 0.02 * i as f64,
+                end: 3.5 + 0.02 * i as f64 + 0.01,
+            });
+        }
+        let collapsed = evaluate_forced_alignment(&verses, &bunched_fa, &noisy_scribe);
+        assert!(!collapsed.accepted, "{:?}", collapsed);
+        assert_eq!(collapsed.reason, "low_properly_timed_share");
+
+        // Forced alignment drifted onto a different part of the song (disagrees with Scribe anchors)
+        let mut drifted_fa = sing("one two three four five", 1.0);
+        drifted_fa.extend(sing("six seven eight nine ten", 20.0));
+        let drifted = evaluate_forced_alignment(&verses, &drifted_fa, &noisy_scribe);
+        assert!(!drifted.accepted, "{:?}", drifted);
+        assert_eq!(drifted.reason, "low_anchor_agreement");
+
+        // Wrong-song recording: Scribe heard unrelated words (no anchors)
+        let wrong_scribe = sing(
+            "completely unrelated lyrics from another track altogether",
+            1.0,
+        );
+        let wrong = evaluate_forced_alignment(&verses, &clean_fa, &wrong_scribe);
+        assert!(!wrong.accepted, "{:?}", wrong);
+        assert_eq!(wrong.reason, "too_few_scribe_anchors");
     }
 }

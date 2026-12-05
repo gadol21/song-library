@@ -146,6 +146,8 @@ export interface TranscriptionUsage {
   audio_seconds: number;
   price_per_hour: number;
   cost_usd: number;
+  forced_alignment_price_per_hour?: number;
+  forced_alignment_cost_usd?: number;
 }
 
 export interface FoundVideo {

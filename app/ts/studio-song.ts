@@ -6,7 +6,7 @@ import { switchTab } from "./navigation.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
-import { updateAiLyricsButton } from "./studio-ai.ts";
+import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { updateLivePreview } from "./studio-preview.ts";
@@ -287,6 +287,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       studio.expandedVerseId = null;
       studio.tapProgress = null;
       if (studio.singerRecorded) studio.singerFile = null;
+      clearTimingVersions();
       clearCut();
       renderVersesList();
       updateLivePreview(0);
@@ -432,6 +433,7 @@ export function resetStudio(): void {
   studio.background = null;
   studio.transcript = null;
   studio.transcriptFresh = false;
+  clearTimingVersions();
   $("theme-prompt").value = "";
   updateSongThemeUi();
   $("verse-count-badge").innerText = "זוהו 0 בתים";

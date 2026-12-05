@@ -1,4 +1,5 @@
 import { DEFAULT_PERF_COLORS, noColors } from "./colors.ts";
+import type { TimingSource, TimingVersions } from "./timing-results.ts";
 import type { AudioMode, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
@@ -64,6 +65,12 @@ export const studio = {
   transcript: null as unknown,
   /** true while the latest transcript came from automatic timing in this session and has not been reviewed yet */
   transcriptFresh: false,
+  /** both Forced Alignment and Scribe timing versions from the last automatic timing run, for instant A/B switching */
+  timingVersions: null as TimingVersions | null,
+  /** which timing version is currently applied in the studio */
+  activeTimingSource: null as TimingSource | null,
+  /** which timing version the server's quality gate recommended */
+  recommendedTimingSource: null as TimingSource | null,
   background: null as StudioBackground | null,
   /** set when the song's audio came from a YouTube link (enables AI timing) */
   youtubeUrl: null as string | null,

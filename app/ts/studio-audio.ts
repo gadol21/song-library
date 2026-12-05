@@ -4,7 +4,7 @@ import type { AudioFacts } from "./audio-status.ts";
 import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
-import { updateAiLyricsButton } from "./studio-ai.ts";
+import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { scheduleSongSave } from "./studio-song.ts";
@@ -120,7 +120,10 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
   studio.recordingTrimApplied = null;
-  if (!derived) requireTiming();
+  if (!derived) {
+    clearTimingVersions();
+    requireTiming();
+  }
   // A recording sung along with the earlier karaoke version does not fit this one
   if (studio.singerRecorded && !derived) {
     studio.recordingStale = true;
@@ -139,6 +142,7 @@ function setSinger(file: File, url: string | null, autosave = true): void {
   studio.singerUrl = url;
   studio.transcript = null;
   studio.transcriptFresh = false;
+  clearTimingVersions();
   requireTiming();
   studio.singerRecorded = false;
   studio.recordingStale = false;

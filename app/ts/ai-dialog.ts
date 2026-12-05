@@ -126,14 +126,25 @@ export function renderAiCost(cost: AiCost): SafeHtml {
 export function renderTranscriptionUsage(usage: TranscriptionUsage | undefined): SafeHtml {
   if (!usage) return NO_HTML;
   const minutes = (usage.audio_seconds / 60).toFixed(1);
+  const faCost = usage.forced_alignment_cost_usd;
+  const scribeCost = faCost !== undefined ? Math.max(0, usage.cost_usd - faCost) : usage.cost_usd;
+  const forcedRow =
+    faCost !== undefined
+      ? html`
+      <tr>
+        <td>התאמה ישירה למילים: ${minutes} דקות שמע (ElevenLabs Forced Alignment)<br>
+            <small>$${usage.forced_alignment_price_per_hour} לשעת שמע</small></td>
+        <td>${formatUsd(faCost)}</td>
+      </tr>`
+      : NO_HTML;
   return html`
     <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
     <table class="ai-cost-table">
       <tr>
         <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
             <small>$${usage.price_per_hour} לשעת שמע</small></td>
-        <td>${formatUsd(usage.cost_usd)}</td>
-      </tr>
+        <td>${formatUsd(scribeCost)}</td>
+      </tr>${forcedRow}
     </table>
     <p class="ai-note">
       זה המחיר לפי התעריף בתשלום.
