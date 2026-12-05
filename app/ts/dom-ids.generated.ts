@@ -57,6 +57,7 @@ export interface DomIds {
   "btn-play-pause": HTMLButtonElement;
   "btn-record": HTMLButtonElement;
   "btn-reset-colors": HTMLButtonElement;
+  "btn-review-alignment": HTMLButtonElement;
   "btn-review-transcript": HTMLButtonElement;
   "btn-save-song": HTMLButtonElement;
   "btn-singer-url": HTMLButtonElement;
@@ -98,6 +99,13 @@ export interface DomIds {
   "derive-progress": HTMLDivElement;
   "derive-progress-bar": HTMLDivElement;
   "derive-status": HTMLElement;
+  "fa-filter-issues": HTMLInputElement;
+  "fa-review-body": HTMLDivElement;
+  "fa-review-close": HTMLButtonElement;
+  "fa-review-done": HTMLButtonElement;
+  "fa-review-footer-note": HTMLSpanElement;
+  "fa-review-modal": HTMLDivElement;
+  "fa-review-summary": HTMLSpanElement;
   "fs-audio": HTMLVideoElement;
   "fs-autosync-dot": HTMLSpanElement;
   "fs-autosync-label": HTMLSpanElement;
@@ -220,6 +228,7 @@ export interface DomIds {
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
   "timing-lock-banner": HTMLDivElement;
+  "timing-quality-pill": HTMLSpanElement;
   "timing-source-bar": HTMLDivElement;
   "timing-source-note": HTMLElement;
   "toast-container": HTMLDivElement;

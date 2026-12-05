@@ -14,7 +14,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::py;
-use crate::scribe::Word;
+use crate::scribe::{AlignedWord, Word};
 
 /// Words light up this long before the singer starts them
 pub const LEAD_SECONDS: f64 = 0.2;
@@ -134,8 +134,16 @@ fn has_letters(text: &str) -> bool {
 /// The transcript in the units the lyrics are timed in: a heard token with several units (a recognizer that returns whole
 /// Japanese phrases) is cut into them over the time it takes, and a token of only punctuation joins the one before it.
 fn heard_units(transcript: &[Word]) -> Vec<Word> {
+    heard_units_with_losses(transcript, None).0
+}
+
+fn heard_units_with_losses(
+    transcript: &[Word],
+    losses: Option<&[f64]>,
+) -> (Vec<Word>, Vec<Option<f64>>) {
     let mut out: Vec<Word> = Vec::with_capacity(transcript.len());
-    for word in transcript {
+    let mut out_losses: Vec<Option<f64>> = Vec::with_capacity(transcript.len());
+    for (i, word) in transcript.iter().enumerate() {
         let parts = units(&word.text);
         if !has_letters(&word.text) {
             if let Some(last) = out.last_mut() {
@@ -143,6 +151,9 @@ fn heard_units(transcript: &[Word]) -> Vec<Word> {
             }
             continue;
         }
+        let loss = losses
+            .and_then(|ls| ls.get(i).copied())
+            .filter(|v| v.is_finite() && *v >= 0.0);
         let n = parts.len();
         let span = word.end - word.start;
         for (k, text) in parts.into_iter().enumerate() {
@@ -151,9 +162,10 @@ fn heard_units(transcript: &[Word]) -> Vec<Word> {
                 word.start + span * (k + 1) as f64 / n as f64,
             );
             out.push(Word { text, start, end });
+            out_losses.push(loss);
         }
     }
-    out
+    (out, out_losses)
 }
 
 /// Indexes of the words that are kept: those not part of a run of `BUNCH_WORDS` or more starting within `BUNCH_SECONDS`
@@ -1162,16 +1174,207 @@ const MAX_ANCHOR_DIFF_SECONDS: f64 = 0.60;
 const MIN_WORD_DURATION_SECONDS: f64 = 0.02;
 const MIN_UNSPACED_UNIT_DURATION_SECONDS: f64 = 0.01;
 const MAX_WORD_DURATION_SECONDS: f64 = 6.0;
+/// Relative per-word alignment loss thresholds (compared to the song's median loss, with an absolute floor
+/// so very clean spoken audio does not trigger false alarms).
+const LOSS_MEDIAN_FLOOR: f64 = 0.5;
+const MEDIUM_LOSS_MULTIPLIER: f64 = 2.0;
+const MEDIUM_LOSS_FLOOR: f64 = 2.5;
+const LOW_LOSS_MULTIPLIER: f64 = 3.0;
+const LOW_LOSS_FLOOR: f64 = 4.5;
 
-/// Verdict on whether a parallel forced-alignment result is reliable enough to replace Scribe's word timings.
+/// Fit quality of a single lyric word under forced alignment, with karaoke-timeline timestamps for inspection/playback.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ForcedAlignmentCheck {
-    pub accepted: bool,
+pub struct WordQuality {
+    pub text: String,
+    pub status: &'static str,
+    pub fa_start: Option<f64>,
+    pub fa_end: Option<f64>,
+    pub scribe_start: Option<f64>,
+    pub scribe_end: Option<f64>,
+    pub loss: Option<f64>,
+    pub confidence: Option<&'static str>,
+}
+
+/// Fit quality of a single lyric line under forced alignment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineQuality {
+    pub line: usize,
+    pub text: String,
     pub properly_timed: usize,
     pub total_words: usize,
     pub shared_anchors: usize,
     pub agreeing_anchors: usize,
+    pub fitted: bool,
     pub reason: &'static str,
+}
+
+/// Fit quality of a single verse under forced alignment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerseQuality {
+    pub verse: usize,
+    pub status: &'static str,
+    pub properly_timed: usize,
+    pub total_words: usize,
+    pub shared_anchors: usize,
+    pub agreeing_anchors: usize,
+    pub unfitted_lines: Vec<LineQuality>,
+    pub lines: Vec<Vec<WordQuality>>,
+    pub reason: &'static str,
+}
+
+/// Verdict on whether a parallel forced-alignment result is reliable enough to replace Scribe's word timings,
+/// along with per-verse, per-line, and per-word fit diagnostics.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForcedAlignmentCheck {
+    pub accepted: bool,
+    pub level: &'static str,
+    pub properly_timed: usize,
+    pub total_words: usize,
+    pub shared_anchors: usize,
+    pub agreeing_anchors: usize,
+    pub median_loss: Option<f64>,
+    pub verses: Vec<VerseQuality>,
+    pub reason: &'static str,
+}
+
+impl ForcedAlignmentCheck {
+    /// Human-readable Hebrew warnings for any verse or line that forced alignment did not fit cleanly.
+    pub fn hebrew_warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for v in &self.verses {
+            match v.status {
+                "unfitted" => {
+                    let why = match v.reason {
+                        "collapsed_or_missing" => "מילות הבית נדחסו או חסרות",
+                        "mismatched_with_scribe" => "התזמון שונה מהשירה שנשמעה בתמלול",
+                        "not_heard_by_scribe" => "הבית לא זוהה בהקלטת השירה",
+                        _ => "התאמה חלשה לשירה",
+                    };
+                    out.push(format!(
+                        "התאמה ישירה: בית {} לא הותאם היטב ({}) — מומלץ לבדוק או לעבור לתמלול (Scribe).",
+                        v.verse + 1,
+                        why
+                    ));
+                }
+                "partial" if !v.unfitted_lines.is_empty() => {
+                    if v.unfitted_lines.len() == 1 {
+                        let line = &v.unfitted_lines[0];
+                        let preview: String = line.text.chars().take(40).collect();
+                        out.push(format!(
+                            "התאמה ישירה: שורה {} בבית {} (\"{}\") לא הותאמה היטב.",
+                            line.line + 1,
+                            v.verse + 1,
+                            preview
+                        ));
+                    } else {
+                        let nums: Vec<String> = v
+                            .unfitted_lines
+                            .iter()
+                            .map(|l| (l.line + 1).to_string())
+                            .collect();
+                        out.push(format!(
+                            "התאמה ישירה: שורות {} בבית {} לא הותאמו היטב.",
+                            nums.join(", "),
+                            v.verse + 1
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Serialize quality diagnostics for `/api/ai/time-words` and `/api/songs/{id}/forced-alignment-review`.
+    /// `shift` moves singer-timeline timestamps onto the karaoke playback timeline.
+    pub fn to_json(&self, loss: f64, omitted_repeats: bool, shift: f64) -> Value {
+        let shift_opt = |t: Option<f64>| t.map(|v| round2((v + shift).max(0.0)));
+        let accepted = self.accepted && !omitted_repeats;
+        let reason = if omitted_repeats {
+            "omitted_repeats"
+        } else {
+            self.reason
+        };
+        let level = if !accepted { "poor" } else { self.level };
+        let unfitted_verses: Vec<usize> = self
+            .verses
+            .iter()
+            .filter(|v| v.status == "unfitted")
+            .map(|v| v.verse)
+            .collect();
+        let unfitted_lines: Vec<Value> = self
+            .verses
+            .iter()
+            .filter(|v| v.status != "unfitted")
+            .flat_map(|v| {
+                v.unfitted_lines.iter().map(move |l| {
+                    json!({
+                        "verse": v.verse,
+                        "line": l.line,
+                        "text": l.text,
+                        "reason": l.reason,
+                    })
+                })
+            })
+            .collect();
+        let verses: Vec<Value> = self
+            .verses
+            .iter()
+            .map(|v| {
+                let lines: Vec<Value> = v
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        Value::Array(
+                            line.iter()
+                                .map(|w| {
+                                    json!({
+                                        "text": w.text,
+                                        "status": w.status,
+                                        "fa_start": shift_opt(w.fa_start),
+                                        "fa_end": shift_opt(w.fa_end),
+                                        "scribe_start": shift_opt(w.scribe_start),
+                                        "scribe_end": shift_opt(w.scribe_end),
+                                        "loss": w.loss.map(round2),
+                                        "confidence": w.confidence,
+                                    })
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                json!({
+                    "verse": v.verse,
+                    "status": v.status,
+                    "properly_timed": v.properly_timed,
+                    "total_words": v.total_words,
+                    "shared_anchors": v.shared_anchors,
+                    "agreeing_anchors": v.agreeing_anchors,
+                    "reason": v.reason,
+                    "unfitted_lines": v.unfitted_lines.iter().map(|l| json!({
+                        "line": l.line,
+                        "text": l.text,
+                        "reason": l.reason,
+                    })).collect::<Vec<_>>(),
+                    "lines": lines,
+                })
+            })
+            .collect();
+        json!({
+            "accepted": accepted,
+            "level": level,
+            "reason": reason,
+            "properly_timed": self.properly_timed,
+            "total_words": self.total_words,
+            "shared_anchors": self.shared_anchors,
+            "agreeing_anchors": self.agreeing_anchors,
+            "loss": round2(loss),
+            "median_loss": self.median_loss.map(round2),
+            "unfitted_verses": unfitted_verses,
+            "unfitted_lines": unfitted_lines,
+            "verses": verses,
+        })
+    }
 }
 
 fn match_start_seconds(m: WordMatch, transcript: &[Word], kept: &[usize]) -> f64 {
@@ -1189,14 +1392,92 @@ fn match_start_seconds(m: WordMatch, transcript: &[Word], kept: &[usize]) -> f64
     }
 }
 
+fn match_max_loss(m: WordMatch, losses: &[Option<f64>], kept: &[usize]) -> Option<f64> {
+    match m {
+        WordMatch::Direct { heard, heard_end } => (heard..=heard_end)
+            .filter_map(|h| {
+                kept.get(h)
+                    .and_then(|&idx| losses.get(idx).copied().flatten())
+            })
+            .reduce(f64::max),
+        WordMatch::Split { heard, .. } => kept
+            .get(heard)
+            .and_then(|&idx| losses.get(idx).copied().flatten()),
+    }
+}
+
+fn median_f64(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        Some(sorted[mid])
+    } else {
+        Some((sorted[mid - 1] + sorted[mid]) * 0.5)
+    }
+}
+
+/// Classify a single word's alignment loss relative to the song's median loss.
+fn classify_word_confidence(loss: f64, median_loss: f64) -> &'static str {
+    let base = median_loss.max(LOSS_MEDIAN_FLOOR);
+    if loss >= (base * LOW_LOSS_MULTIPLIER).max(LOW_LOSS_FLOOR) {
+        "low"
+    } else if loss >= (base * MEDIUM_LOSS_MULTIPLIER).max(MEDIUM_LOSS_FLOOR) {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
 /// Evaluate whether `forced` properly timed the vast majority of `verses`' words AND agrees with Scribe's own
-/// matched anchor words (so skipped verses, extra repeats, or wrong-song recordings fall back safely to Scribe).
+/// matched anchor words (so skipped verses, extra repeats, or wrong-song recordings fall back safely to Scribe),
+/// and flag any individual verse or line that was not cleanly fitted.
 pub fn evaluate_forced_alignment(
     verse_texts: &[String],
     forced: &[Word],
     scribe: &[Word],
 ) -> ForcedAlignmentCheck {
+    evaluate_forced_alignment_inner(verse_texts, forced, None, scribe)
+}
+
+/// Same as `evaluate_forced_alignment`, also computing per-word relative confidence from ElevenLabs' per-word `loss`.
+pub fn evaluate_forced_alignment_with_losses(
+    verse_texts: &[String],
+    forced: &[AlignedWord],
+    scribe: &[Word],
+) -> ForcedAlignmentCheck {
+    let words: Vec<Word> = forced
+        .iter()
+        .map(|w| Word {
+            text: w.text.clone(),
+            start: w.start,
+            end: w.end,
+        })
+        .collect();
+    let losses: Vec<f64> = forced.iter().map(|w| w.loss).collect();
+    evaluate_forced_alignment_inner(verse_texts, &words, Some(&losses), scribe)
+}
+
+fn evaluate_forced_alignment_inner(
+    verse_texts: &[String],
+    forced: &[Word],
+    forced_losses: Option<&[f64]>,
+    scribe: &[Word],
+) -> ForcedAlignmentCheck {
     let verses: Vec<Vec<Vec<String>>> = verse_texts.iter().map(|t| split_verse(t)).collect();
+    let line_texts: Vec<Vec<String>> = verse_texts
+        .iter()
+        .map(|t| {
+            t.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .collect();
     let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
     let verse_of: Vec<usize> = verses
         .iter()
@@ -1207,15 +1488,18 @@ pub fn evaluate_forced_alignment(
     if total_words == 0 || forced.is_empty() {
         return ForcedAlignmentCheck {
             accepted: false,
+            level: "poor",
             properly_timed: 0,
             total_words,
             shared_anchors: 0,
             agreeing_anchors: 0,
+            median_loss: None,
+            verses: Vec::new(),
             reason: "empty_alignment",
         };
     }
 
-    let fa_units = heard_units(forced);
+    let (fa_units, fa_unit_losses) = heard_units_with_losses(forced, forced_losses);
     let fa_kept = drop_bunched(&fa_units);
     let fa_sung: Vec<String> = fa_kept.iter().map(|&k| fa_units[k].text.clone()).collect();
     let fa_matched = align_verses_detailed(&fa_sung, &lyrics, &verse_of);
@@ -1230,13 +1514,27 @@ pub fn evaluate_forced_alignment(
     let mut shared_anchors = 0usize;
     let mut agreeing_anchors = 0usize;
 
+    // Track per-word outcomes so we can aggregate per-line and per-verse quality accurately
+    let mut word_valid = vec![false; lyrics.len()];
+    let mut word_fa_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
+    let mut word_sc_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
+    let mut word_loss: Vec<Option<f64>> = vec![None; lyrics.len()];
+    let mut word_shared = vec![false; lyrics.len()];
+    let mut word_agreed = vec![false; lyrics.len()];
+
     for (j, lyric) in lyrics.iter().enumerate() {
         if !has_letters(lyric) {
             continue;
         }
+        if let Some(sc_m) = sc_matched[j] {
+            let sc_word = &sc_units[sc_kept[sc_m.first_heard()]];
+            let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
+            word_sc_span[j] = Some((sc_start, sc_word.end.max(sc_start)));
+        }
         let Some(fa_m) = fa_matched[j] else {
             continue;
         };
+        word_loss[j] = match_max_loss(fa_m, &fa_unit_losses, &fa_kept);
         let fa_word = &fa_units[fa_kept[fa_m.first_heard()]];
         let fa_start = match_start_seconds(fa_m, &fa_units, &fa_kept);
         let dur = fa_word.end - fa_word.start;
@@ -1253,25 +1551,238 @@ pub fn evaluate_forced_alignment(
             && fa_start >= last_start - 1e-6;
         if valid_time {
             properly_timed += 1;
+            word_valid[j] = true;
+            word_fa_span[j] = Some((fa_start, fa_word.end.max(fa_start)));
             last_start = fa_start;
         }
-        if let Some(sc_m) = sc_matched[j] {
-            let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
+        if let Some((sc_start, _)) = word_sc_span[j] {
             shared_anchors += 1;
+            word_shared[j] = true;
             if (fa_start - sc_start).abs() <= MAX_ANCHOR_DIFF_SECONDS {
                 agreeing_anchors += 1;
+                word_agreed[j] = true;
             }
         }
+    }
+
+    // If any words were dropped as bunched (e.g. a collapsed unsung verse), still look up their raw loss from the
+    // unfiltered Forced Alignment output so the review modal can display why they failed.
+    if forced_losses.is_some()
+        && lyrics
+            .iter()
+            .enumerate()
+            .any(|(j, l)| has_letters(l) && word_loss[j].is_none())
+    {
+        let fa_all_indices: Vec<usize> = (0..fa_units.len()).collect();
+        let fa_all_sung: Vec<String> = fa_units.iter().map(|u| u.text.clone()).collect();
+        let fa_all_matched = align_verses_detailed(&fa_all_sung, &lyrics, &verse_of);
+        for (j, lyric) in lyrics.iter().enumerate() {
+            if !has_letters(lyric) || word_loss[j].is_some() {
+                continue;
+            }
+            if let Some(m) = fa_all_matched[j] {
+                word_loss[j] = match_max_loss(m, &fa_unit_losses, &fa_all_indices);
+            }
+        }
+    }
+
+    let valid_losses: Vec<f64> = word_loss
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| word_valid[*j])
+        .filter_map(|(_, l)| *l)
+        .collect();
+    let median_loss = if !valid_losses.is_empty() {
+        median_f64(&valid_losses)
+    } else {
+        let all_losses: Vec<f64> = word_loss.iter().filter_map(|l| *l).collect();
+        median_f64(&all_losses)
+    };
+    let word_confidence: Vec<Option<&'static str>> = match median_loss {
+        Some(med) => word_loss
+            .iter()
+            .map(|l| l.map(|v| classify_word_confidence(v, med)))
+            .collect(),
+        None => vec![None; lyrics.len()],
+    };
+
+    // Per-verse, per-line, and per-word breakdown
+    let mut verse_qualities = Vec::with_capacity(verses.len());
+    let mut cursor = 0usize;
+    for (vi, verse) in verses.iter().enumerate() {
+        let verse_start_cursor = cursor;
+        let mut v_total = 0usize;
+        let mut v_properly = 0usize;
+        let mut v_shared = 0usize;
+        let mut v_agreeing = 0usize;
+        let mut v_fa_start = f64::INFINITY;
+        let mut v_fa_end = f64::NEG_INFINITY;
+        let mut non_empty_lines = 0usize;
+        let mut unfitted_lines = Vec::new();
+
+        for (li, line) in verse.iter().enumerate() {
+            let mut l_total = 0usize;
+            let mut l_properly = 0usize;
+            let mut l_shared = 0usize;
+            let mut l_agreeing = 0usize;
+            for (wi, lyric) in line.iter().enumerate() {
+                let idx = cursor + wi;
+                if !has_letters(lyric) {
+                    continue;
+                }
+                l_total += 1;
+                if word_valid[idx] {
+                    l_properly += 1;
+                    if let Some((s, e)) = word_fa_span[idx] {
+                        v_fa_start = v_fa_start.min(s);
+                        v_fa_end = v_fa_end.max(e);
+                    }
+                }
+                if word_shared[idx] {
+                    l_shared += 1;
+                    if word_agreed[idx] {
+                        l_agreeing += 1;
+                    }
+                }
+            }
+            cursor += line.len();
+            v_total += l_total;
+            v_properly += l_properly;
+            v_shared += l_shared;
+            v_agreeing += l_agreeing;
+
+            if l_total > 0 {
+                non_empty_lines += 1;
+                let l_timing_bad = l_properly * 2 < l_total;
+                let l_anchor_bad =
+                    (l_shared >= 2 || (l_total == 1 && l_shared == 1)) && l_agreeing * 2 < l_shared;
+                if l_timing_bad || l_anchor_bad {
+                    let text = line_texts
+                        .get(vi)
+                        .and_then(|ls| ls.get(li))
+                        .cloned()
+                        .unwrap_or_else(|| line.join(" "));
+                    unfitted_lines.push(LineQuality {
+                        line: li,
+                        text,
+                        properly_timed: l_properly,
+                        total_words: l_total,
+                        shared_anchors: l_shared,
+                        agreeing_anchors: l_agreeing,
+                        fitted: false,
+                        reason: if l_timing_bad {
+                            "collapsed_or_missing"
+                        } else {
+                            "mismatched_with_scribe"
+                        },
+                    });
+                }
+            }
+        }
+
+        // Scribe may misspell invented/foreign/fast words (e.g. Bet-language "א-ב-ני-בי") while still hearing
+        // singing at those exact timestamps. Only treat a verse as unheard when Scribe heard no vocals at all
+        // during the time span Forced Alignment assigned to it.
+        let scribe_heard_in_window = v_fa_start.is_finite()
+            && v_fa_end.is_finite()
+            && scribe
+                .iter()
+                .any(|w| w.end >= v_fa_start - 0.5 && w.start <= v_fa_end + 0.5);
+
+        let v_timing_bad = v_total > 0 && v_properly * 2 < v_total;
+        let v_anchor_bad = v_shared >= 2 && v_agreeing * 2 < v_shared;
+        let v_unheard =
+            v_total >= 3 && v_shared == 0 && shared_anchors >= 3 && !scribe_heard_in_window;
+        let all_lines_unfitted = non_empty_lines > 0 && unfitted_lines.len() == non_empty_lines;
+
+        // Build per-word diagnostics for the "בדיקת התאמה אוטומטית" view
+        let mut word_cursor = verse_start_cursor;
+        let mut word_lines = Vec::with_capacity(verse.len());
+        let mut v_has_low_confidence = false;
+        for line in verse {
+            let mut row = Vec::with_capacity(line.len());
+            for (wi, lyric) in line.iter().enumerate() {
+                let idx = word_cursor + wi;
+                if !has_letters(lyric) {
+                    continue;
+                }
+                let word_status = if !word_valid[idx] {
+                    "collapsed"
+                } else if word_shared[idx] && !word_agreed[idx] {
+                    "mismatch"
+                } else if v_unheard {
+                    "unheard"
+                } else if word_confidence[idx] == Some("low") {
+                    v_has_low_confidence = true;
+                    "low_confidence"
+                } else {
+                    "ok"
+                };
+                row.push(WordQuality {
+                    text: lyric.clone(),
+                    status: word_status,
+                    fa_start: word_fa_span[idx].map(|(s, _)| s),
+                    fa_end: word_fa_span[idx].map(|(_, e)| e),
+                    scribe_start: word_sc_span[idx].map(|(s, _)| s),
+                    scribe_end: word_sc_span[idx].map(|(_, e)| e),
+                    loss: word_loss[idx],
+                    confidence: word_confidence[idx],
+                });
+            }
+            word_cursor += line.len();
+            if !row.is_empty() {
+                word_lines.push(row);
+            }
+        }
+
+        let (status, v_reason) = if v_timing_bad {
+            ("unfitted", "collapsed_or_missing")
+        } else if v_anchor_bad {
+            ("unfitted", "mismatched_with_scribe")
+        } else if v_unheard {
+            ("unfitted", "not_heard_by_scribe")
+        } else if all_lines_unfitted {
+            ("unfitted", "unfitted_lines")
+        } else if !unfitted_lines.is_empty() {
+            ("partial", "unfitted_lines")
+        } else if v_total > 0
+            && (v_properly as f64 / v_total as f64) < MIN_FORCED_PROPERLY_TIMED_SHARE
+        {
+            ("partial", "low_properly_timed_share")
+        } else if v_shared >= 2
+            && (v_agreeing as f64 / v_shared as f64) < MIN_FORCED_ANCHOR_AGREEMENT
+        {
+            ("partial", "low_anchor_agreement")
+        } else if v_has_low_confidence {
+            ("partial", "low_confidence")
+        } else {
+            ("good", "ok")
+        };
+
+        verse_qualities.push(VerseQuality {
+            verse: vi,
+            status,
+            properly_timed: v_properly,
+            total_words: v_total,
+            shared_anchors: v_shared,
+            agreeing_anchors: v_agreeing,
+            unfitted_lines,
+            lines: word_lines,
+            reason: v_reason,
+        });
     }
 
     let properly_timed_share = properly_timed as f64 / total_words as f64;
     if properly_timed_share < MIN_FORCED_PROPERLY_TIMED_SHARE {
         return ForcedAlignmentCheck {
             accepted: false,
+            level: "poor",
             properly_timed,
             total_words,
             shared_anchors,
             agreeing_anchors,
+            median_loss,
+            verses: verse_qualities,
             reason: "low_properly_timed_share",
         };
     }
@@ -1284,10 +1795,13 @@ pub fn evaluate_forced_alignment(
     if shared_anchors < min_anchors {
         return ForcedAlignmentCheck {
             accepted: false,
+            level: "poor",
             properly_timed,
             total_words,
             shared_anchors,
             agreeing_anchors,
+            median_loss,
+            verses: verse_qualities,
             reason: "too_few_scribe_anchors",
         };
     }
@@ -1295,20 +1809,27 @@ pub fn evaluate_forced_alignment(
     if anchor_agreement < MIN_FORCED_ANCHOR_AGREEMENT {
         return ForcedAlignmentCheck {
             accepted: false,
+            level: "poor",
             properly_timed,
             total_words,
             shared_anchors,
             agreeing_anchors,
+            median_loss,
+            verses: verse_qualities,
             reason: "low_anchor_agreement",
         };
     }
 
+    let has_any_issue = verse_qualities.iter().any(|v| v.status != "good");
     ForcedAlignmentCheck {
         accepted: true,
+        level: if has_any_issue { "partial" } else { "good" },
         properly_timed,
         total_words,
         shared_anchors,
         agreeing_anchors,
+        median_loss,
+        verses: verse_qualities,
         reason: "ok",
     }
 }
@@ -1878,5 +2399,125 @@ mod tests {
         let wrong = evaluate_forced_alignment(&verses, &clean_fa, &wrong_scribe);
         assert!(!wrong.accepted, "{:?}", wrong);
         assert_eq!(wrong.reason, "too_few_scribe_anchors");
+    }
+
+    #[test]
+    fn forced_alignment_reports_unfitted_verses_and_lines() {
+        // 3 verses; verse 1 has 2 lines where line 2 drifts vs Scribe, verse 3 was not sung at all (0 Scribe anchors)
+        let verses = vec![
+            "alpha beta gamma delta\nepsilon zeta eta theta".to_string(),
+            "iota kappa lambda mu\nnu xi omicron pi".to_string(),
+            "rho sigma tau upsilon".to_string(),
+        ];
+        // Good song-wide forced alignment except line 2 of verse 1 drifted and verse 3 wasn't heard by Scribe
+        let mut fa = sing("alpha beta gamma delta", 1.0);
+        fa.extend(sing("epsilon zeta eta theta", 15.0)); // drifted from Scribe's 4.0
+        fa.extend(sing("iota kappa lambda mu nu xi omicron pi", 20.0));
+        fa.extend(sing("rho sigma tau upsilon", 30.0)); // hallucinated over instrumental
+
+        let mut scribe = sing("alpha beta gamma delta", 1.0);
+        scribe.extend(sing("epsilon zeta eta theta", 4.0));
+        scribe.extend(sing("iota kappa lambda mu nu xi omicron pi", 20.0));
+        // Verse 3 was skipped by the singer, so Scribe didn't hear it at all
+
+        let check = evaluate_forced_alignment(&verses, &fa, &scribe);
+        assert_eq!(check.verses.len(), 3);
+        assert_eq!(check.verses[0].status, "partial");
+        assert_eq!(check.verses[0].unfitted_lines.len(), 1);
+        assert_eq!(check.verses[0].unfitted_lines[0].line, 1);
+        assert_eq!(
+            check.verses[0].unfitted_lines[0].reason,
+            "mismatched_with_scribe"
+        );
+        assert_eq!(check.verses[1].status, "good");
+        assert!(check.verses[1].unfitted_lines.is_empty());
+        assert_eq!(check.verses[2].status, "unfitted");
+        assert_eq!(check.verses[2].reason, "not_heard_by_scribe");
+
+        let warnings = check.hebrew_warnings();
+        assert!(
+            warnings.iter().any(|w| w.contains("שורה 2 בבית 1")),
+            "{:?}",
+            warnings
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("בית 3")),
+            "{:?}",
+            warnings
+        );
+
+        let payload = check.to_json(0.18, false, 0.0);
+        assert_eq!(payload["unfitted_verses"], json!([2]));
+        assert_eq!(payload["unfitted_lines"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["unfitted_lines"][0]["verse"], 0);
+        assert_eq!(payload["unfitted_lines"][0]["line"], 1);
+        assert_eq!(payload["verses"][0]["lines"][0][0]["status"], json!("ok"));
+        assert_eq!(
+            payload["verses"][0]["lines"][1][0]["status"],
+            json!("mismatch")
+        );
+        assert_eq!(
+            payload["verses"][2]["lines"][0][0]["status"],
+            json!("unheard")
+        );
+    }
+
+    #[test]
+    fn forced_alignment_classifies_relative_loss_confidence() {
+        let verses = vec![
+            "alpha beta gamma delta epsilon".to_string(),
+            "zeta eta theta iota kappa".to_string(),
+        ];
+        // Normal sung words around median loss 1.5; "eta" has medium loss (3.5), "theta" is missed by Scribe
+        // and forced onto unrelated vocals with huge loss (6.2), while clean low-median audio stays high.
+        let aligned = |text: &str, start: f64, loss: f64| AlignedWord {
+            text: text.into(),
+            start,
+            end: start + 0.4,
+            loss,
+        };
+        let fa = vec![
+            aligned("alpha", 1.0, 1.2),
+            aligned("beta", 1.5, 1.5),
+            aligned("gamma", 2.0, 1.4),
+            aligned("delta", 2.5, 1.6),
+            aligned("epsilon", 3.0, 1.5),
+            aligned("zeta", 6.0, 1.5),
+            aligned("eta", 6.5, 3.5),
+            aligned("theta", 7.0, 6.2),
+            aligned("iota", 7.5, 1.4),
+            aligned("kappa", 8.0, 1.5),
+        ];
+        let mut scribe = sing("alpha beta gamma delta epsilon", 1.0);
+        scribe.extend(sing("zeta eta misheard iota kappa", 6.0));
+
+        let check = evaluate_forced_alignment_with_losses(&verses, &fa, &scribe);
+        assert!(check.accepted);
+        assert_eq!(check.median_loss, Some(1.5));
+        assert_eq!(check.verses[0].status, "good");
+        assert_eq!(check.verses[1].status, "partial");
+        assert_eq!(check.verses[1].reason, "low_confidence");
+
+        let v2_words = &check.verses[1].lines[0];
+        assert_eq!(v2_words[0].status, "ok");
+        assert_eq!(v2_words[0].confidence, Some("high"));
+        assert_eq!(v2_words[1].status, "ok");
+        assert_eq!(v2_words[1].confidence, Some("medium"));
+        assert_eq!(v2_words[2].status, "low_confidence");
+        assert_eq!(v2_words[2].confidence, Some("low"));
+        assert_eq!(v2_words[2].loss, Some(6.2));
+
+        let payload = check.to_json(2.13, false, 0.0);
+        assert_eq!(payload["median_loss"], json!(1.5));
+        assert_eq!(
+            payload["verses"][1]["lines"][0][2]["confidence"],
+            json!("low")
+        );
+        assert_eq!(payload["verses"][1]["lines"][0][2]["loss"], json!(6.2));
+
+        // Clean spoken audio (median 0.25) with one slightly noisier word (loss 1.2) must NOT false-alarm
+        assert_eq!(classify_word_confidence(1.2, 0.25), "high");
+        assert_eq!(classify_word_confidence(2.8, 0.25), "medium");
+        assert_eq!(classify_word_confidence(4.6, 0.25), "low");
     }
 }

@@ -16,6 +16,7 @@ import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
 import { showToast } from "./toast.ts";
+import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
@@ -305,6 +306,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
     }
     if (sentTranscript || sentSingerFile || cut) {
       void refreshTranscriptReview(true);
+      void refreshForcedAlignmentReview(true);
     }
     updateAudioUi();
     // Only swap the background URL once a newly generated image has landed on disk (avoids flickering on other edits)
@@ -390,6 +392,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   updateLivePreview(0); // the preview showed the song that was open before
 
   void refreshTranscriptReview(true);
+  void refreshForcedAlignmentReview(true);
   setSongSaveStatus("saved");
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
@@ -449,5 +452,6 @@ export function resetStudio(): void {
   updateLivePreview(0); // empty again, like the verse list
   updateAudioUi();
   void refreshTranscriptReview(true);
+  void refreshForcedAlignmentReview(true);
   setSongSaveStatus("new");
 }

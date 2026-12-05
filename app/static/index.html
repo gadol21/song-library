@@ -520,6 +520,10 @@
                 <svg class="icon"><use href="#i-check"/></svg>
                 <span>בדיקת תמלול</span>
               </button>
+              <button type="button" class="btn btn-sm" id="btn-review-alignment" hidden title="בדיקת איכות ההתאמה הישירה מילה אחר מילה והשוואה מול התמלול">
+                <svg class="icon"><use href="#i-check"/></svg>
+                <span>בדיקת התאמה אוטומטית</span>
+              </button>
             </div>
           </div>
 
@@ -536,6 +540,7 @@
               <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
               <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
             </div>
+            <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
             <small class="timing-source-note" id="timing-source-note"></small>
           </div>
 
@@ -1114,6 +1119,32 @@
         <button type="button" class="btn btn-secondary" id="tr-accept-all">קבל את כל ההצעות</button>
         <button type="button" class="btn btn-secondary" id="tr-cancel">ביטול</button>
         <button type="button" class="btn btn-primary" id="tr-apply">החל על השיר</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Checking Forced Alignment quality word-by-word against Scribe -->
+  <div class="modal-overlay" id="fa-review-modal">
+    <div class="modal-content tr-modal">
+      <div class="modal-header">
+        <h3 class="modal-title">בדיקת התאמה אוטומטית</h3>
+        <span id="fa-review-summary" class="tr-summary"></span>
+        <label class="fa-filter-toggle">
+          <input type="checkbox" id="fa-filter-issues" />
+          <span>רק בתים עם בעיות</span>
+        </label>
+        <button type="button" class="btn btn-sm btn-secondary" id="fa-review-close" aria-label="סגור">✕</button>
+      </div>
+      <p class="tr-legend">
+        <span><i class="tr-dot tr-dot-ok"></i>הותאם היטב</span>
+        <span><i class="tr-dot tr-dot-warn"></i>פער מול התמלול או ביטחון נמוך</span>
+        <span><i class="tr-dot tr-dot-fix"></i>נדחס / לא זוהה בשירה</span>
+        <span>לחיצה על מילה פותחת השמעה, רמת ביטחון והשוואה מול התמלול.</span>
+      </p>
+      <div id="fa-review-body" class="tr-body"></div>
+      <div class="modal-footer">
+        <span id="fa-review-footer-note" class="fa-footer-note"></span>
+        <button type="button" class="btn btn-primary" id="fa-review-done">סגור</button>
       </div>
     </div>
   </div>

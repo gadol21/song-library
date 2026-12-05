@@ -1,0 +1,409 @@
+import { $, icon } from "./dom.ts";
+import { formatTime } from "./format.ts";
+import { NO_HTML, SafeHtml, html } from "./html.ts";
+import { studio } from "./state.ts";
+import { updateTimingSourceUi } from "./studio-ai.ts";
+import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
+import { renderVersesList } from "./studio-verses.ts";
+import { countWordStatuses, formatConfidenceLabel, formatQualitySummary, verseQualityBadge } from "./timing-results.ts";
+import type { ForcedAlignmentQuality, ForcedAlignmentVerseQuality, ForcedAlignmentWordQuality, TimingSource, TimingVersions } from "./timing-results.ts";
+import { showToast } from "./toast.ts";
+import { firstUntimedVerseIndex } from "./verses.ts";
+import { clearVerseTiming } from "./word-editor.ts";
+
+// The "בדיקת התאמה אוטומטית" dialog: shows Forced Alignment quality verse-by-verse and word-by-word
+// in the same visual style as "בדיקת תמלול", letting the user listen to Forced Alignment vs Scribe
+// on any spot and swap individual problem verses to Scribe (or clear collapsed extra verses).
+
+interface SelectedWordKey {
+  v: number;
+  l: number;
+  w: number;
+}
+
+interface StoredReviewPayload {
+  timing_source?: TimingSource;
+  forced_alignment_quality?: ForcedAlignmentQuality;
+  timing_versions?: TimingVersions;
+}
+
+let selected: SelectedWordKey | null = null;
+/** Verses whose timing was replaced with Scribe or cleared during this modal session */
+const resolvedVerses = new Map<number, "scribe" | "cleared">();
+let fetched: { songId: string; data: StoredReviewPayload | null } | null = null;
+let playTimer: ReturnType<typeof setTimeout> | undefined;
+
+function sameKey(a: SelectedWordKey | null, b: SelectedWordKey): boolean {
+  return !!a && a.v === b.v && a.l === b.l && a.w === b.w;
+}
+
+/** Shows or hides #btn-review-alignment; when a saved song is loaded, fetches its stored review once */
+export async function refreshForcedAlignmentReview(forgetStored = false): Promise<void> {
+  if (forgetStored) {
+    fetched = null;
+    resolvedVerses.clear();
+  }
+  const button = $("btn-review-alignment");
+  if (studio.forcedAlignmentQuality) {
+    button.hidden = false;
+    return;
+  }
+  const song = studio.song;
+  if (!song || !song.has_transcript || studio.singerFile) {
+    button.hidden = true;
+    return;
+  }
+  if (fetched?.songId !== song.id) {
+    try {
+      const res = await fetch(`/api/songs/${encodeURIComponent(song.id)}/forced-alignment-review`);
+      fetched = { songId: song.id, data: res.ok ? ((await res.json()) as StoredReviewPayload) : null };
+    } catch {
+      fetched = { songId: song.id, data: null };
+    }
+  }
+  const data = fetched.data;
+  if (!data?.forced_alignment_quality) {
+    button.hidden = true;
+    return;
+  }
+  if (studio.song?.id !== song.id) return;
+  studio.forcedAlignmentQuality = data.forced_alignment_quality;
+  if (!studio.timingVersions && data.timing_versions?.forced_alignment && data.timing_versions?.scribe) {
+    studio.timingVersions = data.timing_versions;
+    studio.recommendedTimingSource = data.timing_source ?? "scribe";
+    studio.activeTimingSource = studio.activeTimingSource ?? studio.recommendedTimingSource;
+    updateTimingSourceUi();
+    renderVersesList();
+  }
+  button.hidden = false;
+}
+
+export function setupForcedAlignmentReview(): void {
+  $("btn-review-alignment").addEventListener("click", () => void openForcedAlignmentReview());
+  $("fa-review-close").addEventListener("click", closeDialog);
+  $("fa-review-done").addEventListener("click", closeDialog);
+  $("fa-filter-issues").addEventListener("change", () => {
+    selected = null;
+    render();
+  });
+  const body = $("fa-review-body");
+  body.addEventListener("click", onClick);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("fa-review-modal").classList.contains("active")) return;
+    if (selected) {
+      selected = null;
+      render();
+    } else {
+      closeDialog();
+    }
+  });
+}
+
+export async function openForcedAlignmentReview(): Promise<void> {
+  if (!studio.forcedAlignmentQuality) {
+    await refreshForcedAlignmentReview();
+  }
+  if (!studio.forcedAlignmentQuality) {
+    showToast("אין נתוני התאמה ישירה לשיר הזה. הרץ קודם תזמון מילים אוטומטי.", "error");
+    return;
+  }
+  selected = null;
+  const hasIssues = studio.forcedAlignmentQuality.verses.some((v) => v.status !== "good");
+  // When a long song has only a few issues, default the filter off so the user sees the full overview first
+  $("fa-filter-issues").checked = false;
+  $("fa-filter-issues").disabled = !hasIssues;
+  $("fa-review-modal").classList.add("active");
+  render();
+}
+
+function closeDialog(): void {
+  clearTimeout(playTimer);
+  $("fa-review-modal").classList.remove("active");
+  selected = null;
+}
+
+// ---------- Playback & verse actions ----------
+
+function playClip(start: number, end: number | null): void {
+  const audio = $("studio-audio");
+  if (!audio.src) {
+    showToast("אין קובץ שמע טעון בנגן", "error");
+    return;
+  }
+  clearTimeout(playTimer);
+  const from = Math.max(0, start - 0.15);
+  const durMs = end !== null && end > start ? Math.max(1200, (end - start + 0.8) * 1000) : 2200;
+  audio.currentTime = from;
+  void audio.play().catch(() => undefined);
+  playTimer = setTimeout(() => audio.pause(), durMs);
+}
+
+function verseHasScribeTiming(vi: number): boolean {
+  const sc = studio.timingVersions?.scribe;
+  if (!sc || vi >= sc.timings.length) return false;
+  return sc.timings[vi]?.start_time !== null && sc.timings[vi]?.start_time !== undefined;
+}
+
+function applyScribeToVerse(vi: number): void {
+  const sc = studio.timingVersions?.scribe;
+  const verse = studio.verses[vi];
+  const timing = sc?.timings[vi];
+  if (!sc || !verse || !timing || timing.start_time === null) {
+    showToast("אין תזמון Scribe זמין לבית זה", "error");
+    return;
+  }
+  verse.start_time = timing.start_time;
+  verse.end_time = timing.end_time;
+  delete verse.lines;
+  const lines = sc.lines && sc.lines[vi];
+  if (lines) verse.lines = structuredClone(lines);
+  if (studio.selectedWord?.verseId === verse.id) studio.selectedWord = null;
+  if (studio.expandedVerseId === verse.id) studio.expandedVerseId = null;
+  studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+  resolvedVerses.set(vi, "scribe");
+  selected = null;
+  renderVersesList();
+  updateLivePreview($("studio-audio").currentTime);
+  scheduleSongSave(true);
+  render();
+  showToast(`בית ${vi + 1} הוחלף לתזמון לפי Scribe`, "success");
+}
+
+function clearVerseInReview(vi: number): void {
+  const verse = studio.verses[vi];
+  if (!verse) return;
+  clearVerseTiming(verse);
+  resolvedVerses.set(vi, "cleared");
+  selected = null;
+  render();
+}
+
+// ---------- Drawing ----------
+
+function wordKind(w: ForcedAlignmentWordQuality): "ok" | "warn" | "bad" {
+  if (w.status === "ok") return "ok";
+  if (w.status === "mismatch" || w.status === "low_confidence") return "warn";
+  return "bad";
+}
+
+function wordSubLabel(w: ForcedAlignmentWordQuality): string {
+  if (w.status === "collapsed") return "נדחס";
+  if (w.status === "unheard") return w.fa_start !== null ? formatTime(w.fa_start) : "לא זוהה";
+  return w.fa_start !== null ? formatTime(w.fa_start) : "חסר";
+}
+
+function confidenceBadgeHtml(w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
+  const label = formatConfidenceLabel(w.confidence);
+  if (!label || !w.confidence) return NO_HTML;
+  const pillCls = w.confidence === "high" ? "tr-pill-ok" : w.confidence === "medium" ? "tr-pill-warn" : "tr-pill-fix";
+  const detail =
+    typeof w.loss === "number" && typeof medianLoss === "number"
+      ? html`<span class="fa-conf-detail">(<bdi dir="ltr">loss ${w.loss.toFixed(2)}</bdi> · חציון השיר <bdi dir="ltr">${medianLoss.toFixed(2)}</bdi>)</span>`
+      : typeof w.loss === "number"
+        ? html`<span class="fa-conf-detail">(<bdi dir="ltr">loss ${w.loss.toFixed(2)}</bdi>)</span>`
+        : NO_HTML;
+  return html`<div class="fa-conf-row">
+    <span class="tr-pill ${pillCls}">ביטחון התאמה: ${label}</span>
+    ${detail}
+  </div>`;
+}
+
+function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
+  const title =
+    w.status === "mismatch"
+      ? `פער בזמן מול התמלול: "${w.text}"`
+      : w.status === "low_confidence"
+        ? `ביטחון התאמה נמוך: "${w.text}"`
+        : w.status === "collapsed"
+          ? `המילה נדחסה או חסרה: "${w.text}"`
+          : w.status === "unheard"
+            ? `לא זוהתה שירה בחלון זה: "${w.text}"`
+            : `מילה תקינה: "${w.text}"`;
+  const parts: string[] = [];
+  if (w.fa_start !== null) parts.push(`התאמה ישירה: ${formatTime(w.fa_start)}`);
+  else parts.push("התאמה ישירה: נדחס / לא תוזמן");
+  if (w.scribe_start !== null) {
+    const delta = w.fa_start !== null ? Math.abs(w.fa_start - w.scribe_start) : null;
+    const deltaStr = delta !== null && delta >= 0.05 ? ` (פער ${delta.toFixed(1)}s)` : "";
+    parts.push(`Scribe: ${formatTime(w.scribe_start)}${deltaStr}`);
+  }
+  const canUseScribe = verseHasScribeTiming(vi);
+  const canClear = studio.verses[vi]?.start_time !== null && studio.verses[vi]?.start_time !== undefined;
+  return html`<div class="tr-box" data-box>
+    <h4>${title}</h4>
+    <div class="tr-box-heard">${parts.join(" · ")}</div>
+    ${confidenceBadgeHtml(w, medianLoss)}
+    <div class="tr-box-ok">
+      ${w.fa_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.fa_start}" data-play-end="${w.fa_end ?? ""}">${icon("play")} השמע (התאמה ישירה)</button>` : NO_HTML}
+      ${w.scribe_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.scribe_start}" data-play-end="${w.scribe_end ?? ""}">${icon("play")} השמע (Scribe)</button>` : NO_HTML}
+    </div>
+    ${
+      canUseScribe || canClear
+        ? html`<div class="tr-box-more">
+            <span>פעולות על בית ${vi + 1}:</span>
+            ${canUseScribe ? html`<button type="button" class="btn btn-primary btn-sm" data-use-scribe="${vi}">השתמש בתזמון Scribe לבית זה</button>` : NO_HTML}
+            ${canClear ? html`<button type="button" class="btn btn-secondary btn-sm" data-clear-verse="${vi}">נקה תזמון לבית</button>` : NO_HTML}
+          </div>`
+        : NO_HTML
+    }
+  </div>`;
+}
+
+function wordTooltip(w: ForcedAlignmentWordQuality): string {
+  const label = formatConfidenceLabel(w.confidence);
+  if (!label) return "";
+  return typeof w.loss === "number" ? `ביטחון התאמה: ${label} (loss ${w.loss.toFixed(2)})` : `ביטחון התאמה: ${label}`;
+}
+
+function wordHtml(vi: number, li: number, wi: number, w: ForcedAlignmentWordQuality, medianLoss: number | null | undefined): SafeHtml {
+  const isSel = sameKey(selected, { v: vi, l: li, w: wi });
+  const kind = wordKind(w);
+  const medCls = w.status === "ok" && w.confidence === "medium" ? " fa-conf-med" : "";
+  const tip = wordTooltip(w);
+  const under =
+    w.status === "mismatch" && w.scribe_start !== null
+      ? html`<div class="tr-note" dir="ltr">Scribe ${formatTime(w.scribe_start)}</div>`
+      : w.status === "low_confidence"
+        ? html`<div class="tr-note">ביטחון נמוך</div>`
+        : w.status === "unheard"
+          ? html`<div class="tr-note">לא זוהה</div>`
+          : NO_HTML;
+  return html`<div class="tr-w tr-${kind}${isSel ? " sel" : ""}">
+    <div class="tr-chips">
+      <button type="button" class="tr-c${medCls}" title="${tip}" data-word-v="${vi}" data-word-l="${li}" data-word-w="${wi}">
+        <span>${w.text}</span>
+        <small>${wordSubLabel(w)}</small>
+      </button>
+    </div>
+    ${under}
+    ${isSel ? inspectorHtml(vi, w, medianLoss) : NO_HTML}
+  </div>`;
+}
+
+function verseStatusPill(v: ForcedAlignmentVerseQuality): SafeHtml {
+  const resolved = resolvedVerses.get(v.verse);
+  if (resolved === "scribe") return html`<span class="tr-pill tr-pill-ok">${icon("check")} הוחלף ל-Scribe</span>`;
+  if (resolved === "cleared") return html`<span class="tr-pill tr-pill-warn">תזמון הבית נוקה</span>`;
+  const badge = verseQualityBadge(v);
+  if (!badge) return html`<span class="tr-pill tr-pill-ok">${icon("check")} הותאם היטב</span>`;
+  const cls = badge.kind === "unfitted" ? "tr-pill-fix" : "tr-pill-warn";
+  return html`<span class="tr-pill ${cls}" title="${badge.title}">${badge.text}</span>`;
+}
+
+function verseFirstPlayable(v: ForcedAlignmentVerseQuality): { start: number; end: number | null } | null {
+  for (const line of v.lines ?? []) {
+    for (const w of line) {
+      if (w.fa_start !== null) return { start: w.fa_start, end: w.fa_end };
+    }
+  }
+  const verse = studio.verses[v.verse];
+  if (verse && verse.start_time !== null) return { start: verse.start_time, end: verse.end_time };
+  return null;
+}
+
+function render(): void {
+  const quality = studio.forcedAlignmentQuality;
+  if (!quality) return;
+  const body = $("fa-review-body");
+  const scroll = body.scrollTop;
+  const counts = countWordStatuses(quality);
+  const summary = formatQualitySummary(quality);
+
+  $("fa-review-summary").innerHTML = html`
+    <span class="tr-pill tr-pill-ok">${counts.ok} תקינות</span>
+    ${counts.mismatch > 0 ? html`<span class="tr-pill tr-pill-warn">${counts.mismatch} בפער מול תמלול</span>` : NO_HTML}
+    ${counts.lowConfidence > 0 ? html`<span class="tr-pill tr-pill-warn">${counts.lowConfidence} בביטחון נמוך</span>` : NO_HTML}
+    ${counts.bad > 0 ? html`<span class="tr-pill tr-pill-fix">${counts.bad} לא הותאמו</span>` : NO_HTML}
+  `.value;
+
+  $("fa-review-footer-note").textContent = summary.detail;
+
+  const onlyIssues = $("fa-filter-issues").checked;
+  const versesToShow = onlyIssues ? quality.verses.filter((v) => v.status !== "good") : quality.verses;
+
+  if (versesToShow.length === 0) {
+    body.innerHTML = html`<div class="list-empty">כל הבתים הותאמו היטב ללא בעיות!</div>`.value;
+    return;
+  }
+
+  const blocks = versesToShow.map((v) => {
+    const unfittedLineSet = new Set(v.unfitted_lines.map((l) => l.line));
+    const lines = v.lines ?? [];
+    const play = verseFirstPlayable(v);
+    const hasIssue = v.status !== "good";
+    const canUseScribe = hasIssue && verseHasScribeTiming(v.verse) && resolvedVerses.get(v.verse) !== "scribe";
+    const canClear =
+      v.status === "unfitted" &&
+      studio.verses[v.verse]?.start_time !== null &&
+      studio.verses[v.verse]?.start_time !== undefined &&
+      resolvedVerses.get(v.verse) !== "cleared";
+
+    return html`<div class="tr-verse">
+      <div class="tr-verse-head">
+        <b>בית ${v.verse + 1}</b>
+        ${verseStatusPill(v)}
+        <span class="tr-spacer"></span>
+        <div class="fa-verse-actions">
+          ${play ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${play.start}" data-play-end="${play.end ?? ""}">${icon("play")}<span>השמע</span></button>` : NO_HTML}
+          ${canUseScribe ? html`<button type="button" class="btn btn-secondary btn-sm" data-use-scribe="${v.verse}">החלף בית ל-Scribe</button>` : NO_HTML}
+          ${canClear ? html`<button type="button" class="btn btn-secondary btn-sm" data-clear-verse="${v.verse}">נקה תזמון</button>` : NO_HTML}
+        </div>
+      </div>
+      <div class="fa-lines-stack">
+        ${lines.map(
+          (line, li) =>
+            html`<div class="fa-line-row${unfittedLineSet.has(li) ? " fa-line-issue" : ""}">${line.map((w, wi) => wordHtml(v.verse, li, wi, w, quality.median_loss))}</div>`,
+        )}
+      </div>
+    </div>`;
+  });
+
+  body.innerHTML = html`${blocks}`.value;
+  body.scrollTop = scroll;
+  placeBox(body);
+}
+
+function placeBox(body: HTMLElement): void {
+  const box = body.querySelector<HTMLElement>("[data-box]");
+  if (!box) return;
+  const limits = body.getBoundingClientRect();
+  if (box.getBoundingClientRect().left < limits.left + 4) {
+    box.style.insetInlineStart = "auto";
+    box.style.insetInlineEnd = "-0.5rem";
+  }
+  box.scrollIntoView({ block: "nearest" });
+}
+
+function onClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement;
+  const el = target.closest<HTMLElement>("[data-word-v], [data-play-start], [data-use-scribe], [data-clear-verse]");
+  if (!el) {
+    if (selected && !target.closest("[data-box]")) {
+      selected = null;
+      render();
+    }
+    return;
+  }
+  const d = el.dataset;
+  if (d.playStart !== undefined) {
+    const start = Number(d.playStart);
+    const end = d.playEnd ? Number(d.playEnd) : null;
+    if (Number.isFinite(start)) playClip(start, end !== null && Number.isFinite(end) ? end : null);
+    return;
+  }
+  if (d.useScribe !== undefined) {
+    applyScribeToVerse(Number(d.useScribe));
+    return;
+  }
+  if (d.clearVerse !== undefined) {
+    clearVerseInReview(Number(d.clearVerse));
+    return;
+  }
+  if (d.wordV !== undefined) {
+    const next: SelectedWordKey = { v: Number(d.wordV), l: Number(d.wordL), w: Number(d.wordW) };
+    selected = sameKey(selected, next) ? null : next;
+    render();
+  }
+}

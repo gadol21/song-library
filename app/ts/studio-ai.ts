@@ -6,6 +6,7 @@ import {
   AI_DIALOG_TIMING,
   renderAiCost,
   renderAiWarnings,
+  renderForcedAlignmentQuality,
   renderTranscriptionUsage,
   setAiDialogText,
   showAiError,
@@ -31,9 +32,10 @@ import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
-import type { SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
+import { applyRetiming, applyTimings, formatQualitySummary, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
+import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -54,8 +56,10 @@ interface TimingResponse {
   suggested_repeats?: SuggestedRepeat[];
   transcript?: unknown;
   reused_transcript?: boolean;
+  reused_scribe?: boolean;
   timing_source?: TimingSource;
   timing_versions?: TimingVersions;
+  forced_alignment_quality?: ForcedAlignmentQuality;
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
@@ -93,10 +97,13 @@ const TIMING_SOURCE_LABELS: Record<TimingSource, string> = {
 
 /** Clears the cached alternative timing versions (e.g. when audio, lyrics, or song changes) */
 export function clearTimingVersions(): void {
+  const hadQuality = studio.forcedAlignmentQuality !== null;
   studio.timingVersions = null;
   studio.activeTimingSource = null;
   studio.recommendedTimingSource = null;
+  studio.forcedAlignmentQuality = null;
   updateTimingSourceUi();
+  if (hadQuality) renderVersesList();
 }
 
 /** Shows the Forced Alignment / Scribe switcher bar whenever both versions are available */
@@ -105,7 +112,13 @@ export function updateTimingSourceUi(): void {
   const versions = studio.timingVersions;
   const available = !!(versions?.forced_alignment && versions?.scribe && studio.activeTimingSource);
   bar.hidden = !available;
-  if (!available) return;
+  const pill = $("timing-quality-pill");
+  const reviewBtn = $("btn-review-alignment");
+  reviewBtn.hidden = !studio.forcedAlignmentQuality;
+  if (!available) {
+    pill.hidden = true;
+    return;
+  }
   const active = studio.activeTimingSource!;
   const forcedBtn = $("btn-source-forced");
   const scribeBtn = $("btn-source-scribe");
@@ -113,6 +126,16 @@ export function updateTimingSourceUi(): void {
   forcedBtn.setAttribute("aria-pressed", String(active === "forced_alignment"));
   scribeBtn.classList.toggle("active", active === "scribe");
   scribeBtn.setAttribute("aria-pressed", String(active === "scribe"));
+  const quality = studio.forcedAlignmentQuality;
+  if (quality) {
+    const summary = formatQualitySummary(quality);
+    pill.hidden = false;
+    pill.className = `timing-quality-pill ${summary.level} clickable`;
+    pill.textContent = summary.label;
+    pill.title = `${summary.detail} (לחץ לבדיקת התאמה אוטומטית)`;
+  } else {
+    pill.hidden = true;
+  }
   const rec = studio.recommendedTimingSource;
   $("timing-source-note").textContent = rec ? `מומלץ אוטומטית: ${TIMING_SOURCE_LABELS[rec]}` : "";
 }
@@ -181,10 +204,12 @@ async function runAiTiming(
         studio.timingVersions = data.timing_versions;
         studio.activeTimingSource = data.timing_source ?? "scribe";
         studio.recommendedTimingSource = studio.activeTimingSource;
+        studio.forcedAlignmentQuality = data.forced_alignment_quality ?? null;
       } else {
         studio.timingVersions = null;
         studio.activeTimingSource = null;
         studio.recommendedTimingSource = null;
+        studio.forcedAlignmentQuality = null;
       }
       updateTimingSourceUi();
     } else {
@@ -200,13 +225,14 @@ async function runAiTiming(
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
+    void refreshForcedAlignmentReview(true);
     if (timed > 0 || data.transcript) scheduleSongSave(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
     if (repeats.length > 0) pendingRepeats = { sentTexts, items: repeats };
 
     const usageBlock = data.reused_transcript
-      ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים והתאמנו רק את המילים מחדש (ללא תמלול מחדש וללא עלות נוספת).</p>`
+      ? html`<p class="ai-note">גרסת הזמר והמילים לא השתנו, ולכן השתמשנו בתמלול ובהתאמה הקיימים מהמטמון (ללא קריאת API וללא עלות נוספת).</p>`
       : data.cost
         ? renderAiCost(data.cost)
         : renderTranscriptionUsage(data.usage);
@@ -219,6 +245,7 @@ async function runAiTiming(
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
+      ${renderForcedAlignmentQuality(edited ? undefined : data.forced_alignment_quality)}
       ${renderAiWarnings(notes)}
       ${renderSuggestedRepeats(repeats)}
       <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
@@ -252,6 +279,7 @@ export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", () => void autoTimeWords());
   $("btn-source-forced").addEventListener("click", () => switchTimingSource("forced_alignment"));
   $("btn-source-scribe").addEventListener("click", () => switchTimingSource("scribe"));
+  $("timing-quality-pill").addEventListener("click", () => void openForcedAlignmentReview());
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
@@ -266,7 +294,14 @@ export function setupAutoTiming(): void {
     $("ai-timing-modal").classList.remove("active");
   });
   $("ai-modal-result").addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest<HTMLElement>("[data-add-repeat]");
+    const targetEl = e.target as Element;
+    if (targetEl.closest("[data-open-fa-review]")) {
+      pendingRepeats = null;
+      $("ai-timing-modal").classList.remove("active");
+      void openForcedAlignmentReview();
+      return;
+    }
+    const btn = targetEl.closest<HTMLElement>("[data-add-repeat]");
     if (!btn) return;
     void applySuggestedRepeats(btn.dataset.addRepeat!);
   });

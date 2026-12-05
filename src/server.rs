@@ -721,6 +721,20 @@ async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
     file_response(&path, "application/json", None, &headers).await
 }
 
+async fn song_forced_alignment_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
+    let transcript =
+        storage::read_transcript(&id).ok_or_else(|| not_found("Transcript not found"))?;
+    let verses: Vec<String> = song
+        .verses
+        .iter()
+        .map(|v| v.text.clone().unwrap_or_default())
+        .collect();
+    let review = auto_timing::review_from_transcript(&verses, &transcript)
+        .ok_or_else(|| not_found("Forced alignment not available"))?;
+    Ok(Json(review))
+}
+
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     let path = storage::lrc_path(&id);
     if !path.exists() {
@@ -1765,6 +1779,10 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route("/api/songs/{id}/transcript", get(song_transcript))
+        .route(
+            "/api/songs/{id}/forced-alignment-review",
+            get(song_forced_alignment_review),
+        )
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/find-artists", get(find_artists))
