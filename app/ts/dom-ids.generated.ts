@@ -34,6 +34,7 @@ export interface DomIds {
   "btn-clear-timings": HTMLButtonElement;
   "btn-csv-cancel": HTMLButtonElement;
   "btn-csv-start": HTMLButtonElement;
+  "btn-cut-apply": HTMLButtonElement;
   "btn-cut-clear": HTMLButtonElement;
   "btn-cut-end": HTMLButtonElement;
   "btn-cut-start": HTMLButtonElement;
@@ -199,6 +200,7 @@ export interface DomIds {
   "stage-preview-text": HTMLDivElement;
   "stage-preview-title": HTMLDivElement;
   "studio-audio": HTMLAudioElement;
+  "studio-save-status": HTMLSpanElement;
   "tab-library": HTMLElement;
   "tab-setlist": HTMLElement;
   "tab-studio": HTMLElement;

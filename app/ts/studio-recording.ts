@@ -15,6 +15,7 @@ import {
 } from "./recording.ts";
 import { studio } from "./state.ts";
 import { setRecordedSinger, studioHasKaraoke, updateAudioUi } from "./studio-audio.ts";
+import { saveSongNow } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 
 // Recording the singer version in the studio: the karaoke version plays and the user sings along. Both are on the same
@@ -378,11 +379,20 @@ async function saveRecording(chunks: CapturedChunk[], karaokeStartFrame: number,
     preview.src = previewUrl;
     preview.hidden = false;
     setButton(false);
-    setStatus(
-      `ההקלטה נשמרה (${formatClock(samples.length / rate)}, הפרש השהיה ${Math.round(latencySeconds * 1000)} ms). אפשר להקשיב לה, להקליט שוב, או לתזמן את המילים.`,
-      "ok",
-    );
-    showToast("ההקלטה מוכנה", "success");
+    const details = `${formatClock(samples.length / rate)}, הפרש השהיה ${Math.round(latencySeconds * 1000)} ms`;
+    if (studio.convertingVideoSong) {
+      setStatus(`ההקלטה מוכנה (${details}). תישמר בספרייה בסיום ההמרה.`, "ok");
+      showToast("ההקלטה מוכנה", "success");
+    } else {
+      setStatus("שומר את ההקלטה בספרייה…");
+      const saved = await saveSongNow();
+      if (saved) {
+        setStatus(`ההקלטה נשמרה בספרייה (${details}). אפשר להקשיב לה, להקליט שוב, או לתזמן את המילים.`, "ok");
+        showToast("ההקלטה נשמרה בספרייה", "success");
+      } else {
+        setStatus(`ההקלטה מוכנה (${details}), אך השמירה האוטומטית נכשלה — לחץ "שמור בספרייה" כדי לשמור.`, "warn");
+      }
+    }
   } catch (err) {
     setStatus((err as Error).message, "error");
     showToast((err as Error).message, "error");

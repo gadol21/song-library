@@ -163,6 +163,7 @@
           <p class="page-subtitle">טען שמע, הדבק מילים, נגן את השיר והקש <kbd>רווח</kbd> בתחילת כל מילה.</p>
         </div>
         <div class="page-actions">
+          <span id="studio-save-status" class="studio-save-status"></span>
           <button class="btn btn-ghost" id="btn-studio-reset">
             <svg class="icon"><use href="#i-restart"/></svg>
             <span>איפוס</span>
@@ -481,7 +482,7 @@
               </button>
             </div>
             <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
-            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר עם השיר רק אחרי "שמור בספרייה".</small>
+            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר אוטומטית עם השיר.</small>
             <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
             <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
           </div>
@@ -545,7 +546,7 @@
             </button>
           </div>
 
-          <!-- Cutting the start and/or the end off the song's audio (done when the song is saved) -->
+          <!-- Cutting the start and/or the end off the song's audio (applied on demand or explicit save, never mid-autosave) -->
           <div class="cut-box" id="cut-box" hidden>
             <div class="cut-head">
               <span class="cut-title"><svg class="icon"><use href="#i-scissors"/></svg><span>חיתוך השיר</span></span>
@@ -559,11 +560,14 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">
                 <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את הסוף מכאן</span>
               </button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-cut-apply" hidden>
+                <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
+              </button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-clear" hidden>
                 <svg class="icon"><use href="#i-x"/></svg><span>בטל חיתוך</span>
               </button>
             </div>
-            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ. החיתוך מתבצע בשמירה: זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
+            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
           </div>
 
           <!-- Live Stage Mini-Preview -->

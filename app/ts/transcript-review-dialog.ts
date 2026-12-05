@@ -3,6 +3,7 @@ import { formatTime } from "./format.ts";
 import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { showToast } from "./toast.ts";
 import {
@@ -34,8 +35,6 @@ let review: Review | null = null;
 let open: number | null = null;
 /** the transcript of the saved song, fetched once */
 let fetched: { songId: string; data: unknown } | null = null;
-/** the transcript the user has applied: its banner is not shown again */
-let reviewed: unknown = null;
 let playTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** The transcript of what is in the studio: the one just made, or the one stored with the song */
@@ -70,8 +69,8 @@ export async function refreshTranscriptReview(forgetStored = false): Promise<voi
   const differing = placed(probe)
     .filter((p) => p.status === "fix")
     .reduce((n, p) => n + p.group.heard, 0);
-  // The banner is for a transcript that was just made (and not yet saved); the button is always there
-  banner.hidden = differing === 0 || !studio.transcript || transcript === reviewed;
+  // The banner is for a transcript that was just made in this session and not yet reviewed; the button is always there
+  banner.hidden = differing === 0 || !studio.transcriptFresh;
   $("transcript-banner-text").textContent =
     `${differing} מתוך ${probe.heard.length} המילים שהתמלול שמע שונות ממה שכתבת. הזמנים נראים תקינים, אפשר לתקן רק את המילים.`;
 }
@@ -136,9 +135,10 @@ function applyAndClose(): void {
     showToast(`החלת התיקונים נכשלה: ${err instanceof Error ? err.message : String(err)}`, "error");
     return;
   }
-  reviewed = studio.transcript;
+  studio.transcriptFresh = false;
   closeDialog();
-  showToast("המילים תוקנו לפי התמלול, והזמנים נשארו. אפשר לשמור את השיר.", "success");
+  scheduleSongSave(true);
+  showToast("המילים תוקנו לפי התמלול, והזמנים נשארו.", "success");
   void refreshTranscriptReview();
 }
 

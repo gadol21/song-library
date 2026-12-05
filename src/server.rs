@@ -467,6 +467,16 @@ fn plan_audio(
         full = FullAudio::Forget; // new audio: the old full-length one belongs to the old recording
     } else if request.restore_full && previous_start == 0.0 {
         if let Some(kept) = existing_full.clone() {
+            if let Some(path) = id
+                .as_deref()
+                .and_then(storage::get_song)
+                .and_then(|s| s.full_audio_path)
+            {
+                let d = audio::probe_duration(Path::new(&path));
+                if d > 0.0 {
+                    song.duration = Some(py::round_to(d, 1));
+                }
+            }
             *audio = Some(kept);
             full = FullAudio::Forget;
         }

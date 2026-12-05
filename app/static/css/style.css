@@ -531,6 +531,7 @@ main {
 
 .page-actions {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
@@ -3447,14 +3448,16 @@ main {
   gap: 0.25rem;
 }
 
-.perf-save-status {
+.perf-save-status,
+.studio-save-status {
   font-size: 0.78rem;
   color: var(--text-muted);
   margin-inline-start: 0.25rem;
   white-space: nowrap;
 }
 
-.perf-save-status.error {
+.perf-save-status.error,
+.studio-save-status.error {
   color: var(--danger);
 }
 

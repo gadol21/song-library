@@ -8,7 +8,7 @@ import { openPreviewModal } from "./preview-modal.ts";
 import { renderSetlistAvailableSongs } from "./setlist.ts";
 import { isVideoSong } from "./songs.ts";
 import { app } from "./state.ts";
-import { loadSongIntoStudio } from "./studio-song.ts";
+import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
 import { convertVideoSong, editVideoSongDetails } from "./video-import.ts";
@@ -134,7 +134,10 @@ export function renderSongCards(songs: Song[]): void {
       $one(".btn-convert", card).addEventListener("click", () => convertVideoSong(song));
       $one(".btn-rename", card).addEventListener("click", () => editVideoSongDetails(song));
     } else {
-      $one(".btn-edit", card).addEventListener("click", () => loadSongIntoStudio(song));
+      $one(".btn-edit", card).addEventListener("click", async () => {
+        await flushSongSave();
+        loadSongIntoStudio(song);
+      });
     }
     $one(".btn-delete", card).addEventListener("click", () => deleteSong(song.id, song.title));
 

@@ -3,7 +3,7 @@ import { loadSongs } from "./library.ts";
 import { renderSetlistAvailableSongs } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
-import { resetStudio } from "./studio-song.ts";
+import { flushSongSave, resetStudio } from "./studio-song.ts";
 
 export function setupNavigation(): void {
   document.querySelectorAll<HTMLElement>(".nav-btn").forEach((btn) => {
@@ -12,7 +12,8 @@ export function setupNavigation(): void {
     });
   });
 
-  $("btn-add-new-song").addEventListener("click", () => {
+  $("btn-add-new-song").addEventListener("click", async () => {
+    await flushSongSave();
     resetStudio();
     switchTab("studio");
   });
@@ -28,8 +29,8 @@ export function switchTab(tabId: TabId): void {
   });
 
   if (tabId === "library") {
-    loadSongs();
+    void flushSongSave().then(() => loadSongs());
   } else if (tabId === "setlist") {
-    renderSetlistAvailableSongs();
+    void flushSongSave().then(() => renderSetlistAvailableSongs());
   }
 }
