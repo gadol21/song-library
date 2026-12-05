@@ -2687,12 +2687,29 @@ main {
 .ai-lyrics-wrap {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
 .ai-lyrics-wrap small {
   color: var(--text-muted);
   font-size: 0.78rem;
+}
+
+.btn-lyrics-ai {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  padding-inline: 0.5rem;
+}
+
+.btn-lyrics-ai:hover:not(:disabled) {
+  color: var(--text-secondary);
+}
+
+.ai-fallback-action {
+  margin-top: 0.75rem;
+  display: flex;
+  justify-content: flex-start;
 }
 
 .ai-badge {

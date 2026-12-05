@@ -370,13 +370,16 @@
               <span class="step">3</span>
               <h2 class="panel-title">מילים</h2>
             </div>
-            <!-- AI lyrics search (needs both title and artist) -->
+            <!-- Lyrics search: primary exact search on Shironet / Genius, quiet AI fallback -->
             <div class="ai-lyrics-wrap">
               <small id="ai-lyrics-hint">יש למלא שם שיר ואמן</small>
-              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-find-lyrics" disabled title="חיפוש וחילוץ מדויק משירונט או מ-Genius (חינם, ללא AI)">
+                <svg class="icon"><use href="#i-search"/></svg>
                 <span>מצא מילים</span>
-                <span class="ai-badge">AI</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-ghost btn-lyrics-ai" id="btn-ai-lyrics" disabled title="גיבוי: חיפוש מילים עם בינה מלאכותית (אם שירונט או Genius לא מצאו)">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span>עם AI</span>
               </button>
             </div>
           </div>
