@@ -2,6 +2,7 @@ import { $, icon } from "./dom.ts";
 import { formatTime } from "./format.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -179,6 +180,7 @@ function applyAndClose(): void {
   }
   studio.transcriptFresh = false;
   closeDialog();
+  recordStudioChange();
   scheduleSongSave(true);
   showToast("המילים תוקנו לפי התמלול, והזמנים נשארו.", "success");
   void refreshTranscriptReview();

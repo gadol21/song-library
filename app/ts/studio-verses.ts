@@ -3,6 +3,7 @@ import { formatTime, textDirection } from "./format.ts";
 import { NO_HTML, html, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { retimeVerseWithAi } from "./studio-ai.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { verseQualityBadge } from "./timing-results.ts";
@@ -85,6 +86,7 @@ export function renderVersesList(): void {
       moveVerseStart(verse, newStart);
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      recordStudioChange();
       scheduleSongSave();
     };
     $one(".btn-nudge-minus", row).onclick = () => {

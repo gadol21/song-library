@@ -9,6 +9,7 @@ import { firstUntimedVerseIndex, reconcileVerses, splitLyricsIntoVerses } from "
 
 const VERSE_SYNC_DELAY_MS = 150;
 let verseSyncTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingOnSynced: (() => void) | undefined;
 // Recently removed timed verses; restored if their text comes back (undo, or cut and paste elsewhere)
 let removedTimedVerses: Verse[] = [];
 
@@ -16,21 +17,38 @@ export function forgetRemovedVerses(): void {
   removedTimedVerses = [];
 }
 
-export function syncVersesFromLyrics(): void {
+export function cancelPendingVerseSync(): void {
   clearTimeout(verseSyncTimer);
+  verseSyncTimer = undefined;
+  pendingOnSynced = undefined;
+}
+
+export function flushPendingVerseSync(): void {
+  if (verseSyncTimer !== undefined) {
+    syncVersesFromLyrics();
+  }
+}
+
+export function syncVersesFromLyrics(): void {
+  const onSynced = verseSyncTimer !== undefined ? pendingOnSynced : undefined;
+  clearTimeout(verseSyncTimer);
+  verseSyncTimer = undefined;
+  pendingOnSynced = undefined;
   const newTexts = splitLyricsIntoVerses($("song-raw-lyrics").value);
   const { verses, removed, unchanged } = reconcileVerses(studio.verses, newTexts, removedTimedVerses);
   removedTimedVerses = removed;
-  if (unchanged) return;
-
-  studio.verses = verses;
-  studio.nextUntimedIndex = firstUntimedVerseIndex(verses);
-  $("verse-count-badge").innerText = `זוהו ${verses.length} בתים`;
-  renderVersesList();
-  updateLivePreview($("studio-audio").currentTime);
+  if (!unchanged) {
+    studio.verses = verses;
+    studio.nextUntimedIndex = firstUntimedVerseIndex(verses);
+    $("verse-count-badge").innerText = `זוהו ${verses.length} בתים`;
+    renderVersesList();
+    updateLivePreview($("studio-audio").currentTime);
+  }
+  onSynced?.();
 }
 
-export function scheduleVerseSync(): void {
+export function scheduleVerseSync(onSynced?: () => void): void {
   clearTimeout(verseSyncTimer);
+  pendingOnSynced = onSynced;
   verseSyncTimer = setTimeout(syncVersesFromLyrics, VERSE_SYNC_DELAY_MS);
 }

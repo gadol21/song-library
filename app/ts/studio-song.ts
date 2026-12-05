@@ -10,6 +10,7 @@ import { app, studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
+import { rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
@@ -19,7 +20,7 @@ import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { ColorKey, Song } from "./types.ts";
-import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
+import { cancelPendingVerseSync, forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
 import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
 import { updateConvertBanner } from "./video-import.ts";
 
@@ -293,6 +294,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       clearCut();
       renderVersesList();
       updateLivePreview(0);
+      resetStudioHistory();
     }
     if (trimSeconds !== null || restoreFull || cut) {
       // The server modified the stored karaoke audio: play that copy
@@ -311,8 +313,10 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
     updateAudioUi();
     // Only swap the background URL once a newly generated image has landed on disk (avoids flickering on other edits)
     if (sentBackground && sentBackgroundBase64 && studio.background === sentBackground && saved.has_background) {
+      const savedUrl = `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`;
+      rememberSavedStudioBackground(savedUrl, sentBackgroundBase64);
       studio.background = {
-        url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`,
+        url: savedUrl,
         textColor: saved.background_text_color || sentBackground.textColor || null,
       };
       updateSongThemeUi();
@@ -394,6 +398,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   void refreshTranscriptReview(true);
   void refreshForcedAlignmentReview(true);
   setSongSaveStatus("saved");
+  resetStudioHistory();
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
 }
@@ -401,6 +406,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 export function resetStudio(): void {
   studioSessionId++;
   cancelPendingSongSave();
+  cancelPendingVerseSync();
   cancelAutoBackground();
   studio.song = null;
   studio.convertingVideoSong = false;
@@ -454,4 +460,5 @@ export function resetStudio(): void {
   void refreshTranscriptReview(true);
   void refreshForcedAlignmentReview(true);
   setSongSaveStatus("new");
+  resetStudioHistory();
 }

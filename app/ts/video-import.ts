@@ -6,6 +6,7 @@ import { switchTab } from "./navigation.ts";
 import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
+import { resetStudioHistory } from "./studio-history.ts";
 import { flushSongSave, resetStudio, setSongSaveStatus } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
@@ -223,6 +224,7 @@ export async function convertVideoSong(song: Song): Promise<void> {
   updateAiLyricsButton();
   updateConvertBanner();
   setSongSaveStatus("converting");
+  resetStudioHistory();
   switchTab("studio");
   showToast("השמע של הסרטון נטען כגרסת הקריוקי. הוסף גרסה עם זמר ומילים.", "info");
 }
