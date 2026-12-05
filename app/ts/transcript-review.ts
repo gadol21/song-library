@@ -59,6 +59,9 @@ export function heardWordsOf(transcript: unknown): HeardWord[] {
   return heard;
 }
 
+/** Original line index each lyric token came from (used to merge a split line back if an added line is undone) */
+const initialLine = new WeakMap<Token, number>();
+
 /** The words of every verse in order. A piece of punctuation standing alone belongs to the word before it. */
 export function tokensOf(verses: readonly { text: string }[]): Token[] {
   const tokens: Token[] = [];
@@ -73,7 +76,9 @@ export function tokensOf(verses: readonly { text: string }[]): Token[] {
           if (!letters(piece) && tokens.length > first) {
             tokens[tokens.length - 1]!.text += ` ${piece}`;
           } else {
-            tokens.push({ verse: vi, line: li, text: piece });
+            const token: Token = { verse: vi, line: li, text: piece };
+            initialLine.set(token, li);
+            tokens.push(token);
           }
         }
       });
@@ -182,6 +187,8 @@ export interface Review {
   groups: Group[];
   /** the words of the lyrics changed by hand, by index */
   edited: Set<number>;
+  /** words inserted into the lyrics from heard words during this review, by index */
+  added?: Set<number>;
   /** groups the user has looked at and accepted (by the index of their first heard word, or of their first lyric word) */
   accepted: Set<string>;
 }
@@ -197,6 +204,7 @@ export function startReview(verses: readonly { text: string }[], transcript: unk
       tokens.map((t) => t.text),
     ),
     edited: new Set(),
+    added: new Set(),
     accepted: new Set(),
   };
 }
@@ -327,6 +335,55 @@ export function editToken(review: Review, tokenIndex: number, text: string): voi
   }
 }
 
+/** Shift token-indexed review state (edited, added, accepted) after splicing [tokenStart, tokenStart + oldCount) -> newCount tokens */
+function shiftReviewTokens(
+  review: Review,
+  tokenStart: number,
+  oldCount: number,
+  newCount: number,
+  options: { markEdited?: boolean; markAdded?: boolean; dropGroup?: { firstHeard: number; firstToken: number } } = {},
+): void {
+  const delta = newCount - oldCount;
+  const shiftSet = (set: Set<number>): Set<number> => {
+    const next = new Set<number>();
+    for (const ti of set) {
+      if (ti < tokenStart) next.add(ti);
+      else if (ti >= tokenStart + oldCount) next.add(ti + delta);
+    }
+    return next;
+  };
+
+  const nextEdited = shiftSet(review.edited);
+  if (options.markEdited) {
+    for (let k = 0; k < newCount; k++) nextEdited.add(tokenStart + k);
+  }
+  review.edited = nextEdited;
+
+  if (review.added || options.markAdded) {
+    const nextAdded = shiftSet(review.added ?? new Set());
+    if (options.markAdded) {
+      for (let k = 0; k < newCount; k++) nextAdded.add(tokenStart + k);
+    }
+    review.added = nextAdded;
+  }
+
+  const nextAccepted = new Set<string>();
+  for (const key of review.accepted) {
+    const m = /^(\d+):(\d+)\/(\d+):(\d+)$/.exec(key);
+    if (!m) continue;
+    const fh = Number(m[1]);
+    const gh = Number(m[2]);
+    const ft = Number(m[3]);
+    const gt = Number(m[4]);
+    if (ft >= tokenStart + oldCount) {
+      nextAccepted.add(`${fh}:${gh}/${ft + delta}:${gt}`);
+    } else if (ft < tokenStart && (!options.dropGroup || fh !== options.dropGroup.firstHeard || ft !== options.dropGroup.firstToken)) {
+      nextAccepted.add(key);
+    }
+  }
+  review.accepted = nextAccepted;
+}
+
 /** Replace a group's lyric word(s) with the word(s) that were heard, keeping surrounding punctuation */
 export function useHeard(review: Review, index: number): void {
   const p = placed(review)[index];
@@ -349,40 +406,297 @@ export function useHeard(review: Review, index: number): void {
   });
   const oldCount = p.group.tokens;
   const newCount = replacement.length;
-  const delta = newCount - oldCount;
   review.tokens.splice(p.firstToken, oldCount, ...replacement);
   review.groups[index]!.tokens = newCount;
 
-  const nextEdited = new Set<number>();
-  for (const ti of review.edited) {
-    if (ti < p.firstToken) nextEdited.add(ti);
-    else if (ti >= p.firstToken + oldCount) nextEdited.add(ti + delta);
-  }
-  for (let k = 0; k < newCount; k++) nextEdited.add(p.firstToken + k);
+  shiftReviewTokens(review, p.firstToken, oldCount, newCount, {
+    markEdited: true,
+    dropGroup: { firstHeard: p.firstHeard, firstToken: p.firstToken },
+  });
   const removedVerses = new Set(oldTokens.map((t) => t.verse));
   removedVerses.delete(first.verse);
   for (const vi of removedVerses) {
     const survivor = review.tokens.findIndex((t) => t.verse === vi);
-    if (survivor !== -1) nextEdited.add(survivor);
+    if (survivor !== -1) review.edited.add(survivor);
   }
-  review.edited = nextEdited;
+  acceptGroup(review, index);
+}
 
-  const nextAccepted = new Set<string>();
-  for (const key of review.accepted) {
-    const m = /^(\d+):(\d+)\/(\d+):(\d+)$/.exec(key);
-    if (!m) continue;
-    const fh = Number(m[1]);
-    const gh = Number(m[2]);
-    const ft = Number(m[3]);
-    const gt = Number(m[4]);
-    if (ft >= p.firstToken + oldCount) {
-      nextAccepted.add(`${fh}:${gh}/${ft + delta}:${gt}`);
-    } else if (fh !== p.firstHeard || ft !== p.firstToken) {
-      nextAccepted.add(key);
+/**
+ * Which verse each group belongs to. Groups with lyric words belong to their first lyric word's verse; extra heard words
+ * between two verses go to whichever verse is closer in heard time (splitting at a large internal pause when both verses
+ * have trailing/leading extras).
+ */
+export function verseOfGroups(review: Review): number[] {
+  const all = placed(review);
+  const n = all.length;
+  const result = new Array<number>(n).fill(review.tokens[0]?.verse ?? 0);
+  const assigned = new Array<boolean>(n).fill(false);
+
+  for (let i = 0; i < n; i++) {
+    const p = all[i]!;
+    if (p.group.tokens > 0) {
+      result[i] = review.tokens[p.firstToken]!.verse;
+      assigned[i] = true;
     }
   }
-  review.accepted = nextAccepted;
+
+  let i = 0;
+  while (i < n) {
+    if (assigned[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < n && !assigned[j]) j++;
+    const prevIdx = i - 1;
+    const nextIdx = j < n ? j : -1;
+    const prevVerse = prevIdx >= 0 ? review.tokens[all[prevIdx]!.firstToken + all[prevIdx]!.group.tokens - 1]!.verse : null;
+    const nextVerse = nextIdx >= 0 ? review.tokens[all[nextIdx]!.firstToken]!.verse : null;
+
+    if (prevVerse === null && nextVerse !== null) {
+      for (let k = i; k < j; k++) result[k] = nextVerse;
+    } else if (nextVerse === null && prevVerse !== null) {
+      for (let k = i; k < j; k++) result[k] = prevVerse;
+    } else if (prevVerse !== null && nextVerse !== null) {
+      if (prevVerse === nextVerse) {
+        for (let k = i; k < j; k++) result[k] = prevVerse;
+      } else {
+        const prevHeardIdx = all[i]!.firstHeard - 1;
+        const nextHeardIdx = all[nextIdx]!.firstHeard;
+        const prevEnd = prevHeardIdx >= 0 && all[prevIdx]!.group.heard > 0 ? review.heard[prevHeardIdx]!.end : null;
+        const nextStart = all[nextIdx]!.group.heard > 0 && nextHeardIdx < review.heard.length ? review.heard[nextHeardIdx]!.start : null;
+        if (prevEnd === null || nextStart === null) {
+          for (let k = i; k < j; k++) result[k] = prevVerse;
+        } else {
+          const runFirstStart = review.heard[all[i]!.firstHeard]!.start;
+          const runLastEnd = review.heard[all[j - 1]!.firstHeard + all[j - 1]!.group.heard - 1]!.end;
+          const gapBefore = Math.max(0, runFirstStart - prevEnd);
+          const gapAfter = Math.max(0, nextStart - runLastEnd);
+          let splitAt = -1;
+          let maxInternalGap = Math.max(gapBefore, gapAfter);
+          for (let k = i; k < j - 1; k++) {
+            const leftEnd = review.heard[all[k]!.firstHeard + all[k]!.group.heard - 1]!.end;
+            const rightStart = review.heard[all[k + 1]!.firstHeard]!.start;
+            const gap = rightStart - leftEnd;
+            if (gap > maxInternalGap) {
+              maxInternalGap = gap;
+              splitAt = k + 1;
+            }
+          }
+          if (splitAt !== -1) {
+            for (let k = i; k < splitAt; k++) result[k] = prevVerse;
+            for (let k = splitAt; k < j; k++) result[k] = nextVerse;
+          } else {
+            const target = gapAfter < gapBefore ? nextVerse : prevVerse;
+            for (let k = i; k < j; k++) result[k] = target;
+          }
+        }
+      }
+    }
+    i = j;
+  }
+  return result;
+}
+
+/** The contiguous run of `extra` group indexes in the same verse containing `index` */
+export function extraRunAt(review: Review, index: number): number[] {
+  const all = placed(review);
+  if (all[index]?.status !== "extra") return [];
+  const verses = verseOfGroups(review);
+  const v = verses[index]!;
+  let start = index;
+  while (start > 0 && all[start - 1]!.status === "extra" && verses[start - 1] === v) start--;
+  let end = index;
+  while (end + 1 < all.length && all[end + 1]!.status === "extra" && verses[end + 1] === v) end++;
+  return Array.from({ length: end - start + 1 }, (_, k) => start + k);
+}
+
+/** Whether every lyric token in this group was added from heard words during this review */
+export function isAddedGroup(review: Review, index: number): boolean {
+  const p = placed(review)[index];
+  if (!p || p.group.tokens === 0 || !review.added || review.added.size === 0) return false;
+  for (let k = 0; k < p.group.tokens; k++) {
+    if (!review.added.has(p.firstToken + k)) return false;
+  }
+  return true;
+}
+
+export interface AddHeardOptions {
+  /** Custom space-separated word(s) to insert instead of the heard text */
+  text?: string;
+  /** Place the inserted word(s) on their own new line instead of inside an adjacent line */
+  newLine?: boolean;
+}
+
+function splitAddedWords(text: string): string[] {
+  const pieces = text.trim().split(/\s+/).filter(Boolean);
+  const words: string[] = [];
+  for (const piece of pieces) {
+    if (!letters(piece) && words.length > 0) {
+      words[words.length - 1] += ` ${piece}`;
+    } else {
+      words.push(piece);
+    }
+  }
+  return words;
+}
+
+function normalizeVerseLines(tokens: Token[], verse: number): void {
+  let nextLine = 0;
+  let lastOld = -1;
+  for (const t of tokens) {
+    if (t.verse !== verse) continue;
+    if (t.line !== lastOld) {
+      lastOld = t.line;
+      t.line = nextLine++;
+    } else {
+      t.line = nextLine - 1;
+    }
+  }
+}
+
+/** When the first heard word of the group that a lyric word belongs to started, or null when nobody was heard to sing it */
+function heardStartOfToken(review: Review, token: number): number | null {
+  const p = placed(review).find((q) => token >= q.firstToken && token < q.firstToken + q.group.tokens);
+  if (!p || p.group.heard === 0) return null;
+  return review.heard[p.firstHeard]!.start;
+}
+
+/** Choose (and make room for, when `newLine`) the line index in `targetVerse` for tokens inserted at `insertAt` */
+function prepareInsertionLine(review: Review, insertAt: number, targetVerse: number, heardStart: number, heardEnd: number, newLine: boolean): number {
+  const prev = insertAt > 0 && review.tokens[insertAt - 1]!.verse === targetVerse ? review.tokens[insertAt - 1]! : null;
+  const next = insertAt < review.tokens.length && review.tokens[insertAt]!.verse === targetVerse ? review.tokens[insertAt]! : null;
+  const shiftFrom = (delta: number) => {
+    for (let k = insertAt; k < review.tokens.length; k++) {
+      if (review.tokens[k]!.verse === targetVerse) review.tokens[k]!.line += delta;
+    }
+  };
+  if (newLine) {
+    if (!prev && !next) return 0;
+    if (!prev && next) {
+      shiftFrom(1);
+      return 0;
+    }
+    if (prev && !next) return prev.line + 1;
+    // prev && next
+    shiftFrom(prev!.line === next!.line ? 2 : 1);
+    return prev!.line + 1;
+  }
+  if (!prev && !next) return 0;
+  if (!prev && next) return next.line;
+  if (prev && !next) return prev.line;
+  if (prev!.line === next!.line) return prev!.line;
+  // Between two lines of the same verse: attach to whichever line is closer in heard time
+  const prevEnd = heardEndOfToken(review, insertAt - 1);
+  const nextStart = heardStartOfToken(review, insertAt);
+  if (prevEnd !== null && nextStart !== null && nextStart - heardEnd < heardStart - prevEnd) {
+    return next!.line;
+  }
+  return prev!.line;
+}
+
+/** Add an `extra` heard group (heard but missing from the lyrics) into the lyrics, keeping its heard timestamp */
+export function addHeardGroup(review: Review, index: number, options: AddHeardOptions = {}): boolean {
+  const all = placed(review);
+  const p = all[index];
+  if (!p || p.group.heard === 0 || p.group.tokens > 0) return false;
+  const words = options.text !== undefined ? splitAddedWords(options.text) : review.heard.slice(p.firstHeard, p.firstHeard + p.group.heard).map((w) => w.text);
+  if (words.length === 0) return false;
+
+  const targetVerse = verseOfGroups(review)[index] ?? review.tokens[0]?.verse ?? 0;
+  const heardStart = review.heard[p.firstHeard]!.start;
+  const heardEnd = review.heard[p.firstHeard + p.group.heard - 1]!.end;
+  const line = prepareInsertionLine(review, p.firstToken, targetVerse, heardStart, heardEnd, !!options.newLine);
+  const inserted: Token[] = words.map((text) => ({ verse: targetVerse, line, text }));
+
+  review.tokens.splice(p.firstToken, 0, ...inserted);
+  review.groups[index]!.tokens = inserted.length;
+  normalizeVerseLines(review.tokens, targetVerse);
+  shiftReviewTokens(review, p.firstToken, 0, inserted.length, { markEdited: true, markAdded: true });
   acceptGroup(review, index);
+  return true;
+}
+
+/**
+ * Add multiple `extra` heard groups to the lyrics at once. Groups that land at the same lyric position and verse stay
+ * together (sharing one new line when `newLine` is true), and every heard word keeps its own timestamp.
+ * Returns the number of groups added.
+ */
+export function addHeardGroups(review: Review, indices: readonly number[], options: { newLine?: boolean } = {}): number {
+  const all = placed(review);
+  const verses = verseOfGroups(review);
+  const valid = [...new Set(indices)]
+    .filter((i) => {
+      const p = all[i];
+      return !!p && p.group.heard > 0 && p.group.tokens === 0;
+    })
+    .sort((a, b) => a - b);
+  if (valid.length === 0) return 0;
+
+  // Cluster by (verse, firstToken) so words at the same spot form one line when newLine is set
+  const clusters: { verse: number; insertAt: number; indices: number[] }[] = [];
+  for (const idx of valid) {
+    const verse = verses[idx] ?? review.tokens[0]?.verse ?? 0;
+    const insertAt = all[idx]!.firstToken;
+    const last = clusters[clusters.length - 1];
+    if (last && last.verse === verse && last.insertAt === insertAt) {
+      last.indices.push(idx);
+    } else {
+      clusters.push({ verse, insertAt, indices: [idx] });
+    }
+  }
+
+  // Apply from last to first so earlier clusters' token indexes remain valid
+  for (let c = clusters.length - 1; c >= 0; c--) {
+    const cluster = clusters[c]!;
+    const firstP = all[cluster.indices[0]!]!;
+    const lastP = all[cluster.indices[cluster.indices.length - 1]!]!;
+    const heardStart = review.heard[firstP.firstHeard]!.start;
+    const heardEnd = review.heard[lastP.firstHeard + lastP.group.heard - 1]!.end;
+    const line = prepareInsertionLine(review, cluster.insertAt, cluster.verse, heardStart, heardEnd, !!options.newLine);
+
+    const inserted: Token[] = [];
+    for (const gi of cluster.indices) {
+      const p = all[gi]!;
+      const words = review.heard.slice(p.firstHeard, p.firstHeard + p.group.heard);
+      for (const w of words) inserted.push({ verse: cluster.verse, line, text: w.text });
+      review.groups[gi]!.tokens = words.length;
+    }
+
+    review.tokens.splice(cluster.insertAt, 0, ...inserted);
+    normalizeVerseLines(review.tokens, cluster.verse);
+    shiftReviewTokens(review, cluster.insertAt, 0, inserted.length, { markEdited: true, markAdded: true });
+    for (const gi of cluster.indices) acceptGroup(review, gi);
+  }
+  return valid.length;
+}
+
+/** Undo adding a group whose tokens were all added during this review, returning it to `extra` */
+export function removeAddedGroup(review: Review, index: number): boolean {
+  if (!isAddedGroup(review, index)) return false;
+  const p = placed(review)[index]!;
+  const count = p.group.tokens;
+  const verse = review.tokens[p.firstToken]!.verse;
+  review.tokens.splice(p.firstToken, count);
+  review.groups[index]!.tokens = 0;
+
+  // If inserting on a new line split an original line in two and that inserted line is now empty, merge the original line back
+  const prev = p.firstToken > 0 && review.tokens[p.firstToken - 1]!.verse === verse ? review.tokens[p.firstToken - 1]! : null;
+  const next = p.firstToken < review.tokens.length && review.tokens[p.firstToken]!.verse === verse ? review.tokens[p.firstToken]! : null;
+  if (prev && next && prev.line < next.line) {
+    const prevOrig = initialLine.get(prev);
+    const nextOrig = initialLine.get(next);
+    if (prevOrig !== undefined && prevOrig === nextOrig) {
+      const mergeLine = next.line;
+      for (const t of review.tokens) {
+        if (t.verse === verse && t.line === mergeLine) t.line = prev.line;
+      }
+    }
+  }
+  normalizeVerseLines(review.tokens, verse);
+  shiftReviewTokens(review, p.firstToken, count, 0, { dropGroup: { firstHeard: p.firstHeard, firstToken: p.firstToken } });
+  return true;
 }
 
 // ---------- Putting the result into the verses ----------

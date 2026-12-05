@@ -1,6 +1,7 @@
 // The song in the studio as a whole: autosaving it as it is edited, opening a saved one, starting a new one.
 import { errorDetail } from "./api.ts";
-import { noColors, validBrightness, validHex } from "./colors.ts";
+import { clearStudioArtistSuggestions } from "./artist-picker.ts";
+import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
@@ -11,7 +12,7 @@ import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from 
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
-import { updateSongThemeUi } from "./studio-theme.ts";
+import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
 import { showToast } from "./toast.ts";
@@ -400,6 +401,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 export function resetStudio(): void {
   studioSessionId++;
   cancelPendingSongSave();
+  cancelAutoBackground();
   studio.song = null;
   studio.convertingVideoSong = false;
   updateConvertBanner();
@@ -423,6 +425,7 @@ export function resetStudio(): void {
   studio.tapProgress = null;
   $("song-title").value = "";
   $("song-artist").value = "";
+  clearStudioArtistSuggestions();
   updateAiLyricsButton();
   $("song-raw-lyrics").value = "";
   for (const id of ["karaoke-file", "singer-file", "karaoke-url", "singer-url", "karaoke-request", "singer-request"] as const) $(id).value = "";
@@ -430,7 +433,7 @@ export function resetStudio(): void {
   showSourceTab("source-karaoke", "file");
   showSourceTab("source-singer", "file");
   studio.theme = "blank";
-  studio.colors = noColors();
+  studio.colors = defaultSongColors();
   studio.textBg = null;
   studio.brightness = null;
   studio.background = null;

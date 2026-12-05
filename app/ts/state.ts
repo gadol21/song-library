@@ -1,4 +1,4 @@
-import { DEFAULT_PERF_COLORS, noColors } from "./colors.ts";
+import { DEFAULT_PERF_COLORS, defaultSongColors } from "./colors.ts";
 import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
 import type { AudioMode, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
@@ -57,8 +57,8 @@ export const studio = {
   theme: "blank" as SongTheme,
   /** Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default */
   brightness: null as number | null,
-  /** the song's own colors (#rrggbb); null = the default */
-  colors: noColors(),
+  /** the song's own colors (#rrggbb); null = the default (new songs start with a randomized dark text color) */
+  colors: defaultSongColors(),
   /** color of a box behind the text (#rrggbb); null = transparent */
   textBg: null as string | null,
   /** the raw speech-to-text response of the last automatic timing, sent with the next save */

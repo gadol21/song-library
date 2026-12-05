@@ -209,6 +209,7 @@
               <input type="text" id="song-artist" class="form-input" placeholder="למשל: רמי קלינשטיין">
             </div>
           </div>
+          <div id="song-artist-suggestions" class="artist-suggestions" hidden></div>
 
           <div class="divider"></div>
 
@@ -425,11 +426,14 @@
               <span class="theme-name">Spotlight Stage</span>
               <small>זרקור על במה חשוכה</small>
             </label>
-            <label class="theme-card">
+            <label class="theme-card" id="theme-card-ai">
               <input type="radio" name="song-theme" value="ai">
-              <span class="theme-swatch theme-ai"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="theme-swatch theme-ai">
+                <svg class="icon" id="theme-ai-icon"><use href="#i-sparkles"/></svg>
+                <span class="ai-spinner-inline theme-ai-spinner" id="theme-ai-spinner" hidden aria-hidden="true"></span>
+              </span>
               <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
-              <small>תמונה שנוצרת לפי השיר</small>
+              <small id="theme-ai-subtitle">תמונה שנוצרת לפי השיר</small>
             </label>
           </div>
 
@@ -449,7 +453,7 @@
               <span>צבע האור</span>
             </label>
             <label class="color-field" data-themes="blank aurora spotlight ai">
-              <input type="color" id="song-text-color" value="#ffffff">
+              <input type="color" id="song-text-color" value="#1e293b">
               <span>צבע מילים</span>
             </label>
             <label class="color-field" data-themes="aurora">
@@ -472,11 +476,17 @@
             <small id="color-settings-hint"></small>
           </div>
 
+          <div class="ai-background-status" id="ai-background-status" hidden>
+            <span class="ai-spinner-inline" aria-hidden="true"></span>
+            <span>יוצר רקע מותאם למילים ברקע...</span>
+          </div>
+
           <div class="ai-background-box" id="ai-background-box" hidden>
             <div class="input-group">
               <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
               <button type="button" class="btn btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <svg class="icon" id="btn-ai-background-icon"><use href="#i-sparkles"/></svg>
+                <span class="ai-spinner-inline" id="btn-ai-background-spinner" hidden aria-hidden="true"></span>
                 <span id="btn-ai-background-text">צור רקע</span>
                 <span class="ai-badge">AI</span>
               </button>
@@ -592,6 +602,10 @@
               <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
               <div class="stage-preview-lyrics" id="stage-preview-text">המילים יופיעו כאן בזמן אמת...</div>
               <div class="stage-preview-next" id="stage-preview-next"></div>
+              <div class="stage-preview-bg-loading" id="stage-preview-bg-loading" hidden>
+                <span class="ai-spinner-inline" aria-hidden="true"></span>
+                <span>יוצר רקע...</span>
+              </div>
             </div>
           </div>
 
@@ -939,6 +953,7 @@
           <input type="text" id="import-artist" class="form-input" placeholder="למשל: רמי קלינשטיין">
         </div>
       </div>
+      <div id="import-artist-suggestions" class="artist-suggestions" hidden></div>
       <small class="audio-option-help" id="import-details-hint">אפשר להשאיר ריק: השם יילקח מהקישור או משם הקובץ. לחיפוש צריך את שני השדות.</small>
 
       <div class="source-box source-box-spaced" id="source-import">
@@ -1095,9 +1110,11 @@
       <p class="tr-legend">
         <span><i class="tr-dot tr-dot-ok"></i>מה ששמענו זהה למילה בשיר</span>
         <span><i class="tr-dot tr-dot-fix"></i>שונה, ומתחתיו המילה מהשיר</span>
+        <span><i class="tr-dot tr-dot-extra"></i>נשמעה ולא במילים (אפשר להוסיף)</span>
         <span>לחיצה על מילה פותחת תיבה לתיקון. הזמנים לא משתנים.</span>
       </p>
       <div id="tr-body" class="tr-body"></div>
+      <div id="tr-bulk-bar" class="tr-bulk-bar" hidden></div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" id="tr-accept-all">קבל את כל ההצעות</button>
         <button type="button" class="btn btn-secondary" id="tr-cancel">ביטול</button>

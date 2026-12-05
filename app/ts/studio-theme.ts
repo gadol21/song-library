@@ -1,11 +1,14 @@
 import { AI_DIALOG_BACKGROUND, renderAiCost, setAiDialogText, showAiError, showAiProgress, showAiResult } from "./ai-dialog.ts";
 import { errorDetail, sendJson } from "./api.ts";
+import { shouldApplyAutoBackground, shouldAutoGenerateBackground } from "./auto-background.ts";
 import {
   backgroundIsStale,
+  colorLuminance,
+  defaultSongColors,
   effectiveBrightness as effectiveBrightnessOf,
   effectiveColor as effectiveColorOf,
-  noColors,
   setTextBackground,
+  songHighlightColor,
   spotlightStageColor,
 } from "./colors.ts";
 import { $, icon } from "./dom.ts";
@@ -13,6 +16,7 @@ import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
 import { scheduleSongSave } from "./studio-song.ts";
+import { showToast } from "./toast.ts";
 import type { ColorKey, SongTheme } from "./types.ts";
 
 // The song's theme in the studio: the background of its slides and video, and its colors.
@@ -34,6 +38,11 @@ const THEME_COLOR_HINTS: Record<SongTheme, string> = {
 };
 
 const COLOR_KEYS = Object.keys(SONG_COLOR_INPUTS) as ColorKey[];
+
+// Tracks automatic and manual AI background generations so stale or cancelled runs never overwrite newer state
+let backgroundGenerationSeq = 0;
+let autoBackgroundAbort: AbortController | null = null;
+let autoBackgroundBusy = false;
 
 // A color of the song as it will be exported (the default shows while the song has none of its own)
 function effectiveColor(key: ColorKey): string {
@@ -84,15 +93,25 @@ export function updateSongThemeUi(): void {
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.checked = radio.value === studio.theme;
   }
+  $("theme-card-ai").classList.toggle("is-generating", autoBackgroundBusy);
+  $("theme-ai-icon").toggleAttribute("hidden", autoBackgroundBusy);
+  $("theme-ai-spinner").hidden = !autoBackgroundBusy;
+  $("theme-ai-subtitle").innerText = autoBackgroundBusy ? "יוצר רקע..." : "תמונה שנוצרת לפי השיר";
+  $("ai-background-status").hidden = !autoBackgroundBusy;
+  $("stage-preview-bg-loading").hidden = !autoBackgroundBusy;
   $("ai-background-box").hidden = studio.theme !== "ai";
 
   const preview = $("ai-background-preview");
   preview.hidden = !studio.background;
   if (studio.background) preview.src = studio.background.url;
-  $("btn-ai-background-text").innerText = studio.background ? "צור רקע חדש" : "צור רקע";
+  $("btn-ai-background-icon").toggleAttribute("hidden", autoBackgroundBusy);
+  $("btn-ai-background-spinner").hidden = !autoBackgroundBusy;
+  $("btn-ai-background-text").innerText = autoBackgroundBusy ? "יוצר רקע..." : studio.background ? "צור רקע חדש" : "צור רקע";
 
   const ready = !!($("song-title").value.trim() && $("song-raw-lyrics").value.trim());
-  $("btn-ai-background").disabled = !ready;
+  $("btn-ai-background").disabled = !ready || autoBackgroundBusy;
+  $("btn-ai-background").setAttribute("aria-busy", String(autoBackgroundBusy));
+  $("theme-prompt").disabled = autoBackgroundBusy;
   $("ai-background-hint").hidden = ready;
 
   // The live preview shows the chosen look
@@ -104,8 +123,12 @@ export function updateSongThemeUi(): void {
   box.style.setProperty("--prev-glow", effectiveColor("glow_color"));
   box.style.setProperty("--prev-light", effectiveColor("light_color"));
   box.style.setProperty("--prev-stage", stageColor());
+  const textColor = effectiveColor("text_color");
+  box.style.setProperty("--prev-highlight", songHighlightColor(studio.song, textColor));
   $("stage-preview-title").style.color = effectiveColor("title_color");
-  $("stage-preview-text").style.color = effectiveColor("text_color");
+  const previewText = $("stage-preview-text");
+  previewText.style.color = textColor;
+  previewText.style.textShadow = colorLuminance(textColor) >= 0.5 ? "" : "0 2px 10px rgba(255, 255, 255, 0.7)";
   setTextBackground(box, studio.textBg);
   if (studio.theme === "aurora" || studio.theme === "spotlight") {
     box.classList.add(`theme-${studio.theme}`);
@@ -204,6 +227,7 @@ export function setupSongTheme(): void {
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.addEventListener("change", () => {
       studio.theme = songTheme(radio.value);
+      if (studio.theme !== "ai") cancelAutoBackground();
       updateSongThemeUi();
       scheduleSongSave();
     });
@@ -234,7 +258,7 @@ export function setupSongTheme(): void {
     scheduleSongSave();
   });
   $("btn-reset-colors").addEventListener("click", () => {
-    studio.colors = noColors();
+    studio.colors = defaultSongColors();
     studio.textBg = null;
     studio.brightness = null;
     updateSongThemeUi();
@@ -250,11 +274,80 @@ export function setupSongTheme(): void {
   updateSongThemeUi();
 }
 
+/** Aborts any in-flight automatic background generation (e.g. on studio reset or switching to a non-AI theme) */
+export function cancelAutoBackground(): void {
+  backgroundGenerationSeq++;
+  if (autoBackgroundAbort) {
+    autoBackgroundAbort.abort();
+    autoBackgroundAbort = null;
+  }
+  if (autoBackgroundBusy) {
+    autoBackgroundBusy = false;
+    updateSongThemeUi();
+  }
+}
+
+/**
+ * Kicks off AI background generation from the song's lyrics in the background without opening the AI modal.
+ * Returns true if generation started.
+ */
+export function maybeAutoGenerateBackground(params: { title: string; artist: string; lyrics: string }): boolean {
+  const title = params.title.trim();
+  const artist = params.artist.trim();
+  const lyrics = params.lyrics.trim();
+  if (!shouldAutoGenerateBackground({ title, lyrics, theme: studio.theme, hasBackground: !!studio.background })) {
+    return false;
+  }
+
+  cancelAutoBackground();
+  const seq = ++backgroundGenerationSeq;
+  const controller = new AbortController();
+  autoBackgroundAbort = controller;
+  autoBackgroundBusy = true;
+  const textColor = effectiveTextColor();
+  const prompt = $("theme-prompt").value.trim();
+  updateSongThemeUi();
+
+  void (async () => {
+    try {
+      const res = await sendJson("/api/ai/generate-background", "POST", { title, artist, lyrics, prompt, text_color: textColor }, controller.signal);
+      if (!res.ok) throw new Error(await errorDetail(res, "יצירת הרקע נכשלה"));
+      const data = await res.json();
+      if (seq !== backgroundGenerationSeq || controller.signal.aborted) return;
+
+      autoBackgroundAbort = null;
+      autoBackgroundBusy = false;
+      if (shouldApplyAutoBackground({ theme: studio.theme, hasBackground: !!studio.background })) {
+        studio.theme = "ai";
+        studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
+        updateSongThemeUi();
+        scheduleSongSave(true);
+        showToast("נוצר רקע מותאם למילים", "success");
+      } else {
+        updateSongThemeUi();
+      }
+    } catch (err) {
+      if (seq !== backgroundGenerationSeq || controller.signal.aborted) return;
+      autoBackgroundAbort = null;
+      autoBackgroundBusy = false;
+      updateSongThemeUi();
+      const message = err instanceof Error && err.message ? err.message : "יצירת הרקע נכשלה";
+      showToast(`יצירת הרקע האוטומטית נכשלה: ${message}`, "error");
+    }
+  })();
+
+  return true;
+}
+
 async function generateBackgroundWithAi(): Promise<void> {
+  if (autoBackgroundBusy) return;
   const title = $("song-title").value.trim();
   const artist = $("song-artist").value.trim();
   const lyrics = $("song-raw-lyrics").value.trim();
   if (!title || !lyrics) return;
+
+  const seq = ++backgroundGenerationSeq;
+  const textColor = effectiveTextColor();
 
   setAiDialogText(AI_DIALOG_BACKGROUND);
   showAiProgress(`יוצר רקע לשיר "${title}"...`);
@@ -264,12 +357,13 @@ async function generateBackgroundWithAi(): Promise<void> {
       artist,
       lyrics,
       prompt: $("theme-prompt").value.trim(),
-      text_color: effectiveTextColor(),
+      text_color: textColor,
     });
     if (!res.ok) throw new Error(await errorDetail(res, "יצירת הרקע נכשלה"));
     const data = await res.json();
+    if (seq !== backgroundGenerationSeq) return;
 
-    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
+    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
     updateSongThemeUi();
     scheduleSongSave(true);
     showAiResult(html`
@@ -279,6 +373,7 @@ async function generateBackgroundWithAi(): Promise<void> {
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {
+    if (seq !== backgroundGenerationSeq) return;
     showAiError(err);
   }
 }
