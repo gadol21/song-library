@@ -20,6 +20,103 @@ export interface TimingVersion {
 
 export type TimingVersions = Partial<Record<TimingSource, TimingVersion>>;
 
+export type ForcedAlignmentLevel = "good" | "partial" | "poor";
+
+export interface ForcedAlignmentLineIssue {
+  verse?: number;
+  line: number;
+  text: string;
+  reason: string;
+}
+
+export interface ForcedAlignmentVerseQuality {
+  verse: number;
+  status: "good" | "partial" | "unfitted";
+  properly_timed: number;
+  total_words: number;
+  shared_anchors: number;
+  agreeing_anchors: number;
+  reason: string;
+  unfitted_lines: ForcedAlignmentLineIssue[];
+}
+
+export interface ForcedAlignmentQuality {
+  accepted: boolean;
+  level: ForcedAlignmentLevel;
+  reason: string;
+  properly_timed: number;
+  total_words: number;
+  shared_anchors: number;
+  agreeing_anchors: number;
+  loss: number;
+  unfitted_verses: number[];
+  unfitted_lines: ForcedAlignmentLineIssue[];
+  verses: ForcedAlignmentVerseQuality[];
+}
+
+const FA_REASON_HE: Record<string, string> = {
+  collapsed_or_missing: "מילים נדחסו או חסרות",
+  mismatched_with_scribe: "שונה מהשירה שנשמעה בתמלול",
+  not_heard_by_scribe: "הבית לא זוהה בהקלטת השירה",
+  unfitted_lines: "חלק מהשורות לא הותאמו היטב",
+  low_properly_timed_share: "חלק מהמילים לא תוזמנו היטב",
+  low_anchor_agreement: "פער מול התמלול",
+  too_few_scribe_anchors: "מעט מדי מילים משותפות עם התמלול",
+  omitted_repeats: "זוהו חזרות חסרות במילים",
+};
+
+/** Short summary and tooltip for the Forced Alignment quality badge in the switcher bar and dialog */
+export function formatQualitySummary(q: ForcedAlignmentQuality): { level: ForcedAlignmentLevel; label: string; detail: string } {
+  const pct = q.total_words > 0 ? Math.round((q.properly_timed / q.total_words) * 100) : 0;
+  const anchorPct = q.shared_anchors > 0 ? Math.round((q.agreeing_anchors / q.shared_anchors) * 100) : null;
+  const levelText = q.level === "good" ? "איכות גבוהה" : q.level === "partial" ? "איכות חלקית" : "איכות נמוכה";
+  const issues: string[] = [];
+  if (q.unfitted_verses.length === 1) issues.push(`בית ${q.unfitted_verses[0]! + 1} לא הותאם`);
+  else if (q.unfitted_verses.length > 1) issues.push(`${q.unfitted_verses.length} בתים לא הותאמו`);
+  if (q.unfitted_lines.length === 1) issues.push("שורה 1 לא הותאמה");
+  else if (q.unfitted_lines.length > 1) issues.push(`${q.unfitted_lines.length} שורות לא הותאמו`);
+
+  const label = issues.length ? `${levelText} · ${issues.join(", ")}` : `${levelText} · ${pct}% הותאמו`;
+  const detailParts = [`${q.properly_timed}/${q.total_words} מילים תוזמנו (${pct}%)`];
+  if (anchorPct !== null) detailParts.push(`הסכמה עם התמלול: ${q.agreeing_anchors}/${q.shared_anchors} (${anchorPct}%)`);
+  if (q.reason !== "ok" && FA_REASON_HE[q.reason]) detailParts.push(FA_REASON_HE[q.reason]!);
+  return { level: q.level, label, detail: detailParts.join(" · ") };
+}
+
+/** Per-verse quality warning badge for the studio's verses list (null when the verse fitted cleanly) */
+export function verseQualityBadge(v: ForcedAlignmentVerseQuality | undefined): { kind: "unfitted" | "partial"; text: string; title: string } | null {
+  if (!v || v.status === "good") return null;
+  const why = FA_REASON_HE[v.reason] || "התאמה חלשה לשירה";
+  if (v.status === "unfitted") {
+    return {
+      kind: "unfitted",
+      text: "לא הותאם היטב",
+      title: `התאמה ישירה: ${why} (${v.properly_timed}/${v.total_words} מילים)`,
+    };
+  }
+  if (v.unfitted_lines.length === 1) {
+    const line = v.unfitted_lines[0]!;
+    return {
+      kind: "partial",
+      text: `שורה ${line.line + 1} לא הותאמה`,
+      title: `התאמה ישירה: שורה ${line.line + 1} (${FA_REASON_HE[line.reason] || why})`,
+    };
+  }
+  if (v.unfitted_lines.length > 1) {
+    const nums = v.unfitted_lines.map((l) => l.line + 1).join(", ");
+    return {
+      kind: "partial",
+      text: `שורות ${nums} לא הותאמו`,
+      title: `התאמה ישירה: שורות ${nums} לא הותאמו היטב`,
+    };
+  }
+  return {
+    kind: "partial",
+    text: "התאמה חלקית",
+    title: `התאמה ישירה: ${why} (${v.properly_timed}/${v.total_words} מילים)`,
+  };
+}
+
 /** Gives every verse its times and word timing; returns how many verses got a start. */
 export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Line[] | null | undefined)[] | undefined): number {
   let timed = 0;

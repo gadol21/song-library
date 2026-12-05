@@ -210,6 +210,7 @@ export interface DomIds {
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
   "timing-lock-banner": HTMLDivElement;
+  "timing-quality-pill": HTMLSpanElement;
   "timing-source-bar": HTMLDivElement;
   "timing-source-note": HTMLElement;
   "toast-container": HTMLDivElement;

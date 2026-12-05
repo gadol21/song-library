@@ -1,10 +1,11 @@
 import { $, $one, icon } from "./dom.ts";
 import { formatTime, textDirection } from "./format.ts";
-import { html, setHtml } from "./html.ts";
+import { NO_HTML, html, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { retimeVerseWithAi } from "./studio-ai.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
+import { verseQualityBadge } from "./timing-results.ts";
 import { isVerseTimed } from "./verses.ts";
 import {
   clearVerseTiming,
@@ -37,16 +38,22 @@ export function renderVersesList(): void {
   }
 
   const audio = $("studio-audio");
+  const faVerses = studio.activeTimingSource === "forced_alignment" ? studio.forcedAlignmentQuality?.verses : undefined;
 
   studio.verses.forEach((verse, idx) => {
+    const badge = faVerses ? verseQualityBadge(faVerses[idx]) : null;
     const row = document.createElement("div");
     row.id = `verse-row-${verse.id}`;
-    row.className = `verse-item ${idx < studio.nextUntimedIndex ? "passed" : ""} ${idx === studio.nextUntimedIndex ? "active" : ""}`;
+    row.className =
+      `verse-item ${idx < studio.nextUntimedIndex ? "passed" : ""} ${idx === studio.nextUntimedIndex ? "active" : ""} ${badge ? `fa-${badge.kind}` : ""}`.trim();
 
     const isTimed = isVerseTimed(verse);
     const timeStr = isTimed ? formatTime(verse.start_time!) : "--:--.-";
     const hasWords = verseHasWords(verse);
     const open = hasWords && studio.expandedVerseId === verse.id;
+    const qualityHtml = badge
+      ? html`<span class="verse-quality-badge ${badge.kind}" title="${badge.title}">${icon("alert")}<span>${badge.text}</span></span>`
+      : NO_HTML;
 
     setHtml(
       row,
@@ -54,7 +61,10 @@ export function renderVersesList(): void {
       <span class="verse-index">${idx + 1}</span>
       <div class="verse-body">
         <div class="verse-meta">
-          <span class="verse-time-badge ${isTimed ? "" : "untimed"}">${timeStr}</span>
+          <div class="verse-meta-start">
+            <span class="verse-time-badge ${isTimed ? "" : "untimed"}">${timeStr}</span>
+            ${qualityHtml}
+          </div>
           <div class="verse-controls">
             <button class="mini-btn btn-nudge-minus" title="הקדם ב-0.5 שניות">−0.5</button>
             <button class="mini-btn btn-nudge-plus" title="אחר ב-0.5 שניות">+0.5</button>

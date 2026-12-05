@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Line, Verse } from "./types.ts";
-import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
+import { applyRetiming, applyTimings, formatQualitySummary, insertSuggestedRepeats, positionAfterInsertions, verseQualityBadge } from "./timing-results.ts";
+import type { ForcedAlignmentQuality } from "./timing-results.ts";
 
 const verse = (id: number, text: string, start: number | null = null, end: number | null = null): Verse => ({ id, text, start_time: start, end_time: end });
 const lineOf = (text: string, start: number): Line => ({
@@ -93,4 +94,67 @@ test("applyTimings clones word lines so editing one version does not mutate cach
   applyTimings(verses, [{ start_time: 1, end_time: 2 }], cachedLines);
   verses[0]!.lines![0]!.words[0]!.start_time = 9.9;
   assert.equal(cachedLines[0]![0]!.words[0]!.start_time, 1);
+});
+
+test("formatQualitySummary and verseQualityBadge highlight unfitted verses and lines", () => {
+  const quality: ForcedAlignmentQuality = {
+    accepted: true,
+    level: "partial",
+    reason: "ok",
+    properly_timed: 18,
+    total_words: 20,
+    shared_anchors: 16,
+    agreeing_anchors: 15,
+    loss: 0.14,
+    unfitted_verses: [2],
+    unfitted_lines: [{ verse: 0, line: 1, text: "bad line", reason: "mismatched_with_scribe" }],
+    verses: [
+      {
+        verse: 0,
+        status: "partial",
+        properly_timed: 8,
+        total_words: 8,
+        shared_anchors: 6,
+        agreeing_anchors: 5,
+        reason: "unfitted_lines",
+        unfitted_lines: [{ line: 1, text: "bad line", reason: "mismatched_with_scribe" }],
+      },
+      {
+        verse: 1,
+        status: "good",
+        properly_timed: 6,
+        total_words: 6,
+        shared_anchors: 6,
+        agreeing_anchors: 6,
+        reason: "ok",
+        unfitted_lines: [],
+      },
+      {
+        verse: 2,
+        status: "unfitted",
+        properly_timed: 4,
+        total_words: 6,
+        shared_anchors: 0,
+        agreeing_anchors: 0,
+        reason: "not_heard_by_scribe",
+        unfitted_lines: [],
+      },
+    ],
+  };
+
+  const summary = formatQualitySummary(quality);
+  assert.equal(summary.level, "partial");
+  assert.ok(summary.label.includes("בית 3 לא הותאם"), summary.label);
+  assert.ok(summary.label.includes("שורה 1 לא הותאמה"), summary.label);
+
+  const partialBadge = verseQualityBadge(quality.verses[0]);
+  assert.equal(partialBadge?.kind, "partial");
+  assert.equal(partialBadge?.text, "שורה 2 לא הותאמה");
+
+  assert.equal(verseQualityBadge(quality.verses[1]), null);
+
+  const unfittedBadge = verseQualityBadge(quality.verses[2]);
+  assert.equal(unfittedBadge?.kind, "unfitted");
+  assert.equal(unfittedBadge?.text, "לא הותאם היטב");
+  assert.ok(unfittedBadge?.title.includes("לא זוהה"), unfittedBadge?.title);
 });

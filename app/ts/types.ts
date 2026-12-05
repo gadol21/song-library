@@ -144,8 +144,9 @@ export interface AiCost {
 
 export interface TranscriptionUsage {
   audio_seconds: number;
-  price_per_hour: number;
+  price_per_hour?: number;
   cost_usd: number;
+  reused_scribe?: boolean;
   forced_alignment_price_per_hour?: number;
   forced_alignment_cost_usd?: number;
 }

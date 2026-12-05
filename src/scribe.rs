@@ -241,7 +241,10 @@ fn friendly_error(status: u16, body: &str) -> ScribeError {
         402 | 429 => "מכסת ElevenLabs נגמרה או שיש יותר מדי בקשות. נסה שוב מאוחר יותר.".to_string(),
         _ if code == "quota_exceeded" => "מכסת ElevenLabs נגמרה.".to_string(),
         _ if code == "missing_permissions" => {
-            format!("למפתח ElevenLabs חסרה הרשאה לתמלול: {}", message)
+            format!(
+                "למפתח ElevenLabs חסרה הרשאה (ודא ש-Speech to Text ו-Forced Alignment מאופשרים): {}",
+                message
+            )
         }
         _ => format!(
             "התמלול ב-ElevenLabs נכשל ({}): {}",
