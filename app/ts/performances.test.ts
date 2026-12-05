@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { moveItem, orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
+import {
+  autoScrollSpeed,
+  dropIndexForY,
+  moveItem,
+  orderByBpm,
+  performanceColors,
+  reorderItem,
+  searchPerformances,
+  searchSongs,
+  sortPerformances,
+  totalMinutes,
+} from "./performances.ts";
 import type { Performance, Song } from "./types.ts";
 
 const perf = (id: string, title: string, date: string): Performance => ({ id, title, date, song_ids: [] });
@@ -79,6 +90,58 @@ test("moving an item swaps it with its neighbour", () => {
   assert.ok(!moveItem(items, 2, 1));
   assert.ok(!moveItem(items, 5, -1));
   assert.deepEqual(items, ["b", "c", "a"]);
+});
+
+test("reordering moves an item from one index to another, shifting the ones between", () => {
+  const items = ["a", "b", "c", "d"];
+  assert.ok(reorderItem(items, 0, 3));
+  assert.deepEqual(items, ["b", "c", "d", "a"]);
+  assert.ok(reorderItem(items, 3, 1));
+  assert.deepEqual(items, ["b", "a", "c", "d"]);
+  assert.ok(!reorderItem(items, 2, 2));
+  assert.ok(!reorderItem(items, -1, 2));
+  assert.ok(!reorderItem(items, 1, 4));
+  assert.ok(!reorderItem(items, 1.5, 2));
+  assert.deepEqual(items, ["b", "a", "c", "d"]);
+});
+
+test("dropIndexForY picks the slot matching how many other rows sit above the pointer", () => {
+  const centers = [100, 140, 180];
+  assert.equal(dropIndexForY(50, centers), 0);
+  assert.equal(dropIndexForY(100, centers), 0);
+  assert.equal(dropIndexForY(101, centers), 1);
+  assert.equal(dropIndexForY(160, centers), 2);
+  assert.equal(dropIndexForY(220, centers), 3);
+  assert.equal(dropIndexForY(120, []), 0);
+});
+
+test("autoScrollSpeed scrolls near or past the edges and stops in the middle", () => {
+  // Container spans y = 100..400, default zone = 48 (top zone 100..148, bottom zone 352..400)
+  assert.equal(autoScrollSpeed(250, 100, 400), 0);
+  assert.equal(autoScrollSpeed(148, 100, 400), 0);
+  assert.equal(autoScrollSpeed(352, 100, 400), 0);
+
+  // Near top edge: negative speed, stronger closer to the edge, capped past the edge
+  const gentleUp = autoScrollSpeed(140, 100, 400, 48, 600);
+  const fastUp = autoScrollSpeed(100, 100, 400, 48, 600);
+  const pastTop = autoScrollSpeed(50, 100, 400, 48, 600);
+  assert.ok(gentleUp < 0 && fastUp < gentleUp);
+  assert.equal(fastUp, -600);
+  assert.equal(pastTop, -600);
+
+  // Near bottom edge: positive speed, stronger closer to the edge, capped past the edge
+  const gentleDown = autoScrollSpeed(360, 100, 400, 48, 600);
+  const fastDown = autoScrollSpeed(400, 100, 400, 48, 600);
+  const pastBottom = autoScrollSpeed(500, 100, 400, 48, 600);
+  assert.ok(gentleDown > 0 && fastDown > gentleDown);
+  assert.equal(fastDown, 600);
+  assert.equal(pastBottom, 600);
+
+  // Very short container keeps a stationary middle third instead of overlapping zones
+  assert.equal(autoScrollSpeed(130, 100, 160, 48, 600), 0);
+  assert.ok(autoScrollSpeed(105, 100, 160, 48, 600) < 0);
+  assert.ok(autoScrollSpeed(155, 100, 160, 48, 600) > 0);
+  assert.equal(autoScrollSpeed(100, 100, 100), 0);
 });
 
 test("the total length is in whole minutes", () => {

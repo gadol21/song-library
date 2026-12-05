@@ -1,0 +1,284 @@
+import { autoScrollSpeed, dropIndexForY } from "./performances.ts";
+
+// Pointer-based drag-to-reorder for a vertically scrollable list, with continuous auto-scrolling near/past the edges.
+
+export interface DragReorderOptions {
+  /** Direct-child selector for draggable rows inside the container */
+  itemSelector: string;
+  /** Dedicated grip handle inside each row (allows touch dragging and dragging even if it is a <button>) */
+  handleSelector: string;
+  /** Interactive controls inside a row that should never initiate a drag */
+  ignoreSelector?: string;
+  /** Called whenever the live placeholder order changes while dragging */
+  onLiveOrderChange?: (rows: HTMLElement[], ghost: HTMLElement, targetIndex: number) => void;
+  /** Called when a drag drops at a different index */
+  onReorder: (fromIndex: number, toIndex: number) => void;
+  /** Called when a drag is cancelled after it had already moved rows in the DOM */
+  onCancel?: () => void;
+  /** Called when an active drag starts or finishes (lets background renders wait until drop) */
+  onDraggingChange?: (dragging: boolean) => void;
+}
+
+interface ActiveDrag {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  pointerY: number;
+  row: HTMLElement;
+  startIndex: number;
+  currentIndex: number;
+  started: boolean;
+  grabOffsetY: number;
+  dragHeight: number;
+  ghost: HTMLElement | null;
+  rafId: number;
+  lastFrame: number;
+  scrollRemainder: number;
+}
+
+const DRAG_THRESHOLD_PX = 4;
+
+function canScrollInDirection(el: HTMLElement, speed: number): boolean {
+  if (el.scrollHeight <= el.clientHeight + 1) return false;
+  if (speed < 0) return el.scrollTop > 0;
+  if (speed > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 0.5;
+  return false;
+}
+
+export function setupDragReorder(container: HTMLElement, options: DragReorderOptions): void {
+  const ignoreSelector = options.ignoreSelector ?? "button, a, input, select, textarea";
+  let active: ActiveDrag | null = null;
+
+  const getRows = (): HTMLElement[] =>
+    Array.from(container.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child.matches(options.itemSelector));
+
+  const startDrag = (drag: ActiveDrag): void => {
+    drag.started = true;
+    options.onDraggingChange?.(true);
+
+    const rect = drag.row.getBoundingClientRect();
+    drag.grabOffsetY = drag.startY - rect.top;
+    drag.dragHeight = rect.height;
+
+    const ghost = drag.row.cloneNode(true) as HTMLElement;
+    ghost.classList.add("is-drag-ghost");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.position = "fixed";
+    ghost.style.left = `${rect.left}px`;
+    ghost.style.top = `${rect.top}px`;
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    ghost.style.margin = "0";
+    ghost.style.zIndex = "1000";
+    ghost.style.pointerEvents = "none";
+    document.body.appendChild(ghost);
+    drag.ghost = ghost;
+
+    drag.row.classList.add("is-drag-placeholder");
+    document.body.classList.add("is-dragging-setlist");
+
+    try {
+      drag.row.setPointerCapture(drag.pointerId);
+    } catch {
+      // Synthetic pointer events may not have an active pointer to capture; window listeners still handle everything.
+    }
+
+    drag.lastFrame = 0;
+    drag.scrollRemainder = 0;
+    drag.rafId = requestAnimationFrame(scrollTick);
+  };
+
+  const updatePosition = (drag: ActiveDrag): void => {
+    const listRect = container.getBoundingClientRect();
+    if (drag.ghost) {
+      const rawTop = drag.pointerY - drag.grabOffsetY;
+      const minTop = listRect.height >= drag.dragHeight ? listRect.top - drag.dragHeight * 0.25 : 0;
+      const maxTop = listRect.height >= drag.dragHeight ? listRect.bottom - drag.dragHeight * 0.75 : window.innerHeight - drag.dragHeight;
+      const clampedTop = Math.max(minTop, Math.min(maxTop, rawTop));
+      drag.ghost.style.top = `${clampedTop}px`;
+      drag.ghost.style.left = `${listRect.left + (drag.row.getBoundingClientRect().left - listRect.left)}px`;
+    }
+
+    // Clamp the comparison Y to the visible list bounds so dragging past the edge tracks the visible edge item while scrolling
+    const effectiveY = Math.max(listRect.top, Math.min(listRect.bottom, drag.pointerY));
+    const otherRows = getRows().filter((r) => r !== drag.row);
+    const otherCenters = otherRows.map((r) => {
+      const rRect = r.getBoundingClientRect();
+      return rRect.top + rRect.height / 2;
+    });
+    const targetIndex = dropIndexForY(effectiveY, otherCenters);
+
+    if (targetIndex !== drag.currentIndex) {
+      const scrollTop = container.scrollTop;
+      const refNode = otherRows[targetIndex] ?? null;
+      container.insertBefore(drag.row, refNode);
+      container.scrollTop = scrollTop;
+      drag.currentIndex = targetIndex;
+      if (drag.ghost) options.onLiveOrderChange?.(getRows(), drag.ghost, drag.currentIndex);
+    }
+  };
+
+  const applyAutoScroll = (drag: ActiveDrag, dt: number): boolean => {
+    const listRect = container.getBoundingClientRect();
+    const speed = autoScrollSpeed(drag.pointerY, listRect.top, listRect.bottom);
+    if (speed !== 0 && canScrollInDirection(container, speed)) {
+      const delta = speed * dt + drag.scrollRemainder;
+      const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
+      drag.scrollRemainder = delta - step;
+      if (step !== 0) {
+        const before = container.scrollTop;
+        container.scrollTop += step;
+        return container.scrollTop !== before;
+      }
+      return false;
+    }
+
+    // On very short windows the parent panel itself may scroll when the list has hit its limit
+    const panel = container.closest<HTMLElement>(".panel");
+    if (panel && panel !== container) {
+      const panelRect = panel.getBoundingClientRect();
+      const panelSpeed = autoScrollSpeed(drag.pointerY, panelRect.top, panelRect.bottom);
+      if (panelSpeed !== 0 && canScrollInDirection(panel, panelSpeed)) {
+        const delta = panelSpeed * dt + drag.scrollRemainder;
+        const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
+        drag.scrollRemainder = delta - step;
+        if (step !== 0) {
+          const before = panel.scrollTop;
+          panel.scrollTop += step;
+          return panel.scrollTop !== before;
+        }
+      }
+    }
+
+    drag.scrollRemainder = 0;
+    return false;
+  };
+
+  const scrollTick = (now: number): void => {
+    if (!active || !active.started) return;
+    const dt = active.lastFrame ? Math.min(0.05, (now - active.lastFrame) / 1000) : 0;
+    active.lastFrame = now;
+
+    if (dt > 0 && applyAutoScroll(active, dt)) {
+      updatePosition(active);
+    }
+    active.rafId = requestAnimationFrame(scrollTick);
+  };
+
+  const cleanup = (drag: ActiveDrag): void => {
+    cancelAnimationFrame(drag.rafId);
+    drag.ghost?.remove();
+    drag.row.classList.remove("is-drag-placeholder");
+    document.body.classList.remove("is-dragging-setlist");
+    try {
+      if (drag.row.hasPointerCapture(drag.pointerId)) drag.row.releasePointerCapture(drag.pointerId);
+    } catch {
+      // Ignore if capture was already released.
+    }
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("blur", onBlur);
+    active = null;
+  };
+
+  const finish = (commit: boolean): void => {
+    if (!active) return;
+    const drag = active;
+    const { started, startIndex, currentIndex, row } = drag;
+
+    if (!commit && started && currentIndex !== startIndex) {
+      const otherRows = getRows().filter((r) => r !== row);
+      container.insertBefore(row, otherRows[startIndex] ?? null);
+    }
+
+    cleanup(drag);
+
+    if (started) {
+      options.onDraggingChange?.(false);
+      if (commit && currentIndex !== startIndex) {
+        options.onReorder(startIndex, currentIndex);
+      } else if (!commit && currentIndex !== startIndex) {
+        options.onCancel?.();
+      }
+    }
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    active.pointerY = e.clientY;
+    if (!active.started) {
+      if (Math.hypot(e.clientX - active.startX, e.clientY - active.startY) < DRAG_THRESHOLD_PX) return;
+      startDrag(active);
+    }
+    e.preventDefault();
+    updatePosition(active);
+  };
+
+  const onPointerUp = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    finish(true);
+  };
+
+  const onPointerCancel = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    finish(false);
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === "Escape" && active?.started) {
+      e.preventDefault();
+      finish(false);
+    }
+  };
+
+  const onBlur = (): void => {
+    if (active) finish(false);
+  };
+
+  container.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (active) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const target = e.target as Element | null;
+    if (!target) return;
+
+    const row = target.closest<HTMLElement>(options.itemSelector);
+    if (!row || row.parentElement !== container) return;
+
+    const rows = getRows();
+    if (rows.length < 2) return;
+
+    const onHandle = !!target.closest(options.handleSelector);
+    if (!onHandle) {
+      if (target.closest(ignoreSelector)) return;
+      if (e.pointerType === "touch") return;
+    }
+
+    const startIndex = rows.indexOf(row);
+    if (startIndex < 0) return;
+
+    active = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerY: e.clientY,
+      row,
+      startIndex,
+      currentIndex: startIndex,
+      started: false,
+      grabOffsetY: 0,
+      dragHeight: 0,
+      ghost: null,
+      rafId: 0,
+      lastFrame: 0,
+      scrollRemainder: 0,
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: false });
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+  });
+}

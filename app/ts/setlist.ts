@@ -1,12 +1,13 @@
 import { sendJson } from "./api.ts";
 import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
 import { $, $one, icon } from "./dom.ts";
+import { setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
-import { moveItem, orderByBpm, performanceColors, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
+import { orderByBpm, performanceColors, reorderItem, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
 import { isVideoSong } from "./songs.ts";
 import { launchFullscreenFromSetlist } from "./stage.ts";
 import { app, perfState } from "./state.ts";
@@ -14,6 +15,9 @@ import { showToast } from "./toast.ts";
 import type { Performance, Song } from "./types.ts";
 
 // The setlist tab: saved performances, and the editor where songs are put in order. A performance saves itself.
+let isDraggingQueue = false;
+let pendingQueueRender = false;
+let currentQueueEntries: { song: Song; songIdIndex: number }[] = [];
 
 export function setupSetlist(): void {
   $("setlist-search").addEventListener("input", () => renderSetlistAvailableSongs());
@@ -97,6 +101,37 @@ export function setupSetlist(): void {
   $("btn-export-perf-pptx").addEventListener("click", () => exportPerformancePptx());
   $("btn-export-perf-video").addEventListener("click", () => exportPerformanceVideo());
   $("btn-launch-fullscreen").addEventListener("click", () => launchFullscreenFromSetlist());
+
+  setupDragReorder($("perf-songs-list"), {
+    itemSelector: ".row-item",
+    handleSelector: ".drag-handle",
+    onLiveOrderChange: (rows, ghost, targetIndex) => {
+      rows.forEach((r, i) => {
+        const num = r.querySelector(".row-num");
+        if (num) num.textContent = String(i + 1);
+      });
+      const ghostNum = ghost.querySelector(".row-num");
+      if (ghostNum) ghostNum.textContent = String(targetIndex + 1);
+    },
+    onReorder: (fromIdx, toIdx) => {
+      const fromEntry = currentQueueEntries[fromIdx];
+      const toEntry = currentQueueEntries[toIdx];
+      if (!fromEntry || !toEntry) return;
+      if (reorderItem(perfState.current.song_ids, fromEntry.songIdIndex, toEntry.songIdIndex)) {
+        renderSetlistQueue();
+        renderSetlistAvailableSongs();
+        schedulePerformanceSave();
+      }
+    },
+    onCancel: () => renderSetlistQueue(),
+    onDraggingChange: (dragging) => {
+      isDraggingQueue = dragging;
+      if (!dragging && pendingQueueRender) {
+        pendingQueueRender = false;
+        renderSetlistQueue();
+      }
+    },
+  });
 }
 
 export async function loadPerformances(selectedId: string | null = null): Promise<void> {
@@ -177,6 +212,7 @@ function loadPerformanceIntoState(perf: Performance): void {
   };
   $("perf-title").value = perfState.current.title;
   $("perf-date").value = isoToDmy(perfState.current.date);
+  $("perf-songs-list").scrollTop = 0;
   renderSetlistQueue();
   renderSetlistAvailableSongs();
   renderPerformanceList();
@@ -193,6 +229,7 @@ function resetPerformance(): void {
   };
   $("perf-title").value = perfState.current.title;
   $("perf-date").value = isoToDmy(perfState.current.date);
+  $("perf-songs-list").scrollTop = 0;
   renderSetlistQueue();
   renderSetlistAvailableSongs();
   renderPerformanceList();
@@ -205,6 +242,7 @@ const videoBadge = html`<span class="card-badge small" title="סרטון קרי�
 export function renderSetlistAvailableSongs(): void {
   const container = document.getElementById("setlist-available-songs");
   if (!container) return;
+  const prevScrollTop = container.scrollTop;
   const filtered = searchSongs(app.songs, (document.getElementById("setlist-search") as HTMLInputElement | null)?.value || "");
 
   container.innerHTML = "";
@@ -213,14 +251,14 @@ export function renderSetlistAvailableSongs(): void {
     const addedCount = perfState.current.song_ids ? perfState.current.song_ids.filter((id) => id === song.id).length : 0;
 
     const item = document.createElement("div");
-    item.className = `row-item ${isAdded ? "is-added" : ""}`;
+    item.className = isAdded ? "row-item is-added" : "row-item";
 
     setHtml(
       item,
       html`
       <div class="row-main">
-        <div class="row-title">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
-        <div class="row-sub">${song.artist || ""}</div>
+        <div class="row-title" title="${song.title}">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
+        ${song.artist ? html`<div class="row-sub" title="${song.artist}">${song.artist}</div>` : ""}
       </div>
       <div class="row-actions">
         ${bpmBadgeHtml(song)}
@@ -243,6 +281,7 @@ export function renderSetlistAvailableSongs(): void {
 
     container.appendChild(item);
   });
+  container.scrollTop = prevScrollTop;
 }
 
 /** The songs of the performance being edited, in order (a song missing from the library is left out) */
@@ -251,19 +290,32 @@ export function currentSetlistSongs(): Song[] {
 }
 
 export function renderSetlistQueue(): void {
+  if (isDraggingQueue) {
+    pendingQueueRender = true;
+    return;
+  }
+
   const container = $("perf-songs-list");
+  const prevScrollTop = container.scrollTop;
   container.innerHTML = "";
 
   if (!perfState.current.song_ids) {
     perfState.current.song_ids = [];
   }
 
-  const selectedSongs = currentSetlistSongs();
+  const entries: { song: Song; songIdIndex: number }[] = [];
+  perfState.current.song_ids.forEach((id, songIdIndex) => {
+    const song = app.songs.find((s) => s.id === id);
+    if (song) entries.push({ song, songIdIndex });
+  });
+  currentQueueEntries = entries;
+
+  const selectedSongs = entries.map((e) => e.song);
 
   $("perf-count").innerText = String(selectedSongs.length);
   $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
 
-  if (selectedSongs.length === 0) {
+  if (entries.length === 0) {
     setHtml(
       container,
       html`
@@ -280,42 +332,52 @@ export function renderSetlistQueue(): void {
     renderSetlistAvailableSongs();
     schedulePerformanceSave();
   };
-  selectedSongs.forEach((song, idx) => {
+  const canDrag = entries.length > 1;
+  entries.forEach(({ song, songIdIndex }, idx) => {
     const row = document.createElement("div");
-    row.className = "row-item";
+    row.className = canDrag ? "row-item is-draggable" : "row-item";
 
     setHtml(
       row,
       html`
+      <button type="button" class="drag-handle" ${canDrag ? "" : "disabled"} aria-label="גרור לשינוי סדר השיר או השתמש בחצים למעלה ולמטה" title="גרור לשינוי סדר (או חצים למעלה/למטה)">${icon("grip")}</button>
       <span class="row-num">${idx + 1}</span>
       <div class="row-main">
-        <div class="row-title">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
-        <div class="row-sub">${song.artist || ""}</div>
+        <span class="row-title" title="${song.title}">${song.title}</span>
+        ${song.artist ? html`<span class="row-artist-sep" aria-hidden="true">·</span><span class="row-sub" title="${song.artist}">${song.artist}</span>` : ""}
+        ${isVideoSong(song) ? videoBadge : ""}
       </div>
       <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
       <div class="row-actions">
         ${bpmBadgeHtml(song)}
-        <button class="icon-btn icon-btn-sm btn-up" ${idx === 0 ? "disabled" : ""} title="העבר למעלה">${icon("up")}</button>
-        <button class="icon-btn icon-btn-sm btn-down" ${idx === selectedSongs.length - 1 ? "disabled" : ""} title="העבר למטה">${icon("down")}</button>
-        <button class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
       </div>
     `,
     );
 
     setupBpmBadge(row, song);
-    $one(".btn-up", row).onclick = () => {
-      if (moveItem(perfState.current.song_ids, idx, -1)) changed();
-    };
-    $one(".btn-down", row).onclick = () => {
-      if (moveItem(perfState.current.song_ids, idx, 1)) changed();
-    };
+    const handle = $one<HTMLButtonElement>(".drag-handle", row);
+    handle.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const targetIdx = idx + (e.key === "ArrowUp" ? -1 : 1);
+      const targetEntry = entries[targetIdx];
+      if (!targetEntry) return;
+      e.preventDefault();
+      if (reorderItem(perfState.current.song_ids, songIdIndex, targetEntry.songIdIndex)) {
+        changed();
+        const nextHandle = container.querySelectorAll<HTMLButtonElement>(".drag-handle")[targetIdx];
+        nextHandle?.focus();
+        nextHandle?.closest(".row-item")?.scrollIntoView({ block: "nearest" });
+      }
+    });
     $one(".btn-remove", row).onclick = () => {
-      perfState.current.song_ids.splice(idx, 1);
+      perfState.current.song_ids.splice(songIdIndex, 1);
       changed();
     };
 
     container.appendChild(row);
   });
+  container.scrollTop = prevScrollTop;
 }
 
 // A performance saves itself: every change schedules a save a moment later, saves run one after another (so a new
