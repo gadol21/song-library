@@ -402,10 +402,9 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
   }
 }
 
-// ---------- Lyrics search (primary: Shironet / Genius; fallback: Gemini AI) ----------
+// ---------- AI lyrics search (Gemini + Google Search) ----------
 export function updateAiLyricsButton(): void {
   const ready = !!($("song-title").value.trim() && $("song-artist").value.trim());
-  $("btn-find-lyrics").disabled = !ready;
   $("btn-ai-lyrics").disabled = !ready;
   $("ai-lyrics-hint").hidden = ready;
   $("btn-ai-karaoke").disabled = !ready;
@@ -424,8 +423,7 @@ export function setupAiLyrics(): void {
   for (const id of ["song-title", "song-artist"] as const) {
     $(id).addEventListener("input", updateAiLyricsButton);
   }
-  $("btn-find-lyrics").addEventListener("click", findLyrics);
-  $("btn-ai-lyrics").addEventListener("click", () => findLyricsWithAi(false));
+  $("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
   for (const target of ["karaoke", "singer"] as const) {
     const search = VERSION_SEARCHES[target];
     $(search.button).addEventListener("click", () => findVersion(target));
@@ -436,15 +434,9 @@ export function setupAiLyrics(): void {
       }
     });
   }
-  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it;
-  // clicking the AI fallback button after a direct lyrics search failed runs the AI lyrics search instead.
+  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it
   $("ai-modal-result").addEventListener("click", (e) => {
-    const targetEl = e.target as Element;
-    if (targetEl.closest("[data-fallback-ai-lyrics]")) {
-      void findLyricsWithAi(true);
-      return;
-    }
-    const btn = targetEl.closest<HTMLElement>("[data-source-url]");
+    const btn = (e.target as Element).closest<HTMLElement>("[data-source-url]");
     if (!btn) return;
     const target = btn.dataset.sourceTarget as SearchTarget;
     const url = btn.dataset.sourceUrl!;
@@ -514,7 +506,7 @@ export async function findVersion(target: SearchTarget): Promise<void> {
   }
 }
 
-async function findLyrics(): Promise<void> {
+async function findLyricsWithAi(): Promise<void> {
   const title = $("song-title").value.trim();
   const artist = $("song-artist").value.trim();
   if (!title || !artist) return;
@@ -522,42 +514,7 @@ async function findLyrics(): Promise<void> {
   if (box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
 
   setAiDialogText(AI_DIALOG_LYRICS);
-  showAiProgress(`מחפש בשירונט וב-Genius את המילים של "${title}" של ${artist}...`);
-  try {
-    const res = await sendJson("/api/find-lyrics", "POST", { title, artist });
-    if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
-    const data: { lyrics: string; source_url?: string; source_name?: string; matched_title?: string; matched_artist?: string } = await res.json();
-
-    box.value = data.lyrics;
-    clearTimingVersions();
-    syncVersesFromLyrics();
-    updateSongThemeUi();
-    const sourceLabel = data.source_name || (data.source_url ? new URL(data.source_url).hostname.replace(/^www\./, "") : "");
-    const matched = data.matched_title ? html` — <span dir="auto">${data.matched_title}${data.matched_artist ? ` (${data.matched_artist})` : ""}</span>` : "";
-    showAiResult(html`
-      <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
-      ${data.source_url ? html`<p class="ai-note">מקור: <a href="${data.source_url}" target="_blank" rel="noopener">${sourceLabel}</a>${matched}</p>` : ""}
-      <p class="ai-note">המילים חולצו ישירות מהאתר (ללא בינה מלאכותית, חינם). מומלץ לוודא שזה השיר והגרסה הנכונים.</p>
-    `);
-  } catch (err) {
-    showAiResult(html`
-      <p class="result-status error">${icon("x-circle")} ${(err as Error).message}</p>
-      <div class="ai-fallback-action">
-        <button type="button" class="btn btn-sm btn-secondary" data-fallback-ai-lyrics="1">${icon("sparkles")}<span>נסה לחפש עם AI</span></button>
-      </div>
-    `);
-  }
-}
-
-async function findLyricsWithAi(skipConfirm: boolean): Promise<void> {
-  const title = $("song-title").value.trim();
-  const artist = $("song-artist").value.trim();
-  if (!title || !artist) return;
-  const box = $("song-raw-lyrics");
-  if (!skipConfirm && box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
-
-  setAiDialogText(AI_DIALOG_LYRICS);
-  showAiProgress(`מחפש ב-Google עם AI את המילים של "${title}" של ${artist}...`);
+  showAiProgress(`מחפש ב-Google את המילים של "${title}" של ${artist}...`);
   try {
     const res = await sendJson("/api/ai/find-lyrics", "POST", { title, artist });
     if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
