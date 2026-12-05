@@ -42,7 +42,6 @@ export interface DomIds {
   "btn-derive-karaoke": HTMLButtonElement;
   "btn-export-perf-pptx": HTMLButtonElement;
   "btn-export-perf-video": HTMLButtonElement;
-  "btn-find-lyrics": HTMLButtonElement;
   "btn-import-csv": HTMLButtonElement;
   "btn-import-file": HTMLButtonElement;
   "btn-import-search": HTMLButtonElement;
