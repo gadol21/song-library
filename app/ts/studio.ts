@@ -4,7 +4,7 @@ import { formatTime } from "./format.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
-import { setupSingerRecording } from "./studio-recording.ts";
+import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -66,7 +66,7 @@ export function setupStudio(): void {
 
   // Tap-to-Sync: Spacebar listener
   window.addEventListener("keydown", (e) => {
-    if (app.activeTab !== "studio" || studio.timingNeeded) return;
+    if (app.activeTab !== "studio" || studio.timingNeeded || isRecording() || $("record-modal").classList.contains("active")) return;
     // Don't trigger if user is typing in an input or textarea
     const target = e.target as HTMLElement;
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
