@@ -19,6 +19,8 @@ pub const API_KEY_VARS: [&str; 2] = ["ELEVENLABS_API_KEY", "XI_API_KEY"];
 
 /// Scribe v2 list price on the paid API plan (USD per hour of audio), given by the owner in Oct 2026
 pub const PRICE_PER_HOUR_USD: f64 = 0.22;
+/// Forced Alignment list price on the paid API plan (USD per hour of audio)
+pub const FORCED_ALIGNMENT_PRICE_PER_HOUR_USD: f64 = 0.20;
 /// Surcharge ElevenLabs adds when `keyterms` are sent (20% of the base transcription rate)
 pub const KEYTERMS_SURCHARGE: f64 = 0.20;
 /// ElevenLabs limits for `keyterms` on Scribe v2
@@ -50,6 +52,11 @@ pub fn cost_usd_with_keyterms(audio_seconds: f64, keyterm_count: usize) -> f64 {
         audio_seconds
     };
     billable / 3600.0 * price_per_hour(keyterm_count)
+}
+
+/// What running Forced Alignment on `audio_seconds` of audio costs
+pub fn forced_alignment_cost_usd(audio_seconds: f64) -> f64 {
+    audio_seconds / 3600.0 * FORCED_ALIGNMENT_PRICE_PER_HOUR_USD
 }
 
 /// Characters ElevenLabs forbids inside `keyterms` values (returns HTTP 400 `invalid_keyword`)
@@ -95,11 +102,56 @@ pub fn extract_keyterms(verses: &[String]) -> Vec<String> {
     out
 }
 
+/// Join verses into clean single-line text for ElevenLabs Forced Alignment (no `\n` so multipart form encoding never
+/// introduces `\r\n` character drift, standalone punctuation tokens dropped, Hebrew niqqud stripped).
+pub fn alignment_text(verses: &[String]) -> String {
+    let mut words = Vec::new();
+    for verse in verses {
+        for piece in verse.split_whitespace() {
+            let cleaned: String = piece.chars().filter(|&c| !is_hebrew_mark(c)).collect();
+            if cleaned.chars().any(|c| c.is_alphanumeric()) {
+                words.push(cleaned);
+            }
+        }
+    }
+    words.join(" ")
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Word {
     pub text: String,
     pub start: f64,
     pub end: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlignedWord {
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+    pub loss: f64,
+}
+
+#[derive(Debug)]
+pub struct ForcedAlignment {
+    pub words: Vec<AlignedWord>,
+    pub loss: f64,
+    pub audio_seconds: f64,
+    /// The response body as ElevenLabs sent it
+    pub raw: Value,
+}
+
+impl ForcedAlignment {
+    pub fn to_words(&self) -> Vec<Word> {
+        self.words
+            .iter()
+            .map(|w| Word {
+                text: w.text.clone(),
+                start: w.start,
+                end: w.end,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug)]
@@ -113,7 +165,7 @@ pub struct Transcript {
 #[derive(Debug)]
 pub struct ScribeError(pub String);
 
-fn base_url() -> String {
+pub(crate) fn base_url() -> String {
     // ELEVENLABS_API_BASE_URL lets tests point at a stand-in server
     std::env::var("ELEVENLABS_API_BASE_URL")
         .ok()
@@ -204,6 +256,49 @@ fn friendly_error(status: u16, body: &str) -> ScribeError {
     ScribeError(text)
 }
 
+/// Parse an ElevenLabs `/v1/forced-alignment` response (`words: [{text, start, end, loss}], loss`).
+pub fn parse_forced_alignment(v: &Value) -> Result<ForcedAlignment, ScribeError> {
+    let words = v.get("words").and_then(Value::as_array).ok_or_else(|| {
+        ScribeError("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.".into())
+    })?;
+    let mut out = Vec::new();
+    for w in words {
+        let (Some(text), Some(start), Some(end)) = (
+            w.get("text").and_then(Value::as_str),
+            w.get("start").and_then(Value::as_f64),
+            w.get("end").and_then(Value::as_f64),
+        ) else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && trimmed.chars().any(|c| c.is_alphanumeric()) {
+            let loss = w
+                .get("loss")
+                .and_then(Value::as_f64)
+                .filter(|x| x.is_finite())
+                .unwrap_or(0.0);
+            out.push(AlignedWord {
+                text: trimmed.to_string(),
+                start,
+                end: end.max(start),
+                loss,
+            });
+        }
+    }
+    let loss = v
+        .get("loss")
+        .and_then(Value::as_f64)
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.0);
+    let audio_seconds = out.last().map_or(0.0, |w| w.end);
+    Ok(ForcedAlignment {
+        words: out,
+        loss,
+        audio_seconds,
+        raw: v.clone(),
+    })
+}
+
 /// Transcribe a recording; `language` is a three-letter code ("heb", "eng") or None to detect it.
 /// `keyterms` are optional lyric words sent as repeated `keyterms` form fields to bias Scribe v2.
 pub async fn transcribe(
@@ -215,7 +310,7 @@ pub async fn transcribe(
     transcribe_at(&base_url(), &key, audio, language, keyterms).await
 }
 
-async fn transcribe_at(
+pub(crate) async fn transcribe_at(
     base_url: &str,
     key: &str,
     audio: &Path,
@@ -273,6 +368,63 @@ async fn transcribe_at(
         &serde_json::from_str(&body)
             .map_err(|_| ScribeError("התשובה של ElevenLabs לא הייתה בפורמט צפוי.".into()))?,
     )
+}
+
+/// Force-align a known lyric transcript to a recording via ElevenLabs `/v1/forced-alignment`.
+pub async fn force_align(audio: &Path, text: &str) -> Result<ForcedAlignment, ScribeError> {
+    let key = api_key()?;
+    force_align_at(&base_url(), &key, audio, text).await
+}
+
+pub(crate) async fn force_align_at(
+    base_url: &str,
+    key: &str,
+    audio: &Path,
+    text: &str,
+) -> Result<ForcedAlignment, ScribeError> {
+    if text.trim().is_empty() {
+        return Err(ScribeError("אין טקסט להתאמה ישירה.".into()));
+    }
+    let bytes = tokio::fs::read(audio)
+        .await
+        .map_err(|e| ScribeError(e.to_string()))?;
+    let name = audio
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "audio.mp3".into());
+    let file = reqwest::multipart::Part::bytes(bytes).file_name(name);
+    let form = reqwest::multipart::Form::new()
+        .text("text", text.to_string())
+        .part("file", file);
+    let http = reqwest::Client::builder()
+        .user_agent(format!("sing-along-studio/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .timeout(std::time::Duration::from_secs(900))
+        .build()
+        .expect("HTTP client");
+    let response = http
+        .post(format!("{}/v1/forced-alignment", base_url))
+        .header("xi-api-key", key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| {
+            ScribeError(format!(
+                "החיבור ל-ElevenLabs נכשל: {}",
+                e.to_string().replace(key, "***")
+            ))
+        })?;
+    let status = response.status().as_u16();
+    let body = response
+        .text()
+        .await
+        .map_err(|e| ScribeError(e.to_string()))?;
+    if !(200..300).contains(&status) {
+        return Err(friendly_error(status, &body));
+    }
+    parse_forced_alignment(&serde_json::from_str(&body).map_err(|_| {
+        ScribeError("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.".into())
+    })?)
 }
 
 #[cfg(test)]
@@ -387,6 +539,73 @@ mod tests {
         .unwrap();
         assert_eq!(t.words.len(), 1);
         assert_eq!(*received.lock().unwrap(), keyterms);
+    }
+
+    #[test]
+    fn alignment_text_joins_single_line_and_strips_niqqud_and_lone_punctuation() {
+        let verses = vec![
+            "הָבָה נרימה\nנס ואבוקה -".to_string(),
+            "שיר-החנוכה.\n\n...".to_string(),
+        ];
+        assert_eq!(alignment_text(&verses), "הבה נרימה נס ואבוקה שיר-החנוכה.");
+        assert!((forced_alignment_cost_usd(3600.0) - 0.20).abs() < 1e-12);
+    }
+
+    #[test]
+    fn parse_forced_alignment_reads_words_and_skips_spacing() {
+        let v: Value = serde_json::from_str(
+            r#"{"loss":0.18,"words":[
+                {"text":"Hello","start":1.0,"end":1.4,"loss":0.1},
+                {"text":" ","start":1.4,"end":1.5,"loss":0.0},
+                {"text":"world!","start":1.5,"end":2.1,"loss":0.25}
+            ]}"#,
+        )
+        .unwrap();
+        let fa = parse_forced_alignment(&v).unwrap();
+        assert_eq!(fa.words.len(), 2);
+        assert_eq!(fa.words[0].text, "Hello");
+        assert_eq!(fa.words[1].text, "world!");
+        assert!((fa.loss - 0.18).abs() < 1e-12);
+        assert!((fa.audio_seconds - 2.1).abs() < 1e-12);
+        assert!(parse_forced_alignment(&serde_json::json!({"nope": 1})).is_err());
+    }
+
+    #[tokio::test]
+    async fn force_align_sends_file_and_text_fields() {
+        use axum::{extract::Multipart, routing::post, Router};
+        use std::sync::{Arc, Mutex};
+
+        let received = Arc::new(Mutex::new(String::new()));
+        let captured = received.clone();
+        let app = Router::new().route(
+            "/v1/forced-alignment",
+            post(move |mut mp: Multipart| {
+                let captured = captured.clone();
+                async move {
+                    while let Ok(Some(field)) = mp.next_field().await {
+                        if field.name() == Some("text") {
+                            if let Ok(text) = field.text().await {
+                                *captured.lock().unwrap() = text;
+                            }
+                        }
+                    }
+                    r#"{"loss":0.12,"words":[{"text":"שלום","start":1.0,"end":1.5,"loss":0.1},{"text":"עולם","start":1.6,"end":2.1,"loss":0.14}]}"#
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let dir = tempfile::tempdir().unwrap();
+        let audio = dir.path().join("test.wav");
+        std::fs::write(&audio, b"fake").unwrap();
+
+        let fa = force_align_at(&format!("http://{}", addr), "test-key", &audio, "שלום עולם")
+            .await
+            .unwrap();
+        assert_eq!(*received.lock().unwrap(), "שלום עולם");
+        assert_eq!(fa.words.len(), 2);
     }
 
     #[test]

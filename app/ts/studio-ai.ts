@@ -53,6 +53,7 @@ interface TimingResponse {
   inserted?: { index: number }[];
   transcript?: unknown;
   reused_transcript?: boolean;
+  timing_source?: "forced_alignment" | "scribe";
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
@@ -115,11 +116,15 @@ async function runAiTiming(progressMessage: string, sendRequest: (verseTexts: st
       : data.cost
         ? renderAiCost(data.cost)
         : renderTranscriptionUsage(data.usage);
+    const sourceNote =
+      data.timing_source === "forced_alignment"
+        ? "התזמון מבוסס על התאמה ישירה למילים (Forced Alignment) לאחר שרוב המילים תוזמנו בהצלחה."
+        : "התזמון מבוסס על תמלול של גרסת הזמר.";
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${verseTexts.length} בתים${added > 0 && !edited ? ` (נוספו ${added} בתים חוזרים)` : ""}</p>
       ${renderAiWarnings(notes)}
-      <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      <p class="ai-note">${sourceNote} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${usageBlock}
     `);
   } catch (err) {

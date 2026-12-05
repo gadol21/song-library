@@ -75,6 +75,24 @@ fn try_reuse_transcript(
     Some((parsed, hash_matched))
 }
 
+/// Returns the cached forced alignment if `cached` holds one produced for this exact singer and alignment text.
+fn try_reuse_forced_alignment(
+    cached: &CachedTranscript,
+    singer_sha256: &str,
+    lyrics_sha256: &str,
+) -> Option<scribe::ForcedAlignment> {
+    let stored_singer = cached.value.get("singer_sha256").and_then(Value::as_str)?;
+    let stored_lyrics = cached
+        .value
+        .get("forced_alignment_lyrics_sha256")
+        .and_then(Value::as_str)?;
+    if stored_singer != singer_sha256 || stored_lyrics != lyrics_sha256 {
+        return None;
+    }
+    let raw = cached.value.get("forced_alignment")?;
+    scribe::parse_forced_alignment(raw).ok()
+}
+
 /// Returns `(offset_seconds, sync_agreement)` if `cached` also recorded the alignment for this exact karaoke file.
 fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f64, f64)> {
     let stored = cached.value.get("karaoke_sha256").and_then(Value::as_str)?;
@@ -99,6 +117,8 @@ fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f6
 /// singer recording is transcribed, which is how a single verse is timed again: `verses` then holds just that verse.
 /// When `window` is None and `cached` matches the singer recording and language, transcription is skipped and only
 /// lyrics matching (plus audio alignment if the karaoke recording changed) runs.
+/// When transcribing fresh, ElevenLabs Forced Alignment runs in parallel alongside Scribe v2 and its timings are used
+/// only when the vast majority of words are properly timed and agree with Scribe's matched anchors.
 pub async fn time_song(
     singer: &Path,
     karaoke: Option<&Path>,
@@ -106,8 +126,21 @@ pub async fn time_song(
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
 ) -> Result<Map<String, Value>, String> {
+    time_song_at(singer, karaoke, verses, window, cached, None).await
+}
+
+async fn time_song_at(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    endpoint: Option<(&str, &str)>,
+) -> Result<Map<String, Value>, String> {
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
     let language = hebrew.then_some("heb");
+    let align_text = scribe::alignment_text(verses);
+    let lyrics_sha256 = sha256_bytes(align_text.as_bytes());
 
     let singer_sha256 = if window.is_none() {
         let path = singer.to_path_buf();
@@ -124,10 +157,22 @@ pub async fn time_song(
         (Some(hash), Some(c)) => try_reuse_transcript(c, hash, language),
         _ => None,
     };
+    let reused_forced = match (&singer_sha256, cached) {
+        (Some(hash), Some(c)) if reused.is_some() => {
+            try_reuse_forced_alignment(c, hash, &lyrics_sha256)
+        }
+        _ => None,
+    };
 
-    if reused.is_none() {
-        scribe::api_key().map_err(|e| e.0)?; // fail early, before any work
-    }
+    let api_creds: Option<(String, String)> = if reused.is_none() {
+        let (url, key) = match endpoint {
+            Some((u, k)) => (u.to_string(), k.to_string()),
+            None => (scribe::base_url(), scribe::api_key().map_err(|e| e.0)?),
+        };
+        Some((url, key))
+    } else {
+        None
+    };
 
     let karaoke_sha256 = match (window, karaoke) {
         (None, Some(k)) => {
@@ -198,15 +243,32 @@ pub async fn time_song(
     } else {
         scribe::extract_keyterms(verses)
     };
-    let transcript = match (reused, window) {
+    let (transcript, forced_alignment) = match (reused, window) {
         (Some((t, _)), None) => {
             crate::log::info("auto timing: reusing cached transcript (singer unchanged)");
-            t
+            (t, reused_forced)
         }
-        (_, None) => scribe::transcribe(singer, language, &keyterms)
-            .await
-            .map_err(|e| e.0)?,
+        (_, None) => {
+            let (base_url, key) = api_creds.as_ref().expect("api credentials checked");
+            let (scribe_res, forced_res) = tokio::join!(
+                scribe::transcribe_at(base_url, key, singer, language, &keyterms),
+                scribe::force_align_at(base_url, key, singer, &align_text),
+            );
+            let transcript = scribe_res.map_err(|e| e.0)?;
+            let forced = match forced_res {
+                Ok(fa) => Some(fa),
+                Err(e) => {
+                    crate::log::info(&format!(
+                        "auto timing: forced alignment unavailable, keeping Scribe ({})",
+                        e.0
+                    ));
+                    None
+                }
+            };
+            (transcript, forced)
+        }
         (_, Some((from, to))) => {
+            let (base_url, key) = api_creds.as_ref().expect("api credentials checked");
             // The same moment is `shift` seconds later in the karaoke recording than in the singer recording
             let (from, to) = (from - shift, to - shift);
             let path = singer.to_path_buf();
@@ -226,48 +288,121 @@ pub async fn time_song(
                 .map_err(|e| e.to_string())?;
             let clip_path = dir.path().join("verse.wav");
             std::fs::write(&clip_path, clip).map_err(|e| e.to_string())?;
-            let mut t = scribe::transcribe(&clip_path, language, &keyterms)
-                .await
-                .map_err(|e| e.0)?;
+            let (scribe_res, forced_res) = tokio::join!(
+                scribe::transcribe_at(base_url, key, &clip_path, language, &keyterms),
+                scribe::force_align_at(base_url, key, &clip_path, &align_text),
+            );
+            let mut t = scribe_res.map_err(|e| e.0)?;
             for w in t.words.iter_mut() {
                 w.start += clip_from;
                 w.end += clip_from;
             }
-            t
+            let forced = match forced_res {
+                Ok(mut fa) => {
+                    for w in fa.words.iter_mut() {
+                        w.start += clip_from;
+                        w.end += clip_from;
+                    }
+                    Some(fa)
+                }
+                Err(e) => {
+                    crate::log::info(&format!(
+                        "auto timing: forced alignment unavailable for verse clip, keeping Scribe ({})",
+                        e.0
+                    ));
+                    None
+                }
+            };
+            (t, forced)
         }
     };
-    let timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
+
+    let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
+    let mut timing_source = "scribe";
+    let timed = if scribe_timed.inserted.is_empty() {
+        if let Some(ref fa) = forced_alignment {
+            let fa_words = fa.to_words();
+            let check =
+                word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
+            crate::log::info(&format!(
+                "auto timing: forced alignment check accepted={} reason={} properly_timed={}/{} anchors={}/{} loss={:.3}",
+                check.accepted,
+                check.reason,
+                check.properly_timed,
+                check.total_words,
+                check.agreeing_anchors,
+                check.shared_anchors,
+                fa.loss,
+            ));
+            if check.accepted {
+                match word_timing::time_words(verses, &fa_words, shift, false) {
+                    Ok(fa_timed) => {
+                        timing_source = "forced_alignment";
+                        fa_timed
+                    }
+                    Err(_) => scribe_timed,
+                }
+            } else {
+                scribe_timed
+            }
+        } else {
+            scribe_timed
+        }
+    } else {
+        if forced_alignment.is_some() {
+            crate::log::info(
+                "auto timing: Scribe detected omitted repeats in lyrics, keeping Scribe result",
+            );
+        }
+        scribe_timed
+    };
 
     let mut extra = Map::new();
+    extra.insert("timing_source".into(), json!(timing_source));
     if reused_transcript {
         extra.insert("reused_transcript".into(), json!(true));
     } else {
-        extra.insert(
-            "usage".into(),
-            json!({
-                "provider": "elevenlabs",
-                "audio_seconds": transcript.audio_seconds,
-                "price_per_hour": scribe::price_per_hour(keyterms.len()),
-                "cost_usd": scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len())
-            }),
-        );
+        let scribe_cost = scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len());
+        let mut usage = json!({
+            "provider": "elevenlabs",
+            "audio_seconds": transcript.audio_seconds,
+            "price_per_hour": scribe::price_per_hour(keyterms.len()),
+            "cost_usd": scribe_cost
+        });
+        if forced_alignment.is_some() {
+            let fa_cost = scribe::forced_alignment_cost_usd(transcript.audio_seconds);
+            if let Some(obj) = usage.as_object_mut() {
+                obj.insert(
+                    "forced_alignment_price_per_hour".into(),
+                    json!(scribe::FORCED_ALIGNMENT_PRICE_PER_HOUR_USD),
+                );
+                obj.insert("forced_alignment_cost_usd".into(), json!(fa_cost));
+                obj.insert("cost_usd".into(), json!(scribe_cost + fa_cost));
+            }
+        }
+        extra.insert("usage".into(), usage);
     }
     extra.insert("offset_seconds".into(), json!(shift));
     // The untouched response, for the studio to save with the song (a single verse's clip is only a piece of the song)
     if window.is_none() {
-        extra.insert(
-            "transcript".into(),
-            json!({
-                "provider": "elevenlabs",
-                "model_id": "scribe_v2",
-                "language_code": language,
-                "singer_sha256": singer_sha256,
-                "karaoke_sha256": karaoke_sha256,
-                "sync_agreement": sync_agreement,
-                "offset_seconds": shift,
-                "response": transcript.raw
-            }),
-        );
+        let mut stored = json!({
+            "provider": "elevenlabs",
+            "model_id": "scribe_v2",
+            "language_code": language,
+            "singer_sha256": singer_sha256,
+            "karaoke_sha256": karaoke_sha256,
+            "sync_agreement": sync_agreement,
+            "offset_seconds": shift,
+            "response": transcript.raw
+        });
+        if let (Some(fa), Some(obj)) = (forced_alignment.as_ref(), stored.as_object_mut()) {
+            obj.insert("forced_alignment".into(), fa.raw.clone());
+            obj.insert(
+                "forced_alignment_lyrics_sha256".into(),
+                json!(lyrics_sha256),
+            );
+        }
+        extra.insert("transcript".into(), stored);
     }
     let mut out = word_timing::to_json(timed, extra);
     if let Some(Value::Array(list)) = out.get_mut("warnings") {
@@ -450,5 +585,225 @@ mod tests {
             out.get("transcript").and_then(|t| t.get("singer_sha256")),
             Some(&json!(s_hash))
         );
+    }
+
+    async fn start_mock_elevenlabs(
+        scribe_body: String,
+        forced_status: axum::http::StatusCode,
+        forced_body: String,
+    ) -> String {
+        use axum::{routing::post, Router};
+        let app = Router::new()
+            .route(
+                "/v1/speech-to-text",
+                post(move || {
+                    let body = scribe_body.clone();
+                    async move { body }
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(move || {
+                    let body = forced_body.clone();
+                    async move { (forced_status, body) }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test]
+    async fn parallel_forced_alignment_wins_when_vast_majority_properly_timed_and_caches() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        let verses = vec!["one two three four five six".to_string()];
+        // Scribe mishears "three" completely as "zzz" (so Scribe would interpolate "three" at ~1.9 instead of 2.6)
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 10.0,
+            "words": [
+                {"text": "one", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "two", "start": 1.5, "end": 1.9, "type": "word"},
+                {"text": "zzz", "start": 2.6, "end": 3.0, "type": "word"},
+                {"text": "four", "start": 3.1, "end": 3.5, "type": "word"},
+                {"text": "five", "start": 3.6, "end": 4.0, "type": "word"},
+                {"text": "six", "start": 4.1, "end": 4.5, "type": "word"}
+            ]
+        })
+        .to_string();
+        // Forced alignment gets every word right including "three" at 2.6
+        let forced_body = json!({
+            "loss": 0.11,
+            "words": [
+                {"text": "one", "start": 1.0, "end": 1.4, "loss": 0.1},
+                {"text": "two", "start": 1.5, "end": 1.9, "loss": 0.1},
+                {"text": "three", "start": 2.6, "end": 3.0, "loss": 0.12},
+                {"text": "four", "start": 3.1, "end": 3.5, "loss": 0.1},
+                {"text": "five", "start": 3.6, "end": 4.0, "loss": 0.1},
+                {"text": "six", "start": 4.1, "end": 4.5, "loss": 0.1}
+            ]
+        })
+        .to_string();
+
+        let url = start_mock_elevenlabs(scribe_body, axum::http::StatusCode::OK, forced_body).await;
+        let out = time_song_at(&singer, None, &verses, None, None, Some((&url, "test-key")))
+            .await
+            .unwrap();
+
+        assert_eq!(out.get("timing_source"), Some(&json!("forced_alignment")));
+        // "three" got its exact forced-alignment time 2.6 - 0.2 lead = 2.4
+        let words = out["lines"][0][0]["words"].as_array().unwrap();
+        assert_eq!(words[2]["start_time"], json!(2.4));
+        // Combined usage includes both Scribe + Forced Alignment
+        let usage = out.get("usage").unwrap();
+        assert_eq!(
+            usage.get("forced_alignment_price_per_hour"),
+            Some(&json!(scribe::FORCED_ALIGNMENT_PRICE_PER_HOUR_USD))
+        );
+        assert!(
+            usage["cost_usd"].as_f64().unwrap()
+                > usage["forced_alignment_cost_usd"].as_f64().unwrap()
+        );
+
+        // Re-running with the returned cached transcript reuses forced alignment with zero API calls
+        let cached = CachedTranscript {
+            value: out.get("transcript").unwrap().clone(),
+            allow_legacy_match: false,
+        };
+        let reused = time_song(&singer, None, &verses, None, Some(&cached))
+            .await
+            .unwrap();
+        assert_eq!(reused.get("reused_transcript"), Some(&json!(true)));
+        assert_eq!(
+            reused.get("timing_source"),
+            Some(&json!("forced_alignment"))
+        );
+        assert_eq!(reused["lines"][0][0]["words"][2]["start_time"], json!(2.4));
+    }
+
+    #[tokio::test]
+    async fn parallel_forced_alignment_falls_back_to_scribe_on_bad_alignment_or_http_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        let verses = vec!["one two three four five six".to_string()];
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 10.0,
+            "words": [
+                {"text": "one", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "two", "start": 1.5, "end": 1.9, "type": "word"},
+                {"text": "three", "start": 2.0, "end": 2.4, "type": "word"},
+                {"text": "four", "start": 2.5, "end": 2.9, "type": "word"},
+                {"text": "five", "start": 3.0, "end": 3.4, "type": "word"},
+                {"text": "six", "start": 3.5, "end": 3.9, "type": "word"}
+            ]
+        })
+        .to_string();
+        // Forced alignment drifted 5 seconds off Scribe's anchors -> must fall back to Scribe
+        let bad_forced_body = json!({
+            "loss": 0.9,
+            "words": [
+                {"text": "one", "start": 6.0, "end": 6.4, "loss": 0.9},
+                {"text": "two", "start": 6.5, "end": 6.9, "loss": 0.9},
+                {"text": "three", "start": 7.0, "end": 7.4, "loss": 0.9},
+                {"text": "four", "start": 7.5, "end": 7.9, "loss": 0.9},
+                {"text": "five", "start": 8.0, "end": 8.4, "loss": 0.9},
+                {"text": "six", "start": 8.5, "end": 8.9, "loss": 0.9}
+            ]
+        })
+        .to_string();
+
+        let url = start_mock_elevenlabs(
+            scribe_body.clone(),
+            axum::http::StatusCode::OK,
+            bad_forced_body,
+        )
+        .await;
+        let out = time_song_at(&singer, None, &verses, None, None, Some((&url, "test-key")))
+            .await
+            .unwrap();
+        assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
+        assert_eq!(out["timings"][0]["start_time"], json!(0.8));
+
+        // HTTP 500 on /v1/forced-alignment falls back cleanly to Scribe without charging FA cost
+        let err_url = start_mock_elevenlabs(
+            scribe_body,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"detail":{"message":"boom"}}"#.to_string(),
+        )
+        .await;
+        let out = time_song_at(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            Some((&err_url, "test-key")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
+        assert!(out["usage"].get("forced_alignment_cost_usd").is_none());
+    }
+
+    #[tokio::test]
+    async fn parallel_forced_alignment_keeps_scribe_when_omitted_repeats_are_detected() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        let v1 = "morning light shines across the open window";
+        let chorus = "remember to let her into your heart forever";
+        let v2 = "evening rain falls quietly along the empty street";
+        let mut scribe_words = Vec::new();
+        let mut push_phrase = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.4 * i as f64;
+                scribe_words.push(json!({"text": w, "start": s, "end": s + 0.3, "type": "word"}));
+            }
+        };
+        push_phrase(v1, 1.0);
+        push_phrase(chorus, 10.0);
+        push_phrase(v2, 20.0);
+        push_phrase(chorus, 30.0); // omitted from lyrics!
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 40.0,
+            "words": scribe_words
+        })
+        .to_string();
+
+        // Forced alignment only aligns the 3 written verses (cannot invent the omitted repeat)
+        let mut fa_words = Vec::new();
+        let mut push_fa = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.4 * i as f64;
+                fa_words.push(json!({"text": w, "start": s, "end": s + 0.3, "loss": 0.1}));
+            }
+        };
+        push_fa(v1, 1.0);
+        push_fa(chorus, 10.0);
+        push_fa(v2, 20.0);
+        let forced_body = json!({"loss": 0.1, "words": fa_words}).to_string();
+
+        let url = start_mock_elevenlabs(scribe_body, axum::http::StatusCode::OK, forced_body).await;
+        let out = time_song_at(
+            &singer,
+            None,
+            &[v1.to_string(), chorus.to_string(), v2.to_string()],
+            None,
+            None,
+            Some((&url, "test-key")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
+        assert_eq!(out["verses"].as_array().unwrap().len(), 4);
     }
 }
