@@ -336,14 +336,53 @@
                     <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
                     <span id="record-label">הקלט</span>
                   </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-record-undo" hidden title="שחזר את ההקלטה הקודמת לפני התיקון">
+                    <svg class="icon"><use href="#i-restart"/></svg>
+                    <span>בטל תיקון</span>
+                  </button>
                   <small class="derive-status" id="record-status"></small>
                 </div>
                 <label class="record-trim" id="record-trim-row" hidden>
                   <input type="checkbox" id="record-trim" checked>
                   <span id="record-trim-label"></span>
                 </label>
-                <div class="record-lyrics" id="record-lyrics" dir="auto" hidden></div>
-                <audio id="record-preview" controls hidden></audio>
+                <div class="record-preview-box" id="record-preview-box" hidden>
+                  <div class="record-preview-head">
+                    <span class="record-preview-title">האזנה להקלטה</span>
+                    <label class="record-mix-toggle">
+                      <input type="checkbox" id="record-preview-mix" checked>
+                      <span>השמע עם קריוקי</span>
+                    </label>
+                  </div>
+                  <audio id="record-preview" controls></audio>
+                  <audio id="record-preview-karaoke" hidden></audio>
+                </div>
+                <div class="record-slice-box" id="record-slice-box" hidden>
+                  <div class="record-slice-head">
+                    <span class="record-slice-title"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה מחדש של קטע</span></span>
+                    <small class="derive-status" id="record-slice-status"></small>
+                  </div>
+                  <div class="record-slice-track" id="record-slice-track" title="לחץ כדי לדלג לנקודה בשיר">
+                    <div class="record-slice-preroll" id="record-slice-preroll" hidden></div>
+                    <div class="record-slice-range" id="record-slice-range" hidden></div>
+                    <div class="record-slice-playhead" id="record-slice-playhead"></div>
+                  </div>
+                  <div class="record-slice-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-start" title="קבע את תחילת הקטע להקלטה מחדש לפי מיקום הנגן">
+                      <svg class="icon"><use href="#i-timer"/></svg><span>קבע התחלה מכאן</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-end" title="קבע את סוף הקטע (לא חובה — בלי סוף ההקלטה נמשכת עד עצירה)">
+                      <svg class="icon"><use href="#i-clock"/></svg><span>קבע סוף מכאן (לא חובה)</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-clear" hidden>
+                      <svg class="icon"><use href="#i-x"/></svg><span>נקה</span>
+                    </button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-record-slice" disabled>
+                      <svg class="icon"><use href="#i-mic"/></svg><span id="record-slice-btn-label">הקלט קטע</span>
+                    </button>
+                  </div>
+                  <small class="audio-option-help">עצור את הנגן רגע לפני הקטע שרוצים לתקן ולחץ "קבע התחלה". לפני תחילת ההקלטה יושמע הקריוקי בלבד ל-4 שניות כהקדמה.</small>
+                </div>
               </div>
 
               <!-- Singer-only mode: the karaoke version is made from this recording -->
@@ -1145,6 +1184,43 @@
       <div class="modal-footer">
         <span id="fa-review-footer-note" class="fa-footer-note"></span>
         <button type="button" class="btn btn-primary" id="fa-review-done">סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Focused Recording Overlay / Teleprompter (full song or time-slice punch-in) -->
+  <div class="modal-overlay" id="record-modal" role="dialog" aria-modal="true" aria-labelledby="rec-modal-title">
+    <div class="modal-content rec-modal">
+      <div class="rec-cue-banner phase-preparing" id="rec-modal-banner">
+        <div class="rec-cue-main">
+          <div class="rec-cue-badge" id="rec-modal-badge">
+            <span class="rec-cue-dot" id="rec-modal-dot"></span>
+            <span class="rec-cue-countdown" id="rec-modal-countdown" hidden></span>
+          </div>
+          <div class="rec-cue-copy">
+            <h3 class="rec-cue-title" id="rec-modal-title">מכין הקלטה…</h3>
+            <div class="rec-cue-sub" id="rec-modal-sub"></div>
+          </div>
+        </div>
+        <div class="rec-cue-actions">
+          <div class="rec-modal-meter" title="עוצמת מיקרופון">
+            <svg class="icon"><use href="#i-mic"/></svg>
+            <div class="progress rec-modal-level"><div class="progress-bar" id="rec-modal-level-bar"></div></div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-rec-modal-cancel">ביטול</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-rec-modal-stop">
+            <svg class="icon"><use href="#i-square"/></svg>
+            <span id="rec-modal-stop-label">עצור ושמור</span>
+          </button>
+        </div>
+        <div class="rec-cue-progress" aria-hidden="true">
+          <div class="rec-cue-progress-bar" id="rec-modal-progress-bar"></div>
+        </div>
+      </div>
+      <div class="rec-teleprompter" id="rec-modal-lyrics"></div>
+      <div class="rec-modal-footer">
+        <span class="rec-modal-info" id="rec-modal-info"></span>
+        <span class="rec-modal-hint">לחץ על שורה (או ↓ / רווח) לסימון המיקום שלך — לא חובה</span>
       </div>
     </div>
   </div>
