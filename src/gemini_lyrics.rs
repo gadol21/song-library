@@ -197,6 +197,7 @@ reliable lyrics of this song and copy its lyrics exactly as written there.
 The lyrics must contain no additional text:
 - no title, artist, credits, introduction, explanation or notes
 - no section labels such as [Chorus] or \"Verse 1\", and no chords
+- for Hebrew lyrics, do NOT add or keep niqqud (vowel points / ניקוד) or cantillation marks — output plain unvocalized Hebrew
 
 Formatting: group the lyrics into verses (stanzas, choruses, bridges), each verse a block of \
 consecutive lines:
@@ -216,9 +217,22 @@ If none of the pages has the lyrics of this song, answer with page 0 and empty l
     )
 }
 
-/// Tidy line endings and blank lines.
+/// Hebrew cantillation marks and vowel points (niqqud), excluding punctuation like maqaf (U+05BE).
+fn is_hebrew_niqqud(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'..='\u{05C2}'
+            | '\u{05C4}'..='\u{05C5}'
+            | '\u{05C7}'
+    )
+}
+
+/// Tidy line endings, blank lines, and strip any Hebrew niqqud marks.
 pub fn clean_lyrics(raw: &str) -> String {
-    let normalized = raw.replace("\r\n", "\n");
+    let without_niqqud: String = raw.chars().filter(|c| !is_hebrew_niqqud(*c)).collect();
+    let normalized = without_niqqud.replace("\r\n", "\n");
     let joined = normalized
         .split('\n')
         .map(|l| l.trim_end_matches(py::is_space))
@@ -385,6 +399,14 @@ mod tests {
         assert_eq!(
             clean_lyrics("שורה ראשונה  \r\nשורה שניה\n\n\n\nבית שני\n"),
             "שורה ראשונה\nשורה שניה\n\nבית שני"
+        );
+    }
+
+    #[test]
+    fn lyrics_cleanup_strips_hebrew_niqqud_only() {
+        assert_eq!(
+            clean_lyrics("אַרְצֵנוּ הַקְּטַנְטוֹנֶת\nבֵּית־סֵפֶר, ג׳ימבו, צַהַ״ל"),
+            "ארצנו הקטנטונת\nבית־ספר, ג׳ימבו, צה״ל"
         );
     }
 }
