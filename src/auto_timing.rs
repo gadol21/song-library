@@ -193,12 +193,17 @@ pub async fn time_song(
     }
 
     let reused_transcript = reused.is_some();
+    let keyterms = if reused_transcript {
+        Vec::new()
+    } else {
+        scribe::extract_keyterms(verses)
+    };
     let transcript = match (reused, window) {
         (Some((t, _)), None) => {
             crate::log::info("auto timing: reusing cached transcript (singer unchanged)");
             t
         }
-        (_, None) => scribe::transcribe(singer, language)
+        (_, None) => scribe::transcribe(singer, language, &keyterms)
             .await
             .map_err(|e| e.0)?,
         (_, Some((from, to))) => {
@@ -221,7 +226,7 @@ pub async fn time_song(
                 .map_err(|e| e.to_string())?;
             let clip_path = dir.path().join("verse.wav");
             std::fs::write(&clip_path, clip).map_err(|e| e.to_string())?;
-            let mut t = scribe::transcribe(&clip_path, language)
+            let mut t = scribe::transcribe(&clip_path, language, &keyterms)
                 .await
                 .map_err(|e| e.0)?;
             for w in t.words.iter_mut() {
@@ -237,7 +242,15 @@ pub async fn time_song(
     if reused_transcript {
         extra.insert("reused_transcript".into(), json!(true));
     } else {
-        extra.insert("usage".into(), json!({"provider": "elevenlabs", "audio_seconds": transcript.audio_seconds, "price_per_hour": scribe::PRICE_PER_HOUR_USD, "cost_usd": scribe::cost_usd(transcript.audio_seconds)}));
+        extra.insert(
+            "usage".into(),
+            json!({
+                "provider": "elevenlabs",
+                "audio_seconds": transcript.audio_seconds,
+                "price_per_hour": scribe::price_per_hour(keyterms.len()),
+                "cost_usd": scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len())
+            }),
+        );
     }
     extra.insert("offset_seconds".into(), json!(shift));
     // The untouched response, for the studio to save with the song (a single verse's clip is only a piece of the song)

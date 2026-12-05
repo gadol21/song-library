@@ -41,12 +41,27 @@ const MIN_ENDING_CHARACTERS: usize = 6;
 /// Below this share of the lyrics' words found in the recording, the recording is probably not this song
 const MIN_MATCH_SHARE: f64 = 0.6;
 
+/// Fold Hebrew final letters (sofiot) to their medial forms so split/merged words compare cleanly
+/// (e.g. "יום" + "הולדת" vs "יומולדת", "מם" + "נו" vs "ממנו").
+fn fold_char(c: char) -> char {
+    match c {
+        'ך' => 'כ',
+        'ם' => 'מ',
+        'ן' => 'נ',
+        'ף' => 'פ',
+        'ץ' => 'צ',
+        _ => c,
+    }
+}
+
 /// Lowercase letters and digits only: how words are compared between what was sung and the lyrics (so "Ain't", "Aint",
-/// "'Cause" and "cause," are the same as their counterparts, and so are Hebrew words with or without a geresh or niqqud).
+/// "'Cause" and "cause," are the same as their counterparts, and so are Hebrew words with or without a geresh, niqqud,
+/// or final-letter variation).
 fn normalize(word: &str) -> String {
     word.to_lowercase()
         .chars()
         .filter(|c| c.is_alphanumeric())
+        .map(fold_char)
         .collect()
 }
 
@@ -166,33 +181,199 @@ pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
     (0..words.len()).filter(|&k| !dropped[k]).collect()
 }
 
-/// Alignment scores. Words heard that are not in the lyrics cost little between verses (a repeated chorus the lyrics
-/// leave out, an intro, an outro) and much inside a verse, so a verse stays on one stretch of the recording instead of
-/// borrowing words from several repeats of the same chorus.
-const MATCH: i32 = 8;
-const MISMATCH: i32 = -4;
-const NOT_HEARD: i32 = -4;
-const EXTRA_INSIDE_VERSE: i32 = -5;
-const EXTRA_BETWEEN_VERSES: i32 = -2;
+/// Alignment scores (scaled x100 for deterministic integer DP). Words heard that are not in the lyrics cost little
+/// between verses (a repeated chorus the lyrics leave out, an intro, an outro) and much inside a verse, so a verse stays
+/// on one stretch of the recording instead of borrowing words from several repeats of the same chorus.
+const MATCH: i32 = 800;
+const MISMATCH: i32 = -400;
+const NOT_HEARD: i32 = -400;
+const EXTRA_INSIDE_VERSE: i32 = -500;
+const EXTRA_BETWEEN_VERSES: i32 = -200;
+/// Minimum character similarity for a 1:1 fuzzy match (requires at least 3 characters in the longer word so short
+/// unrelated words like "no"/"to" never match).
+const MIN_FUZZY_SIMILARITY: f64 = 0.60;
+/// Minimum character similarity for a 2:1 or 1:2 split/merge match.
+const MIN_MERGE_SIMILARITY: f64 = 0.75;
+/// Small penalty for 2:1 / 1:2 matches so exact 1:1 pairs always win when words were not split or merged.
+const MERGE_PENALTY: i32 = 150;
+
+/// How one lyric word was matched to the heard transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordMatch {
+    /// Matched directly to heard word `heard` (1:1 exact or fuzzy, or first word of a 2:1 merge).
+    /// `heard_end` is the inclusive last heard word consumed (`heard` for 1:1, `heard + 1` for 2:1).
+    Direct { heard: usize, heard_end: usize },
+    /// One of two lyric words matched together to a single heard word `heard` (1:2 split).
+    /// `weight_before` / `weight_total` is the character-length fraction through the heard word where this word starts.
+    Split {
+        heard: usize,
+        weight_before: usize,
+        weight_total: usize,
+    },
+}
+
+impl WordMatch {
+    /// The index of the (first) heard word this lyric word was matched to.
+    pub fn first_heard(self) -> usize {
+        match self {
+            WordMatch::Direct { heard, .. } | WordMatch::Split { heard, .. } => heard,
+        }
+    }
+}
+
+/// Character-level Levenshtein edit distance.
+fn levenshtein(a: &[char], b: &[char]) -> usize {
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+/// Similarity score mapped from `[0.5, 1.0]` to `[0, MATCH]` (so `1.0 -> 800`, `0.75 -> 400`, `0.60 -> 160`).
+fn fuzzy_match_score(similarity: f64) -> i32 {
+    ((2.0 * similarity - 1.0) * MATCH as f64).round() as i32
+}
+
+/// True when two normalized words are equal or close enough to count as the same word (handles minor Scribe typos).
+fn words_similar(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a == b {
+        return true;
+    }
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let max_len = ac.len().max(bc.len());
+    if max_len < 3 {
+        return false;
+    }
+    let diff = ac.len().abs_diff(bc.len());
+    if (diff as f64) > (1.0 - MIN_FUZZY_SIMILARITY) * max_len as f64 + 1e-9 {
+        return false;
+    }
+    let d = levenshtein(&ac, &bc);
+    1.0 - d as f64 / max_len as f64 >= MIN_FUZZY_SIMILARITY - 1e-9
+}
+
+/// Score a 1:1 pairing of heard word `a` and lyric word `b`, returning `(score, matched)`.
+fn score_1_1(a: &[char], b: &[char]) -> (i32, bool) {
+    if a.is_empty() || b.is_empty() {
+        return (MISMATCH, false);
+    }
+    if a == b {
+        return (MATCH, true);
+    }
+    let max_len = a.len().max(b.len());
+    if max_len < 3 {
+        return (MISMATCH, false);
+    }
+    let diff = a.len().abs_diff(b.len());
+    if (diff as f64) > (1.0 - MIN_FUZZY_SIMILARITY) * max_len as f64 + 1e-9 {
+        return (MISMATCH, false);
+    }
+    let d = levenshtein(a, b);
+    let sim = 1.0 - d as f64 / max_len as f64;
+    if sim >= MIN_FUZZY_SIMILARITY - 1e-9 {
+        (fuzzy_match_score(sim), true)
+    } else {
+        (MISMATCH, false)
+    }
+}
+
+/// Similarity between `part1 + part2` and `whole`, only when joining strictly improves over matching either part alone
+/// (so an extra word next to an already-matching word is never swallowed into a merge).
+fn merge_similarity(part1: &[char], part2: &[char], whole: &[char]) -> Option<f64> {
+    if part1.is_empty() || part2.is_empty() || whole.is_empty() {
+        return None;
+    }
+    let joined_len = part1.len() + part2.len();
+    let max_len = joined_len.max(whole.len());
+    if max_len < 3 {
+        return None;
+    }
+    let diff = joined_len.abs_diff(whole.len());
+    if (diff as f64) > (1.0 - MIN_MERGE_SIMILARITY) * max_len as f64 + 1e-9 {
+        return None;
+    }
+    let mut joined = Vec::with_capacity(joined_len);
+    joined.extend_from_slice(part1);
+    joined.extend_from_slice(part2);
+    let d = levenshtein(&joined, whole);
+    let sim = 1.0 - d as f64 / max_len as f64;
+    if sim < MIN_MERGE_SIMILARITY - 1e-9 {
+        return None;
+    }
+    if d < levenshtein(part1, whole) && d < levenshtein(part2, whole) {
+        Some(sim)
+    } else {
+        None
+    }
+}
+
+/// Score a 2:1 pairing (two heard words `a1, a2` for one lyric word `b`).
+fn score_2_1(a1: &[char], a2: &[char], b: &[char]) -> Option<i32> {
+    merge_similarity(a1, a2, b).map(|sim| fuzzy_match_score(sim) - MERGE_PENALTY)
+}
+
+/// Score a 1:2 pairing (one heard word `a` for two lyric words `b1, b2`).
+fn score_1_2(a: &[char], b1: &[char], b2: &[char]) -> Option<i32> {
+    merge_similarity(b1, b2, a).map(|sim| 2 * fuzzy_match_score(sim) - MERGE_PENALTY)
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Match11,
+    Mismatch11,
+    Match21,
+    Match12,
+    Extra,
+    NotHeard,
+}
 
 /// `align_verses` for lyrics that are one verse
 pub fn align(sung: &[String], lyrics: &[String]) -> Vec<Option<usize>> {
     align_verses(sung, lyrics, &vec![0; lyrics.len()])
 }
 
-/// Align the words that were sung to the lyrics' words (Needleman-Wunsch, scores above); `verse_of` is the verse of each
-/// lyrics word. Returns, per lyrics word, the index of the sung word matched to it.
+/// Align the words that were sung to the lyrics' words (Needleman-Wunsch with fuzzy 1:1 and 2:1 / 1:2 split/merge);
+/// `verse_of` is the verse of each lyrics word. Returns, per lyrics word, the index of the (first) sung word matched to it.
 pub fn align_verses(sung: &[String], lyrics: &[String], verse_of: &[usize]) -> Vec<Option<usize>> {
-    let x: Vec<String> = sung.iter().map(|w| normalize(w)).collect();
-    let y: Vec<String> = lyrics.iter().map(|w| normalize(w)).collect();
+    align_verses_detailed(sung, lyrics, verse_of)
+        .into_iter()
+        .map(|m| m.map(WordMatch::first_heard))
+        .collect()
+}
+
+/// Detailed Needleman-Wunsch alignment supporting exact/fuzzy 1:1, 2:1 (two heard words -> one lyric word),
+/// and 1:2 (one heard word -> two lyric words in the same verse).
+pub fn align_verses_detailed(
+    sung: &[String],
+    lyrics: &[String],
+    verse_of: &[usize],
+) -> Vec<Option<WordMatch>> {
+    let x: Vec<Vec<char>> = sung
+        .iter()
+        .map(|w| normalize(w).chars().collect())
+        .collect();
+    let y: Vec<Vec<char>> = lyrics
+        .iter()
+        .map(|w| normalize(w).chars().collect())
+        .collect();
     let (n, m) = (x.len(), y.len());
-    let pair = |i: usize, j: usize| {
-        if x[i] == y[j] && !y[j].is_empty() {
-            MATCH
-        } else {
-            MISMATCH
-        }
-    };
     // Cost of a heard word that has no lyrics word, when `j` lyrics words have been used
     let extra = |j: usize| {
         if j == 0 || j == m || verse_of[j] != verse_of[j - 1] {
@@ -202,32 +383,102 @@ pub fn align_verses(sung: &[String], lyrics: &[String], verse_of: &[usize]) -> V
         }
     };
     let mut score = vec![vec![0i32; m + 1]; n + 1];
-    for (i, row) in score.iter_mut().enumerate() {
-        row[0] = i as i32 * EXTRA_BETWEEN_VERSES;
+    let mut back = vec![vec![Step::Mismatch11; m + 1]; n + 1];
+    for i in 1..=n {
+        score[i][0] = i as i32 * EXTRA_BETWEEN_VERSES;
+        back[i][0] = Step::Extra;
     }
-    for (j, cell) in score[0].iter_mut().enumerate() {
-        *cell = j as i32 * NOT_HEARD;
+    for j in 1..=m {
+        score[0][j] = j as i32 * NOT_HEARD;
+        back[0][j] = Step::NotHeard;
     }
     for i in 1..=n {
         for j in 1..=m {
-            score[i][j] = (score[i - 1][j - 1] + pair(i - 1, j - 1))
-                .max(score[i - 1][j] + extra(j))
-                .max(score[i][j - 1] + NOT_HEARD);
+            let (s11, is_match) = score_1_1(&x[i - 1], &y[j - 1]);
+            let mut best = score[i - 1][j - 1] + s11;
+            let mut step = if is_match {
+                Step::Match11
+            } else {
+                Step::Mismatch11
+            };
+
+            if i >= 2 {
+                if let Some(s21) = score_2_1(&x[i - 2], &x[i - 1], &y[j - 1]) {
+                    let cand = score[i - 2][j - 1] + s21;
+                    if cand > best {
+                        best = cand;
+                        step = Step::Match21;
+                    }
+                }
+            }
+            if j >= 2 && verse_of[j - 2] == verse_of[j - 1] {
+                if let Some(s12) = score_1_2(&x[i - 1], &y[j - 2], &y[j - 1]) {
+                    let cand = score[i - 1][j - 2] + s12;
+                    if cand > best {
+                        best = cand;
+                        step = Step::Match12;
+                    }
+                }
+            }
+
+            let cand_extra = score[i - 1][j] + extra(j);
+            if cand_extra > best {
+                best = cand_extra;
+                step = Step::Extra;
+            }
+            let cand_not_heard = score[i][j - 1] + NOT_HEARD;
+            if cand_not_heard > best {
+                best = cand_not_heard;
+                step = Step::NotHeard;
+            }
+
+            score[i][j] = best;
+            back[i][j] = step;
         }
     }
     let mut out = vec![None; m];
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
-        if score[i][j] == score[i - 1][j - 1] + pair(i - 1, j - 1) {
-            if pair(i - 1, j - 1) == MATCH {
-                out[j - 1] = Some(i - 1);
+        match back[i][j] {
+            Step::Match11 => {
+                out[j - 1] = Some(WordMatch::Direct {
+                    heard: i - 1,
+                    heard_end: i - 1,
+                });
+                i -= 1;
+                j -= 1;
             }
-            i -= 1;
-            j -= 1;
-        } else if score[i][j] == score[i - 1][j] + extra(j) {
-            i -= 1;
-        } else {
-            j -= 1;
+            Step::Mismatch11 => {
+                i -= 1;
+                j -= 1;
+            }
+            Step::Match21 => {
+                out[j - 1] = Some(WordMatch::Direct {
+                    heard: i - 2,
+                    heard_end: i - 1,
+                });
+                i -= 2;
+                j -= 1;
+            }
+            Step::Match12 => {
+                let w1 = y[j - 2].len().max(1);
+                let w2 = y[j - 1].len().max(1);
+                let total = w1 + w2;
+                out[j - 2] = Some(WordMatch::Split {
+                    heard: i - 1,
+                    weight_before: 0,
+                    weight_total: total,
+                });
+                out[j - 1] = Some(WordMatch::Split {
+                    heard: i - 1,
+                    weight_before: w1,
+                    weight_total: total,
+                });
+                i -= 1;
+                j -= 2;
+            }
+            Step::Extra => i -= 1,
+            Step::NotHeard => j -= 1,
         }
     }
     out
@@ -334,14 +585,14 @@ pub struct Extra {
     pub kind: ExtraKind,
 }
 
-/// Length of the longest common subsequence
+/// Length of the longest common subsequence (using fuzzy word similarity so repeats with minor typos still match)
 fn lcs(a: &[String], b: &[String]) -> usize {
     let mut row = vec![0usize; b.len() + 1];
     for x in a {
         let mut diagonal = 0;
         for (j, y) in b.iter().enumerate() {
             let above = row[j + 1];
-            row[j + 1] = if x == y {
+            row[j + 1] = if words_similar(x, y) {
                 diagonal + 1
             } else {
                 row[j + 1].max(row[j])
@@ -393,13 +644,13 @@ fn tile_ending(run: &[String], tail: &[String]) -> Option<Vec<(usize, usize)>> {
 
 /// The stretches of heard words between matched lyrics words (or before the first / after the last) that no lyrics word
 /// was matched to, with what each one is. `heard` and `lyrics` are normalized words, `verse_of` the verse of each lyrics
-/// word, `matched` as `align_verses` returns it and `starts` the times the heard words start.
+/// word, `matched` as `align_verses_detailed` returns it and `starts` the times the heard words start.
 #[allow(clippy::too_many_arguments)]
 fn find_extras(
     heard: &[String],
     lyrics: &[String],
     verse_of: &[usize],
-    matched: &[Option<usize>],
+    matched: &[Option<WordMatch>],
     starts: &[f64],
     line_starts: &[Vec<usize>],
     min_extra: usize,
@@ -408,8 +659,16 @@ fn find_extras(
     let n = heard.len();
     let mut owner: Vec<Option<usize>> = vec![None; n];
     for (j, m) in matched.iter().enumerate() {
-        if let Some(s) = m {
-            owner[*s] = Some(j);
+        match m {
+            Some(WordMatch::Direct { heard, heard_end }) => {
+                for slot in &mut owner[*heard..=*heard_end] {
+                    *slot = Some(j);
+                }
+            }
+            Some(WordMatch::Split { heard, .. }) => {
+                owner[*heard] = Some(j);
+            }
+            None => {}
         }
     }
     let pairs: Vec<(usize, usize)> = (0..n).filter_map(|s| owner[s].map(|j| (j, s))).collect();
@@ -738,7 +997,7 @@ fn time_verses(
         .flat_map(|(v, verse)| std::iter::repeat_n(v, verse.iter().map(|l| l.len()).sum()))
         .collect();
     let sung: Vec<String> = kept.iter().map(|&k| transcript[k].text.clone()).collect();
-    let matched = align_verses(&sung, &lyrics, &verse_of);
+    let matched = align_verses_detailed(&sung, &lyrics, &verse_of);
     let found = matched.iter().filter(|m| m.is_some()).count();
     let mut warnings = Vec::new();
     if (found as f64) < MIN_MATCH_SHARE * lyrics.len() as f64 {
@@ -799,8 +1058,20 @@ fn time_verses(
         let words: Vec<String> = verse.iter().flatten().cloned().collect();
         let heard: Vec<Option<f64>> = (0..words.len())
             .map(|i| {
-                matched[k + i].map(|s| {
-                    (transcript[kept[s]].start + karaoke_minus_singer - LEAD_SECONDS).max(0.0)
+                matched[k + i].map(|m| {
+                    let start = match m {
+                        WordMatch::Direct { heard, .. } => transcript[kept[heard]].start,
+                        WordMatch::Split {
+                            heard,
+                            weight_before,
+                            weight_total,
+                        } => {
+                            let w = &transcript[kept[heard]];
+                            let span = (w.end - w.start).max(0.0);
+                            w.start + span * (weight_before as f64 / weight_total as f64)
+                        }
+                    };
+                    (start + karaoke_minus_singer - LEAD_SECONDS).max(0.0)
                 })
             })
             .collect();
@@ -1240,5 +1511,109 @@ mod tests {
         // The last verse was not sung at all
         assert!(timed.timings[2]["start_time"].is_null());
         assert_eq!(timed.verses, verses);
+    }
+
+    #[test]
+    fn fuzzy_matching_rescues_minor_typos_without_matching_short_unrelated_words() {
+        // Hebrew ktiv maleh ("ביוונים" vs "ביונים") and 2-edit 6-letter word ("המצפון" vs "הנצחון")
+        let sung = s("ביוונים נלחמנו המצפון");
+        let lyrics = s("ביונים נלחמנו הנצחון");
+        assert_eq!(align(&sung, &lyrics), vec![Some(0), Some(1), Some(2)]);
+
+        // Short 2-letter unrelated words ("no" vs "to") must not fuzzy-match
+        let sung = s("hello no world");
+        let lyrics = s("hello to world");
+        assert_eq!(align(&sung, &lyrics), vec![Some(0), None, Some(2)]);
+    }
+
+    #[test]
+    fn split_and_merged_words_keep_accurate_timestamps() {
+        // 2:1: Scribe split "שיר-החנוכה" into "שיר" + "החנוכה" and "יומולדת" into "יום" + "הולדת" (final ם folds to מ)
+        let verses = vec!["שיר-החנוכה יומולדת".to_string()];
+        let t = vec![
+            Word {
+                text: "שיר".into(),
+                start: 5.0,
+                end: 5.4,
+            },
+            Word {
+                text: "החנוכה".into(),
+                start: 5.5,
+                end: 6.2,
+            },
+            Word {
+                text: "יום".into(),
+                start: 8.0,
+                end: 8.3,
+            },
+            Word {
+                text: "הולדת".into(),
+                start: 8.4,
+                end: 9.0,
+            },
+        ];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        let words = timed.lines[0][0]["words"].as_array().unwrap();
+        assert_eq!(words[0]["start_time"], round2(5.0 - LEAD_SECONDS));
+        assert_eq!(words[1]["start_time"], round2(8.0 - LEAD_SECONDS));
+        assert!(timed.warnings.is_empty(), "{:?}", timed.warnings);
+
+        // 1:2: Scribe merged "every" (5) + "body" (4) into "everybody" (duration 0.9 s -> 5/9 of 0.9 = 0.5 s)
+        let verses = vec!["hello every body now".to_string()];
+        let t = vec![
+            Word {
+                text: "hello".into(),
+                start: 1.0,
+                end: 1.5,
+            },
+            Word {
+                text: "everybody".into(),
+                start: 2.0,
+                end: 2.9,
+            },
+            Word {
+                text: "now".into(),
+                start: 4.0,
+                end: 4.5,
+            },
+        ];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        let words = timed.lines[0][0]["words"].as_array().unwrap();
+        assert_eq!(words[1]["start_time"], round2(2.0 - LEAD_SECONDS));
+        assert_eq!(words[2]["start_time"], round2(2.5 - LEAD_SECONDS));
+        assert_eq!(words[3]["start_time"], round2(4.0 - LEAD_SECONDS));
+    }
+
+    #[test]
+    fn merge_never_swallows_extra_word_or_crosses_verse_boundary() {
+        // Extra "a" before exact "something": "something" must match index 1, not swallow index 0 into 2:1
+        let sung = s("a something");
+        let lyrics = s("something");
+        assert_eq!(align(&sung, &lyrics), vec![Some(1)]);
+
+        // 1:2 must never cross a verse boundary ("every" at end of verse 0 + "body" at start of verse 1)
+        let sung = s("everybody");
+        let lyrics = s("every body");
+        let detailed = align_verses_detailed(&sung, &lyrics, &[0, 1]);
+        assert!(detailed
+            .iter()
+            .all(|m| !matches!(m, Some(WordMatch::Split { .. }))));
+    }
+
+    #[test]
+    fn repeated_chorus_with_minor_scribe_typos_is_still_detected() {
+        let chorus = "remember to let her into your heart forever";
+        let v1 = "morning light shines across the open window";
+        let v2 = "evening rain falls quietly along the empty street";
+        let typo_chorus = "remembr to let her into your hart forevr";
+        let mut t = sing(v1, 0.0);
+        t.extend(sing(chorus, 10.0));
+        t.extend(sing(v2, 20.0));
+        t.extend(sing(typo_chorus, 30.0));
+        let verses = vec![v1.to_string(), chorus.to_string(), v2.to_string()];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        assert_eq!(timed.verses.len(), 4);
+        assert_eq!(timed.inserted.len(), 1);
+        assert_eq!(timed.timings[3]["start_time"], 29.8);
     }
 }
