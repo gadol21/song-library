@@ -2908,6 +2908,60 @@ main {
   margin-top: 0.2rem;
 }
 
+.ai-repeat-suggestions {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  padding: 0.7rem 0.85rem;
+  margin: 0.75rem 0;
+  font-size: 0.86rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  text-align: start;
+}
+
+.ai-repeat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ai-repeat-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.ai-repeat-title .icon {
+  margin-top: 0.15rem;
+  flex-shrink: 0;
+}
+
+.ai-repeat-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--warning-border);
+  color: var(--text);
+}
+
+.ai-repeat-item .btn,
+.ai-repeat-head .btn {
+  flex-shrink: 0;
+}
+
+.ai-repeat-hint {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
 /* Karaoke search results */
 .karaoke-choice {
   display: flex;

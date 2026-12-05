@@ -35,6 +35,32 @@ export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Li
   return timed;
 }
 
+/** A repeated verse (or verse ending) heard in the recording that is not written in the lyrics */
+export interface SuggestedRepeat {
+  after_verse: number | null;
+  source_verse: number;
+  from_line: number;
+  text: string;
+  start_time: number;
+  end_time: number;
+  heard: string;
+  message: string;
+}
+
+/**
+ * Returns a new list of verse texts with the chosen repeat suggestions inserted at their positions.
+ * Each repeat's `after_verse` is a 0-based index in `verseTexts`, or `null` to insert before the first verse.
+ */
+export function insertSuggestedRepeats(verseTexts: readonly string[], repeats: readonly Pick<SuggestedRepeat, "after_verse" | "text">[]): string[] {
+  const out: string[] = [];
+  for (const r of repeats) if (r.after_verse === null) out.push(r.text);
+  verseTexts.forEach((text, i) => {
+    out.push(text);
+    for (const r of repeats) if (r.after_verse === i) out.push(r.text);
+  });
+  return out;
+}
+
 /**
  * Where a verse is in the server's answer when it timed the whole song: repeats that the lyrics leave out come back as
  * extra verses, so the verse is further down by the ones inserted before it.

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Line, Verse } from "./types.ts";
-import { applyRetiming, applyTimings, positionAfterInsertions } from "./timing-results.ts";
+import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
 
 const verse = (id: number, text: string, start: number | null = null, end: number | null = null): Verse => ({ id, text, start_time: start, end_time: end });
 const lineOf = (text: string, start: number): Line => ({
@@ -35,6 +35,21 @@ test("every verse gets the times and words the server found", () => {
   assert.equal(verses[0]!.lines![0]!.text, "a b");
   assert.equal(verses[1]!.lines, undefined);
   assert.equal(verses[2]!.lines, undefined);
+});
+
+test("chosen repeat suggestions are inserted at their positions in order", () => {
+  const base = ["v1", "chorus", "v2"];
+  assert.deepEqual(insertSuggestedRepeats(base, []), base);
+  assert.deepEqual(insertSuggestedRepeats(base, [{ after_verse: 2, text: "chorus" }]), ["v1", "chorus", "v2", "chorus"]);
+  assert.deepEqual(
+    insertSuggestedRepeats(base, [
+      { after_verse: null, text: "intro" },
+      { after_verse: 0, text: "end1" },
+      { after_verse: 0, text: "end2" },
+      { after_verse: 2, text: "chorus" },
+    ]),
+    ["intro", "v1", "end1", "end2", "chorus", "v2", "chorus"],
+  );
 });
 
 test("a verse is further down by the verses inserted before it", () => {

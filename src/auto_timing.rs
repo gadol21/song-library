@@ -321,7 +321,7 @@ async fn time_song_at(
     let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
         let fa_words = fa.to_words();
         let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
-        let check = if scribe_timed.inserted.is_empty() {
+        let check = if scribe_timed.suggested_repeats.is_empty() {
             let c = word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
             crate::log::info(&format!(
                 "auto timing: forced alignment check accepted={} reason={} properly_timed={}/{} anchors={}/{} loss={:.3}",
@@ -833,6 +833,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
-        assert_eq!(out["verses"].as_array().unwrap().len(), 4);
+        assert_eq!(out["verses"].as_array().unwrap().len(), 3);
+        assert_eq!(out["suggested_repeats"].as_array().unwrap().len(), 1);
     }
 }
