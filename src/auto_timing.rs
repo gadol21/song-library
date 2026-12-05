@@ -363,11 +363,32 @@ async fn time_song_at(
     };
 
     let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
-    let omitted_repeats = !scribe_timed.suggested_repeats.is_empty();
     let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
         let fa_words = fa.to_words();
         let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
         let check = word_timing::evaluate_forced_alignment(verses, &fa_words, &transcript.words);
+        // Only treat Scribe's suggested repeats as genuinely omitted from the lyrics if they sit outside
+        // spans already cleanly timed by Forced Alignment (when Scribe mishears unusual words like
+        // Bet-language choruses, its unmatched stretches can falsely look like repeats of other verses).
+        let omitted_repeats = scribe_timed.suggested_repeats.iter().any(|rep| {
+            let (Some(rs), Some(re)) = (
+                rep.get("start_time").and_then(Value::as_f64),
+                rep.get("end_time").and_then(Value::as_f64),
+            ) else {
+                return true;
+            };
+            let covered_by_fa = fa_timed.timings.iter().enumerate().any(|(vi, t)| {
+                let (Some(vs), Some(ve)) = (
+                    t.get("start_time").and_then(Value::as_f64),
+                    t.get("end_time").and_then(Value::as_f64),
+                ) else {
+                    return false;
+                };
+                let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
+                ok_verse && vs < re && ve > rs
+            });
+            !covered_by_fa
+        });
         let accepted = if omitted_repeats {
             crate::log::info(
                 "auto timing: Scribe detected omitted repeats in lyrics, keeping Scribe result",
@@ -1054,5 +1075,64 @@ mod tests {
         assert_eq!(third.get("reused_transcript"), Some(&json!(true)));
         assert!(third.get("usage").is_none());
         assert!(third.get("timing_versions").is_some());
+    }
+
+    #[tokio::test]
+    async fn forced_alignment_ignores_bogus_scribe_repeat_overlapping_timed_verses() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        // Verse 1 uses invented Bet-language words that Scribe mishears as Verse 2's words,
+        // triggering a bogus suggested_repeat over Verse 1's exact time span.
+        let bet_chorus = "a-ba-ni-bi o-bo-he-bev a-ba-ni-bi o-bo-he-bev o-bo-te-bech";
+        let real_verse = "morning light shines across the open window";
+        let mut scribe_words = Vec::new();
+        let mut push_sc = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.5 * i as f64;
+                scribe_words.push(json!({"text": w, "start": s, "end": s + 0.4, "type": "word"}));
+            }
+        };
+        // Scribe mishears the Bet-language verse at 1.0..4.5 as if it were the real_verse!
+        push_sc(real_verse, 1.0);
+        push_sc(real_verse, 10.0);
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 20.0,
+            "words": scribe_words
+        })
+        .to_string();
+
+        // Forced alignment cleanly aligns both written verses at 1.0..4.5 and 10.0..13.5
+        let mut fa_words = Vec::new();
+        let mut push_fa = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.5 * i as f64;
+                fa_words.push(json!({"text": w, "start": s, "end": s + 0.4, "loss": 0.2}));
+            }
+        };
+        push_fa(bet_chorus, 1.0);
+        push_fa(real_verse, 10.0);
+        let forced_body = json!({"loss": 0.2, "words": fa_words}).to_string();
+
+        let url = start_mock_elevenlabs(scribe_body, axum::http::StatusCode::OK, forced_body).await;
+        let out = time_song_at(
+            &singer,
+            None,
+            &[bet_chorus.to_string(), real_verse.to_string()],
+            None,
+            None,
+            Some((&url, "test-key")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.get("timing_source"), Some(&json!("forced_alignment")));
+        assert_eq!(out["forced_alignment_quality"]["accepted"], json!(true));
+        assert_eq!(out["forced_alignment_quality"]["level"], json!("good"));
+        assert_eq!(
+            out["forced_alignment_quality"]["verses"][0]["status"],
+            json!("good")
+        );
     }
 }

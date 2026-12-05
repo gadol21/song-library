@@ -1388,6 +1388,7 @@ pub fn evaluate_forced_alignment(
 
     // Track per-word outcomes so we can aggregate per-line and per-verse quality accurately
     let mut word_valid = vec![false; lyrics.len()];
+    let mut word_fa_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
     let mut word_shared = vec![false; lyrics.len()];
     let mut word_agreed = vec![false; lyrics.len()];
 
@@ -1415,6 +1416,7 @@ pub fn evaluate_forced_alignment(
         if valid_time {
             properly_timed += 1;
             word_valid[j] = true;
+            word_fa_span[j] = Some((fa_start, fa_word.end.max(fa_start)));
             last_start = fa_start;
         }
         if let Some(sc_m) = sc_matched[j] {
@@ -1436,6 +1438,8 @@ pub fn evaluate_forced_alignment(
         let mut v_properly = 0usize;
         let mut v_shared = 0usize;
         let mut v_agreeing = 0usize;
+        let mut v_fa_start = f64::INFINITY;
+        let mut v_fa_end = f64::NEG_INFINITY;
         let mut non_empty_lines = 0usize;
         let mut unfitted_lines = Vec::new();
 
@@ -1452,6 +1456,10 @@ pub fn evaluate_forced_alignment(
                 l_total += 1;
                 if word_valid[idx] {
                     l_properly += 1;
+                    if let Some((s, e)) = word_fa_span[idx] {
+                        v_fa_start = v_fa_start.min(s);
+                        v_fa_end = v_fa_end.max(e);
+                    }
                 }
                 if word_shared[idx] {
                     l_shared += 1;
@@ -1495,9 +1503,19 @@ pub fn evaluate_forced_alignment(
             }
         }
 
+        // Scribe may misspell invented/foreign/fast words (e.g. Bet-language "א-ב-ני-בי") while still hearing
+        // singing at those exact timestamps. Only treat a verse as unheard when Scribe heard no vocals at all
+        // during the time span Forced Alignment assigned to it.
+        let scribe_heard_in_window = v_fa_start.is_finite()
+            && v_fa_end.is_finite()
+            && scribe
+                .iter()
+                .any(|w| w.end >= v_fa_start - 0.5 && w.start <= v_fa_end + 0.5);
+
         let v_timing_bad = v_total > 0 && v_properly * 2 < v_total;
         let v_anchor_bad = v_shared >= 2 && v_agreeing * 2 < v_shared;
-        let v_unheard = v_total >= 3 && v_shared == 0 && shared_anchors >= 3;
+        let v_unheard =
+            v_total >= 3 && v_shared == 0 && shared_anchors >= 3 && !scribe_heard_in_window;
         let all_lines_unfitted = non_empty_lines > 0 && unfitted_lines.len() == non_empty_lines;
 
         let (status, v_reason) = if v_timing_bad {
