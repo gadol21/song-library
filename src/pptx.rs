@@ -410,8 +410,7 @@ impl SlideXml {
         id
     }
 
-    /// Single-line lyrics box with zero insets, no wrapping, and no autofit so its bounding box tightly hugs the line
-    /// for smooth per-line Wipe animations while aligning pixel-for-pixel with its base copy.
+    /// Single-line lyrics box with zero insets, no wrapping, and no autofit so base and highlight align pixel-for-pixel.
     fn line_textbox(&mut self, b: (f64, f64, f64, f64), para: &str) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
@@ -423,6 +422,35 @@ impl SlideXml {
             y = inches(b.1),
             cx = inches(b.2),
             cy = inches(b.3),
+            p = para
+        ));
+        id
+    }
+
+    /// Highlight overlay box for a sharp `box(out)` vertical sweep: double the width of `base` (text pinned in the
+    /// right half via `lIns` for LTR, or left half via `rIns` for Hebrew RTL) so `box(out)` expands a single hard
+    /// vertical edge across the line with zero gradient, and tall enough that vertical clipping clears the letters
+    /// inside the leading padding strip before the first letter's ink begins.
+    fn box_highlight_textbox(&mut self, base: (f64, f64, f64, f64), rtl: bool, para: &str) -> u32 {
+        let (x, y, w, h) = base;
+        let hi_w = 2.0 * w;
+        let hi_h = (h * 32.0).min(54.0);
+        let hi_y = y + (h - hi_h) / 2.0;
+        let (hi_x, l_ins, r_ins) = if rtl {
+            (x, 0, inches(w))
+        } else {
+            (x - w, inches(w), 0)
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.shapes.push_str(&format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="TextBox {n}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="{l_ins}" tIns="0" rIns="{r_ins}" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>{p}</p:txBody></p:sp>"#,
+            id = id,
+            n = id - 1,
+            x = inches(hi_x),
+            y = inches(hi_y),
+            cx = inches(hi_w),
+            cy = inches(hi_h),
             p = para
         ));
         id
@@ -859,6 +887,10 @@ fn verse_timed_lines(verse: &Verse) -> Option<Vec<TimedLine>> {
     Some(out)
 }
 
+/// Minimum side padding fraction of a line's text width so `box(out)`'s vertical opening clears the full letter height
+/// before the horizontal sweep edge reaches the first letter's ink.
+const LINE_PAD_FRAC: f64 = 0.04;
+
 /// Tight bounding boxes `(left, top, width, height)` in inches for each line of a verse, centered vertically inside
 /// `VERSE_BOX` and horizontally around each line's measured width.
 fn line_boxes(lines: &[String], size_pt: f64) -> Vec<(f64, f64, f64, f64)> {
@@ -870,13 +902,14 @@ fn line_boxes(lines: &[String], size_pt: f64) -> Vec<(f64, f64, f64, f64)> {
     let box_h_in = line_h_in * 1.15;
     let total_h = step_in * (lines.len() - 1) as f64 + box_h_in;
     let top_y = VERSE_BOX.1 + (VERSE_BOX.3 - total_h) / 2.0;
-    let pad_in = size_pt * LINE_PAD_EM / 72.0;
+    let min_pad_in = size_pt * LINE_PAD_EM / 72.0;
     lines
         .iter()
         .enumerate()
         .map(|(i, line)| {
             let text_w_in = text_width_em(line) * size_pt / 72.0;
-            let box_w_in = (text_w_in + 2.0 * pad_in).clamp(0.1, VERSE_BOX.2);
+            let pad_in = (text_w_in * LINE_PAD_FRAC).max(min_pad_in);
+            let box_w_in = (text_w_in + 2.0 * pad_in).max(0.1);
             let box_x_in = VERSE_BOX.0 + (VERSE_BOX.2 - box_w_in) / 2.0;
             let box_y_in = top_y + i as f64 * step_in;
             (box_x_in, box_y_in, box_w_in, box_h_in)
@@ -936,10 +969,18 @@ fn build_tm_filter(segments: &[(f64, f64, f64, f64)]) -> Option<String> {
                 push_pt(&mut pts, ts, p0);
             }
         } else if p0 > EPS {
-            push_pt(&mut pts, ts, p0);
+            // Jump across the leading transparent padding strip immediately so the vertical edge begins right on word 0
+            let lead_t = if ts > EPS { ts } else { STEP.min(te) };
+            push_pt(&mut pts, lead_t, p0);
         }
         if te > pts.last().unwrap().0 + EPS {
-            push_pt(&mut pts, te, p1);
+            // Leave room for a final snap to (1.0, 1.0) if the last word finishes before the trailing padding edge
+            let end_t = if te >= 1.0 - EPS && p1 < 1.0 - EPS {
+                (1.0 - STEP).max(pts.last().unwrap().0 + STEP)
+            } else {
+                te
+            };
+            push_pt(&mut pts, end_t, p1);
         } else {
             let next_t = (pts.last().unwrap().0 + STEP).min(1.0);
             push_pt(&mut pts, next_t, p1);
@@ -1038,7 +1079,7 @@ fn line_wipe_plan(
     let total_bytes = line.text.len().max(1) as f64;
     let m = clamped.len();
     let mut segments = Vec::with_capacity(m);
-    for (k, &(bs, be, st, en)) in clamped.iter().enumerate() {
+    for &(bs, be, st, en) in &clamped {
         let (f0, f1) = if total_em > 0.0 {
             (
                 text_width_em(&line.text[..bs]) / total_em,
@@ -1047,16 +1088,8 @@ fn line_wipe_plan(
         } else {
             (bs as f64 / total_bytes, be as f64 / total_bytes)
         };
-        let p0 = if k == 0 {
-            0.0
-        } else {
-            (pad_frac + f0 * text_frac).clamp(0.0, 1.0)
-        };
-        let p1 = if k + 1 == m {
-            1.0
-        } else {
-            (pad_frac + f1 * text_frac).clamp(p0, 1.0)
-        };
+        let p0 = (pad_frac + f0 * text_frac).clamp(0.0, 1.0);
+        let p1 = (pad_frac + f1 * text_frac).clamp(p0, 1.0);
         let ts = ((st - t0) / dur).clamp(0.0, 1.0);
         let te = ((en - t0) / dur).clamp(ts, 1.0);
         segments.push((ts, te, p0, p1));
@@ -1081,11 +1114,11 @@ enum SlideEffect {
         spid: u32,
         grp_id: u32,
     },
-    Wipe {
+    /// Razor-sharp vertical sweep via `box(out)` on a double-width tall overlay box (`presetID="6" presetClass="entr"`)
+    Sweep {
         spid: u32,
         grp_id: u32,
         dur_ms: i64,
-        rtl: bool,
         tm_filter: Option<String>,
     },
 }
@@ -1247,23 +1280,30 @@ fn bookmark_song_slide(
                     space_before_pt: None,
                     line_spacing: None,
                 })?;
-                let hi_spid = s.line_textbox(geom, &hi_p);
-                verse_spids.push(hi_spid);
-                let grp_id = alloc_grp(&mut grp_counts, &mut builds, hi_spid);
-                let eff = if wipe.dur_ms >= MIN_WIPE_MS {
-                    SlideEffect::Wipe {
-                        spid: hi_spid,
-                        grp_id,
-                        dur_ms: wipe.dur_ms,
-                        rtl: wipe.rtl,
-                        tm_filter: wipe.tm_filter,
-                    }
+                let (hi_spid, eff) = if wipe.dur_ms >= MIN_WIPE_MS {
+                    let hi_spid = s.box_highlight_textbox(geom, wipe.rtl, &hi_p);
+                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, hi_spid);
+                    (
+                        hi_spid,
+                        SlideEffect::Sweep {
+                            spid: hi_spid,
+                            grp_id,
+                            dur_ms: wipe.dur_ms,
+                            tm_filter: wipe.tm_filter,
+                        },
+                    )
                 } else {
-                    SlideEffect::Show {
-                        spid: hi_spid,
-                        grp_id,
-                    }
+                    let hi_spid = s.line_textbox(geom, &hi_p);
+                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, hi_spid);
+                    (
+                        hi_spid,
+                        SlideEffect::Show {
+                            spid: hi_spid,
+                            grp_id,
+                        },
+                    )
                 };
+                verse_spids.push(hi_spid);
                 raw_cues.push((wipe.start_ms, 2, eff));
             }
         }
@@ -1329,24 +1369,19 @@ fn effect_xml(
             a = next(),
             b = next(),
         ),
-        SlideEffect::Wipe {
+        SlideEffect::Sweep {
             spid,
             grp_id,
             dur_ms,
-            rtl,
             tm_filter,
         } => {
-            // In PowerPoint OOXML: wipe(left) sweeps left-to-right (LTR), wipe(right) sweeps right-to-left (Hebrew RTL)
-            let (subtype, filter) = if *rtl {
-                (2, "wipe(right)")
-            } else {
-                (8, "wipe(left)")
-            };
+            // `box(out)` has a hard 1-pixel edge (unlike `wipe`, which adds a soft ~12.5% gradient that bleeds into the
+            // next word). Direction (LTR vs RTL) is encoded in `box_highlight_textbox`'s half-frame offset and inset.
             let tm_attr = tm_filter
                 .as_deref()
                 .map_or(String::new(), |f| format!(r#" tmFilter="{}""#, f));
             format!(
-                r#"<p:par><p:cTn id="{a}" presetID="22" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="{filter}"><p:cBhvr><p:cTn id="{c}" dur="{dur_ms}"{tm_attr}/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
+                r#"<p:par><p:cTn id="{a}" presetID="6" presetClass="entr" presetSubtype="32" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="box(out)"><p:cBhvr><p:cTn id="{c}" dur="{dur_ms}"{tm_attr}/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
                 a = next(),
                 b = next(),
                 c = next(),
@@ -2153,15 +2188,19 @@ mod tests {
         assert!(xml.contains("<p14:bmkTgt "));
         assert!(xml.contains("<mc:Fallback>"));
 
-        // Smooth wipes: LTR uses wipe(left), Hebrew RTL uses wipe(right), both carry tmFilter
-        assert!(xml.contains(r#"filter="wipe(left)""#));
-        assert!(xml.contains(r#"filter="wipe(right)""#));
+        // Smooth hard-edge sweeps via box(out) + tmFilter; LTR uses lIns>0 & rIns=0, Hebrew RTL uses lIns=0 & rIns>0
+        assert!(xml.contains(r#"filter="box(out)""#));
+        assert!(!xml.contains(r#"filter="wipe("#));
         assert!(xml.contains(r#"tmFilter="0,0;"#));
         assert!(!xml.contains("charRg"));
+        assert!(
+            xml.contains(r#"tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr>"#)
+        );
+        assert!(xml.contains(r#"lIns="0" tIns="0" rIns=""#));
 
         // Low shape count: 3 lines total => only 3 base + 3 highlight boxes (nowhere near 100+ boxes!)
-        let wipe_count = xml.matches(r#"presetID="22" presetClass="entr""#).count();
-        assert_eq!(wipe_count, 3);
+        let sweep_count = xml.matches(r#"presetID="6" presetClass="entr""#).count();
+        assert_eq!(sweep_count, 3);
 
         // Every <p:cTn id="..."> inside <mc:Choice> is unique
         let choice = xml
@@ -2205,7 +2244,7 @@ mod tests {
         )
         .unwrap();
         let exml = eslide.xml();
-        assert!(exml.contains(r#"filter="wipe(left)""#));
+        assert!(exml.contains(r#"filter="box(out)""#));
         assert!(!exml.contains("<p14:bmkLst>")); // single cue at t = 0 runs directly in mainSeq
     }
 
