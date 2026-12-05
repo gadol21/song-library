@@ -28,11 +28,12 @@ import {
   updateTimingLock,
 } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
-import type { SuggestedRepeat, VerseTiming } from "./timing-results.ts";
+import type { SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -53,6 +54,8 @@ interface TimingResponse {
   suggested_repeats?: SuggestedRepeat[];
   transcript?: unknown;
   reused_transcript?: boolean;
+  timing_source?: TimingSource;
+  timing_versions?: TimingVersions;
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
@@ -83,6 +86,61 @@ function renderSuggestedRepeats(repeats: readonly SuggestedRepeat[]): SafeHtml {
     </div>`;
 }
 
+const TIMING_SOURCE_LABELS: Record<TimingSource, string> = {
+  forced_alignment: "התאמה ישירה",
+  scribe: "תמלול (Scribe)",
+};
+
+/** Clears the cached alternative timing versions (e.g. when audio, lyrics, or song changes) */
+export function clearTimingVersions(): void {
+  studio.timingVersions = null;
+  studio.activeTimingSource = null;
+  studio.recommendedTimingSource = null;
+  updateTimingSourceUi();
+}
+
+/** Shows the Forced Alignment / Scribe switcher bar whenever both versions are available */
+export function updateTimingSourceUi(): void {
+  const bar = $("timing-source-bar");
+  const versions = studio.timingVersions;
+  const available = !!(versions?.forced_alignment && versions?.scribe && studio.activeTimingSource);
+  bar.hidden = !available;
+  if (!available) return;
+  const active = studio.activeTimingSource!;
+  const forcedBtn = $("btn-source-forced");
+  const scribeBtn = $("btn-source-scribe");
+  forcedBtn.classList.toggle("active", active === "forced_alignment");
+  forcedBtn.setAttribute("aria-pressed", String(active === "forced_alignment"));
+  scribeBtn.classList.toggle("active", active === "scribe");
+  scribeBtn.setAttribute("aria-pressed", String(active === "scribe"));
+  const rec = studio.recommendedTimingSource;
+  $("timing-source-note").textContent = rec ? `מומלץ אוטומטית: ${TIMING_SOURCE_LABELS[rec]}` : "";
+}
+
+/** Instantly switches between the Forced Alignment and Scribe v2 timing results with zero API calls */
+function switchTimingSource(source: TimingSource): void {
+  const version = studio.timingVersions?.[source];
+  if (!version || studio.activeTimingSource === source) return;
+  const currentTexts = studio.verses.map((v) => v.text);
+  const textsChanged = version.verses.length !== currentTexts.length || version.verses.some((t, i) => t !== currentTexts[i]);
+  if (textsChanged) {
+    $("song-raw-lyrics").value = version.verses.join("\n\n");
+    syncVersesFromLyrics();
+  }
+  applyTimings(studio.verses, version.timings, version.lines);
+  studio.activeTimingSource = source;
+  studio.selectedWord = null;
+  studio.expandedVerseId = null;
+  studio.tapProgress = null;
+  studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+  renderVersesList();
+  updateLivePreview($("studio-audio").currentTime);
+  updateTimingSourceUi();
+  void refreshTranscriptReview();
+  scheduleSongSave(true);
+  showToast(`הוחלף לתזמון לפי ${TIMING_SOURCE_LABELS[source]}`, "info");
+}
+
 // Shared by every AI timing option: checks, progress dialog, applying the result, showing the cost.
 // sendRequest(verseTexts) must return the fetch Response of the option's API call.
 async function runAiTiming(
@@ -111,6 +169,7 @@ async function runAiTiming(
 
     if (data.transcript) {
       studio.transcript = data.transcript;
+      studio.transcriptFresh = true;
       updateTimingHint();
     }
     const notes = [...data.warnings];
@@ -118,8 +177,19 @@ async function runAiTiming(
     let timed = 0;
     if (!edited) {
       timed = applyTimings(studio.verses, data.timings, data.lines);
+      if (data.timing_versions?.forced_alignment && data.timing_versions?.scribe) {
+        studio.timingVersions = data.timing_versions;
+        studio.activeTimingSource = data.timing_source ?? "scribe";
+        studio.recommendedTimingSource = studio.activeTimingSource;
+      } else {
+        studio.timingVersions = null;
+        studio.activeTimingSource = null;
+        studio.recommendedTimingSource = null;
+      }
+      updateTimingSourceUi();
     } else {
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
+      clearTimingVersions();
     }
     if (timed > 0) {
       studio.timingNeeded = false;
@@ -130,6 +200,7 @@ async function runAiTiming(
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
     void refreshTranscriptReview(true);
+    if (timed > 0 || data.transcript) scheduleSongSave(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
     if (repeats.length > 0) pendingRepeats = { sentTexts, items: repeats };
@@ -139,12 +210,18 @@ async function runAiTiming(
       : data.cost
         ? renderAiCost(data.cost)
         : renderTranscriptionUsage(data.usage);
+    const sourceNote =
+      data.timing_source === "forced_alignment"
+        ? "התזמון מבוסס על התאמה ישירה למילים (Forced Alignment) לאחר שרוב המילים תוזמנו בהצלחה."
+        : "התזמון מבוסס על תמלול של גרסת הזמר.";
+    const switchHint =
+      studio.timingVersions?.forced_alignment && studio.timingVersions?.scribe ? " אפשר להחליף בכל רגע בין ההתאמה הישירה לתמלול (Scribe) בסרגל שמעל הנגן." : "";
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${renderAiWarnings(notes)}
       ${renderSuggestedRepeats(repeats)}
-      <p class="ai-note">התזמון מבוסס על תמלול של גרסת הזמר. כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
       ${usageBlock}
     `);
   } catch (err) {
@@ -173,11 +250,16 @@ async function applySuggestedRepeats(target: string): Promise<void> {
 // ---------- Automatic timing of the words ----------
 export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", () => void autoTimeWords());
+  $("btn-source-forced").addEventListener("click", () => switchTimingSource("forced_alignment"));
+  $("btn-source-scribe").addEventListener("click", () => switchTimingSource("scribe"));
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
   });
-  $("song-raw-lyrics").addEventListener("input", updateTimingHint);
+  $("song-raw-lyrics").addEventListener("input", () => {
+    clearTimingVersions();
+    updateTimingHint();
+  });
   // The dialog shared by every AI feature
   $("ai-modal-close").addEventListener("click", () => {
     pendingRepeats = null;
@@ -188,6 +270,7 @@ export function setupAutoTiming(): void {
     if (!btn) return;
     void applySuggestedRepeats(btn.dataset.addRepeat!);
   });
+  updateTimingSourceUi();
   updateAudioUi();
 }
 
@@ -301,6 +384,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       studio.tapProgress = null;
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      scheduleSongSave(true);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
     if (data.transcript) {
@@ -318,9 +402,10 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
   }
 }
 
-// ---------- AI lyrics search (Gemini + Google Search) ----------
+// ---------- Lyrics search (primary: Shironet / Genius; fallback: Gemini AI) ----------
 export function updateAiLyricsButton(): void {
   const ready = !!($("song-title").value.trim() && $("song-artist").value.trim());
+  $("btn-find-lyrics").disabled = !ready;
   $("btn-ai-lyrics").disabled = !ready;
   $("ai-lyrics-hint").hidden = ready;
   $("btn-ai-karaoke").disabled = !ready;
@@ -339,7 +424,8 @@ export function setupAiLyrics(): void {
   for (const id of ["song-title", "song-artist"] as const) {
     $(id).addEventListener("input", updateAiLyricsButton);
   }
-  $("btn-ai-lyrics").addEventListener("click", findLyricsWithAi);
+  $("btn-find-lyrics").addEventListener("click", findLyrics);
+  $("btn-ai-lyrics").addEventListener("click", () => findLyricsWithAi(false));
   for (const target of ["karaoke", "singer"] as const) {
     const search = VERSION_SEARCHES[target];
     $(search.button).addEventListener("click", () => findVersion(target));
@@ -350,9 +436,15 @@ export function setupAiLyrics(): void {
       }
     });
   }
-  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it
+  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it;
+  // clicking the AI fallback button after a direct lyrics search failed runs the AI lyrics search instead.
   $("ai-modal-result").addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest<HTMLElement>("[data-source-url]");
+    const targetEl = e.target as Element;
+    if (targetEl.closest("[data-fallback-ai-lyrics]")) {
+      void findLyricsWithAi(true);
+      return;
+    }
+    const btn = targetEl.closest<HTMLElement>("[data-source-url]");
     if (!btn) return;
     const target = btn.dataset.sourceTarget as SearchTarget;
     const url = btn.dataset.sourceUrl!;
@@ -422,7 +514,7 @@ export async function findVersion(target: SearchTarget): Promise<void> {
   }
 }
 
-async function findLyricsWithAi(): Promise<void> {
+async function findLyrics(): Promise<void> {
   const title = $("song-title").value.trim();
   const artist = $("song-artist").value.trim();
   if (!title || !artist) return;
@@ -430,15 +522,52 @@ async function findLyricsWithAi(): Promise<void> {
   if (box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
 
   setAiDialogText(AI_DIALOG_LYRICS);
-  showAiProgress(`מחפש ב-Google את המילים של "${title}" של ${artist}...`);
+  showAiProgress(`מחפש בשירונט וב-Genius את המילים של "${title}" של ${artist}...`);
+  try {
+    const res = await sendJson("/api/find-lyrics", "POST", { title, artist });
+    if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
+    const data: { lyrics: string; source_url?: string; source_name?: string; matched_title?: string; matched_artist?: string } = await res.json();
+
+    box.value = data.lyrics;
+    clearTimingVersions();
+    syncVersesFromLyrics();
+    updateSongThemeUi();
+    const sourceLabel = data.source_name || (data.source_url ? new URL(data.source_url).hostname.replace(/^www\./, "") : "");
+    const matched = data.matched_title ? html` — <span dir="auto">${data.matched_title}${data.matched_artist ? ` (${data.matched_artist})` : ""}</span>` : "";
+    showAiResult(html`
+      <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
+      ${data.source_url ? html`<p class="ai-note">מקור: <a href="${data.source_url}" target="_blank" rel="noopener">${sourceLabel}</a>${matched}</p>` : ""}
+      <p class="ai-note">המילים חולצו ישירות מהאתר (ללא בינה מלאכותית, חינם). מומלץ לוודא שזה השיר והגרסה הנכונים.</p>
+    `);
+  } catch (err) {
+    showAiResult(html`
+      <p class="result-status error">${icon("x-circle")} ${(err as Error).message}</p>
+      <div class="ai-fallback-action">
+        <button type="button" class="btn btn-sm btn-secondary" data-fallback-ai-lyrics="1">${icon("sparkles")}<span>נסה לחפש עם AI</span></button>
+      </div>
+    `);
+  }
+}
+
+async function findLyricsWithAi(skipConfirm: boolean): Promise<void> {
+  const title = $("song-title").value.trim();
+  const artist = $("song-artist").value.trim();
+  if (!title || !artist) return;
+  const box = $("song-raw-lyrics");
+  if (!skipConfirm && box.value.trim() && !confirm("המילים הקיימות יוחלפו במילים שנמצאו. להמשיך?")) return;
+
+  setAiDialogText(AI_DIALOG_LYRICS);
+  showAiProgress(`מחפש ב-Google עם AI את המילים של "${title}" של ${artist}...`);
   try {
     const res = await sendJson("/api/ai/find-lyrics", "POST", { title, artist });
     if (!res.ok) throw new Error(await errorDetail(res, "חיפוש המילים נכשל"));
     const data: { lyrics: string; source_url?: string; cost: AiCost } = await res.json();
 
     box.value = data.lyrics;
+    clearTimingVersions();
     syncVersesFromLyrics();
     updateSongThemeUi();
+    scheduleSongSave(true);
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
       ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}

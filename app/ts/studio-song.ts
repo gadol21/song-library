@@ -1,27 +1,124 @@
-// The song in the studio as a whole: saving it, opening a saved one, starting a new one.
-import { $ } from "./dom.ts";
+// The song in the studio as a whole: autosaving it as it is edited, opening a saved one, starting a new one.
+import { errorDetail } from "./api.ts";
 import { noColors, validBrightness, validHex } from "./colors.ts";
+import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
+import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { songTheme } from "./songs.ts";
-import { studio } from "./state.ts";
-import { updateAiLyricsButton } from "./studio-ai.ts";
+import { app, studio } from "./state.ts";
+import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
-import { syncFilePicker } from "./studio.ts";
-import { resetRecordingUi } from "./studio-recording.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { resetRecordingUi } from "./studio-recording.ts";
 import { updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { syncFilePicker } from "./studio.ts";
 import { showToast } from "./toast.ts";
+import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
 import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
-import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { updateConvertBanner } from "./video-import.ts";
 
 const COLOR_KEYS: ColorKey[] = ["bg_color", "text_color", "title_color", "glow_color", "light_color"];
 
-/** Checks that the song can be saved; says what is wrong (and returns false) when it cannot */
+const AUTOSAVE_DEBOUNCE_MS = 600;
+const AUTOSAVE_MAX_WAIT_MS = 4000;
+
+type SongSaveStatus = "new" | "pending" | "saved" | "error" | "converting";
+
+let studioSessionId = 0;
+let songSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let songMaxWaitTimer: ReturnType<typeof setTimeout> | undefined;
+let songDirty = false;
+let songSaveChain: Promise<Song | null> = Promise.resolve(null);
+
+export function setSongSaveStatus(state: SongSaveStatus): void {
+  const el = document.getElementById("studio-save-status");
+  if (!el) return;
+  const texts: Record<SongSaveStatus, string> = {
+    new: "שיר חדש · יישמר אוטומטית",
+    pending: "שומר...",
+    saved: "נשמר אוטומטית",
+    error: "השמירה נכשלה, ננסה שוב בשינוי הבא",
+    converting: "המרת סרטון · תישמר בלחיצה על שמור",
+  };
+  el.textContent = texts[state] || "";
+  el.classList.toggle("error", state === "error");
+}
+
+function clearSaveTimers(): void {
+  clearTimeout(songSaveTimer);
+  clearTimeout(songMaxWaitTimer);
+  songSaveTimer = undefined;
+  songMaxWaitTimer = undefined;
+}
+
+/** Cancels any pending debounced autosave (used when resetting the studio) */
+export function cancelPendingSongSave(): void {
+  clearSaveTimers();
+  songDirty = false;
+}
+
+function isSongSaveable(): boolean {
+  return canAutosaveSong({
+    convertingVideoSong: studio.convertingVideoSong,
+    hasExistingSong: !!studio.song,
+    hasLyrics: studio.verses.length > 0 || !!$("song-raw-lyrics").value.trim(),
+    hasKaraoke: studioHasKaraoke(),
+    hasSinger: studioHasSinger(),
+    hasBackground: !!studio.background,
+  });
+}
+
+/**
+ * Marks the song in the studio as modified and schedules an automatic save.
+ * Pass `immediate = true` after major milestones (recording finished, audio loaded, AI timing/lyrics/background)
+ * so the work hits disk right away.
+ */
+export function scheduleSongSave(immediate = false): void {
+  if (studio.convertingVideoSong) {
+    setSongSaveStatus("converting");
+    return;
+  }
+  songDirty = true;
+  if (immediate) {
+    if (isSongSaveable()) setSongSaveStatus("pending");
+    void flushSongSave();
+    return;
+  }
+  if (isSongSaveable()) setSongSaveStatus("pending");
+  clearTimeout(songSaveTimer);
+  songSaveTimer = setTimeout(() => void flushSongSave(), AUTOSAVE_DEBOUNCE_MS);
+  if (!songMaxWaitTimer) {
+    songMaxWaitTimer = setTimeout(() => void flushSongSave(), AUTOSAVE_MAX_WAIT_MS);
+  }
+}
+
+/** Flushes any pending autosave now; resolves once every queued save has finished */
+export function flushSongSave(): Promise<Song | null> {
+  clearSaveTimers();
+  if (songDirty && !studio.convertingVideoSong) {
+    songDirty = false;
+    const sid = studioSessionId;
+    songSaveChain = songSaveChain.then(() => persistSong(sid, { interactive: false, applyCut: false, validate: false }));
+  }
+  return songSaveChain;
+}
+
+/** Saves the current song immediately through the autosave chain and resolves to the saved song (or null on failure) */
+export function saveSongNow(): Promise<Song | null> {
+  if (studio.convertingVideoSong) {
+    setSongSaveStatus("converting");
+    return Promise.resolve(null);
+  }
+  songDirty = true;
+  if (isSongSaveable()) setSongSaveStatus("pending");
+  return flushSongSave();
+}
+
+/** Checks that the song is complete for explicit save / export; says what is wrong (and returns false) when it is not */
 function songIsReadyToSave(title: string): boolean {
   if (!title) {
     showToast("נא להזין שם שיר", "error");
@@ -46,13 +143,6 @@ function songIsReadyToSave(title: string): boolean {
   return true;
 }
 
-/** Where the karaoke audio is cut when saving: the singer stopped early and the "cut the song" box is ticked */
-function trimSecondsToSave(): number | null {
-  const seconds = studio.recordingTrimSeconds;
-  if (seconds === null || !studio.singerRecorded || studio.recordingStale || !$("record-trim").checked) return null;
-  return seconds;
-}
-
 /** The song as the studio sends it (what is left undefined is not sent) */
 function songToSave(title: string, artist: string, newDuration: number | null): Record<string, unknown> {
   return {
@@ -67,7 +157,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     glow_color: studio.theme === "aurora" ? studio.colors.glow_color || undefined : undefined,
     light_color: studio.theme === "spotlight" ? studio.colors.light_color || undefined : undefined,
     stage_brightness: studio.theme === "spotlight" && studio.brightness !== null ? studio.brightness : undefined,
-    background_text_color: studio.theme === "ai" && studio.background && studio.background.textColor ? studio.background.textColor : undefined,
+    background_text_color: studio.background && studio.background.textColor ? studio.background.textColor : undefined,
     theme_prompt: $("theme-prompt").value.trim() || undefined,
     youtube_url: studio.youtubeUrl || undefined,
     singer_youtube_url: studio.singerUrl || undefined,
@@ -75,29 +165,59 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     karaoke_from_singer: studio.karaokeDerived || undefined,
     singer_recorded: (studio.singerRecorded && !studio.recordingStale) || undefined,
     convert_from_video: studio.convertingVideoSong || undefined,
-    duration: newDuration ?? ($("studio-audio").duration || studio.verses[studio.verses.length - 1]!.start_time! + 6.0),
+    duration: songDurationForSave(newDuration, $("studio-audio").duration, studio.verses, studio.song?.duration),
     verses: studio.verses,
   };
 }
 
-export async function saveCurrentSong(redirect = true): Promise<Song | null> {
-  syncVersesFromLyrics(); // apply any edit still waiting for the delay
-  const title = $("song-title").value.trim();
-  const artist = $("song-artist").value.trim();
-  if (!songIsReadyToSave(title)) return null;
+interface PersistOptions {
+  interactive: boolean;
+  applyCut: boolean;
+  validate: boolean;
+}
 
-  // A cut made by hand wins over the one that follows the recording (the box for that one is off while this one is set)
-  const cut = cutToSave();
-  const trimSeconds = cut ? null : trimSecondsToSave();
-  // Recorded on the full-length version kept beside a cut one, and not cut again: the full one is the song's audio again
-  const restoreFull =
-    trimSeconds === null &&
-    studio.singerRecorded &&
-    !studio.recordingStale &&
-    !!studio.singerFile &&
-    !studio.karaokeFile &&
-    !!studio.song?.has_full_audio &&
-    !studio.song.audio_trim_start;
+async function persistSong(sessionId: number, options: PersistOptions): Promise<Song | null> {
+  if (sessionId !== studioSessionId) return null;
+  syncVersesFromLyrics(); // apply any edit still waiting for the delay
+
+  if (!options.interactive) {
+    if (!isSongSaveable()) {
+      setSongSaveStatus(studio.convertingVideoSong ? "converting" : "new");
+      return null;
+    }
+  } else if (options.validate) {
+    const typedTitle = $("song-title").value.trim();
+    if (!songIsReadyToSave(typedTitle)) return null;
+  }
+
+  const title =
+    options.interactive && options.validate
+      ? $("song-title").value.trim()
+      : fallbackTitle($("song-title").value, studio.song?.title, [studio.karaokeFile?.name, studio.singerFile?.name]);
+  const artist = $("song-artist").value.trim();
+
+  // Manual cut is only applied when asked for explicitly (never mid-autosave while adjusting edges)
+  const cut = options.applyCut ? cutToSave() : null;
+  const { trimTo: trimSeconds, restoreFull } = recordingTrimAction({
+    recordingTrimSeconds: studio.recordingTrimSeconds,
+    recordingTrimApplied: studio.recordingTrimApplied,
+    trimChecked: $("record-trim").checked,
+    singerRecorded: studio.singerRecorded,
+    recordingStale: studio.recordingStale,
+    hasNewSingerFile: !!studio.singerFile,
+    hasNewKaraokeFile: !!studio.karaokeFile,
+    hasFullAudio: !!studio.song?.has_full_audio,
+    audioTrimStart: studio.song?.audio_trim_start ?? 0,
+    applyingManualCut: !!cut,
+  });
+
+  // Snapshot in-memory blobs before the async request so newer files chosen mid-save are never cleared
+  const sentKaraokeFile = studio.karaokeFile;
+  const sentSingerFile = studio.singerFile;
+  const sentTranscript = studio.transcript;
+  const sentBackground = studio.background;
+  const sentBackgroundBase64 = sentBackground?.base64 ?? null;
+
   const formData = new FormData();
   const duration = $("studio-audio").duration;
   const newDuration = cut ? (cut.to ?? duration) - cut.from : trimSeconds;
@@ -108,44 +228,72 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
   }
   if (trimSeconds !== null) formData.append("trim_audio_to", String(trimSeconds));
   if (restoreFull) formData.append("restore_full_audio", "1");
-  if (studio.karaokeFile) {
-    formData.append("audio_file", studio.karaokeFile);
+  if (sentKaraokeFile) {
+    formData.append("audio_file", sentKaraokeFile);
   }
   // The singer version is always kept with the song, so it need not be found again when editing
-  if (studio.singerFile) {
-    formData.append("singer_file", studio.singerFile);
+  if (sentSingerFile) {
+    formData.append("singer_file", sentSingerFile);
   }
-  if (studio.theme === "ai" && studio.background && studio.background.base64) {
-    formData.append("background_png", studio.background.base64);
+  if (sentBackgroundBase64) {
+    formData.append("background_png", sentBackgroundBase64);
   }
-  if (studio.transcript) {
-    formData.append("transcript_json", JSON.stringify(studio.transcript));
+  if (sentTranscript) {
+    formData.append("transcript_json", JSON.stringify(sentTranscript));
   }
 
-  showToast("שומר שיר במאגר הקבצים...", "info");
+  setSongSaveStatus("pending");
+  if (options.interactive) {
+    showToast(cut && !options.validate ? "חותך את השיר ושומר..." : "שומר שיר במאגר הקבצים...", "info");
+  }
   try {
     const res = await fetch("/api/songs", {
       method: "POST",
       body: formData,
     });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בשמירת השיר"));
     const saved: Song & { background_text_color?: string } = await res.json();
+
+    // Keep the in-memory library list up to date for other tabs (setlist, library)
+    const at = app.songs.findIndex((s) => s.id === saved.id);
+    if (at >= 0) app.songs[at] = saved;
+    else app.songs.push(saved);
+
+    if (sessionId !== studioSessionId) return saved;
+
     studio.song = saved;
-    if (trimSeconds !== null || restoreFull || cut) {
-      // The server holds the song's audio now (cut, or the full one again): play that one, not the file in memory
+    if (sentKaraokeFile && studio.karaokeFile === sentKaraokeFile && saved.has_audio) {
+      studio.karaokeFile = null; // stored on the server now
+    }
+    if (sentSingerFile && studio.singerFile === sentSingerFile && saved.has_singer) {
+      studio.singerFile = null; // stored on the server now
+    }
+    if (sentTranscript && studio.transcript === sentTranscript) {
+      studio.transcript = null; // stored on the server now
+    }
+    if (trimSeconds !== null) {
+      studio.recordingTrimApplied = trimSeconds;
+    } else if (restoreFull) {
+      studio.recordingTrimApplied = null;
+    }
+    if (cut) {
+      // The server moved the verse times with the cut, and cut a recording of the singer the same way
       studio.karaokeFile = null;
       studio.recordingTrimSeconds = null;
-      if (cut) {
-        // The server moved the verse times with the cut, and cut a recording of the singer the same way
-        studio.verses = JSON.parse(JSON.stringify(saved.verses || []));
-        studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
-        studio.selectedWord = null;
-        studio.expandedVerseId = null;
-        studio.tapProgress = null;
-        if (studio.singerRecorded) studio.singerFile = null;
-        clearCut();
-        renderVersesList();
-        updateLivePreview(0);
-      }
+      studio.recordingTrimApplied = null;
+      studio.verses = JSON.parse(JSON.stringify(saved.verses || []));
+      studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
+      studio.selectedWord = null;
+      studio.expandedVerseId = null;
+      studio.tapProgress = null;
+      if (studio.singerRecorded) studio.singerFile = null;
+      clearTimingVersions();
+      clearCut();
+      renderVersesList();
+      updateLivePreview(0);
+    }
+    if (trimSeconds !== null || restoreFull || cut) {
+      // The server modified the stored karaoke audio: play that copy
       const audio = $("studio-audio");
       audio.src = `/api/songs/${encodeURIComponent(saved.id)}/audio?v=${Date.now()}`;
       audio.load();
@@ -154,26 +302,48 @@ export async function saveCurrentSong(redirect = true): Promise<Song | null> {
       studio.convertingVideoSong = false; // the video was replaced by this song
       updateConvertBanner();
     }
-    if (saved.has_singer) studio.singerFile = null; // stored on the server now
-    studio.transcript = null; // stored on the server now
-    void refreshTranscriptReview(true);
+    if (sentTranscript || sentSingerFile || cut) {
+      void refreshTranscriptReview(true);
+    }
     updateAudioUi();
-    // The picture is on the server now
-    studio.background = saved.has_background
-      ? { url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`, textColor: saved.background_text_color || null }
-      : null;
-    updateSongThemeUi();
-    showToast(`השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
-    if (redirect) {
-      resetStudio();
-      switchTab("library");
+    // Only swap the background URL once a newly generated image has landed on disk (avoids flickering on other edits)
+    if (sentBackground && sentBackgroundBase64 && studio.background === sentBackground && saved.has_background) {
+      studio.background = {
+        url: `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`,
+        textColor: saved.background_text_color || sentBackground.textColor || null,
+      };
+      updateSongThemeUi();
+    }
+    if (!songDirty) setSongSaveStatus("saved");
+    if (options.interactive) {
+      showToast(cut && !options.validate ? "השיר נחתך ונשמר בהצלחה!" : `השיר "${saved.title}" נשמר בהצלחה בספרייה!`, "success");
     }
     return saved;
   } catch (err) {
-    showToast("שגיאה בשמירת השיר", "error");
+    if (sessionId === studioSessionId) {
+      songDirty = true;
+      setSongSaveStatus("error");
+    }
+    showToast(err instanceof Error && err.message ? err.message : "שגיאה בשמירת השיר", "error");
     console.error(err);
     return null;
   }
+}
+
+export async function saveCurrentSong(redirect = true, options?: { applyCut?: boolean; validate?: boolean }): Promise<Song | null> {
+  clearSaveTimers();
+  songDirty = false;
+  const sid = studioSessionId;
+  const applyCut = options?.applyCut ?? true;
+  const validate = options?.validate ?? true;
+  const run = songSaveChain.then(() => persistSong(sid, { interactive: true, applyCut, validate }));
+  songSaveChain = run;
+  const saved = await run;
+  if (saved && redirect && sid === studioSessionId) {
+    resetStudio();
+    switchTab("library");
+  }
+  return saved;
 }
 
 export function loadSongIntoStudio(song: Song & { background_text_color?: string }): void {
@@ -219,11 +389,14 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   updateLivePreview(0); // the preview showed the song that was open before
 
   void refreshTranscriptReview(true);
+  setSongSaveStatus("saved");
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
 }
 
 export function resetStudio(): void {
+  studioSessionId++;
+  cancelPendingSongSave();
   studio.song = null;
   studio.convertingVideoSong = false;
   updateConvertBanner();
@@ -237,6 +410,7 @@ export function resetStudio(): void {
   studio.singerRecorded = false;
   studio.recordingStale = false;
   studio.recordingTrimSeconds = null;
+  studio.recordingTrimApplied = null;
   clearCut();
   resetRecordingUi();
   studio.verses = [];
@@ -258,6 +432,8 @@ export function resetStudio(): void {
   studio.brightness = null;
   studio.background = null;
   studio.transcript = null;
+  studio.transcriptFresh = false;
+  clearTimingVersions();
   $("theme-prompt").value = "";
   updateSongThemeUi();
   $("verse-count-badge").innerText = "זוהו 0 בתים";
@@ -270,4 +446,5 @@ export function resetStudio(): void {
   updateLivePreview(0); // empty again, like the verse list
   updateAudioUi();
   void refreshTranscriptReview(true);
+  setSongSaveStatus("new");
 }

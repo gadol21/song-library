@@ -12,6 +12,7 @@ import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import type { ColorKey, SongTheme } from "./types.ts";
 
 // The song's theme in the studio: the background of its slides and video, and its colors.
@@ -204,6 +205,7 @@ export function setupSongTheme(): void {
     radio.addEventListener("change", () => {
       studio.theme = songTheme(radio.value);
       updateSongThemeUi();
+      scheduleSongSave();
     });
   }
   for (const id of ["song-title", "song-raw-lyrics"] as const) {
@@ -213,25 +215,30 @@ export function setupSongTheme(): void {
     $(SONG_COLOR_INPUTS[key]).addEventListener("input", (e) => {
       studio.colors[key] = (e.target as HTMLInputElement).value;
       updateSongThemeUi();
+      scheduleSongSave();
     });
   }
   $("song-text-bg-on").addEventListener("change", (e) => {
     studio.textBg = (e.target as HTMLInputElement).checked ? $("song-text-bg-color").value : null;
     updateSongThemeUi();
+    scheduleSongSave();
   });
   $("song-text-bg-color").addEventListener("input", (e) => {
     studio.textBg = (e.target as HTMLInputElement).value;
     updateSongThemeUi();
+    scheduleSongSave();
   });
   $("song-stage-brightness").addEventListener("input", (e) => {
     studio.brightness = Number((e.target as HTMLInputElement).value);
     updateSongThemeUi();
+    scheduleSongSave();
   });
   $("btn-reset-colors").addEventListener("click", () => {
     studio.colors = noColors();
     studio.textBg = null;
     studio.brightness = null;
     updateSongThemeUi();
+    scheduleSongSave();
   });
   $("btn-ai-background").addEventListener("click", generateBackgroundWithAi);
   $("theme-prompt").addEventListener("keydown", (e) => {
@@ -264,10 +271,11 @@ async function generateBackgroundWithAi(): Promise<void> {
 
     studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor: effectiveTextColor() };
     updateSongThemeUi();
+    scheduleSongSave(true);
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} הרקע נוצר</p>
       <img src="${studio.background.url}" alt="" class="ai-result-image">
-      <p class="ai-note">הרקע יישמר עם השיר כשתלחץ "שמור בספרייה". לא אהבת? אפשר ליצור שוב.</p>
+      <p class="ai-note">הרקע נשמר אוטומטית עם השיר. לא אהבת? אפשר ליצור שוב.</p>
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {

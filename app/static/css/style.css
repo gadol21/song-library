@@ -531,6 +531,7 @@ main {
 
 .page-actions {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
@@ -2148,6 +2149,67 @@ main {
   color: var(--success);
 }
 
+/* Switcher between Forced Alignment and Scribe v2 timings */
+.timing-source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  margin-bottom: 0.75rem;
+  background: var(--bg-soft, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.timing-source-bar[hidden] {
+  display: none;
+}
+
+.timing-source-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.timing-source-group {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) - 2px);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.timing-source-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.timing-source-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.timing-source-btn.active {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.timing-source-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-inline-start: auto;
+}
+
 /* Lists (verses, setlist queue, library picker) */
 .list {
   display: flex;
@@ -2686,12 +2748,29 @@ main {
 .ai-lyrics-wrap {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
 }
 
 .ai-lyrics-wrap small {
   color: var(--text-muted);
   font-size: 0.78rem;
+}
+
+.btn-lyrics-ai {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  padding-inline: 0.5rem;
+}
+
+.btn-lyrics-ai:hover:not(:disabled) {
+  color: var(--text-secondary);
+}
+
+.ai-fallback-action {
+  margin-top: 0.75rem;
+  display: flex;
+  justify-content: flex-start;
 }
 
 .ai-badge {
@@ -3501,14 +3580,16 @@ main {
   gap: 0.25rem;
 }
 
-.perf-save-status {
+.perf-save-status,
+.studio-save-status {
   font-size: 0.78rem;
   color: var(--text-muted);
   margin-inline-start: 0.25rem;
   white-space: nowrap;
 }
 
-.perf-save-status.error {
+.perf-save-status.error,
+.studio-save-status.error {
   color: var(--danger);
 }
 

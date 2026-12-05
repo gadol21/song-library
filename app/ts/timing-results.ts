@@ -9,6 +9,17 @@ export interface VerseTiming {
   end_time: number | null;
 }
 
+export type TimingSource = "forced_alignment" | "scribe";
+
+/** One complete timing result returned by the server so the user can switch between Forced Alignment and Scribe */
+export interface TimingVersion {
+  verses: string[];
+  timings: VerseTiming[];
+  lines?: (Line[] | null | undefined)[];
+}
+
+export type TimingVersions = Partial<Record<TimingSource, TimingVersion>>;
+
 /** Gives every verse its times and word timing; returns how many verses got a start. */
 export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Line[] | null | undefined)[] | undefined): number {
   let timed = 0;
@@ -18,7 +29,7 @@ export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Li
     verse.end_time = timing.end_time;
     delete verse.lines;
     const verseLines = lines && lines[i];
-    if (verseLines) verse.lines = verseLines;
+    if (verseLines) verse.lines = structuredClone(verseLines);
     if (timing.start_time !== null) timed++;
   });
   return timed;

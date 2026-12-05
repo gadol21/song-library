@@ -5,7 +5,7 @@ import { switchTab } from "./navigation.ts";
 import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
-import { resetStudio } from "./studio-song.ts";
+import { flushSongSave, resetStudio, setSongSaveStatus } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
 
@@ -209,6 +209,7 @@ export async function convertVideoSong(song: Song): Promise<void> {
     showToast((err as Error).message, "error");
     return;
   }
+  await flushSongSave();
   resetStudio();
   studio.song = song; // the same name: the song saved from the studio takes the video's place
   studio.convertingVideoSong = true;
@@ -219,6 +220,7 @@ export async function convertVideoSong(song: Song): Promise<void> {
   setKaraoke(file, song.youtube_url || null);
   updateAiLyricsButton();
   updateConvertBanner();
+  setSongSaveStatus("converting");
   switchTab("studio");
   showToast("השמע של הסרטון נטען כגרסת הקריוקי. הוסף גרסה עם זמר ומילים.", "info");
 }

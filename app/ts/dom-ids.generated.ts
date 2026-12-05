@@ -34,6 +34,7 @@ export interface DomIds {
   "btn-clear-timings": HTMLButtonElement;
   "btn-csv-cancel": HTMLButtonElement;
   "btn-csv-start": HTMLButtonElement;
+  "btn-cut-apply": HTMLButtonElement;
   "btn-cut-clear": HTMLButtonElement;
   "btn-cut-end": HTMLButtonElement;
   "btn-cut-start": HTMLButtonElement;
@@ -41,6 +42,7 @@ export interface DomIds {
   "btn-derive-karaoke": HTMLButtonElement;
   "btn-export-perf-pptx": HTMLButtonElement;
   "btn-export-perf-video": HTMLButtonElement;
+  "btn-find-lyrics": HTMLButtonElement;
   "btn-import-csv": HTMLButtonElement;
   "btn-import-file": HTMLButtonElement;
   "btn-import-search": HTMLButtonElement;
@@ -56,6 +58,8 @@ export interface DomIds {
   "btn-review-transcript": HTMLButtonElement;
   "btn-save-song": HTMLButtonElement;
   "btn-singer-url": HTMLButtonElement;
+  "btn-source-forced": HTMLButtonElement;
+  "btn-source-scribe": HTMLButtonElement;
   "btn-stop": HTMLButtonElement;
   "btn-studio-export-video": HTMLButtonElement;
   "btn-studio-reset": HTMLButtonElement;
@@ -199,6 +203,7 @@ export interface DomIds {
   "stage-preview-text": HTMLDivElement;
   "stage-preview-title": HTMLDivElement;
   "studio-audio": HTMLAudioElement;
+  "studio-save-status": HTMLSpanElement;
   "tab-library": HTMLElement;
   "tab-setlist": HTMLElement;
   "tab-studio": HTMLElement;
@@ -206,6 +211,8 @@ export interface DomIds {
   "theme-options": HTMLDivElement;
   "theme-prompt": HTMLInputElement;
   "timing-lock-banner": HTMLDivElement;
+  "timing-source-bar": HTMLDivElement;
+  "timing-source-note": HTMLElement;
   "toast-container": HTMLDivElement;
   "tr-accept-all": HTMLButtonElement;
   "tr-apply": HTMLButtonElement;

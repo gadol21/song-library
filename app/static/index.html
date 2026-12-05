@@ -163,6 +163,7 @@
           <p class="page-subtitle">טען שמע, הדבק מילים, נגן את השיר והקש <kbd>רווח</kbd> בתחילת כל מילה.</p>
         </div>
         <div class="page-actions">
+          <span id="studio-save-status" class="studio-save-status"></span>
           <button class="btn btn-ghost" id="btn-studio-reset">
             <svg class="icon"><use href="#i-restart"/></svg>
             <span>איפוס</span>
@@ -369,13 +370,16 @@
               <span class="step">3</span>
               <h2 class="panel-title">מילים</h2>
             </div>
-            <!-- AI lyrics search (needs both title and artist) -->
+            <!-- Lyrics search: primary exact search on Shironet / Genius, quiet AI fallback -->
             <div class="ai-lyrics-wrap">
               <small id="ai-lyrics-hint">יש למלא שם שיר ואמן</small>
-              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-find-lyrics" disabled title="חיפוש וחילוץ מדויק משירונט או מ-Genius (חינם, ללא AI)">
+                <svg class="icon"><use href="#i-search"/></svg>
                 <span>מצא מילים</span>
-                <span class="ai-badge">AI</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-ghost btn-lyrics-ai" id="btn-ai-lyrics" disabled title="גיבוי: חיפוש מילים עם בינה מלאכותית (אם שירונט או Genius לא מצאו)">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span>עם AI</span>
               </button>
             </div>
           </div>
@@ -481,7 +485,7 @@
               </button>
             </div>
             <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
-            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר עם השיר רק אחרי "שמור בספרייה".</small>
+            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר אוטומטית עם השיר.</small>
             <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
             <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
           </div>
@@ -518,6 +522,16 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
           </div>
 
+          <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
+          <div class="timing-source-bar" id="timing-source-bar" hidden>
+            <span class="timing-source-label">גרסת תזמון:</span>
+            <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
+              <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
+              <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+            </div>
+            <small class="timing-source-note" id="timing-source-note"></small>
+          </div>
+
           <!-- The transcript heard words that differ from the lyrics -->
           <div class="transcript-banner" id="transcript-banner" hidden>
             <p id="transcript-banner-text"></p>
@@ -545,7 +559,7 @@
             </button>
           </div>
 
-          <!-- Cutting the start and/or the end off the song's audio (done when the song is saved) -->
+          <!-- Cutting the start and/or the end off the song's audio (applied on demand or explicit save, never mid-autosave) -->
           <div class="cut-box" id="cut-box" hidden>
             <div class="cut-head">
               <span class="cut-title"><svg class="icon"><use href="#i-scissors"/></svg><span>חיתוך השיר</span></span>
@@ -559,11 +573,14 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">
                 <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את הסוף מכאן</span>
               </button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-cut-apply" hidden>
+                <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
+              </button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-clear" hidden>
                 <svg class="icon"><use href="#i-x"/></svg><span>בטל חיתוך</span>
               </button>
             </div>
-            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ. החיתוך מתבצע בשמירה: זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
+            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
           </div>
 
           <!-- Live Stage Mini-Preview -->

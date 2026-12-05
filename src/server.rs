@@ -19,7 +19,7 @@ use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
     audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics, jobs,
-    karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
+    karaoke_search, lyrics_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
 };
 
 /// The page and its styles
@@ -467,6 +467,16 @@ fn plan_audio(
         full = FullAudio::Forget; // new audio: the old full-length one belongs to the old recording
     } else if request.restore_full && previous_start == 0.0 {
         if let Some(kept) = existing_full.clone() {
+            if let Some(path) = id
+                .as_deref()
+                .and_then(storage::get_song)
+                .and_then(|s| s.full_audio_path)
+            {
+                let d = audio::probe_duration(Path::new(&path));
+                if d > 0.0 {
+                    song.duration = Some(py::round_to(d, 1));
+                }
+            }
             *audio = Some(kept);
             full = FullAudio::Forget;
         }
@@ -747,6 +757,18 @@ fn string_list(v: Option<&Value>) -> Option<Vec<String>> {
         Some(Value::Array(items)) => items.iter().map(|i| i.as_str().map(String::from)).collect(),
         _ => None,
     }
+}
+
+async fn find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let (title, artist) = (
+        required_str(&body, "title")?,
+        required_str(&body, "artist")?,
+    );
+    lyrics_search::find_lyrics(&title, &artist)
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
 }
 
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
@@ -1743,6 +1765,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/transcript", get(song_transcript))
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
+        .route("/api/find-lyrics", post(find_lyrics))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
         .route("/api/ai/find-karaoke", post(ai_find_karaoke))
         .route("/api/ai/find-singer", post(ai_find_singer))

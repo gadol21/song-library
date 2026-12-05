@@ -4,9 +4,10 @@ import type { AudioFacts } from "./audio-status.ts";
 import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
-import { updateAiLyricsButton } from "./studio-ai.ts";
+import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { updateCutUi } from "./studio-cut.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
@@ -118,7 +119,11 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.youtubeUrl = url;
   studio.karaokeDerived = derived;
   studio.karaokeStale = false;
-  if (!derived) requireTiming();
+  studio.recordingTrimApplied = null;
+  if (!derived) {
+    clearTimingVersions();
+    requireTiming();
+  }
   // A recording sung along with the earlier karaoke version does not fit this one
   if (studio.singerRecorded && !derived) {
     studio.recordingStale = true;
@@ -128,26 +133,32 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   audio.src = URL.createObjectURL(file);
   audio.load();
   updateAudioUi();
+  scheduleSongSave(true);
 }
 
-function setSinger(file: File, url: string | null): void {
+function setSinger(file: File, url: string | null, autosave = true): void {
+  const hadSinger = studioHasSinger();
   studio.singerFile = file;
   studio.singerUrl = url;
   studio.transcript = null;
+  studio.transcriptFresh = false;
+  clearTimingVersions();
   requireTiming();
   studio.singerRecorded = false;
   studio.recordingStale = false;
   studio.recordingTrimSeconds = null;
-  // A karaoke version made in this session came from the recording this replaces. One loaded from the library was made
-  // from a recording that is not kept, so choosing the singer version again is taken to be that same recording.
-  if (studio.karaokeDerived && studio.karaokeFile) studio.karaokeStale = true;
+  studio.recordingTrimApplied = null;
+  // A karaoke version made from a kept singer recording becomes stale when that singer is replaced.
+  // An older library song did not keep its singer version, so choosing the singer version again is taken to be that same recording.
+  if (studio.karaokeDerived && (studio.karaokeFile || hadSinger)) studio.karaokeStale = true;
   updateAudioUi();
   void refreshTranscriptReview(true);
+  if (autosave) scheduleSongSave(true);
 }
 
 /** The singer version was recorded in the studio, singing along with the karaoke version (one timeline, nothing to line up) */
 export function setRecordedSinger(file: File, trimSeconds: number | null): void {
-  setSinger(file, null);
+  setSinger(file, null, false);
   studio.singerRecorded = true;
   studio.recordingTrimSeconds = trimSeconds;
   updateAudioUi();
@@ -203,8 +214,8 @@ function wireLinkDownload(
     }
     try {
       const { file, title, artist } = await downloadAudioFromUrl(url, button);
-      onDownloaded(file, url);
       fillDetailsIfEmpty(title, artist);
+      onDownloaded(file, url);
       showToast(`השמע הורד והומר בהצלחה${title ? `: ${title}` : ""}`, "success");
     } catch (err) {
       showToast((err as Error).message, "error");
@@ -224,6 +235,7 @@ export function setupAudioSources(): void {
     radio.addEventListener("change", () => {
       studio.audioMode = radio.value as AudioMode;
       updateAudioUi();
+      scheduleSongSave();
     });
   }
   for (const box of document.querySelectorAll<HTMLElement>(".source-box")) {

@@ -3,6 +3,7 @@ import { textDirection } from "./format.ts";
 import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import type { Verse, WordRef } from "./types.ts";
 import { showToast } from "./toast.ts";
@@ -45,6 +46,7 @@ export function nudgeSelectedWord(delta: number): void {
   if (!ctx) return;
   setWordStart(studio.verses, ctx.verse, ctx.ref, ctx.ref.word.start_time + delta);
   afterWordEdit(true);
+  scheduleSongSave();
 }
 
 // Stamp the selected word at the playback position and move on to the next word
@@ -58,6 +60,7 @@ export function stampSelectedWord(): void {
   const next = all[i + 1];
   if (next) studio.selectedWord = { verseId: ctx.verse.id, li: next.li, wi: next.wi };
   afterWordEdit(false);
+  scheduleSongSave();
 }
 
 // Forget one verse's timing so that Space times it again (the verses around it keep theirs)
@@ -70,6 +73,7 @@ export function clearVerseTiming(verse: Verse): void {
   studio.nextUntimedIndex = studio.verses.indexOf(verse);
   studio.tapProgress = null;
   afterWordEdit(false);
+  scheduleSongSave();
   showToast(`התזמון של בית ${studio.nextUntimedIndex + 1} נוקה. הקש רווח כדי לתזמן אותו שוב`, "info");
 }
 
@@ -88,6 +92,7 @@ export function retimeFromSelectedWord(): void {
   studio.nextUntimedIndex = studio.verses.indexOf(ctx.verse);
   studio.tapProgress = { verseId: ctx.verse.id, next: i };
   afterWordEdit(false);
+  scheduleSongSave();
   showToast("הזמנים של המילה הזו ושל המילים שאחריה נוקו. הקש רווח כדי לתזמן אותן שוב", "info");
 }
 
