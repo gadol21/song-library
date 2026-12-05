@@ -1,7 +1,7 @@
 // The song in the studio as a whole: autosaving it as it is edited, opening a saved one, starting a new one.
 import { errorDetail } from "./api.ts";
 import { clearStudioArtistSuggestions } from "./artist-picker.ts";
-import { noColors, validBrightness, validHex } from "./colors.ts";
+import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
@@ -429,7 +429,7 @@ export function resetStudio(): void {
   showSourceTab("source-karaoke", "file");
   showSourceTab("source-singer", "file");
   studio.theme = "blank";
-  studio.colors = noColors();
+  studio.colors = defaultSongColors();
   studio.textBg = null;
   studio.brightness = null;
   studio.background = null;

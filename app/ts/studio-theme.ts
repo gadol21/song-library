@@ -2,10 +2,12 @@ import { AI_DIALOG_BACKGROUND, renderAiCost, setAiDialogText, showAiError, showA
 import { errorDetail, sendJson } from "./api.ts";
 import {
   backgroundIsStale,
+  colorLuminance,
+  defaultSongColors,
   effectiveBrightness as effectiveBrightnessOf,
   effectiveColor as effectiveColorOf,
-  noColors,
   setTextBackground,
+  songHighlightColor,
   spotlightStageColor,
 } from "./colors.ts";
 import { $, icon } from "./dom.ts";
@@ -104,8 +106,12 @@ export function updateSongThemeUi(): void {
   box.style.setProperty("--prev-glow", effectiveColor("glow_color"));
   box.style.setProperty("--prev-light", effectiveColor("light_color"));
   box.style.setProperty("--prev-stage", stageColor());
+  const textColor = effectiveColor("text_color");
+  box.style.setProperty("--prev-highlight", songHighlightColor(studio.song, textColor));
   $("stage-preview-title").style.color = effectiveColor("title_color");
-  $("stage-preview-text").style.color = effectiveColor("text_color");
+  const previewText = $("stage-preview-text");
+  previewText.style.color = textColor;
+  previewText.style.textShadow = colorLuminance(textColor) >= 0.5 ? "" : "0 2px 10px rgba(255, 255, 255, 0.7)";
   setTextBackground(box, studio.textBg);
   if (studio.theme === "aurora" || studio.theme === "spotlight") {
     box.classList.add(`theme-${studio.theme}`);
@@ -234,7 +240,7 @@ export function setupSongTheme(): void {
     scheduleSongSave();
   });
   $("btn-reset-colors").addEventListener("click", () => {
-    studio.colors = noColors();
+    studio.colors = defaultSongColors();
     studio.textBg = null;
     studio.brightness = null;
     updateSongThemeUi();
