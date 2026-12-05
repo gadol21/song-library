@@ -12,7 +12,7 @@ import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from 
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { resetRecordingUi } from "./studio-recording.ts";
-import { updateSongThemeUi } from "./studio-theme.ts";
+import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
 import { showToast } from "./toast.ts";
@@ -398,6 +398,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 export function resetStudio(): void {
   studioSessionId++;
   cancelPendingSongSave();
+  cancelAutoBackground();
   studio.song = null;
   studio.convertingVideoSong = false;
   updateConvertBanner();

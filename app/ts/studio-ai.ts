@@ -29,7 +29,7 @@ import {
 } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
-import { updateSongThemeUi } from "./studio-theme.ts";
+import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
@@ -525,10 +525,12 @@ async function findLyricsWithAi(): Promise<void> {
     syncVersesFromLyrics();
     updateSongThemeUi();
     scheduleSongSave(true);
+    const autoBgStarted = maybeAutoGenerateBackground({ title, artist, lyrics: data.lyrics });
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
       ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}
       <p class="ai-note">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
+      ${autoBgStarted ? html`<p class="ai-note">יוצר כעת תמונת רקע מותאמת למילים ברקע — אפשר לסגור ולהמשיך לעבוד, והרקע יופיע אוטומטית.</p>` : ""}
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {

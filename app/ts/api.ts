@@ -7,8 +7,8 @@ export async function errorDetail(res: Response, fallback: string): Promise<stri
 }
 
 /** A request with a JSON body */
-export function sendJson(url: string, method: "POST" | "PUT", body: unknown): Promise<Response> {
-  return fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export function sendJson(url: string, method: "POST" | "PUT", body: unknown, signal?: AbortSignal): Promise<Response> {
+  return fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
 }
 
 /** Waits (the page's polling loops use it) */
