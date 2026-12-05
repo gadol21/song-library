@@ -5,22 +5,29 @@ import type { Verse } from "./types.ts";
 import {
   acceptAll,
   acceptGroup,
+  addHeardGroup,
+  addHeardGroups,
   alignGroups,
   applyReview,
   dropGroupWords,
   editToken,
+  extraRunAt,
   giveToken,
   heardWordsOf,
+  isAddedGroup,
   linkWithNext,
   pendingCount,
   placed,
+  removeAddedGroup,
   startReview,
   takeToken,
   tokenStarts,
   tokensOf,
   unlinkAt,
   useHeard,
+  verseOfGroups,
 } from "./transcript-review.ts";
+import { verseHasWords } from "./words.ts";
 
 // The song this was made for: Scribe heard some words wrong (and ran two words together or split them) but the times are right
 const HEARD: [string, number][] = [
@@ -434,4 +441,230 @@ test("useHeard is a no-op for extra or missing groups", () => {
     ["אחד", "שתיים"],
   );
   assert.equal(review.edited.size, 0);
+});
+
+const word = (text: string, start: number, end = start + 0.4) => ({ text, start, end, type: "word" });
+
+test("addHeardGroup adds a single missing word inline with its timestamp and shifts later edits/acceptances", () => {
+  const vs: Verse[] = [{ id: 1, text: "יחד נשירה\nשיר קטן", start_time: null, end_time: null }];
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: { words: [word("יחד", 1), word("פה", 2), word("נשירה", 3), word("שיר", 4), word("גדול", 5)] },
+  });
+  const all = placed(review);
+  const extra = all.find((p) => p.status === "extra")!;
+  assert.equal(review.heard[extra.firstHeard]!.text, "פה");
+
+  // Edit and accept a later group before adding the extra word
+  const lastGroup = all[all.length - 1]!;
+  assert.equal(lastGroup.status, "fix");
+  editToken(review, lastGroup.firstToken, "קטנטן");
+  acceptGroup(review, lastGroup.index);
+
+  assert.equal(addHeardGroup(review, extra.index), true);
+  assert.equal(placed(review)[extra.index]!.status, "ok");
+  assert.equal(isAddedGroup(review, extra.index), true);
+  assert.equal(placed(review)[lastGroup.index]!.accepted, true);
+  assert.equal(review.edited.has(lastGroup.firstToken + 1), true);
+
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, [0]);
+  assert.equal(vs[0]!.text, "יחד פה נשירה\nשיר קטנטן");
+  assert.equal(verseHasWords(vs[0]!), true);
+  assert.deepEqual(
+    vs[0]!.lines![0]!.words.map((w) => [w.text, w.start_time]),
+    [
+      ["יחד", 1],
+      ["פה", 2],
+      ["נשירה", 3],
+    ],
+  );
+});
+
+test("addHeardGroup supports custom text (including multiple words) and rejects blank or non-extra groups", () => {
+  const vs: Verse[] = [{ id: 1, text: "שלום עולם", start_time: null, end_time: null }];
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: { words: [word("שלום", 1, 1.4), word("לכל", 2, 3.0), word("עולם", 4, 4.4)] },
+  });
+  const extra = placed(review).find((p) => p.status === "extra")!;
+  assert.equal(addHeardGroup(review, 0), false); // non-extra
+  assert.equal(addHeardGroup(review, extra.index, { text: "   " }), false); // blank
+
+  assert.equal(addHeardGroup(review, extra.index, { text: "לכל ה" }), true);
+  assert.equal(placed(review)[extra.index]!.accepted, true);
+  assert.equal(isAddedGroup(review, extra.index), true);
+  applyReview(vs, review);
+  assert.equal(vs[0]!.text, "שלום לכל ה עולם");
+  assert.equal(verseHasWords(vs[0]!), true);
+  assert.equal(vs[0]!.lines![0]!.words[1]!.start_time, 2);
+  assert.equal(vs[0]!.lines![0]!.words[2]!.start_time > 2 && vs[0]!.lines![0]!.words[2]!.start_time < 3, true);
+});
+
+test("addHeardGroup between two lines attaches to the closer line inline, or creates a new line", () => {
+  const make = () => {
+    const vs: Verse[] = [{ id: 1, text: "שורה אחת\nשורה שנייה", start_time: null, end_time: null }];
+    const review = startReview(vs, {
+      offset_seconds: 0.2,
+      response: { words: [word("שורה", 1, 1.4), word("אחת", 1.5, 2.0), word("ועוד", 5.2, 5.6), word("שורה", 5.8, 6.2), word("שנייה", 6.3, 6.7)] },
+    });
+    return { vs, review };
+  };
+
+  // Inline: "ועוד" (5.2..5.6) is 3.2s after line 0 and 0.2s before line 1 -> joins line 1
+  const inline = make();
+  const extraInline = placed(inline.review).find((p) => p.status === "extra")!;
+  addHeardGroup(inline.review, extraInline.index, { newLine: false });
+  applyReview(inline.vs, inline.review);
+  assert.equal(inline.vs[0]!.text, "שורה אחת\nועוד שורה שנייה");
+
+  // New line: "ועוד" gets its own line between line 0 and line 1
+  const asLine = make();
+  const extraLine = placed(asLine.review).find((p) => p.status === "extra")!;
+  addHeardGroup(asLine.review, extraLine.index, { newLine: true });
+  applyReview(asLine.vs, asLine.review);
+  assert.equal(asLine.vs[0]!.text, "שורה אחת\nועוד\nשורה שנייה");
+  assert.equal(verseHasWords(asLine.vs[0]!), true);
+});
+
+test("addHeardGroups inserts a missing line of several heard words keeping every word's timestamp", () => {
+  const vs: Verse[] = [{ id: 1, text: "הבה נרימה\nיחד פה נשירה", start_time: null, end_time: null }];
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: {
+      words: [word("הבה", 1), word("נרימה", 2), word("נס", 4), word("ואבוקה", 5), word("גדולה", 6), word("יחד", 8), word("פה", 9), word("נשירה", 10)],
+    },
+  });
+  const firstExtra = placed(review).find((p) => p.status === "extra")!;
+  const run = extraRunAt(review, firstExtra.index);
+  assert.equal(run.length, 3);
+  assert.equal(addHeardGroups(review, run, { newLine: true }), 3);
+
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, [0]);
+  assert.equal(vs[0]!.text, "הבה נרימה\nנס ואבוקה גדולה\nיחד פה נשירה");
+  assert.equal(verseHasWords(vs[0]!), true);
+  assert.deepEqual(
+    vs[0]!.lines![1]!.words.map((w) => [w.text, w.start_time]),
+    [
+      ["נס", 4],
+      ["ואבוקה", 5],
+      ["גדולה", 6],
+    ],
+  );
+});
+
+test("addHeardGroups keeps selected words on one new line when an extra word in the middle is skipped", () => {
+  const vs: Verse[] = [{ id: 1, text: "אחד שתיים\nחמש שש", start_time: null, end_time: null }];
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: {
+      words: [word("אחד", 1), word("שתיים", 2), word("שלוש", 4), word("אממ", 5), word("ארבע", 6), word("חמש", 8), word("שש", 9)],
+    },
+  });
+  const extras = placed(review).filter((p) => p.status === "extra");
+  assert.equal(extras.length, 3);
+  // Select "שלוש" and "ארבע", skipping "אממ"
+  assert.equal(addHeardGroups(review, [extras[0]!.index, extras[2]!.index], { newLine: true }), 2);
+
+  applyReview(vs, review);
+  assert.equal(vs[0]!.text, "אחד שתיים\nשלוש ארבע\nחמש שש");
+  assert.equal(placed(review)[extras[1]!.index]!.status, "extra");
+  assert.deepEqual(
+    vs[0]!.lines![1]!.words.map((w) => [w.text, w.start_time]),
+    [
+      ["שלוש", 4],
+      ["ארבע", 6],
+    ],
+  );
+});
+
+test("verseOfGroups assigns inter-verse extras by timing proximity and splits at a large internal pause", () => {
+  const vs: Verse[] = [
+    { id: 1, text: "בית ראשון", start_time: null, end_time: null },
+    { id: 2, text: "בית שני", start_time: null, end_time: null },
+  ];
+  // Extra words right before verse 2 -> belong to verse 2
+  const beforeV2 = startReview(vs, {
+    offset_seconds: 0.2,
+    response: {
+      words: [word("בית", 1, 1.4), word("ראשון", 1.6, 2.0), word("שורה", 9.0, 9.4), word("חדשה", 9.5, 9.9), word("בית", 10.2, 10.6), word("שני", 10.8, 11.2)],
+    },
+  });
+  const extrasV2 = placed(beforeV2).filter((p) => p.status === "extra");
+  assert.deepEqual(
+    extrasV2.map((p) => verseOfGroups(beforeV2)[p.index]),
+    [1, 1],
+  );
+  addHeardGroups(
+    beforeV2,
+    extrasV2.map((p) => p.index),
+    { newLine: true },
+  );
+  applyReview(vs, beforeV2);
+  assert.equal(vs[0]!.text, "בית ראשון");
+  assert.equal(vs[1]!.text, "שורה חדשה\nבית שני");
+  assert.equal(vs[1]!.start_time, 9.0);
+
+  // Extras right after verse 1 AND right before verse 2 -> split across both verses
+  const vs2: Verse[] = [
+    { id: 1, text: "בית ראשון", start_time: null, end_time: null },
+    { id: 2, text: "בית שני", start_time: null, end_time: null },
+  ];
+  const bothSides = startReview(vs2, {
+    offset_seconds: 0.2,
+    response: {
+      words: [word("בית", 1, 1.4), word("ראשון", 1.6, 2.0), word("סוף", 2.3, 2.7), word("התחלה", 9.4, 9.8), word("בית", 10.2, 10.6), word("שני", 10.8, 11.2)],
+    },
+  });
+  const extrasBoth = placed(bothSides).filter((p) => p.status === "extra");
+  assert.deepEqual(
+    extrasBoth.map((p) => verseOfGroups(bothSides)[p.index]),
+    [0, 1],
+  );
+  // extraRunAt stays inside each verse
+  assert.deepEqual(extraRunAt(bothSides, extrasBoth[0]!.index), [extrasBoth[0]!.index]);
+  assert.deepEqual(extraRunAt(bothSides, extrasBoth[1]!.index), [extrasBoth[1]!.index]);
+  // Adding both clusters at once lands each in its own verse
+  addHeardGroups(
+    bothSides,
+    extrasBoth.map((p) => p.index),
+    { newLine: true },
+  );
+  applyReview(vs2, bothSides);
+  assert.equal(vs2[0]!.text, "בית ראשון\nסוף");
+  assert.equal(vs2[1]!.text, "התחלה\nבית שני");
+});
+
+test("removeAddedGroup cleanly undoes an added word (including merging a mid-line split back)", () => {
+  const vs: Verse[] = [{ id: 1, text: "אחד שתיים", start_time: null, end_time: null }];
+  const review = startReview(vs, {
+    offset_seconds: 0.2,
+    response: { words: [word("אחד", 1), word("באמצע", 2), word("שתיים", 3)] },
+  });
+  const extra = placed(review).find((p) => p.status === "extra")!;
+  assert.equal(removeAddedGroup(review, 0), false); // not an added group
+
+  addHeardGroup(review, extra.index, { newLine: true });
+  assert.deepEqual(
+    review.tokens.map((t) => [t.text, t.line]),
+    [
+      ["אחד", 0],
+      ["באמצע", 1],
+      ["שתיים", 2],
+    ],
+  );
+  assert.equal(removeAddedGroup(review, extra.index), true);
+  assert.equal(placed(review)[extra.index]!.status, "extra");
+  assert.deepEqual(
+    review.tokens.map((t) => [t.text, t.line]),
+    [
+      ["אחד", 0],
+      ["שתיים", 0],
+    ],
+  );
+  assert.equal(review.edited.size, 0);
+  const changed = applyReview(vs, review);
+  assert.deepEqual(changed, []);
+  assert.equal(vs[0]!.text, "אחד שתיים");
 });

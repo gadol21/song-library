@@ -218,6 +218,7 @@ export interface DomIds {
   "tr-accept-all": HTMLButtonElement;
   "tr-apply": HTMLButtonElement;
   "tr-body": HTMLDivElement;
+  "tr-bulk-bar": HTMLDivElement;
   "tr-cancel": HTMLButtonElement;
   "tr-close": HTMLButtonElement;
   "tr-summary": HTMLSpanElement;
