@@ -22,7 +22,7 @@ export type TimingVersions = Partial<Record<TimingSource, TimingVersion>>;
 
 export type ForcedAlignmentLevel = "good" | "partial" | "poor";
 
-export type ForcedAlignmentWordStatus = "ok" | "mismatch" | "low_confidence" | "collapsed" | "unheard";
+export type ForcedAlignmentWordStatus = "ok" | "mismatch" | "low_confidence" | "collapsed" | "stretched" | "unheard";
 
 export type ForcedAlignmentConfidence = "high" | "medium" | "low";
 
@@ -79,7 +79,7 @@ export function formatConfidenceLabel(confidence: ForcedAlignmentConfidence | nu
   return null;
 }
 
-/** Counts ok, mismatch (diverged from Scribe), lowConfidence (high relative loss), and bad (collapsed/unheard) words */
+/** Counts ok, mismatch (diverged from Scribe), lowConfidence (high relative loss), and bad (collapsed/stretched/unheard) words */
 export function countWordStatuses(q: ForcedAlignmentQuality): { ok: number; mismatch: number; lowConfidence: number; bad: number } {
   let ok = 0;
   let mismatch = 0;

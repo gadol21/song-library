@@ -193,7 +193,8 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
         lines: [
           [
             { text: "skip1", status: "collapsed", fa_start: null, fa_end: null, scribe_start: null, scribe_end: null },
-            { text: "skip2", status: "unheard", fa_start: 10, fa_end: 10.4, scribe_start: null, scribe_end: null },
+            { text: "skip2", status: "stretched", fa_start: 8, fa_end: 20, scribe_start: null, scribe_end: null },
+            { text: "skip3", status: "unheard", fa_start: 10, fa_end: 10.4, scribe_start: null, scribe_end: null },
           ],
         ],
       },
@@ -206,7 +207,7 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
   assert.ok(summary.label.includes("שורה 1 לא הותאמה"), summary.label);
 
   const counts = countWordStatuses(quality);
-  assert.deepEqual(counts, { ok: 2, mismatch: 1, lowConfidence: 1, bad: 2 });
+  assert.deepEqual(counts, { ok: 2, mismatch: 1, lowConfidence: 1, bad: 3 });
 
   assert.equal(formatConfidenceLabel("high"), "גבוה");
   assert.equal(formatConfidenceLabel("medium"), "בינוני");
