@@ -112,6 +112,39 @@ fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f6
     Some((offset, agreement))
 }
 
+/// True when Scribe found an omitted repeat or minified-verse continuation that Forced Alignment could not align.
+/// Regular omitted repeats are ignored if Forced Alignment already cleanly covers their time span (which guards
+/// against Scribe mishearing unusual passages as repeats), whereas `replace_verse` expansions always disqualify
+/// Forced Alignment because the missing lines were literally absent from the text sent to the aligner.
+fn has_omitted_repeats(
+    suggested_repeats: &[Value],
+    fa_timed: &word_timing::Timed,
+    check: &word_timing::ForcedAlignmentCheck,
+) -> bool {
+    suggested_repeats.iter().any(|rep| {
+        if rep.get("replace_verse").is_some_and(|v| !v.is_null()) {
+            return true;
+        }
+        let (Some(rs), Some(re)) = (
+            rep.get("start_time").and_then(Value::as_f64),
+            rep.get("end_time").and_then(Value::as_f64),
+        ) else {
+            return true;
+        };
+        let covered_by_fa = fa_timed.timings.iter().enumerate().any(|(vi, t)| {
+            let (Some(vs), Some(ve)) = (
+                t.get("start_time").and_then(Value::as_f64),
+                t.get("end_time").and_then(Value::as_f64),
+            ) else {
+                return false;
+            };
+            let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
+            ok_verse && vs < re && ve > rs
+        });
+        !covered_by_fa
+    })
+}
+
 /// Build the Forced Alignment quality review and both timing versions from a saved `transcript.json` and the song's
 /// current verses (returns `None` when no Forced Alignment is stored or the lyrics no longer match it).
 pub fn review_from_transcript(verses: &[String], transcript: &Value) -> Option<Value> {
@@ -136,25 +169,7 @@ pub fn review_from_transcript(verses: &[String], transcript: &Value) -> Option<V
     let sc_timed = word_timing::time_words(verses, &sc.words, shift, true).ok()?;
     let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
     let check = word_timing::evaluate_forced_alignment_with_losses(verses, &fa.words, &sc.words);
-    let omitted_repeats = sc_timed.suggested_repeats.iter().any(|rep| {
-        let (Some(rs), Some(re)) = (
-            rep.get("start_time").and_then(Value::as_f64),
-            rep.get("end_time").and_then(Value::as_f64),
-        ) else {
-            return true;
-        };
-        let covered_by_fa = fa_timed.timings.iter().enumerate().any(|(vi, t)| {
-            let (Some(vs), Some(ve)) = (
-                t.get("start_time").and_then(Value::as_f64),
-                t.get("end_time").and_then(Value::as_f64),
-            ) else {
-                return false;
-            };
-            let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
-            ok_verse && vs < re && ve > rs
-        });
-        !covered_by_fa
-    });
+    let omitted_repeats = has_omitted_repeats(&sc_timed.suggested_repeats, &fa_timed, &check);
     let quality = check.to_json(fa.loss, omitted_repeats, shift);
     let recommended = if check.accepted && !omitted_repeats {
         "forced_alignment"
@@ -438,28 +453,8 @@ async fn time_song_at(
             &fa.words,
             &transcript.words,
         );
-        // Only treat Scribe's suggested repeats as genuinely omitted from the lyrics if they sit outside
-        // spans already cleanly timed by Forced Alignment (when Scribe mishears unusual words like
-        // Bet-language choruses, its unmatched stretches can falsely look like repeats of other verses).
-        let omitted_repeats = scribe_timed.suggested_repeats.iter().any(|rep| {
-            let (Some(rs), Some(re)) = (
-                rep.get("start_time").and_then(Value::as_f64),
-                rep.get("end_time").and_then(Value::as_f64),
-            ) else {
-                return true;
-            };
-            let covered_by_fa = fa_timed.timings.iter().enumerate().any(|(vi, t)| {
-                let (Some(vs), Some(ve)) = (
-                    t.get("start_time").and_then(Value::as_f64),
-                    t.get("end_time").and_then(Value::as_f64),
-                ) else {
-                    return false;
-                };
-                let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
-                ok_verse && vs < re && ve > rs
-            });
-            !covered_by_fa
-        });
+        let omitted_repeats =
+            has_omitted_repeats(&scribe_timed.suggested_repeats, &fa_timed, &check);
         let accepted = if omitted_repeats {
             crate::log::info(
                 "auto timing: Scribe detected omitted repeats in lyrics, keeping Scribe result",
@@ -1205,5 +1200,79 @@ mod tests {
             out["forced_alignment_quality"]["verses"][0]["status"],
             json!("good")
         );
+    }
+
+    #[tokio::test]
+    async fn parallel_forced_alignment_keeps_scribe_when_minified_verse_expansion_is_detected() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.wav");
+        std::fs::write(&singer, b"RIFF0000WAVE").unwrap();
+
+        let v1 = "one two three four five six";
+        let full_chorus = "alpha beta gamma delta\nepsilon zeta eta theta\niota kappa lambda mu";
+        let v2 = "seven eight nine ten eleven twelve";
+        let minified = "alpha beta gamma delta...";
+
+        let mut scribe_words = Vec::new();
+        let mut push_sc = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.5 * i as f64;
+                scribe_words.push(json!({"text": w, "start": s, "end": s + 0.4, "type": "word"}));
+            }
+        };
+        push_sc(v1, 1.0);
+        push_sc(full_chorus, 10.0);
+        push_sc(v2, 20.0);
+        push_sc(full_chorus, 30.0);
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 45.0,
+            "words": scribe_words
+        })
+        .to_string();
+
+        // Even if FA aligns all written words at plausible times (and stretches v2/minified),
+        // the replace_verse expansion must disqualify FA and fall back to Scribe.
+        let mut fa_words = Vec::new();
+        let mut push_fa = |text: &str, at: f64| {
+            for (i, w) in text.split_whitespace().enumerate() {
+                let s = at + 0.5 * i as f64;
+                fa_words.push(json!({"text": w, "start": s, "end": s + 0.4, "loss": 0.2}));
+            }
+        };
+        push_fa(v1, 1.0);
+        push_fa(full_chorus, 10.0);
+        push_fa(v2, 20.0);
+        push_fa(minified, 30.0);
+        let forced_body = json!({"loss": 0.2, "words": fa_words}).to_string();
+
+        let url = start_mock_elevenlabs(scribe_body, axum::http::StatusCode::OK, forced_body).await;
+        let out = time_song_at(
+            &singer,
+            None,
+            &[
+                v1.to_string(),
+                full_chorus.to_string(),
+                v2.to_string(),
+                minified.to_string(),
+            ],
+            None,
+            None,
+            Some((&url, "test-key")),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
+        assert_eq!(out["forced_alignment_quality"]["accepted"], json!(false));
+        assert_eq!(
+            out["forced_alignment_quality"]["reason"],
+            json!("omitted_repeats")
+        );
+        let reps = out["suggested_repeats"].as_array().unwrap();
+        assert_eq!(reps.len(), 1);
+        assert_eq!(reps[0]["replace_verse"], json!(3));
+        assert_eq!(reps[0]["source_verse"], json!(1));
+        assert_eq!(reps[0]["text"], json!(full_chorus));
     }
 }

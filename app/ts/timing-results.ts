@@ -177,9 +177,11 @@ export function applyTimings(verses: Verse[], timings: VerseTiming[], lines: (Li
   return timed;
 }
 
-/** A repeated verse (or verse ending) heard in the recording that is not written in the lyrics */
+/** A repeated verse (or verse ending, or minified-verse expansion) heard in the recording that is not written in the lyrics */
 export interface SuggestedRepeat {
   after_verse: number | null;
+  /** When set, replace this 0-based verse with `text` (expanding a minified verse) instead of inserting a new verse */
+  replace_verse?: number | null;
   source_verse: number;
   from_line: number;
   text: string;
@@ -190,17 +192,91 @@ export interface SuggestedRepeat {
 }
 
 /**
- * Returns a new list of verse texts with the chosen repeat suggestions inserted at their positions.
- * Each repeat's `after_verse` is a 0-based index in `verseTexts`, or `null` to insert before the first verse.
+ * Returns a new list of verse texts with the chosen repeat/expansion suggestions applied.
+ * Entries with `replace_verse` replace that 0-based verse in place; all other entries are inserted after
+ * `after_verse` (or before the first verse when `after_verse` is `null`).
  */
-export function insertSuggestedRepeats(verseTexts: readonly string[], repeats: readonly Pick<SuggestedRepeat, "after_verse" | "text">[]): string[] {
+export function insertSuggestedRepeats(
+  verseTexts: readonly string[],
+  repeats: readonly Pick<SuggestedRepeat, "after_verse" | "replace_verse" | "text">[],
+): string[] {
+  const replacements = new Map<number, string>();
+  const insertions: Pick<SuggestedRepeat, "after_verse" | "text">[] = [];
+  for (const r of repeats) {
+    if (r.replace_verse !== undefined && r.replace_verse !== null) {
+      replacements.set(r.replace_verse, r.text);
+    } else {
+      insertions.push(r);
+    }
+  }
   const out: string[] = [];
-  for (const r of repeats) if (r.after_verse === null) out.push(r.text);
+  for (const r of insertions) if (r.after_verse === null) out.push(r.text);
   verseTexts.forEach((text, i) => {
-    out.push(text);
-    for (const r of repeats) if (r.after_verse === i) out.push(r.text);
+    out.push(replacements.get(i) ?? text);
+    for (const r of insertions) if (r.after_verse === i) out.push(r.text);
   });
   return out;
+}
+
+/** A verse written in ellipsis shorthand (e.g. "הכל פתוח עוד לא מאוחר...") that matches the opening of a longer verse */
+export interface MinifiedVerseMatch {
+  target_verse: number;
+  source_verse: number;
+  short_text: string;
+  expanded_text: string;
+}
+
+function normalizeVerseWords(text: string): string[] {
+  return text
+    .replace(/[\u0591-\u05C7]/g, "")
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]+/gu, ""))
+    .filter((w) => w.length > 0);
+}
+
+/**
+ * Finds verses that end with an ellipsis (`...` or `…`) and whose words are an exact strict prefix of a longer
+ * verse in the same song (preferring the earliest matching full verse).
+ */
+export function findMinifiedVerses(verseTexts: readonly string[]): MinifiedVerseMatch[] {
+  const normalized = verseTexts.map(normalizeVerseWords);
+  const matches: MinifiedVerseMatch[] = [];
+  for (let i = 0; i < verseTexts.length; i++) {
+    const trimmed = verseTexts[i].trim();
+    if (!/(?:\.{3}|…)\s*$/.test(trimmed)) continue;
+    const shortWords = normalized[i];
+    if (shortWords.length < 2) continue;
+    const shortLines = trimmed.split("\n").filter((l) => l.trim().length > 0).length;
+    let source = -1;
+    for (let j = 0; j < verseTexts.length; j++) {
+      if (j === i) continue;
+      const fullWords = normalized[j];
+      if (fullWords.length < shortWords.length + 2) continue;
+      const fullLines = verseTexts[j].split("\n").filter((l) => l.trim().length > 0).length;
+      if (fullLines <= shortLines) continue;
+      if (shortWords.every((w, k) => fullWords[k] === w)) {
+        source = j;
+        break;
+      }
+    }
+    if (source !== -1) {
+      matches.push({
+        target_verse: i,
+        source_verse: source,
+        short_text: trimmed,
+        expanded_text: verseTexts[source],
+      });
+    }
+  }
+  return matches;
+}
+
+/** Returns a new verse list with the given minified verses expanded to their matched full texts. */
+export function expandMinifiedVerses(verseTexts: readonly string[], matches: readonly MinifiedVerseMatch[]): string[] {
+  if (matches.length === 0) return [...verseTexts];
+  const byIndex = new Map(matches.map((m) => [m.target_verse, m.expanded_text]));
+  return verseTexts.map((t, i) => byIndex.get(i) ?? t);
 }
 
 /**

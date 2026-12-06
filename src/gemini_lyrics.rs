@@ -198,6 +198,7 @@ The lyrics must contain no additional text:
 - no title, artist, credits, introduction, explanation or notes
 - no section labels such as [Chorus] or \"Verse 1\", and no chords
 - for Hebrew lyrics, do NOT add or keep niqqud (vowel points / ניקוד) or cantillation marks — output plain unvocalized Hebrew
+- if the page abbreviates a repeated chorus or verse with an ellipsis (e.g. \"הכל פתוח עוד לא מאוחר...\" or \"Hey Jude...\") or shorthand like \"פזמון...\", expand it into the full wording of that verse from earlier on the page
 
 Formatting: group the lyrics into verses (stanzas, choruses, bridges), each verse a block of \
 consecutive lines:
