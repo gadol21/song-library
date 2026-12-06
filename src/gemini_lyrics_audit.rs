@@ -47,6 +47,64 @@ pub struct AuditOutcome {
     pub cost: Map<String, Value>,
 }
 
+/// JSON Schema enforced by Gemini's structured-output decoder (`responseJsonSchema`) so keys, enums, and types
+/// always match `LyricsAudit`.
+pub fn audit_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "overall_match": {
+                "type": "string",
+                "enum": ["exact", "minor_differences", "major_mismatch", "wrong_song"],
+            },
+            "summary_he": {
+                "type": "string",
+                "description": "1-2 short Hebrew sentences summarizing what matches and where the recording diverges",
+            },
+            "matching_verses": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "1-based verse numbers that match the recording accurately",
+            },
+            "changes": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title_he": {"type": "string"},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["replace", "delete", "insert"],
+                        },
+                        "from_verse": {"type": ["integer", "null"]},
+                        "to_verse": {"type": ["integer", "null"]},
+                        "after_verse": {"type": ["integer", "null"]},
+                        "approx_start": {"type": ["number", "null"]},
+                        "approx_end": {"type": ["number", "null"]},
+                        "proposed_verses": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "notes_he": {"type": "string"},
+                    },
+                    "required": [
+                        "title_he",
+                        "kind",
+                        "from_verse",
+                        "to_verse",
+                        "after_verse",
+                        "approx_start",
+                        "approx_end",
+                        "proposed_verses",
+                        "notes_he",
+                    ],
+                },
+            },
+        },
+        "required": ["overall_match", "summary_he", "matching_verses", "changes"],
+    })
+}
+
 pub fn build_audit_prompt(
     title: Option<&str>,
     artist: Option<&str>,
@@ -389,6 +447,7 @@ pub(crate) async fn audit_lyrics_with_client(
             "contents": gemini::user_contents(&[Part::File(&ready), Part::Text(prompt)]),
             "generationConfig": {
                 "responseMimeType": "application/json",
+                "responseJsonSchema": audit_schema(),
                 "thinkingConfig": gemini::thinking_config(),
             },
         });
@@ -514,7 +573,16 @@ mod tests {
             )
             .route(
                 "/v1beta/models/{model_action}",
-                post(|| async move {
+                post(|body: String| async move {
+                    let req: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(
+                        req["generationConfig"]["responseMimeType"],
+                        json!("application/json")
+                    );
+                    assert_eq!(
+                        req["generationConfig"]["responseJsonSchema"]["required"],
+                        json!(["overall_match", "summary_he", "matching_verses", "changes"])
+                    );
                     let answer = json!({
                         "overall_match": "major_mismatch",
                         "summary_he": "בית 2 שונה מההקלטה.",
