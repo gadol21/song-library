@@ -192,6 +192,7 @@ function wordKind(w: ForcedAlignmentWordQuality): "ok" | "warn" | "bad" {
 
 function wordSubLabel(w: ForcedAlignmentWordQuality): string {
   if (w.status === "collapsed") return "נדחס";
+  if (w.status === "stretched") return "נמתח";
   if (w.status === "unheard") return w.fa_start !== null ? formatTime(w.fa_start) : "לא זוהה";
   return w.fa_start !== null ? formatTime(w.fa_start) : "חסר";
 }
@@ -220,12 +221,18 @@ function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality, medianLoss: nu
         ? `ביטחון התאמה נמוך: "${w.text}"`
         : w.status === "collapsed"
           ? `המילה נדחסה או חסרה: "${w.text}"`
-          : w.status === "unheard"
-            ? `לא זוהתה שירה בחלון זה: "${w.text}"`
-            : `מילה תקינה: "${w.text}"`;
+          : w.status === "stretched"
+            ? `המילה נמתחה על פער ארוך: "${w.text}"`
+            : w.status === "unheard"
+              ? `לא זוהתה שירה בחלון זה: "${w.text}"`
+              : `מילה תקינה: "${w.text}"`;
   const parts: string[] = [];
-  if (w.fa_start !== null) parts.push(`התאמה ישירה: ${formatTime(w.fa_start)}`);
-  else parts.push("התאמה ישירה: נדחס / לא תוזמן");
+  if (w.fa_start !== null) {
+    const spanStr = w.status === "stretched" && w.fa_end !== null && w.fa_end > w.fa_start ? ` (${(w.fa_end - w.fa_start).toFixed(1)}s)` : "";
+    parts.push(`התאמה ישירה: ${formatTime(w.fa_start)}${spanStr}`);
+  } else {
+    parts.push("התאמה ישירה: נדחס / לא תוזמן");
+  }
   if (w.scribe_start !== null) {
     const delta = w.fa_start !== null ? Math.abs(w.fa_start - w.scribe_start) : null;
     const deltaStr = delta !== null && delta >= 0.05 ? ` (פער ${delta.toFixed(1)}s)` : "";
