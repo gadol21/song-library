@@ -34,6 +34,10 @@ let selected: SelectedWordKey | null = null;
 const resolvedVerses = new Map<number, "scribe" | "cleared">();
 let fetched: { songId: string; data: StoredReviewPayload | null } | null = null;
 let playTimer: ReturnType<typeof setTimeout> | undefined;
+let singerAudio: HTMLAudioElement | null = null;
+let singerSource: { file: File | null; url: string; objectUrl: boolean } | null = null;
+let cancelPendingPlay: (() => void) | null = null;
+let playSeq = 0;
 
 function sameKey(a: SelectedWordKey | null, b: SelectedWordKey): boolean {
   return !!a && a.v === b.v && a.l === b.l && a.w === b.w;
@@ -44,6 +48,7 @@ export async function refreshForcedAlignmentReview(forgetStored = false): Promis
   if (forgetStored) {
     fetched = null;
     resolvedVerses.clear();
+    releaseSingerAudio();
   }
   const button = $("btn-review-alignment");
   if (studio.forcedAlignmentQuality) {
@@ -116,29 +121,127 @@ export async function openForcedAlignmentReview(): Promise<void> {
   $("fa-filter-issues").checked = false;
   $("fa-filter-issues").disabled = !hasIssues;
   $("fa-review-modal").classList.add("active");
+  ensureSingerAudio();
   render();
 }
 
 function closeDialog(): void {
-  clearTimeout(playTimer);
+  stopPlayback();
   $("fa-review-modal").classList.remove("active");
   selected = null;
 }
 
 // ---------- Playback & verse actions ----------
 
+function stopPlayback(): void {
+  playSeq++;
+  clearTimeout(playTimer);
+  cancelPendingPlay?.();
+  cancelPendingPlay = null;
+  if (singerAudio) singerAudio.pause();
+}
+
+function releaseSingerAudio(): void {
+  stopPlayback();
+  if (singerAudio) {
+    singerAudio.removeAttribute("src");
+    singerAudio.load();
+    singerAudio = null;
+  }
+  if (singerSource?.objectUrl) URL.revokeObjectURL(singerSource.url);
+  singerSource = null;
+}
+
+/** Returns a cached <audio> element for the song's singer recording (in-memory file or saved /singer), or null if unavailable */
+function ensureSingerAudio(): HTMLAudioElement | null {
+  const file = studio.singerFile;
+  if (file) {
+    if (singerSource?.file === file && singerAudio) return singerAudio;
+    releaseSingerAudio();
+    const url = URL.createObjectURL(file);
+    singerSource = { file, url, objectUrl: true };
+    singerAudio = new Audio(url);
+    singerAudio.preload = "auto";
+    return singerAudio;
+  }
+  const song = studio.song;
+  if (song?.has_singer) {
+    const url = `/api/songs/${encodeURIComponent(song.id)}/singer?v=${Math.floor(song.updated_at || 0)}`;
+    if (singerSource && !singerSource.objectUrl && singerSource.url === url && singerAudio) return singerAudio;
+    releaseSingerAudio();
+    singerSource = { file: null, url, objectUrl: false };
+    singerAudio = new Audio(url);
+    singerAudio.preload = "auto";
+    return singerAudio;
+  }
+  releaseSingerAudio();
+  return null;
+}
+
+function playElementClip(audio: HTMLAudioElement, start: number, end: number | null, seq: number): void {
+  const from = Math.max(0, start - 0.15);
+  const durMs = end !== null && end > start ? Math.max(1200, (end - start + 0.8) * 1000) : 2200;
+
+  const startPlaying = () => {
+    if (seq !== playSeq) return;
+    audio.currentTime = from;
+    void audio
+      .play()
+      .then(() => {
+        if (seq !== playSeq) {
+          audio.pause();
+          return;
+        }
+        clearTimeout(playTimer);
+        playTimer = setTimeout(() => {
+          if (seq === playSeq) audio.pause();
+        }, durMs);
+      })
+      .catch(() => undefined);
+  };
+
+  if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    startPlaying();
+    return;
+  }
+  const onReady = () => {
+    cleanup();
+    startPlaying();
+  };
+  const onError = () => {
+    cleanup();
+    if (seq === playSeq) showToast("לא ניתן לטעון את גרסת הזמר להשמעה", "error");
+  };
+  const cleanup = () => {
+    audio.removeEventListener("loadedmetadata", onReady);
+    audio.removeEventListener("error", onError);
+    if (cancelPendingPlay === cleanup) cancelPendingPlay = null;
+  };
+  cancelPendingPlay = cleanup;
+  audio.addEventListener("loadedmetadata", onReady, { once: true });
+  audio.addEventListener("error", onError, { once: true });
+  audio.load();
+}
+
 function playClip(start: number, end: number | null): void {
-  const audio = $("studio-audio");
-  if (!audio.src) {
+  stopPlayback();
+  const studioAudio = $("studio-audio");
+  const singer = ensureSingerAudio();
+  const seq = playSeq;
+  if (singer) {
+    studioAudio.pause();
+    // Quality timestamps are on the karaoke timeline (karaoke = singer + offset_seconds)
+    const offset = studio.forcedAlignmentQuality?.offset_seconds ?? 0;
+    const singerStart = Math.max(0, start - offset);
+    const singerEnd = end !== null ? Math.max(0, end - offset) : null;
+    playElementClip(singer, singerStart, singerEnd, seq);
+    return;
+  }
+  if (!studioAudio.src) {
     showToast("אין קובץ שמע טעון בנגן", "error");
     return;
   }
-  clearTimeout(playTimer);
-  const from = Math.max(0, start - 0.15);
-  const durMs = end !== null && end > start ? Math.max(1200, (end - start + 0.8) * 1000) : 2200;
-  audio.currentTime = from;
-  void audio.play().catch(() => undefined);
-  playTimer = setTimeout(() => audio.pause(), durMs);
+  playElementClip(studioAudio, start, end, seq);
 }
 
 function verseHasScribeTiming(vi: number): boolean {
@@ -244,7 +347,7 @@ function inspectorHtml(vi: number, w: ForcedAlignmentWordQuality, medianLoss: nu
     <h4>${title}</h4>
     <div class="tr-box-heard">${parts.join(" · ")}</div>
     ${confidenceBadgeHtml(w, medianLoss)}
-    <div class="tr-box-ok">
+    <div class="tr-box-ok fa-box-play">
       ${w.fa_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.fa_start}" data-play-end="${w.fa_end ?? ""}">${icon("play")} השמע (התאמה ישירה)</button>` : NO_HTML}
       ${w.scribe_start !== null ? html`<button type="button" class="btn btn-secondary btn-sm" data-play-start="${w.scribe_start}" data-play-end="${w.scribe_end ?? ""}">${icon("play")} השמע (Scribe)</button>` : NO_HTML}
     </div>

@@ -68,6 +68,8 @@ export interface ForcedAlignmentQuality {
   median_loss?: number | null;
   unfitted_verses: number[];
   unfitted_lines: ForcedAlignmentLineIssue[];
+  /** Shift applied to map singer-timeline timestamps onto the karaoke timeline (karaoke = singer + offset_seconds) */
+  offset_seconds?: number;
   verses: ForcedAlignmentVerseQuality[];
 }
 

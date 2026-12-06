@@ -5722,11 +5722,16 @@ span.tr-c {
 
 .tr-box-ok {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
 .tr-box-ok .btn-primary {
   flex: 1;
+}
+
+.fa-box-play .btn {
+  flex: 1 1 auto;
 }
 
 .tr-use-heard {
