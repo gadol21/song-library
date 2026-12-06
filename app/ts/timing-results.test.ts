@@ -204,7 +204,7 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
   const summary = formatQualitySummary(quality);
   assert.equal(summary.level, "partial");
   assert.ok(summary.label.includes("בית 3 לא הותאם"), summary.label);
-  assert.ok(summary.label.includes("שורה 1 לא הותאמה"), summary.label);
+  assert.ok(summary.label.includes("פער מול התמלול בשורה 1"), summary.label);
 
   const counts = countWordStatuses(quality);
   assert.deepEqual(counts, { ok: 2, mismatch: 1, lowConfidence: 1, bad: 3 });
@@ -216,7 +216,22 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
 
   const partialBadge = verseQualityBadge(quality.verses[0]);
   assert.equal(partialBadge?.kind, "partial");
-  assert.equal(partialBadge?.text, "שורה 2 לא הותאמה");
+  assert.equal(partialBadge?.text, "פער מול התמלול בשורה 2");
+
+  const collapsedLineBadge = verseQualityBadge({
+    ...quality.verses[0]!,
+    unfitted_lines: [{ line: 1, text: "bad line", reason: "collapsed_or_missing" }],
+  });
+  assert.equal(collapsedLineBadge?.kind, "partial");
+  assert.equal(collapsedLineBadge?.text, "שורה 2 לא הותאמה");
+
+  const verseMismatchBadge = verseQualityBadge({
+    ...quality.verses[0]!,
+    reason: "mismatched_with_scribe",
+    unfitted_lines: [],
+  });
+  assert.equal(verseMismatchBadge?.kind, "partial");
+  assert.equal(verseMismatchBadge?.text, "פער מול התמלול");
 
   assert.equal(verseQualityBadge(quality.verses[1]), null);
 

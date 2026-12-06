@@ -1306,26 +1306,47 @@ impl ForcedAlignmentCheck {
                     ));
                 }
                 "partial" if !v.unfitted_lines.is_empty() => {
+                    let only_scribe_mismatch = v
+                        .unfitted_lines
+                        .iter()
+                        .all(|l| l.reason == "mismatched_with_scribe");
                     if v.unfitted_lines.len() == 1 {
                         let line = &v.unfitted_lines[0];
                         let preview: String = line.text.chars().take(40).collect();
-                        out.push(format!(
-                            "התאמה ישירה: שורה {} בבית {} (\"{}\") לא הותאמה היטב.",
-                            line.line + 1,
-                            v.verse + 1,
-                            preview
-                        ));
+                        if only_scribe_mismatch {
+                            out.push(format!(
+                                "התאמה ישירה: פער מול התמלול בשורה {} בבית {} (\"{}\").",
+                                line.line + 1,
+                                v.verse + 1,
+                                preview
+                            ));
+                        } else {
+                            out.push(format!(
+                                "התאמה ישירה: שורה {} בבית {} (\"{}\") לא הותאמה היטב.",
+                                line.line + 1,
+                                v.verse + 1,
+                                preview
+                            ));
+                        }
                     } else {
                         let nums: Vec<String> = v
                             .unfitted_lines
                             .iter()
                             .map(|l| (l.line + 1).to_string())
                             .collect();
-                        out.push(format!(
-                            "התאמה ישירה: שורות {} בבית {} לא הותאמו היטב.",
-                            nums.join(", "),
-                            v.verse + 1
-                        ));
+                        if only_scribe_mismatch {
+                            out.push(format!(
+                                "התאמה ישירה: פער מול התמלול בשורות {} בבית {}.",
+                                nums.join(", "),
+                                v.verse + 1
+                            ));
+                        } else {
+                            out.push(format!(
+                                "התאמה ישירה: שורות {} בבית {} לא הותאמו היטב.",
+                                nums.join(", "),
+                                v.verse + 1
+                            ));
+                        }
                     }
                 }
                 _ => {}
@@ -1660,6 +1681,18 @@ fn evaluate_forced_alignment_inner(
 
     // Per-verse, per-line, and per-word breakdown
     let mut verse_qualities = Vec::with_capacity(verses.len());
+    struct LineStats {
+        li: usize,
+        total: usize,
+        properly: usize,
+        shared: usize,
+        agreeing: usize,
+        fa_start: f64,
+        fa_end: f64,
+        sc_start: f64,
+        sc_end: f64,
+    }
+
     let mut cursor = 0usize;
     for (vi, verse) in verses.iter().enumerate() {
         let verse_start_cursor = cursor;
@@ -1669,14 +1702,20 @@ fn evaluate_forced_alignment_inner(
         let mut v_agreeing = 0usize;
         let mut v_fa_start = f64::INFINITY;
         let mut v_fa_end = f64::NEG_INFINITY;
+        let mut v_sc_start = f64::INFINITY;
+        let mut v_sc_end = f64::NEG_INFINITY;
         let mut non_empty_lines = 0usize;
-        let mut unfitted_lines = Vec::new();
+        let mut line_stats = Vec::with_capacity(verse.len());
 
         for (li, line) in verse.iter().enumerate() {
             let mut l_total = 0usize;
             let mut l_properly = 0usize;
             let mut l_shared = 0usize;
             let mut l_agreeing = 0usize;
+            let mut l_fa_start = f64::INFINITY;
+            let mut l_fa_end = f64::NEG_INFINITY;
+            let mut l_sc_start = f64::INFINITY;
+            let mut l_sc_end = f64::NEG_INFINITY;
             for (wi, lyric) in line.iter().enumerate() {
                 let idx = cursor + wi;
                 if !has_letters(lyric) {
@@ -1688,10 +1727,18 @@ fn evaluate_forced_alignment_inner(
                     if let Some((s, e)) = word_fa_span[idx] {
                         v_fa_start = v_fa_start.min(s);
                         v_fa_end = v_fa_end.max(e);
+                        l_fa_start = l_fa_start.min(s);
+                        l_fa_end = l_fa_end.max(e);
                     }
                 }
                 if word_shared[idx] {
                     l_shared += 1;
+                    if let Some((s, e)) = word_sc_span[idx] {
+                        v_sc_start = v_sc_start.min(s);
+                        v_sc_end = v_sc_end.max(e);
+                        l_sc_start = l_sc_start.min(s);
+                        l_sc_end = l_sc_end.max(e);
+                    }
                     if word_agreed[idx] {
                         l_agreeing += 1;
                     }
@@ -1705,30 +1752,17 @@ fn evaluate_forced_alignment_inner(
 
             if l_total > 0 {
                 non_empty_lines += 1;
-                let l_timing_bad = l_properly * 2 < l_total;
-                let l_anchor_bad =
-                    (l_shared >= 2 || (l_total == 1 && l_shared == 1)) && l_agreeing * 2 < l_shared;
-                if l_timing_bad || l_anchor_bad {
-                    let text = line_texts
-                        .get(vi)
-                        .and_then(|ls| ls.get(li))
-                        .cloned()
-                        .unwrap_or_else(|| line.join(" "));
-                    unfitted_lines.push(LineQuality {
-                        line: li,
-                        text,
-                        properly_timed: l_properly,
-                        total_words: l_total,
-                        shared_anchors: l_shared,
-                        agreeing_anchors: l_agreeing,
-                        fitted: false,
-                        reason: if l_timing_bad {
-                            "collapsed_or_missing"
-                        } else {
-                            "mismatched_with_scribe"
-                        },
-                    });
-                }
+                line_stats.push(LineStats {
+                    li,
+                    total: l_total,
+                    properly: l_properly,
+                    shared: l_shared,
+                    agreeing: l_agreeing,
+                    fa_start: l_fa_start,
+                    fa_end: l_fa_end,
+                    sc_start: l_sc_start,
+                    sc_end: l_sc_end,
+                });
             }
         }
 
@@ -1774,8 +1808,61 @@ fn evaluate_forced_alignment_inner(
             _ => false,
         };
 
+        // When Forced Alignment itself timed the whole verse cleanly with healthy per-word losses, only let
+        // Scribe anchors contradict it if Scribe actually heard at least half the verse without jumping across
+        // a massive dropout gap (e.g. stealing words from another chorus 70 s later).
+        let v_fa_span = if v_fa_start.is_finite() && v_fa_end.is_finite() {
+            (v_fa_end - v_fa_start).max(0.0)
+        } else {
+            f64::INFINITY
+        };
+        let v_sc_coherent = v_shared < 2
+            || !v_fa_span.is_finite()
+            || (v_sc_end - v_sc_start) <= (v_fa_span * 1.5).max(v_fa_span + 10.0);
+        let v_scribe_reliable = v_sc_coherent && v_shared * 2 >= v_total;
+        let trust_scribe_mismatch = !fa_verse_confident || v_scribe_reliable;
+
+        let mut unfitted_lines = Vec::new();
+        for ls in &line_stats {
+            let l_timing_bad = ls.properly * 2 < ls.total;
+            let l_fa_span = if ls.fa_start.is_finite() && ls.fa_end.is_finite() {
+                (ls.fa_end - ls.fa_start).max(0.0)
+            } else {
+                f64::INFINITY
+            };
+            let l_sc_coherent = ls.shared < 2
+                || !l_fa_span.is_finite()
+                || (ls.sc_end - ls.sc_start) <= (l_fa_span * 2.0).max(l_fa_span + 6.0);
+            let l_scribe_ok = !fa_verse_confident
+                || (v_scribe_reliable && l_sc_coherent && ls.shared * 2 >= ls.total);
+            let l_anchor_bad = l_scribe_ok
+                && (ls.shared >= 2 || (ls.total == 1 && ls.shared == 1))
+                && ls.agreeing * 2 < ls.shared;
+            if l_timing_bad || l_anchor_bad {
+                let text = line_texts
+                    .get(vi)
+                    .and_then(|lines| lines.get(ls.li))
+                    .cloned()
+                    .unwrap_or_else(|| verse[ls.li].join(" "));
+                unfitted_lines.push(LineQuality {
+                    line: ls.li,
+                    text,
+                    properly_timed: ls.properly,
+                    total_words: ls.total,
+                    shared_anchors: ls.shared,
+                    agreeing_anchors: ls.agreeing,
+                    fitted: false,
+                    reason: if l_timing_bad {
+                        "collapsed_or_missing"
+                    } else {
+                        "mismatched_with_scribe"
+                    },
+                });
+            }
+        }
+
         let v_timing_bad = v_total > 0 && v_properly * 2 < v_total;
-        let v_anchor_bad = v_shared >= 2 && v_agreeing * 2 < v_shared;
+        let v_anchor_bad = trust_scribe_mismatch && v_shared >= 2 && v_agreeing * 2 < v_shared;
         let v_unheard = v_total >= 3
             && v_shared == 0
             && shared_anchors >= 3
@@ -1800,7 +1887,7 @@ fn evaluate_forced_alignment_inner(
                     } else {
                         "collapsed"
                     }
-                } else if word_shared[idx] && !word_agreed[idx] {
+                } else if trust_scribe_mismatch && word_shared[idx] && !word_agreed[idx] {
                     "mismatch"
                 } else if v_unheard {
                     "unheard"
@@ -1830,18 +1917,33 @@ fn evaluate_forced_alignment_inner(
         let (status, v_reason) = if v_timing_bad {
             ("unfitted", "collapsed_or_missing")
         } else if v_anchor_bad {
-            ("unfitted", "mismatched_with_scribe")
+            // If Forced Alignment itself is cleanly timed with healthy per-word losses, a disagreement
+            // with Scribe is a method discrepancy to inspect ("partial"), not a broken alignment ("unfitted").
+            if fa_verse_confident {
+                ("partial", "mismatched_with_scribe")
+            } else {
+                ("unfitted", "mismatched_with_scribe")
+            }
         } else if v_unheard {
             ("unfitted", "not_heard_by_scribe")
         } else if all_lines_unfitted {
-            ("unfitted", "unfitted_lines")
+            if fa_verse_confident
+                && unfitted_lines
+                    .iter()
+                    .all(|l| l.reason == "mismatched_with_scribe")
+            {
+                ("partial", "mismatched_with_scribe")
+            } else {
+                ("unfitted", "unfitted_lines")
+            }
         } else if !unfitted_lines.is_empty() {
             ("partial", "unfitted_lines")
         } else if v_total > 0
             && (v_properly as f64 / v_total as f64) < MIN_FORCED_PROPERLY_TIMED_SHARE
         {
             ("partial", "low_properly_timed_share")
-        } else if v_shared >= 2
+        } else if trust_scribe_mismatch
+            && v_shared >= 2
             && (v_agreeing as f64 / v_shared as f64) < MIN_FORCED_ANCHOR_AGREEMENT
         {
             ("partial", "low_anchor_agreement")
@@ -2748,5 +2850,83 @@ mod tests {
         let collapsed = &check.verses[1].lines[0][0];
         assert_eq!(collapsed.status, "collapsed");
         assert_eq!(collapsed.fa_start, None);
+    }
+
+    #[test]
+    fn forced_alignment_ignores_sparse_cross_verse_scribe_dropout_and_softens_confident_disagreement(
+    ) {
+        let aligned = |text: &str, start: f64, loss: f64| AlignedWord {
+            text: text.into(),
+            start,
+            end: start + 0.4,
+            loss,
+        };
+        // 3 verses; verse 2 has 8 words across 2 lines where FA is cleanly aligned (10..13.2 s) with healthy loss,
+        // while Scribe dropped out after word 1 (10.0 s) and jumped 70 s forward onto verse 3's repeat.
+        let verses = vec![
+            "alpha beta gamma delta".to_string(),
+            "chorus one two three\nchorus four five six".to_string(),
+            "chorus one two three\nchorus four five six".to_string(),
+        ];
+        let mut fa = vec![
+            aligned("alpha", 1.0, 1.8),
+            aligned("beta", 1.5, 1.9),
+            aligned("gamma", 2.0, 2.0),
+            aligned("delta", 2.5, 1.9),
+        ];
+        for (i, w) in [
+            "chorus", "one", "two", "three", "chorus", "four", "five", "six",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fa.push(aligned(w, 10.0 + 0.4 * i as f64, 2.1));
+        }
+        for (i, w) in [
+            "chorus", "one", "two", "three", "chorus", "four", "five", "six",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fa.push(aligned(w, 80.0 + 0.4 * i as f64, 2.0));
+        }
+        // Scribe heard verse 1, only the very first word "chorus" of verse 2, then went silent until verse 3 at 80 s
+        let mut scribe = sing("alpha beta gamma delta", 1.0);
+        scribe.push(w("chorus", 10.0));
+        scribe.extend(sing("chorus one two three chorus four five six", 80.0));
+
+        let check = evaluate_forced_alignment_with_losses(&verses, &fa, &scribe);
+        assert!(check.accepted);
+        assert_eq!(check.verses[1].status, "good", "{:?}", check.verses[1]);
+        assert!(check.verses[1].unfitted_lines.is_empty());
+
+        // Now test a coherent method disagreement: Scribe heard all 4 words of verse 2 cleanly at 40 s while
+        // confident FA timed all 4 words cleanly at 10 s -> flagged "partial" (disagreement), NOT "unfitted"
+        let verses2 = vec![
+            "alpha beta gamma delta".to_string(),
+            "epsilon zeta eta theta".to_string(),
+            "iota kappa lambda mu".to_string(),
+        ];
+        let fa2 = vec![
+            aligned("alpha", 1.0, 1.8),
+            aligned("beta", 1.5, 1.9),
+            aligned("gamma", 2.0, 2.0),
+            aligned("delta", 2.5, 1.9),
+            aligned("epsilon", 10.0, 2.0),
+            aligned("zeta", 10.4, 2.1),
+            aligned("eta", 10.8, 1.9),
+            aligned("theta", 11.2, 2.0),
+            aligned("iota", 50.0, 1.9),
+            aligned("kappa", 50.4, 2.0),
+            aligned("lambda", 50.8, 1.8),
+            aligned("mu", 51.2, 2.0),
+        ];
+        let mut scribe2 = sing("alpha beta gamma delta", 1.0);
+        scribe2.extend(sing("epsilon zeta eta theta", 40.0));
+        scribe2.extend(sing("iota kappa lambda mu", 50.0));
+
+        let check2 = evaluate_forced_alignment_with_losses(&verses2, &fa2, &scribe2);
+        assert_eq!(check2.verses[1].status, "partial", "{:?}", check2.verses[1]);
+        assert_eq!(check2.verses[1].reason, "mismatched_with_scribe");
     }
 }
