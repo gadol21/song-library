@@ -118,8 +118,12 @@ export function formatQualitySummary(q: ForcedAlignmentQuality): { level: Forced
   const issues: string[] = [];
   if (q.unfitted_verses.length === 1) issues.push(`בית ${q.unfitted_verses[0]! + 1} לא הותאם`);
   else if (q.unfitted_verses.length > 1) issues.push(`${q.unfitted_verses.length} בתים לא הותאמו`);
-  if (q.unfitted_lines.length === 1) issues.push("שורה 1 לא הותאמה");
-  else if (q.unfitted_lines.length > 1) issues.push(`${q.unfitted_lines.length} שורות לא הותאמו`);
+  const badLines = q.unfitted_lines.filter((l) => l.reason !== "mismatched_with_scribe");
+  const mismatchLines = q.unfitted_lines.filter((l) => l.reason === "mismatched_with_scribe");
+  if (badLines.length === 1) issues.push("שורה 1 לא הותאמה");
+  else if (badLines.length > 1) issues.push(`${badLines.length} שורות לא הותאמו`);
+  if (mismatchLines.length === 1) issues.push("פער מול התמלול בשורה 1");
+  else if (mismatchLines.length > 1) issues.push(`פער מול התמלול ב-${mismatchLines.length} שורות`);
 
   const label = issues.length ? `${levelText} · ${issues.join(", ")}` : `${levelText} · ${pct}% הותאמו`;
   const detailParts = [`${q.properly_timed}/${q.total_words} מילים תוזמנו (${pct}%)`];
@@ -139,11 +143,12 @@ export function verseQualityBadge(v: ForcedAlignmentVerseQuality | undefined): {
       title: `התאמה ישירה: ${why} (${v.properly_timed}/${v.total_words} מילים)`,
     };
   }
+  const onlyScribeMismatch = v.unfitted_lines.length > 0 && v.unfitted_lines.every((l) => l.reason === "mismatched_with_scribe");
   if (v.unfitted_lines.length === 1) {
     const line = v.unfitted_lines[0]!;
     return {
       kind: "partial",
-      text: `שורה ${line.line + 1} לא הותאמה`,
+      text: onlyScribeMismatch ? `פער מול התמלול בשורה ${line.line + 1}` : `שורה ${line.line + 1} לא הותאמה`,
       title: `התאמה ישירה: שורה ${line.line + 1} (${FA_REASON_HE[line.reason] || why})`,
     };
   }
@@ -151,13 +156,14 @@ export function verseQualityBadge(v: ForcedAlignmentVerseQuality | undefined): {
     const nums = v.unfitted_lines.map((l) => l.line + 1).join(", ");
     return {
       kind: "partial",
-      text: `שורות ${nums} לא הותאמו`,
-      title: `התאמה ישירה: שורות ${nums} לא הותאמו היטב`,
+      text: onlyScribeMismatch ? `פער מול התמלול בשורות ${nums}` : `שורות ${nums} לא הותאמו`,
+      title: onlyScribeMismatch ? `התאמה ישירה: פער מול התמלול בשורות ${nums}` : `התאמה ישירה: שורות ${nums} לא הותאמו היטב`,
     };
   }
+  const partialText = v.reason === "mismatched_with_scribe" || v.reason === "low_anchor_agreement" ? "פער מול התמלול" : "התאמה חלקית";
   return {
     kind: "partial",
-    text: "התאמה חלקית",
+    text: partialText,
     title: `התאמה ישירה: ${why} (${v.properly_timed}/${v.total_words} מילים)`,
   };
 }
