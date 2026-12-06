@@ -5734,6 +5734,14 @@ span.tr-c {
   flex: 1 1 auto;
 }
 
+.fa-box-word-actions {
+  margin-top: 0.45rem;
+}
+
+.tr-ok .tr-c.fa-word-scribe {
+  border-style: dashed;
+}
+
 .tr-use-heard {
   width: 100%;
   min-height: 32px;

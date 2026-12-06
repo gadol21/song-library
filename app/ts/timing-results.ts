@@ -1,7 +1,7 @@
 // Putting the server's automatic word timing into the studio's verses.
 import { round2 } from "./format.ts";
 import type { Line, Verse } from "./types.ts";
-import { refreshWordTimes, timedNeighbours, verseHasWords, verseWords } from "./words.ts";
+import { refreshWordTimes, setWordStart, timedNeighbours, verseHasWords, verseWords } from "./words.ts";
 
 /** When a verse starts and ends, as the server found it (null: no word of the verse was found) */
 export interface VerseTiming {
@@ -319,4 +319,156 @@ export function applyRetiming(verses: Verse[], verse: Verse, timing: { start_tim
     before.end_time = round2(Math.max(before.start_time! + 0.1, verse.start_time - 0.1));
     if (verseHasWords(before)) refreshWordTimes(before);
   }
+}
+
+const TIMING_MATCH_EPS = 0.015;
+
+/** Full playable [start, end] range of a verse for the Forced Alignment review dialog */
+export function versePlayableRange(v: ForcedAlignmentVerseQuality, verse?: Verse): { start: number; end: number | null } | null {
+  if (verse && verse.start_time !== null && verse.start_time !== undefined) {
+    const start = verse.start_time;
+    let end: number | null = typeof verse.end_time === "number" && verse.end_time > start ? verse.end_time : null;
+    if (end === null && Array.isArray(verse.lines)) {
+      for (let li = verse.lines.length - 1; li >= 0; li--) {
+        const words = verse.lines[li]?.words;
+        if (words && words.length > 0) {
+          const last = words[words.length - 1]!;
+          const candidate = Math.max(last.end_time, last.start_time);
+          if (candidate > start) end = candidate;
+          break;
+        }
+      }
+    }
+    return { start, end };
+  }
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  for (const line of v.lines ?? []) {
+    for (const w of line) {
+      if (w.fa_start !== null) {
+        minStart = Math.min(minStart, w.fa_start);
+        maxEnd = Math.max(maxEnd, w.fa_end ?? w.fa_start);
+      }
+    }
+  }
+  if (Number.isFinite(minStart)) {
+    return { start: minStart, end: maxEnd > minStart ? maxEnd : null };
+  }
+  for (const line of v.lines ?? []) {
+    for (const w of line) {
+      if (w.scribe_start !== null) {
+        minStart = Math.min(minStart, w.scribe_start);
+        maxEnd = Math.max(maxEnd, w.scribe_end ?? w.scribe_start);
+      }
+    }
+  }
+  if (Number.isFinite(minStart)) {
+    return { start: minStart, end: maxEnd > minStart ? maxEnd : null };
+  }
+  return null;
+}
+
+/** Replaces a single word's timing in `verses[vi]` from the chosen timing version (Scribe or Forced Alignment) */
+export function applyWordTimingFromVersion(
+  verses: Verse[],
+  vi: number,
+  li: number,
+  wi: number,
+  versions: TimingVersions | null | undefined,
+  source: TimingSource,
+): boolean {
+  const verse = verses[vi];
+  if (!verse || !verseHasWords(verse)) return false;
+  const targetWord = versions?.[source]?.lines?.[vi]?.[li]?.words?.[wi];
+  if (!targetWord || typeof targetWord.start_time !== "number" || !Number.isFinite(targetWord.start_time)) return false;
+  const currentWord = verse.lines[li]?.words?.[wi];
+  if (!currentWord) return false;
+  const all = verseWords(verse);
+  const isLast = all.length > 0 && all[all.length - 1]!.li === li && all[all.length - 1]!.wi === wi;
+  setWordStart(verses, verse, { li, wi }, targetWord.start_time);
+  if (isLast && typeof targetWord.end_time === "number" && Number.isFinite(targetWord.end_time)) {
+    const { after } = timedNeighbours(verses, vi);
+    const nextCap = after ? round2(after.start_time! - 0.05) : Infinity;
+    const desiredEnd = round2(Math.min(Math.max(currentWord.start_time + 0.1, targetWord.end_time), nextCap));
+    verse.end_time = desiredEnd;
+    currentWord.end_time = desiredEnd;
+    refreshWordTimes(verse);
+  }
+  return true;
+}
+
+/** Replaces an entire verse's timing in `verses[vi]` from the chosen timing version (Scribe or Forced Alignment) */
+export function applyVerseTimingFromVersion(verses: Verse[], vi: number, versions: TimingVersions | null | undefined, source: TimingSource): boolean {
+  const version = versions?.[source];
+  const verse = verses[vi];
+  const timing = version?.timings?.[vi];
+  if (!version || !verse || !timing || timing.start_time === null || timing.start_time === undefined) return false;
+  verse.start_time = timing.start_time;
+  verse.end_time = timing.end_time;
+  delete verse.lines;
+  const lines = version.lines?.[vi];
+  if (lines) verse.lines = structuredClone(lines);
+  return true;
+}
+
+export type WordTimingSource = "forced_alignment" | "scribe" | "custom" | "none";
+
+/** Detects which timing version a single word currently matches */
+export function detectWordTimingSource(
+  verse: Verse | undefined,
+  vi: number,
+  li: number,
+  wi: number,
+  versions: TimingVersions | null | undefined,
+): WordTimingSource {
+  const cur = verse?.lines?.[li]?.words?.[wi]?.start_time;
+  if (typeof cur !== "number") return "none";
+  const fa = versions?.forced_alignment?.lines?.[vi]?.[li]?.words?.[wi]?.start_time;
+  const sc = versions?.scribe?.lines?.[vi]?.[li]?.words?.[wi]?.start_time;
+  const matchesFa = typeof fa === "number" && Math.abs(cur - fa) < TIMING_MATCH_EPS;
+  const matchesSc = typeof sc === "number" && Math.abs(cur - sc) < TIMING_MATCH_EPS;
+  if (matchesFa && matchesSc) return "forced_alignment";
+  if (matchesSc) return "scribe";
+  if (matchesFa) return "forced_alignment";
+  return "custom";
+}
+
+export type VerseTimingState = "forced_alignment" | "scribe" | "mixed" | "cleared" | "custom";
+
+/** Detects whether a verse currently uses Forced Alignment, Scribe, a mix of both, custom edits, or is cleared */
+export function detectVerseTimingState(
+  verse: Verse | undefined,
+  vi: number,
+  versions: TimingVersions | null | undefined,
+  clampedScribeKeys?: ReadonlySet<string>,
+): VerseTimingState {
+  if (!verse || verse.start_time === null || verse.start_time === undefined) return "cleared";
+  if (verseHasWords(verse) && versions?.forced_alignment?.lines?.[vi] && versions?.scribe?.lines?.[vi]) {
+    let differing = 0;
+    let onScribe = 0;
+    let onFa = 0;
+    for (const { li, wi } of verseWords(verse)) {
+      const fa = versions.forced_alignment.lines[vi]?.[li]?.words?.[wi]?.start_time;
+      const sc = versions.scribe.lines[vi]?.[li]?.words?.[wi]?.start_time;
+      if (typeof fa !== "number" || typeof sc !== "number" || Math.abs(fa - sc) < TIMING_MATCH_EPS) continue;
+      differing++;
+      const src = detectWordTimingSource(verse, vi, li, wi, versions);
+      if (src === "scribe" || (src === "custom" && clampedScribeKeys?.has(`${vi}:${li}:${wi}`))) onScribe++;
+      else if (src === "forced_alignment") onFa++;
+    }
+    if (differing > 0) {
+      if (onScribe === differing) return "scribe";
+      if (onFa === differing) return "forced_alignment";
+      if (onScribe > 0) return "mixed";
+      return "custom";
+    }
+    return "forced_alignment";
+  }
+  const faStart = versions?.forced_alignment?.timings?.[vi]?.start_time;
+  const scStart = versions?.scribe?.timings?.[vi]?.start_time;
+  const matchesFa = typeof faStart === "number" && Math.abs(verse.start_time - faStart) < TIMING_MATCH_EPS;
+  const matchesSc = typeof scStart === "number" && Math.abs(verse.start_time - scStart) < TIMING_MATCH_EPS;
+  if (matchesSc && !matchesFa) return "scribe";
+  if (matchesFa) return "forced_alignment";
+  return "custom";
 }

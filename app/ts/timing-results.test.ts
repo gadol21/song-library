@@ -4,16 +4,21 @@ import type { Line, Verse } from "./types.ts";
 import {
   applyRetiming,
   applyTimings,
+  applyVerseTimingFromVersion,
+  applyWordTimingFromVersion,
   countWordStatuses,
+  detectVerseTimingState,
+  detectWordTimingSource,
   expandMinifiedVerses,
   findMinifiedVerses,
   formatConfidenceLabel,
   formatQualitySummary,
   insertSuggestedRepeats,
   positionAfterInsertions,
+  versePlayableRange,
   verseQualityBadge,
 } from "./timing-results.ts";
-import type { ForcedAlignmentQuality } from "./timing-results.ts";
+import type { ForcedAlignmentQuality, ForcedAlignmentVerseQuality, TimingVersions } from "./timing-results.ts";
 
 const verse = (id: number, text: string, start: number | null = null, end: number | null = null): Verse => ({ id, text, start_time: start, end_time: end });
 const lineOf = (text: string, start: number): Line => ({
@@ -239,4 +244,176 @@ test("formatQualitySummary, verseQualityBadge, and countWordStatuses highlight u
   assert.equal(unfittedBadge?.kind, "unfitted");
   assert.equal(unfittedBadge?.text, "לא הותאם היטב");
   assert.ok(unfittedBadge?.title.includes("לא זוהה"), unfittedBadge?.title);
+});
+
+test("versePlayableRange spans the full verse rather than just the first word", () => {
+  const vq: ForcedAlignmentVerseQuality = {
+    verse: 0,
+    status: "partial",
+    properly_timed: 3,
+    total_words: 4,
+    shared_anchors: 4,
+    agreeing_anchors: 3,
+    reason: "mismatched_with_scribe",
+    unfitted_lines: [],
+    lines: [
+      [
+        { text: "one", status: "ok", fa_start: 10.0, fa_end: 10.4, scribe_start: 10.0, scribe_end: 10.4 },
+        { text: "two", status: "mismatch", fa_start: 10.5, fa_end: 11.0, scribe_start: 11.2, scribe_end: 11.6 },
+      ],
+      [
+        { text: "three", status: "ok", fa_start: 12.0, fa_end: 12.6, scribe_start: 12.0, scribe_end: 12.6 },
+        { text: "four", status: "ok", fa_start: 13.0, fa_end: 14.2, scribe_start: 13.0, scribe_end: 14.2 },
+      ],
+    ],
+  };
+
+  // Uses the live verse's full [start_time, end_time] when timed
+  const timedVerse: Verse = { id: 1, text: "one two\nthree four", start_time: 9.8, end_time: 14.2 };
+  assert.deepEqual(versePlayableRange(vq, timedVerse), { start: 9.8, end: 14.2 });
+
+  // When verse is untimed/cleared, spans from the first FA word to the last FA word across all lines
+  const clearedVerse: Verse = { id: 1, text: "one two\nthree four", start_time: null, end_time: null };
+  assert.deepEqual(versePlayableRange(vq, clearedVerse), { start: 10.0, end: 14.2 });
+
+  // When FA has no timestamps at all, falls back to the full Scribe span
+  const noFa: ForcedAlignmentVerseQuality = {
+    ...vq,
+    lines: [
+      [
+        { text: "one", status: "collapsed", fa_start: null, fa_end: null, scribe_start: 20.0, scribe_end: 20.5 },
+        { text: "two", status: "collapsed", fa_start: null, fa_end: null, scribe_start: 21.0, scribe_end: 23.4 },
+      ],
+    ],
+  };
+  assert.deepEqual(versePlayableRange(noFa, clearedVerse), { start: 20.0, end: 23.4 });
+});
+
+test("single-word timing can be switched to Scribe and back to Forced Alignment without changing other words", () => {
+  const faLines: Line[] = [
+    {
+      text: "alpha beta gamma",
+      start_time: 10.0,
+      end_time: 13.0,
+      words: [
+        { text: "alpha", start_time: 10.0, end_time: 10.5 },
+        { text: "beta", start_time: 10.5, end_time: 12.0 },
+        { text: "gamma", start_time: 12.0, end_time: 13.0 },
+      ],
+    },
+  ];
+  const scribeLines: Line[] = [
+    {
+      text: "alpha beta gamma",
+      start_time: 10.0,
+      end_time: 13.5,
+      words: [
+        { text: "alpha", start_time: 10.0, end_time: 11.2 },
+        { text: "beta", start_time: 11.2, end_time: 12.0 },
+        { text: "gamma", start_time: 12.0, end_time: 13.5 },
+      ],
+    },
+  ];
+  const versions: TimingVersions = {
+    forced_alignment: {
+      verses: ["alpha beta gamma"],
+      timings: [{ start_time: 10.0, end_time: 13.0 }],
+      lines: [structuredClone(faLines)],
+    },
+    scribe: {
+      verses: ["alpha beta gamma"],
+      timings: [{ start_time: 10.0, end_time: 13.5 }],
+      lines: [structuredClone(scribeLines)],
+    },
+  };
+  const verses: Verse[] = [{ id: 1, text: "alpha beta gamma", start_time: 10.0, end_time: 13.0, lines: structuredClone(faLines) }];
+
+  assert.equal(detectWordTimingSource(verses[0], 0, 0, 1, versions), "forced_alignment");
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "forced_alignment");
+
+  // Switch only "beta" to Scribe
+  assert.equal(applyWordTimingFromVersion(verses, 0, 0, 1, versions, "scribe"), true);
+  assert.deepEqual(
+    verses[0]!.lines![0]!.words.map((w) => w.start_time),
+    [10.0, 11.2, 12.0],
+  );
+  assert.equal(verses[0]!.lines![0]!.words[0]!.end_time, 11.2);
+  assert.equal(detectWordTimingSource(verses[0], 0, 0, 1, versions), "scribe");
+  // Only differing word was "beta", so verse matches Scribe on all differing words
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "scribe");
+
+  // Switch "beta" back to Forced Alignment
+  assert.equal(applyWordTimingFromVersion(verses, 0, 0, 1, versions, "forced_alignment"), true);
+  assert.deepEqual(
+    verses[0]!.lines![0]!.words.map((w) => w.start_time),
+    [10.0, 10.5, 12.0],
+  );
+  assert.equal(verses[0]!.lines![0]!.words[0]!.end_time, 10.5);
+  assert.equal(detectWordTimingSource(verses[0], 0, 0, 1, versions), "forced_alignment");
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "forced_alignment");
+});
+
+test("detectVerseTimingState distinguishes mixed, scribe, forced_alignment, cleared, and whole-verse restore", () => {
+  const faLines: Line[] = [
+    {
+      text: "one two three",
+      start_time: 5.0,
+      end_time: 8.0,
+      words: [
+        { text: "one", start_time: 5.0, end_time: 6.0 },
+        { text: "two", start_time: 6.0, end_time: 7.0 },
+        { text: "three", start_time: 7.0, end_time: 8.0 },
+      ],
+    },
+  ];
+  const scribeLines: Line[] = [
+    {
+      text: "one two three",
+      start_time: 5.2,
+      end_time: 8.6,
+      words: [
+        { text: "one", start_time: 5.2, end_time: 6.4 },
+        { text: "two", start_time: 6.4, end_time: 7.5 },
+        { text: "three", start_time: 7.5, end_time: 8.6 },
+      ],
+    },
+  ];
+  const versions: TimingVersions = {
+    forced_alignment: {
+      verses: ["one two three"],
+      timings: [{ start_time: 5.0, end_time: 8.0 }],
+      lines: [structuredClone(faLines)],
+    },
+    scribe: {
+      verses: ["one two three"],
+      timings: [{ start_time: 5.2, end_time: 8.6 }],
+      lines: [structuredClone(scribeLines)],
+    },
+  };
+  const verses: Verse[] = [{ id: 1, text: "one two three", start_time: 5.0, end_time: 8.0, lines: structuredClone(faLines) }];
+
+  // Switch only the last word ("three") to Scribe -> mixed state, and verse end updates to 8.6
+  assert.equal(applyWordTimingFromVersion(verses, 0, 0, 2, versions, "scribe"), true);
+  assert.equal(verses[0]!.lines![0]!.words[2]!.start_time, 7.5);
+  assert.equal(verses[0]!.end_time, 8.6);
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "mixed");
+
+  // Switch the whole verse to Scribe
+  assert.equal(applyVerseTimingFromVersion(verses, 0, versions, "scribe"), true);
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "scribe");
+  assert.equal(verses[0]!.start_time, 5.2);
+
+  // Switch the whole verse back to Forced Alignment
+  assert.equal(applyVerseTimingFromVersion(verses, 0, versions, "forced_alignment"), true);
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "forced_alignment");
+  assert.equal(verses[0]!.start_time, 5.0);
+  assert.equal(verses[0]!.end_time, 8.0);
+
+  // Cleared verse is detected as cleared and can be restored to Forced Alignment
+  verses[0]!.start_time = null;
+  verses[0]!.end_time = null;
+  delete verses[0]!.lines;
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "cleared");
+  assert.equal(applyVerseTimingFromVersion(verses, 0, versions, "forced_alignment"), true);
+  assert.equal(detectVerseTimingState(verses[0], 0, versions), "forced_alignment");
 });
