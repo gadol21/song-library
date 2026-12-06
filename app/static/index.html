@@ -1105,6 +1105,31 @@
     </div>
   </div>
 
+  <!-- AI lyrics mismatch review & approval modal (never edits lyrics without explicit user approval) -->
+  <div class="modal-overlay" id="lyrics-audit-modal">
+    <div class="modal-content la-modal">
+      <div class="la-header">
+        <h3 class="modal-title modal-title-ai">
+          <svg class="icon"><use href="#i-sparkles"/></svg>
+          <span>הצעות לתיקון מילים</span>
+          <span class="la-song-sub" id="la-song-title"></span>
+        </h3>
+        <button type="button" class="btn btn-sm btn-secondary" id="la-close" aria-label="סגור">✕</button>
+      </div>
+      <div class="la-summary-bar">
+        <p class="la-summary-text" id="la-summary-text"></p>
+        <button type="button" class="la-ok-collapse" id="la-matching-toggle" hidden aria-expanded="false"></button>
+        <div class="la-matching-list" id="la-matching-list" hidden></div>
+      </div>
+      <div class="la-body" id="la-body"></div>
+      <div class="la-footer">
+        <button type="button" class="btn btn-secondary" id="la-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="la-approve">אשר ותזמן מחדש</button>
+      </div>
+      <audio id="la-singer-audio" preload="none"></audio>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container"></div>
 

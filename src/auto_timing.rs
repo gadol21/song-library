@@ -7,7 +7,14 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{audio, scribe, storage, sync, word_timing};
+use crate::{audio, gemini, gemini_lyrics_audit, scribe, storage, sync, word_timing};
+
+/// Optional song metadata passed to the Gemini lyrics audit for context.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SongMeta<'a> {
+    pub title: Option<&'a str>,
+    pub artist: Option<&'a str>,
+}
 
 /// Below this share of stretches agreeing on one shift, the two recordings probably differ in tempo or arrangement
 const MIN_SYNC_AGREEMENT: f64 = 0.5;
@@ -93,6 +100,24 @@ fn try_reuse_forced_alignment(
     scribe::parse_forced_alignment(raw).ok()
 }
 
+/// Returns a cached Gemini lyrics audit if `cached` holds one produced for this exact singer and alignment text.
+fn try_reuse_lyrics_audit(
+    cached: &CachedTranscript,
+    singer_sha256: &str,
+    lyrics_sha256: &str,
+) -> Option<gemini_lyrics_audit::LyricsAudit> {
+    let stored_singer = cached.value.get("singer_sha256").and_then(Value::as_str)?;
+    let stored_lyrics = cached
+        .value
+        .get("lyrics_audit_lyrics_sha256")
+        .and_then(Value::as_str)?;
+    if stored_singer != singer_sha256 || stored_lyrics != lyrics_sha256 {
+        return None;
+    }
+    let raw = cached.value.get("lyrics_audit")?;
+    serde_json::from_value(raw.clone()).ok()
+}
+
 /// Returns `(offset_seconds, sync_agreement)` if `cached` also recorded the alignment for this exact karaoke file.
 fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f64, f64)> {
     let stored = cached.value.get("karaoke_sha256").and_then(Value::as_str)?;
@@ -126,16 +151,32 @@ pub async fn time_song(
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
 ) -> Result<Map<String, Value>, String> {
-    time_song_at(singer, karaoke, verses, window, cached, None).await
+    time_song_with_meta(singer, karaoke, verses, window, cached, SongMeta::default()).await
 }
 
+/// Same as `time_song`, with optional song title/artist context for the Gemini lyrics audit when Forced Alignment
+/// detects a mismatch between the lyrics and the singer recording.
+pub async fn time_song_with_meta(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+) -> Result<Map<String, Value>, String> {
+    time_song_at(singer, karaoke, verses, window, cached, meta, None, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn time_song_at(
     singer: &Path,
     karaoke: Option<&Path>,
     verses: &[String],
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
     endpoint: Option<(&str, &str)>,
+    gemini_endpoint: Option<(&str, &str)>,
 ) -> Result<Map<String, Value>, String> {
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
     let language = hebrew.then_some("heb");
@@ -238,15 +279,49 @@ async fn time_song_at(
     }
 
     let reused_transcript = reused.is_some();
+    let had_cached_forced = cached.is_some_and(|c| c.value.get("forced_alignment").is_some());
     let keyterms = if reused_transcript {
         Vec::new()
     } else {
         scribe::extract_keyterms(verses)
     };
+    let mut fresh_forced_alignment = false;
     let (transcript, forced_alignment) = match (reused, window) {
         (Some((t, _)), None) => {
             crate::log::info("auto timing: reusing cached transcript (singer unchanged)");
-            (t, reused_forced)
+            // If lyrics changed since the cached Forced Alignment (e.g. user approved corrected lyrics),
+            // re-run Forced Alignment on the updated lyrics without paying to re-transcribe via Scribe.
+            let forced = if let Some(fa) = reused_forced {
+                Some(fa)
+            } else if had_cached_forced || endpoint.is_some() {
+                let fa_creds = match endpoint {
+                    Some((u, k)) => Some((u.to_string(), k.to_string())),
+                    None => scribe::api_key()
+                        .ok()
+                        .map(|k| (scribe::base_url(), k)),
+                };
+                match fa_creds {
+                    Some((base_url, key)) => {
+                        match scribe::force_align_at(&base_url, &key, singer, &align_text).await {
+                            Ok(fa) => {
+                                fresh_forced_alignment = true;
+                                Some(fa)
+                            }
+                            Err(e) => {
+                                crate::log::info(&format!(
+                                    "auto timing: forced alignment unavailable on updated lyrics, keeping Scribe ({})",
+                                    e.0
+                                ));
+                                None
+                            }
+                        }
+                    }
+                    None => None,
+                }
+            } else {
+                None
+            };
+            (t, forced)
         }
         (_, None) => {
             let (base_url, key) = api_creds.as_ref().expect("api credentials checked");
@@ -256,7 +331,10 @@ async fn time_song_at(
             );
             let transcript = scribe_res.map_err(|e| e.0)?;
             let forced = match forced_res {
-                Ok(fa) => Some(fa),
+                Ok(fa) => {
+                    fresh_forced_alignment = true;
+                    Some(fa)
+                }
                 Err(e) => {
                     crate::log::info(&format!(
                         "auto timing: forced alignment unavailable, keeping Scribe ({})",
@@ -364,13 +442,103 @@ async fn time_song_at(
         _ => ("scribe", scribe_timed),
     };
 
+    // Layer 1 (Scribe-free): inspect Forced Alignment's own acoustic health. When it flags a mismatch on a whole-song
+    // run, automatically invoke Layer 2 (Gemini audio audit) — cached by (singer_sha256, lyrics_sha256) so repeated
+    // runs never re-bill.
+    let fa_health = match (forced_alignment.as_ref(), window) {
+        (Some(fa), None) => {
+            let h = word_timing::diagnose_forced_alignment(verses, fa);
+            crate::log::info(&format!(
+                "auto timing: forced alignment health mismatch={} overall_loss={:.3} properly_timed={}/{} flagged_verses={:?}",
+                h.mismatch_detected,
+                h.overall_loss,
+                h.properly_timed,
+                h.total_words,
+                h.flagged_verses,
+            ));
+            Some(h)
+        }
+        _ => None,
+    };
+
+    let mut lyrics_audit: Option<gemini_lyrics_audit::LyricsAudit> = None;
+    let mut audit_cost: Option<Map<String, Value>> = None;
+    if let Some(health) = fa_health.as_ref().filter(|h| h.mismatch_detected) {
+        let cached_audit = match (&singer_sha256, cached) {
+            (Some(hash), Some(c)) => try_reuse_lyrics_audit(c, hash, &lyrics_sha256),
+            _ => None,
+        };
+        if let Some(a) = cached_audit {
+            crate::log::info("auto timing: reusing cached Gemini lyrics audit");
+            lyrics_audit = Some(a);
+        } else {
+            let gemini_client = match gemini_endpoint {
+                Some((u, k)) => Some(gemini::Client::new_at(u.to_string(), k.to_string())),
+                // Never accidentally hit live Gemini from ElevenLabs-only mock unit tests
+                None if endpoint.is_some() => None,
+                None => gemini::api_key().ok().map(gemini::Client::new),
+            };
+            if let Some(client) = gemini_client {
+                match gemini_lyrics_audit::audit_lyrics_with_client(
+                    &client,
+                    singer,
+                    meta.title,
+                    meta.artist,
+                    verses,
+                    &health.flagged_verses,
+                )
+                .await
+                {
+                    Ok(outcome) => {
+                        crate::log::info(&format!(
+                            "auto timing: Gemini lyrics audit match={} changes={}",
+                            outcome.audit.overall_match,
+                            outcome.audit.changes.len(),
+                        ));
+                        lyrics_audit = Some(outcome.audit);
+                        audit_cost = Some(outcome.cost);
+                    }
+                    Err(e) => {
+                        crate::log::info(&format!(
+                            "auto timing: Gemini lyrics audit unavailable ({})",
+                            e.0
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     let mut extra = Map::new();
     extra.insert("timing_source".into(), json!(timing_source));
     if let Some(versions) = timing_versions {
         extra.insert("timing_versions".into(), versions);
     }
+    if let Some(health) = fa_health.as_ref() {
+        extra.insert("fa_health".into(), health.to_json());
+    }
+    if let Some(audit) = lyrics_audit.as_ref() {
+        extra.insert("lyrics_audit".into(), json!(audit));
+    }
+    if let Some(cost) = audit_cost {
+        extra.insert("audit_cost".into(), Value::Object(cost));
+    }
     if reused_transcript {
         extra.insert("reused_transcript".into(), json!(true));
+        if fresh_forced_alignment {
+            let fa_cost = scribe::forced_alignment_cost_usd(transcript.audio_seconds);
+            extra.insert(
+                "usage".into(),
+                json!({
+                    "provider": "elevenlabs",
+                    "audio_seconds": transcript.audio_seconds,
+                    "price_per_hour": 0.0,
+                    "cost_usd": fa_cost,
+                    "forced_alignment_price_per_hour": scribe::FORCED_ALIGNMENT_PRICE_PER_HOUR_USD,
+                    "forced_alignment_cost_usd": fa_cost,
+                }),
+            );
+        }
     } else {
         let scribe_cost = scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len());
         let mut usage = json!({
@@ -409,6 +577,13 @@ async fn time_song_at(
             obj.insert("forced_alignment".into(), fa.raw.clone());
             obj.insert(
                 "forced_alignment_lyrics_sha256".into(),
+                json!(lyrics_sha256),
+            );
+        }
+        if let (Some(audit), Some(obj)) = (lyrics_audit.as_ref(), stored.as_object_mut()) {
+            obj.insert("lyrics_audit".into(), json!(audit));
+            obj.insert(
+                "lyrics_audit_lyrics_sha256".into(),
                 json!(lyrics_sha256),
             );
         }
@@ -660,7 +835,16 @@ mod tests {
         .to_string();
 
         let url = start_mock_elevenlabs(scribe_body, axum::http::StatusCode::OK, forced_body).await;
-        let out = time_song_at(&singer, None, &verses, None, None, Some((&url, "test-key")))
+        let out = time_song_at(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            Some((&url, "test-key")),
+            None,
+        )
             .await
             .unwrap();
 
@@ -748,7 +932,16 @@ mod tests {
             bad_forced_body,
         )
         .await;
-        let out = time_song_at(&singer, None, &verses, None, None, Some((&url, "test-key")))
+        let out = time_song_at(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            Some((&url, "test-key")),
+            None,
+        )
             .await
             .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
@@ -772,7 +965,9 @@ mod tests {
             &verses,
             None,
             None,
+            SongMeta::default(),
             Some((&err_url, "test-key")),
+            None,
         )
         .await
         .unwrap();
@@ -828,12 +1023,171 @@ mod tests {
             &[v1.to_string(), chorus.to_string(), v2.to_string()],
             None,
             None,
+            SongMeta::default(),
             Some((&url, "test-key")),
+            None,
         )
         .await
         .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
         assert_eq!(out["verses"].as_array().unwrap().len(), 3);
         assert_eq!(out["suggested_repeats"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mismatch_triggers_gemini_audit_once_and_caches_in_transcript() {
+        use axum::{
+            extract::State,
+            http::{HeaderMap, StatusCode},
+            routing::{delete, post},
+            Router,
+        };
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        let verses = vec![
+            "one two three four five".to_string(),
+            "six seven eight nine ten".to_string(),
+        ];
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 20.0,
+            "words": [
+                {"text": "one", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "two", "start": 1.5, "end": 1.9, "type": "word"},
+                {"text": "three", "start": 2.0, "end": 2.4, "type": "word"},
+                {"text": "four", "start": 2.5, "end": 2.9, "type": "word"},
+                {"text": "five", "start": 3.0, "end": 3.4, "type": "word"}
+            ]
+        })
+        .to_string();
+        // Verse 2 collapsed with high loss -> triggers Layer 1 mismatch_detected = true
+        let broken_forced_body = json!({
+            "loss": 5.1,
+            "words": [
+                {"text": "one", "start": 1.0, "end": 1.4, "loss": 0.4},
+                {"text": "two", "start": 1.5, "end": 1.9, "loss": 0.4},
+                {"text": "three", "start": 2.0, "end": 2.4, "loss": 0.4},
+                {"text": "four", "start": 2.5, "end": 2.9, "loss": 0.4},
+                {"text": "five", "start": 3.0, "end": 3.4, "loss": 0.4},
+                {"text": "six", "start": 4.0, "end": 4.001, "loss": 9.1},
+                {"text": "seven", "start": 4.0, "end": 4.001, "loss": 9.2},
+                {"text": "eight", "start": 4.0, "end": 4.001, "loss": 9.3},
+                {"text": "nine", "start": 4.0, "end": 4.001, "loss": 9.4},
+                {"text": "ten", "start": 4.0, "end": 4.001, "loss": 9.5}
+            ]
+        })
+        .to_string();
+
+        let el_url = start_mock_elevenlabs(
+            scribe_body,
+            StatusCode::OK,
+            broken_forced_body,
+        )
+        .await;
+
+        let gemini_calls = Arc::new(AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let g_base = format!("http://{}", listener.local_addr().unwrap());
+        let g_state = (g_base.clone(), gemini_calls.clone());
+        let g_app = Router::new()
+            .route(
+                "/upload/v1beta/files",
+                post(|State((base, _)): State<(String, Arc<AtomicUsize>)>| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-url", format!("{}/up", base).parse().unwrap());
+                    (StatusCode::OK, h, "{}")
+                }),
+            )
+            .route(
+                "/up",
+                post(|| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-status", "final".parse().unwrap());
+                    (
+                        StatusCode::OK,
+                        h,
+                        r#"{"file":{"name":"files/a1","uri":"https://mock/files/a1","mimeType":"audio/mpeg","state":"ACTIVE"}}"#,
+                    )
+                }),
+            )
+            .route(
+                "/v1beta/models/{m}",
+                post(|State((_, calls)): State<(String, Arc<AtomicUsize>)>| async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let answer = json!({
+                        "overall_match": "major_mismatch",
+                        "summary_he": "בית 2 לא מושר בהקלטה.",
+                        "matching_verses": [1],
+                        "changes": [{
+                            "title_he": "מחיקת בית 2",
+                            "kind": "delete",
+                            "from_verse": 2,
+                            "to_verse": 2,
+                            "proposed_verses": [],
+                            "notes_he": ""
+                        }]
+                    })
+                    .to_string();
+                    json!({
+                        "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": answer}]}}],
+                        "usageMetadata": {"promptTokenCount": 2000, "candidatesTokenCount": 200, "thoughtsTokenCount": 100, "totalTokenCount": 2300}
+                    })
+                    .to_string()
+                }),
+            )
+            .route("/v1beta/files/{id}", delete(|| async { (StatusCode::OK, "{}") }))
+            .with_state(g_state);
+        tokio::spawn(async move { axum::serve(listener, g_app).await.unwrap() });
+
+        let out = time_song_at(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta {
+                title: Some("Test Song"),
+                artist: None,
+            },
+            Some((&el_url, "el-key")),
+            Some((&g_base, "g-key")),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(out["fa_health"]["mismatch_detected"], json!(true));
+        assert_eq!(out["fa_health"]["flagged_verses"], json!([1]));
+        assert_eq!(out["lyrics_audit"]["overall_match"], json!("major_mismatch"));
+        assert_eq!(out["lyrics_audit"]["changes"].as_array().unwrap().len(), 1);
+        assert!(out.get("audit_cost").is_some());
+        assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
+
+        // Re-running with the returned transcript reuses the cached audit with ZERO additional Gemini calls
+        let cached = CachedTranscript {
+            value: out["transcript"].clone(),
+            allow_legacy_match: false,
+        };
+        let reused = time_song_at(
+            &singer,
+            None,
+            &verses,
+            None,
+            Some(&cached),
+            SongMeta::default(),
+            Some((&el_url, "el-key")),
+            Some((&g_base, "g-key")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reused["lyrics_audit"]["overall_match"], json!("major_mismatch"));
+        assert!(reused.get("audit_cost").is_none());
+        assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -291,6 +291,10 @@ impl Client {
             .ok()
             .filter(|b| !b.is_empty())
             .unwrap_or_else(|| "https://generativelanguage.googleapis.com".into());
+        Self::new_at(base, key)
+    }
+
+    pub(crate) fn new_at(base: String, key: String) -> Client {
         let http = reqwest::Client::builder()
             .user_agent(user_agent())
             .build()

@@ -1358,12 +1358,31 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
                 allow_legacy_match,
             })
         });
-    auto_timing::time_song(
+    let title_field = form.text("title");
+    let artist_field = form.text("artist");
+    let meta = auto_timing::SongMeta {
+        title: if !title_field.is_empty() {
+            Some(title_field.as_str())
+        } else {
+            song.as_ref()
+                .and_then(|s| s.title.as_deref())
+                .filter(|s| !s.is_empty())
+        },
+        artist: if !artist_field.is_empty() {
+            Some(artist_field.as_str())
+        } else {
+            song.as_ref()
+                .and_then(|s| s.artist.as_deref())
+                .filter(|s| !s.is_empty())
+        },
+    };
+    auto_timing::time_song_with_meta(
         &singer,
         karaoke.as_deref(),
         &verses,
         window,
         cached.as_ref(),
+        meta,
     )
     .await
     .map(dict_response)

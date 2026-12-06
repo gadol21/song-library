@@ -132,7 +132,17 @@ export interface DomIds {
   "karaoke-request": HTMLInputElement;
   "karaoke-status": HTMLSpanElement;
   "karaoke-url": HTMLInputElement;
+  "la-approve": HTMLButtonElement;
+  "la-body": HTMLDivElement;
+  "la-cancel": HTMLButtonElement;
+  "la-close": HTMLButtonElement;
+  "la-matching-list": HTMLDivElement;
+  "la-matching-toggle": HTMLButtonElement;
+  "la-singer-audio": HTMLAudioElement;
+  "la-song-title": HTMLSpanElement;
+  "la-summary-text": HTMLParagraphElement;
   "library-search": HTMLInputElement;
+  "lyrics-audit-modal": HTMLDivElement;
   "modal-audio": HTMLAudioElement;
   "modal-close-btn": HTMLButtonElement;
   "modal-export-pptx": HTMLButtonElement;

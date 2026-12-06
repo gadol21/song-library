@@ -5109,3 +5109,281 @@ body.picking-color * {
   border-color: var(--gold-hover);
   color: var(--on-primary);
 }
+
+/* ---------- Lyrics Audit Review Modal (Layer 2) ---------- */
+
+.transcript-banner.is-audit {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+}
+
+.modal-content.la-modal {
+  max-width: 860px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100vh - 2.5rem);
+}
+
+.la-header {
+  padding: 0.95rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: var(--surface);
+}
+
+.la-song-sub {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.la-summary-bar {
+  padding: 0.9rem 1.25rem;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.la-summary-text {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--text);
+  text-align: right;
+}
+
+.la-ok-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: fit-content;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.la-ok-collapse:hover {
+  filter: brightness(0.96);
+}
+
+.la-matching-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.la-matching-item {
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.la-matching-item strong {
+  color: var(--text);
+  margin-left: 0.4rem;
+}
+
+.la-body {
+  padding: 0.95rem 1.25rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+.la-card {
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+  transition: opacity 0.15s;
+}
+
+.la-card.unchecked {
+  opacity: 0.58;
+}
+
+.la-card-head {
+  padding: 0.6rem 0.9rem;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.la-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.la-check-label input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.la-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.la-play-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.la-play-btn.playing {
+  border-color: var(--focus);
+  color: var(--focus);
+}
+
+.la-ltr {
+  direction: ltr;
+  unicode-bidi: isolate;
+  display: inline-block;
+}
+
+.la-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+@media (max-width: 720px) {
+  .la-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.la-col {
+  padding: 0.7rem 0.9rem;
+  text-align: right;
+}
+
+.la-col-old {
+  background: var(--danger-soft);
+  border-left: 1px solid var(--border);
+}
+
+.la-col-new {
+  background: var(--success-soft);
+}
+
+.la-col-lbl {
+  font-size: 0.75rem;
+  font-weight: 700;
+  margin-bottom: 0.45rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.la-col-lbl-old {
+  color: var(--danger);
+}
+
+.la-col-lbl-new {
+  color: var(--success);
+}
+
+.la-edit-hint {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.la-old-box {
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-color: var(--danger-border);
+  white-space: pre-line;
+  text-align: right;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.la-empty-note {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.la-new-textarea {
+  width: 100%;
+  min-height: 74px;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--success);
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  resize: vertical;
+  text-align: right;
+  direction: rtl;
+}
+
+.la-new-textarea:focus {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
+}
+
+.la-delete-note {
+  font-size: 0.83rem;
+  color: var(--text-secondary);
+  padding: 0.4rem 0;
+}
+
+.la-footer {
+  padding: 0.85rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}

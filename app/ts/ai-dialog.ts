@@ -74,6 +74,12 @@ export function showAiResult(content: SafeHtml): void {
   $("ai-modal-close").hidden = false;
 }
 
+/** Closes the AI modal cleanly (used when auto-dismissing a clean timing run or handing off to the lyrics audit modal) */
+export function hideAiModal(): void {
+  clearInterval(aiTimerInterval);
+  $("ai-timing-modal").classList.remove("active");
+}
+
 /** The result of an AI call that failed */
 export function showAiError(error: unknown): void {
   showAiResult(html`<p class="result-status error">${icon("x-circle")} ${(error as Error).message}</p>`);
@@ -137,14 +143,19 @@ export function renderTranscriptionUsage(usage: TranscriptionUsage | undefined):
         <td>${formatUsd(faCost)}</td>
       </tr>`
       : NO_HTML;
-  return html`
-    <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
-    <table class="ai-cost-table">
+  const scribeRow =
+    scribeCost > 0 || faCost === undefined
+      ? html`
       <tr>
         <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
             <small>$${usage.price_per_hour} לשעת שמע</small></td>
         <td>${formatUsd(scribeCost)}</td>
-      </tr>${forcedRow}
+      </tr>`
+      : NO_HTML;
+  return html`
+    <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
+    <table class="ai-cost-table">
+      ${scribeRow}${forcedRow}
     </table>
     <p class="ai-note">
       זה המחיר לפי התעריף בתשלום.

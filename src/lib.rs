@@ -13,6 +13,7 @@ pub mod desktop;
 pub mod gemini;
 pub mod gemini_background;
 pub mod gemini_lyrics;
+pub mod gemini_lyrics_audit;
 pub mod h264;
 pub mod html_text;
 pub mod jobs;
