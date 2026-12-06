@@ -1181,6 +1181,12 @@ const MEDIUM_LOSS_MULTIPLIER: f64 = 2.0;
 const MEDIUM_LOSS_FLOOR: f64 = 2.5;
 const LOW_LOSS_MULTIPLIER: f64 = 3.0;
 const LOW_LOSS_FLOOR: f64 = 4.5;
+/// When Scribe drops out over an entire sung section (no Scribe words in the verse's window),
+/// trust Forced Alignment instead of flagging `not_heard_by_scribe` if the verse's own per-word
+/// alignment losses are healthy relative to the song's median loss and below this absolute ceiling.
+const UNHEARD_OVERRIDE_LOSS_MULTIPLIER: f64 = 1.5;
+const UNHEARD_OVERRIDE_MAX_MEDIAN_LOSS: f64 = 4.0;
+const UNHEARD_OVERRIDE_MIN_HIGH_CONFIDENCE_SHARE: f64 = 0.75;
 
 /// Fit quality of a single lyric word under forced alignment, with karaoke-timeline timestamps for inspection/playback.
 #[derive(Debug, Clone, PartialEq)]
@@ -1516,6 +1522,7 @@ fn evaluate_forced_alignment_inner(
 
     // Track per-word outcomes so we can aggregate per-line and per-verse quality accurately
     let mut word_valid = vec![false; lyrics.len()];
+    let mut word_stretched = vec![false; lyrics.len()];
     let mut word_fa_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
     let mut word_sc_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
     let mut word_loss: Vec<Option<f64>> = vec![None; lyrics.len()];
@@ -1543,17 +1550,19 @@ fn evaluate_forced_alignment_inner(
         } else {
             MIN_WORD_DURATION_SECONDS
         };
-        let valid_time = fa_word.start.is_finite()
+        let basic_ok = fa_word.start.is_finite()
             && fa_word.end.is_finite()
             && fa_word.start >= 0.0
-            && dur >= min_dur
-            && dur <= MAX_WORD_DURATION_SECONDS
             && fa_start >= last_start - 1e-6;
+        let valid_time = basic_ok && dur >= min_dur && dur <= MAX_WORD_DURATION_SECONDS;
         if valid_time {
             properly_timed += 1;
             word_valid[j] = true;
             word_fa_span[j] = Some((fa_start, fa_word.end.max(fa_start)));
             last_start = fa_start;
+        } else if basic_ok && dur > MAX_WORD_DURATION_SECONDS {
+            word_stretched[j] = true;
+            word_fa_span[j] = Some((fa_start, fa_word.end.max(fa_start)));
         }
         if let Some((sc_start, _)) = word_sc_span[j] {
             shared_anchors += 1;
@@ -1681,18 +1690,54 @@ fn evaluate_forced_alignment_inner(
         }
 
         // Scribe may misspell invented/foreign/fast words (e.g. Bet-language "א-ב-ני-בי") while still hearing
-        // singing at those exact timestamps. Only treat a verse as unheard when Scribe heard no vocals at all
-        // during the time span Forced Alignment assigned to it.
+        // singing at those exact timestamps, or drop out completely over a long sung section (e.g. melismatic
+        // vocals). Only treat a verse as unheard when Scribe heard no vocals in its window AND Forced Alignment's
+        // own per-word losses do not already show clean, high-confidence singing across the verse.
         let scribe_heard_in_window = v_fa_start.is_finite()
             && v_fa_end.is_finite()
             && scribe
                 .iter()
                 .any(|w| w.end >= v_fa_start - 0.5 && w.start <= v_fa_end + 0.5);
 
+        let fa_verse_confident = match median_loss {
+            Some(song_med)
+                if v_total > 0
+                    && (v_properly as f64 / v_total as f64) >= MIN_FORCED_PROPERLY_TIMED_SHARE =>
+            {
+                let v_losses: Vec<f64> = (verse_start_cursor..cursor)
+                    .filter(|&idx| word_valid[idx])
+                    .filter_map(|idx| word_loss[idx])
+                    .collect();
+                if v_losses.len() == v_properly {
+                    let v_med = median_f64(&v_losses).unwrap_or(f64::INFINITY);
+                    let max_med = (song_med.max(LOSS_MEDIAN_FLOOR)
+                        * UNHEARD_OVERRIDE_LOSS_MULTIPLIER)
+                        .clamp(MEDIUM_LOSS_FLOOR, UNHEARD_OVERRIDE_MAX_MEDIAN_LOSS);
+                    let high_count = v_losses
+                        .iter()
+                        .filter(|&&l| classify_word_confidence(l, song_med) == "high")
+                        .count();
+                    let any_low = v_losses
+                        .iter()
+                        .any(|&l| classify_word_confidence(l, song_med) == "low");
+                    v_med <= max_med
+                        && !any_low
+                        && (high_count as f64 / v_losses.len() as f64)
+                            >= UNHEARD_OVERRIDE_MIN_HIGH_CONFIDENCE_SHARE
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+
         let v_timing_bad = v_total > 0 && v_properly * 2 < v_total;
         let v_anchor_bad = v_shared >= 2 && v_agreeing * 2 < v_shared;
-        let v_unheard =
-            v_total >= 3 && v_shared == 0 && shared_anchors >= 3 && !scribe_heard_in_window;
+        let v_unheard = v_total >= 3
+            && v_shared == 0
+            && shared_anchors >= 3
+            && !scribe_heard_in_window
+            && !fa_verse_confident;
         let all_lines_unfitted = non_empty_lines > 0 && unfitted_lines.len() == non_empty_lines;
 
         // Build per-word diagnostics for the "בדיקת התאמה אוטומטית" view
@@ -1707,7 +1752,11 @@ fn evaluate_forced_alignment_inner(
                     continue;
                 }
                 let word_status = if !word_valid[idx] {
-                    "collapsed"
+                    if word_stretched[idx] {
+                        "stretched"
+                    } else {
+                        "collapsed"
+                    }
                 } else if word_shared[idx] && !word_agreed[idx] {
                     "mismatch"
                 } else if v_unheard {
@@ -2519,5 +2568,106 @@ mod tests {
         assert_eq!(classify_word_confidence(1.2, 0.25), "high");
         assert_eq!(classify_word_confidence(2.8, 0.25), "medium");
         assert_eq!(classify_word_confidence(4.6, 0.25), "low");
+    }
+
+    #[test]
+    fn forced_alignment_trusts_healthy_loss_verse_on_scribe_dropout_and_flags_hallucinated_ones() {
+        let verses = vec![
+            "alpha beta gamma delta".to_string(),
+            "epsilon zeta eta theta".to_string(),
+            "iota kappa lambda mu".to_string(),
+        ];
+        let aligned = |text: &str, start: f64, loss: f64| AlignedWord {
+            text: text.into(),
+            start,
+            end: start + 0.4,
+            loss,
+        };
+        // Scribe dropped out completely during verse 2 (10..13 s), hearing only verses 1 and 3
+        let mut scribe = sing("alpha beta gamma delta", 1.0);
+        scribe.extend(sing("iota kappa lambda mu", 20.0));
+
+        // Case 1: Verse 2 has healthy Forced Alignment losses matching the rest of the song -> accepted as good
+        let healthy_fa = vec![
+            aligned("alpha", 1.0, 1.8),
+            aligned("beta", 1.4, 2.0),
+            aligned("gamma", 1.8, 1.9),
+            aligned("delta", 2.2, 2.1),
+            aligned("epsilon", 10.0, 2.2),
+            aligned("zeta", 10.4, 2.0),
+            aligned("eta", 10.8, 2.4),
+            aligned("theta", 11.2, 1.9),
+            aligned("iota", 20.0, 2.0),
+            aligned("kappa", 20.4, 2.1),
+            aligned("lambda", 20.8, 1.8),
+            aligned("mu", 21.2, 2.0),
+        ];
+        let check = evaluate_forced_alignment_with_losses(&verses, &healthy_fa, &scribe);
+        assert!(check.accepted);
+        assert_eq!(check.level, "good");
+        assert_eq!(check.verses[1].status, "good");
+        assert_eq!(check.verses[1].reason, "ok");
+
+        // Case 2: Verse 2 was actually skipped by the singer and forced onto an instrumental (high loss) -> unfitted
+        let hallucinated_fa = vec![
+            aligned("alpha", 1.0, 1.8),
+            aligned("beta", 1.4, 2.0),
+            aligned("gamma", 1.8, 1.9),
+            aligned("delta", 2.2, 2.1),
+            aligned("epsilon", 10.0, 6.5),
+            aligned("zeta", 10.4, 7.1),
+            aligned("eta", 10.8, 6.8),
+            aligned("theta", 11.2, 7.4),
+            aligned("iota", 20.0, 2.0),
+            aligned("kappa", 20.4, 2.1),
+            aligned("lambda", 20.8, 1.8),
+            aligned("mu", 21.2, 2.0),
+        ];
+        let check = evaluate_forced_alignment_with_losses(&verses, &hallucinated_fa, &scribe);
+        assert_eq!(check.verses[1].status, "unfitted");
+        assert_eq!(check.verses[1].reason, "not_heard_by_scribe");
+        assert_eq!(check.verses[1].lines[0][0].status, "unheard");
+    }
+
+    #[test]
+    fn forced_alignment_distinguishes_stretched_words_from_collapsed() {
+        let verses = vec![
+            "alpha beta gamma delta epsilon".to_string(),
+            "zeta eta theta iota kappa".to_string(),
+        ];
+        let fa = vec![
+            // "alpha" stretched 25 s across an instrumental break (> MAX_WORD_DURATION_SECONDS)
+            Word {
+                text: "alpha".into(),
+                start: 1.0,
+                end: 26.0,
+            },
+            w("beta", 26.1),
+            w("gamma", 26.5),
+            w("delta", 26.9),
+            w("epsilon", 27.3),
+            // "zeta" collapsed to 0.005 s (< MIN_WORD_DURATION_SECONDS)
+            Word {
+                text: "zeta".into(),
+                start: 30.0,
+                end: 30.005,
+            },
+            w("eta", 30.4),
+            w("theta", 30.8),
+            w("iota", 31.2),
+            w("kappa", 31.6),
+        ];
+        let mut scribe = sing("alpha beta gamma delta epsilon", 25.7);
+        scribe.extend(sing("zeta eta theta iota kappa", 30.0));
+
+        let check = evaluate_forced_alignment(&verses, &fa, &scribe);
+        let stretched = &check.verses[0].lines[0][0];
+        assert_eq!(stretched.status, "stretched");
+        assert_eq!(stretched.fa_start, Some(1.0));
+        assert_eq!(stretched.fa_end, Some(26.0));
+
+        let collapsed = &check.verses[1].lines[0][0];
+        assert_eq!(collapsed.status, "collapsed");
+        assert_eq!(collapsed.fa_start, None);
     }
 }
