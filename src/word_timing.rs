@@ -1442,6 +1442,7 @@ impl ForcedAlignmentCheck {
             "median_loss": self.median_loss.map(round2),
             "unfitted_verses": unfitted_verses,
             "unfitted_lines": unfitted_lines,
+            "offset_seconds": shift,
             "verses": verses,
         })
     }
@@ -2656,6 +2657,11 @@ mod tests {
         assert_eq!(
             payload["verses"][2]["lines"][0][0]["status"],
             json!("unheard")
+        );
+        assert_eq!(payload["offset_seconds"], json!(0.0));
+        assert_eq!(
+            check.to_json(0.18, false, 1.25)["offset_seconds"],
+            json!(1.25)
         );
     }
 
