@@ -582,6 +582,11 @@ pub enum ExtraKind {
     Repeat(usize),
     /// The last lines of this verse (from this line on) sung again
     RepeatEnd { verse: usize, from_line: usize },
+    /// Follows a minified verse that only wrote the opening of `source_verse`: the rest of `source_verse` was sung
+    Expand {
+        target_verse: usize,
+        source_verse: usize,
+    },
     /// Follows a verse straight away: the lines the author left out of it
     Tail,
     /// Anything else (an ad-lib, a bridge missing from the lyrics)
@@ -790,18 +795,28 @@ fn find_extras(
             }
             continue;
         }
-        // The verse before is only the start of the verse this sounds like, and this is the rest of it (lyrics that write
-        // "Hey Jude..." for the whole chorus)
+        // The verse before is only the start of a longer verse in the lyrics, and this is the rest of it
+        // (lyrics that write "הכל פתוח עוד לא מאוחר..." or "Hey Jude..." for a repeated chorus)
         let continues = |source: usize| {
             let Some(a) = after_verse.filter(|&a| a != source) else {
                 return false;
             };
             let (start, whole) = (&verse_words[a], &verse_words[source]);
-            start.len() < whole.len()
-                && lcs(start, &whole[..start.len()]) as f64
-                    >= MIN_REPEAT_SIMILARITY * start.len() as f64
-                && lcs(run, &whole[start.len()..]) as f64 >= MIN_REPEAT_SIMILARITY * r as f64
+            if start.is_empty() || start.len() >= whole.len() {
+                return false;
+            }
+            let rest = &whole[start.len()..];
+            lcs(start, &whole[..start.len()]) as f64 >= MIN_REPEAT_SIMILARITY * start.len() as f64
+                && lcs(run, rest) as f64 >= MIN_REPEAT_SIMILARITY * r.max(rest.len()) as f64
         };
+        let expand_source = after_verse.and_then(|_| {
+            if let Some((similarity, verse)) = best {
+                if similarity >= MIN_REPEAT_SIMILARITY && continues(verse) {
+                    return Some(verse);
+                }
+            }
+            (0..verse_words.len()).find(|&v| continues(v))
+        });
         // ... or the verse before is sung elsewhere in the song with this right after it
         let continues_elsewhere = || {
             let Some(a) = after_verse else { return false };
@@ -818,20 +833,22 @@ fn find_extras(
                     && lcs(run, &heard[end..run_end]) as f64 >= MIN_REPEAT_SIMILARITY * r as f64
             })
         };
-        let kind = match best {
-            _ if continues_elsewhere() => ExtraKind::Tail,
-            Some((similarity, verse))
-                if similarity >= MIN_REPEAT_SIMILARITY && continues(verse) =>
-            {
-                ExtraKind::Tail
+        let kind = if let (Some(target_verse), Some(source_verse)) = (after_verse, expand_source) {
+            ExtraKind::Expand {
+                target_verse,
+                source_verse,
             }
-            Some((similarity, verse)) if similarity >= MIN_REPEAT_SIMILARITY => {
-                ExtraKind::Repeat(verse)
+        } else {
+            match best {
+                _ if continues_elsewhere() => ExtraKind::Tail,
+                Some((similarity, verse)) if similarity >= MIN_REPEAT_SIMILARITY => {
+                    ExtraKind::Repeat(verse)
+                }
+                _ if left.is_some_and(|(_, s)| starts[from] - starts[s] <= TAIL_GAP_SECONDS) => {
+                    ExtraKind::Tail
+                }
+                _ => ExtraKind::Other,
             }
-            _ if left.is_some_and(|(_, s)| starts[from] - starts[s] <= TAIL_GAP_SECONDS) => {
-                ExtraKind::Tail
-            }
-            _ => ExtraKind::Other,
         };
         out.push(Extra {
             first: from,
@@ -960,6 +977,29 @@ pub fn time_words(
                     "message": message,
                 }));
             }
+            ExtraKind::Expand {
+                target_verse,
+                source_verse,
+            } => {
+                let message = format!(
+                    "בית {} ({}) נראה מקוצר — אחריו נשמע המשך בית {}: ״{}״",
+                    target_verse + 1,
+                    when,
+                    source_verse + 1,
+                    heard
+                );
+                suggested_repeats.push(json!({
+                    "after_verse": e.after_verse,
+                    "replace_verse": target_verse,
+                    "source_verse": source_verse,
+                    "from_line": 0,
+                    "text": verse_texts[*source_verse],
+                    "start_time": round2(start),
+                    "end_time": round2(end),
+                    "heard": heard,
+                    "message": message,
+                }));
+            }
             ExtraKind::Tail => {
                 timed.warnings.push(format!(
                     "אחרי בית {} ({}) נשמעות עוד מילים שאינן במילים: ״{}״. הבית נשאר על המסך עד שהן נגמרות",
@@ -1048,7 +1088,10 @@ fn time_verses(
     };
     // Where each verse's rest ends: the last word of the stretch that follows it
     let mut tail_end: Vec<Option<f64>> = vec![None; verses.len()];
-    for e in extras.iter().filter(|e| e.kind == ExtraKind::Tail) {
+    for e in extras
+        .iter()
+        .filter(|e| matches!(e.kind, ExtraKind::Tail | ExtraKind::Expand { .. }))
+    {
         if let Some(v) = e.after_verse {
             tail_end[v] = Some(
                 (transcript[kept[e.last]].start + karaoke_minus_singer - LEAD_SECONDS).max(0.0),
@@ -2164,25 +2207,28 @@ mod tests {
             "you are".to_string(),
         ];
         let timed = time_words(&verses, &t, 0.0, true).unwrap();
-        // The chorus is suggested twice without mutating the lyrics
+        // The two omitted repeats and the expansion of the minified final chorus are suggested without mutating the lyrics
         assert_eq!(timed.verses, verses);
         assert!(timed.inserted.is_empty());
-        assert_eq!(timed.suggested_repeats.len(), 2);
+        assert_eq!(timed.suggested_repeats.len(), 3);
         assert_eq!(timed.suggested_repeats[0]["after_verse"], 0);
         assert_eq!(timed.suggested_repeats[0]["source_verse"], 1);
         assert_eq!(timed.suggested_repeats[0]["text"], chorus);
         assert_eq!(timed.suggested_repeats[1]["after_verse"], 0);
+        assert_eq!(timed.suggested_repeats[2]["replace_verse"], 2);
+        assert_eq!(timed.suggested_repeats[2]["source_verse"], 1);
+        assert_eq!(timed.suggested_repeats[2]["text"], chorus);
         assert!(timed.timings.iter().all(|t| !t["start_time"].is_null()));
-        // The last verse stays on screen through the rest of the chorus
+        // The last verse still stays on screen through the rest of the chorus
         assert!(timed.timings[2]["end_time"].as_f64().unwrap() > 43.5);
 
-        // Accepting both suggestions produces the full 5-verse song with all choruses timed
+        // Accepting all suggestions (inserting the 2 repeats and expanding the minified chorus) times all 5 verses cleanly
         let expanded = vec![
             "a b c d e f g h".to_string(),
             chorus.to_string(),
             chorus.to_string(),
             chorus.to_string(),
-            "you are".to_string(),
+            chorus.to_string(),
         ];
         let retimed = time_words(&expanded, &t, 0.0, true).unwrap();
         assert!(retimed.suggested_repeats.is_empty());
@@ -2568,6 +2614,39 @@ mod tests {
         assert_eq!(classify_word_confidence(1.2, 0.25), "high");
         assert_eq!(classify_word_confidence(2.8, 0.25), "medium");
         assert_eq!(classify_word_confidence(4.6, 0.25), "low");
+    }
+
+    #[test]
+    fn minified_verse_suggests_expansion_from_full_chorus() {
+        let v1 = "ראיתי תכנרת זוהרת בטורקיז\nוגל סגול כהה הריע והתיז";
+        let full_chorus =
+            "הכל פתוח עוד לא מאוחר\nמצב הרוח ישתפר מחר\nזה יתכן זה אפשרי\nכל עוד אנחנו כאן שרים";
+        let v2 = "בתל אביב טיילתי חופשי מדאגה\nלאן שהסתכלתי הייתה לי חגיגה";
+        let minified = "הכל פתוח עוד לא מאוחר...";
+        let v3 = "גלשתי בחרמון נפלתי על האף\nנפגשתי עם המון אנשים נשים וטף";
+
+        let mut t = sing(&v1.replace('\n', " "), 0.0);
+        t.extend(sing(&full_chorus.replace('\n', " "), 10.0));
+        t.extend(sing(&v2.replace('\n', " "), 25.0));
+        t.extend(sing(&full_chorus.replace('\n', " "), 40.0));
+        t.extend(sing(&v3.replace('\n', " "), 55.0));
+
+        let verses = vec![
+            v1.to_string(),
+            full_chorus.to_string(),
+            v2.to_string(),
+            minified.to_string(),
+            v3.to_string(),
+        ];
+        let timed = time_words(&verses, &t, 0.0, true).unwrap();
+        assert_eq!(timed.suggested_repeats.len(), 1);
+        let rep = &timed.suggested_repeats[0];
+        assert_eq!(rep["replace_verse"], json!(3));
+        assert_eq!(rep["source_verse"], json!(1));
+        assert_eq!(rep["text"], json!(full_chorus));
+        // The minified verse stays up while its omitted lines are sung
+        let end = timed.timings[3]["end_time"].as_f64().unwrap();
+        assert!(end > 46.5 && end < 55.0, "end={}", end);
     }
 
     #[test]

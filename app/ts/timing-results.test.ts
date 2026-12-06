@@ -5,6 +5,8 @@ import {
   applyRetiming,
   applyTimings,
   countWordStatuses,
+  expandMinifiedVerses,
+  findMinifiedVerses,
   formatConfidenceLabel,
   formatQualitySummary,
   insertSuggestedRepeats,
@@ -60,6 +62,37 @@ test("chosen repeat suggestions are inserted at their positions in order", () =>
     ]),
     ["intro", "v1", "end1", "end2", "chorus", "v2", "chorus"],
   );
+  // replace_verse expands a minified verse in place, and can be combined with insertions
+  assert.deepEqual(
+    insertSuggestedRepeats(
+      ["v1", "full chorus\nline 2", "v2", "full chorus..."],
+      [
+        { after_verse: 3, replace_verse: 3, text: "full chorus\nline 2" },
+        { after_verse: 3, text: "outro" },
+      ],
+    ),
+    ["v1", "full chorus\nline 2", "v2", "full chorus\nline 2", "outro"],
+  );
+});
+
+test("findMinifiedVerses detects ellipsis-abbreviated choruses and expands them", () => {
+  const fullChorus = "הכל פתוח עוד לא מאוחר\nמצב הרוח ישתפר מחר\nזה יתכן, זה אפשרי -\nכל עוד אנחנו כאן שרים.";
+  const verses = [
+    "ראיתי ת'כנרת זוהרת בטורקיז\nוגל סגול כהה הריע והתיז",
+    fullChorus,
+    "בתל אביב טיילתי חופשי מדאגה\nלאן שהסתכלתי הייתה לי חגיגה",
+    "הכל פתוח עוד לא מאוחר...",
+    "סיום קצר...",
+  ];
+  const matches = findMinifiedVerses(verses);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0]!.target_verse, 3);
+  assert.equal(matches[0]!.source_verse, 1);
+  assert.equal(matches[0]!.expanded_text, fullChorus);
+
+  const expanded = expandMinifiedVerses(verses, matches);
+  assert.equal(expanded[3], fullChorus);
+  assert.equal(expanded[4], "סיום קצר...");
 });
 
 test("a verse is further down by the verses inserted before it", () => {

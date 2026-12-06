@@ -35,7 +35,15 @@ import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.t
 import { renderVersesList } from "./studio-verses.ts";
 import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import { applyRetiming, applyTimings, formatQualitySummary, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
+import {
+  applyRetiming,
+  applyTimings,
+  expandMinifiedVerses,
+  findMinifiedVerses,
+  formatQualitySummary,
+  insertSuggestedRepeats,
+  positionAfterInsertions,
+} from "./timing-results.ts";
 import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
@@ -70,23 +78,32 @@ let pendingRepeats: { sentTexts: string[]; items: SuggestedRepeat[] } | null = n
 
 function renderSuggestedRepeats(repeats: readonly SuggestedRepeat[]): SafeHtml {
   if (!repeats.length) return NO_HTML;
+  const hasExpand = repeats.some((r) => r.replace_verse !== undefined && r.replace_verse !== null);
+  const allExpand = repeats.every((r) => r.replace_verse !== undefined && r.replace_verse !== null);
+  const title = allExpand
+    ? "נמצאו בתים מקוצרים שהמשכם נשמע בהקלטה (המילים לא שונו):"
+    : hasExpand
+      ? "נשמעו בהקלטה חזרות או המשכים של בתים מקוצרים שאינם כתובים במילים (המילים לא שונו):"
+      : "נשמעו בהקלטה חזרות שאינן כתובות במילים (המילים לא שונו):";
+  const allLabel = hasExpand ? `החל הכל (${repeats.length})` : `הוסף הכל (${repeats.length})`;
   const addAll =
     repeats.length > 1
-      ? html`<button type="button" class="btn btn-sm btn-secondary" data-add-repeat="all">${icon("plus")}<span>הוסף הכל (${repeats.length})</span></button>`
+      ? html`<button type="button" class="btn btn-sm btn-secondary" data-add-repeat="all">${icon("plus")}<span>${allLabel}</span></button>`
       : "";
   return html`
     <div class="ai-repeat-suggestions">
       <div class="ai-repeat-head">
-        <div class="ai-repeat-title">${icon("alert")}<span>נשמעו בהקלטה חזרות שאינן כתובות במילים (המילים לא שונו):</span></div>
+        <div class="ai-repeat-title">${icon("alert")}<span>${title}</span></div>
         ${addAll}
       </div>
-      ${repeats.map(
-        (r, i) => html`
+      ${repeats.map((r, i) => {
+        const isExpand = r.replace_verse !== undefined && r.replace_verse !== null;
+        return html`
           <div class="ai-repeat-item">
             <span>${r.message}</span>
-            <button type="button" class="btn btn-sm btn-secondary" data-add-repeat="${i}">${icon("plus")}<span>הוסף</span></button>
-          </div>`,
-      )}
+            <button type="button" class="btn btn-sm btn-secondary" data-add-repeat="${i}">${icon("plus")}<span>${isExpand ? "הרחב" : "הוסף"}</span></button>
+          </div>`;
+      })}
       <small class="ai-repeat-hint">אם מדובר בתמלול שגוי, התעלם מהצעה זו — המילים שלך נשארו כפי שכתבת.</small>
     </div>`;
 }
@@ -337,6 +354,22 @@ function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
     return;
   }
   if (timingPrerequisitesMissing()) return;
+  if (!skipConfirm) {
+    const verseTexts = studio.verses.map((v) => v.text);
+    const minified = findMinifiedVerses(verseTexts);
+    if (minified.length > 0) {
+      const prompt =
+        minified.length === 1
+          ? `בית ${minified[0].target_verse + 1} נראה מקוצר ("${minified[0].short_text}") — קיצור כזה פוגע בהתאמה הישירה.\nלהרחיב אותו אוטומטית למילות בית ${minified[0].source_verse + 1} המלאות לפני התזמון?`
+          : `נמצאו ${minified.length} בתים מקוצרים (${minified.map((m) => `בית ${m.target_verse + 1}`).join(", ")}) — קיצור כזה פוגע בהתאמה הישירה.\nלהרחיב אותם אוטומטית למילים המלאות לפני התזמון?`;
+      if (confirm(prompt)) {
+        const expanded = expandMinifiedVerses(verseTexts, minified);
+        $("song-raw-lyrics").value = expanded.join("\n\n");
+        syncVersesFromLyrics();
+        recordStudioChange();
+      }
+    }
+  }
   const rematch = studioHasReusableTranscript();
   const progress = rematch ? "מתאים את המילים לתמלול הקיים..." : "מתמלל את גרסת הזמר ומתזמן כל מילה...";
   return runAiTiming(
