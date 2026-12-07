@@ -2644,6 +2644,74 @@ main {
   white-space: nowrap;
 }
 
+.playback-speed {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  direction: ltr;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius) - 2px);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.speed-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 0.28rem 0.48rem;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.speed-btn + .speed-btn {
+  border-left: 1px solid var(--border);
+}
+
+.speed-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.speed-btn.active {
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
+.playback-speed-dark {
+  height: 32px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.playback-speed-dark .speed-btn {
+  height: 100%;
+  padding: 0 0.55rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.playback-speed-dark .speed-btn + .speed-btn {
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+.playback-speed-dark .speed-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.playback-speed-dark .speed-btn.active {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
 .tap-button {
   width: 100%;
   height: 56px;
@@ -3911,8 +3979,17 @@ body.is-dragging-setlist * {
   display: none;
 }
 
+.modal-player-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+  direction: ltr;
+}
+
 .modal-audio {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 40px;
 }
 
