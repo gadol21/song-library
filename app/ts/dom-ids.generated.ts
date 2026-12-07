@@ -188,6 +188,7 @@ export interface DomIds {
   "perf-title": HTMLInputElement;
   "play-icon": SVGSVGElement;
   "play-text": HTMLSpanElement;
+  "pptx-export-warning": HTMLDivElement;
   "pptx-options-cancel": HTMLButtonElement;
   "pptx-options-confirm": HTMLButtonElement;
   "pptx-options-modal": HTMLDivElement;
@@ -262,6 +263,7 @@ export interface DomIds {
   "studio-audio": HTMLAudioElement;
   "studio-save-status": HTMLSpanElement;
   "studio-speed": HTMLDivElement;
+  "studio-timing-error": HTMLDivElement;
   "tab-library": HTMLElement;
   "tab-setlist": HTMLElement;
   "tab-studio": HTMLElement;
