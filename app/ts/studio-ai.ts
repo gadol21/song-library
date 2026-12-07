@@ -13,6 +13,7 @@ import {
   showAiError,
   showAiProgress,
   showAiResult,
+  updateAiProgress,
 } from "./ai-dialog.ts";
 import { errorDetail, sendJson } from "./api.ts";
 import { $, icon } from "./dom.ts";
@@ -250,13 +251,51 @@ async function runAiTiming(
     studio.tapProgress = null;
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
-
-    const hasAudit = !edited && hasActionableAudit(data.lyrics_audit);
-    studio.pendingLyricsAudit = hasAudit ? { sentTexts, audit: data.lyrics_audit! } : null;
-    void refreshTranscriptReview(true);
-    void refreshForcedAlignmentReview(true);
     if (timed > 0) recordStudioChange();
     if (timed > 0 || data.transcript) scheduleSongSave(true);
+
+    // Layer 2 follow-up: if Layer 1 flagged a mismatch and no cached audit came back yet, update the progress message
+    // so the user knows why it's taking a few extra seconds, then run /api/ai/audit-lyrics automatically.
+    let audit = data.lyrics_audit;
+    if (!edited && data.fa_health?.mismatch_detected && !audit) {
+      updateAiProgress("נראה שחלק מהמילים לא תואמות להקלטה — בודק מה מושר בפועל...", "התזמון כבר נשמר; בדיקת המילים ב-AI לוקחת בדרך כלל כ-15–30 שניות.");
+      try {
+        const auditForm = new FormData();
+        auditForm.append("verses", JSON.stringify(sentTexts));
+        auditForm.append("flagged_verses", JSON.stringify(data.fa_health.flagged_verses));
+        const title = $("song-title").value.trim();
+        const artist = $("song-artist").value.trim();
+        if (title) auditForm.append("title", title);
+        if (artist) auditForm.append("artist", artist);
+        if (studio.singerFile) auditForm.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
+        if (studio.transcript) auditForm.append("cached_transcript", JSON.stringify(studio.transcript));
+        if (studio.song?.id) auditForm.append("song_id", studio.song.id);
+        const auditRes = await fetch("/api/ai/audit-lyrics", { method: "POST", body: auditForm });
+        if (auditRes.ok) {
+          const auditData: { lyrics_audit?: LyricsAudit; lyrics_audit_lyrics_sha256?: string } = await auditRes.json().catch(() => ({}));
+          if (auditData.lyrics_audit) {
+            audit = auditData.lyrics_audit;
+            // Cache inside studio.transcript and save so repeated runs never re-bill Gemini
+            if (studio.transcript && typeof studio.transcript === "object") {
+              const tObj = studio.transcript as Record<string, unknown>;
+              tObj.lyrics_audit = audit;
+              if (auditData.lyrics_audit_lyrics_sha256) {
+                tObj.lyrics_audit_lyrics_sha256 = auditData.lyrics_audit_lyrics_sha256;
+              }
+              scheduleSongSave(true);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: timings are already saved; fall through to the regular timing summary
+      }
+    }
+
+    const stillUnedited = studio.verses.length === sentTexts.length && studio.verses.every((v, i) => v.text === sentTexts[i]);
+    const hasAudit = stillUnedited && hasActionableAudit(audit);
+    studio.pendingLyricsAudit = hasAudit ? { sentTexts, audit: audit! } : null;
+    void refreshTranscriptReview(true);
+    void refreshForcedAlignmentReview(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
     if (repeats.length > 0) pendingRepeats = { sentTexts, items: repeats };
@@ -275,14 +314,14 @@ async function runAiTiming(
       data.timing_source === "forced_alignment" &&
       notes.length === 0 &&
       repeats.length === 0 &&
-      (!data.fa_health?.mismatch_detected || data.lyrics_audit?.overall_match === "exact");
+      (!data.fa_health?.mismatch_detected || audit?.overall_match === "exact");
     if (cleanMatch) {
       hideAiModal();
       showToast(`תוזמנו ${timed} בתים בהצלחה`, "success");
       return;
     }
 
-    if (!edited && data.fa_health?.mismatch_detected && !data.lyrics_audit && data.fa_health.flagged_verses.length > 0) {
+    if (!edited && data.fa_health?.mismatch_detected && !audit && data.fa_health.flagged_verses.length > 0) {
       const nums = data.fa_health.flagged_verses.map((v) => v + 1).join(", ");
       notes.unshift(`נראה שהמילים בבתים ${nums} לא תואמות במלואן להקלטה הזו.`);
     }

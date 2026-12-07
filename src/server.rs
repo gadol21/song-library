@@ -1403,6 +1403,86 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     .map_err(bad_request)
 }
 
+/// Layer 2 Gemini audio-vs-lyrics audit: called automatically by the studio right after `/api/ai/time-words` when
+/// Layer 1 (`fa_health.mismatch_detected`) flags a mismatch, so the UI can show a live progress update while Gemini runs.
+async fn ai_audit_lyrics(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["singer_audio"]).await?;
+    let verses_raw = form
+        .fields
+        .get("verses")
+        .and_then(Value::as_str)
+        .ok_or_else(|| unprocessable("Field required: verses"))?;
+    let verses = serde_json::from_str::<Value>(verses_raw)
+        .ok()
+        .and_then(|v| string_list(Some(&v)))
+        .ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
+    let flagged_verses: Vec<usize> = form
+        .fields
+        .get("flagged_verses")
+        .and_then(Value::as_str)
+        .and_then(|s| serde_json::from_str::<Vec<usize>>(s).ok())
+        .unwrap_or_default();
+    let song = Some(form.text("song_id"))
+        .filter(|s| !s.is_empty())
+        .and_then(|id| storage::get_song(&id));
+
+    let work = tempfile::Builder::new()
+        .prefix("singalong-audit-")
+        .tempdir()
+        .map_err(|e| internal(e.to_string()))?;
+    let uploaded_singer = match form.audio("singer_audio") {
+        Some((bytes, ext)) => {
+            let path = work.path().join(format!("singer{}", ext));
+            std::fs::write(&path, bytes).map_err(|e| internal(e.to_string()))?;
+            Some(path)
+        }
+        None => None,
+    };
+    let singer = uploaded_singer
+        .or_else(|| {
+            song.as_ref()
+                .and_then(|s| s.singer_path.as_deref())
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+        })
+        .ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
+
+    let cached = form
+        .fields
+        .get("cached_transcript")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .or_else(|| song.as_ref().and_then(|s| storage::read_transcript(&s.id)))
+        .map(|value| auto_timing::CachedTranscript {
+            value,
+            allow_legacy_match: false,
+        });
+
+    let title_field = form.text("title");
+    let artist_field = form.text("artist");
+    let meta = auto_timing::SongMeta {
+        title: if !title_field.is_empty() {
+            Some(title_field.as_str())
+        } else {
+            song.as_ref()
+                .and_then(|s| s.title.as_deref())
+                .filter(|s| !s.is_empty())
+        },
+        artist: if !artist_field.is_empty() {
+            Some(artist_field.as_str())
+        } else {
+            song.as_ref()
+                .and_then(|s| s.artist.as_deref())
+                .filter(|s| !s.is_empty())
+        },
+    };
+    auto_timing::audit_song_lyrics(&singer, &verses, &flagged_verses, cached.as_ref(), meta)
+        .await
+        .map(dict_response)
+        .map_err(bad_request)
+}
+
 // ---------------------------------------------------------------- performances
 
 async fn list_performances() -> Json<Value> {
@@ -1806,6 +1886,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/ai/find-karaoke", post(ai_find_karaoke))
         .route("/api/ai/find-singer", post(ai_find_singer))
         .route("/api/ai/time-words", post(ai_time_words))
+        .route("/api/ai/audit-lyrics", post(ai_audit_lyrics))
         .route("/api/audio/remove-vocals", post(remove_vocals_start))
         .route("/api/jobs/{id}", get(job_status))
         .route("/api/jobs/{id}/result", get(job_result))

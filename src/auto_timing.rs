@@ -256,9 +256,9 @@ async fn time_song_at(
     verses: &[String],
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
-    meta: SongMeta<'_>,
+    _meta: SongMeta<'_>,
     endpoint: Option<(&str, &str)>,
-    gemini_endpoint: Option<(&str, &str)>,
+    _gemini_endpoint: Option<(&str, &str)>,
 ) -> Result<Map<String, Value>, String> {
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
     let language = hebrew.then_some("heb");
@@ -545,9 +545,9 @@ async fn time_song_at(
         _ => ("scribe", scribe_timed),
     };
 
-    // Layer 1 (Scribe-free): inspect Forced Alignment's own acoustic health. When it flags a mismatch on a whole-song
-    // run, automatically invoke Layer 2 (Gemini audio audit) — cached by (singer_sha256, lyrics_sha256) so repeated
-    // runs never re-bill.
+    // Layer 1 (Scribe-free): inspect Forced Alignment's own acoustic health. If a cached Layer 2 (Gemini) audit
+    // already exists for this exact (singer_sha256, lyrics_sha256), return it immediately; otherwise the frontend
+    // triggers `/api/ai/audit-lyrics` right after applying timings so the user sees a live progress update.
     let fa_health = match (forced_alignment.as_ref(), window) {
         (Some(fa), None) => {
             let h = word_timing::diagnose_forced_alignment(verses, fa);
@@ -564,53 +564,19 @@ async fn time_song_at(
         _ => None,
     };
 
-    let mut lyrics_audit: Option<gemini_lyrics_audit::LyricsAudit> = None;
-    let mut audit_cost: Option<Map<String, Value>> = None;
-    if let Some(health) = fa_health.as_ref().filter(|h| h.mismatch_detected) {
-        let cached_audit = match (&singer_sha256, cached) {
-            (Some(hash), Some(c)) => try_reuse_lyrics_audit(c, hash, &lyrics_sha256),
-            _ => None,
-        };
-        if let Some(a) = cached_audit {
-            crate::log::info("auto timing: reusing cached Gemini lyrics audit");
-            lyrics_audit = Some(a);
-        } else {
-            let gemini_client = match gemini_endpoint {
-                Some((u, k)) => Some(gemini::Client::new_at(u.to_string(), k.to_string())),
-                // Never accidentally hit live Gemini from ElevenLabs-only mock unit tests
-                None if endpoint.is_some() => None,
-                None => gemini::api_key().ok().map(gemini::Client::new),
+    let lyrics_audit: Option<gemini_lyrics_audit::LyricsAudit> =
+        if fa_health.as_ref().is_some_and(|h| h.mismatch_detected) {
+            let cached_audit = match (&singer_sha256, cached) {
+                (Some(hash), Some(c)) => try_reuse_lyrics_audit(c, hash, &lyrics_sha256),
+                _ => None,
             };
-            if let Some(client) = gemini_client {
-                match gemini_lyrics_audit::audit_lyrics_with_client(
-                    &client,
-                    singer,
-                    meta.title,
-                    meta.artist,
-                    verses,
-                    &health.flagged_verses,
-                )
-                .await
-                {
-                    Ok(outcome) => {
-                        crate::log::info(&format!(
-                            "auto timing: Gemini lyrics audit match={} changes={}",
-                            outcome.audit.overall_match,
-                            outcome.audit.changes.len(),
-                        ));
-                        lyrics_audit = Some(outcome.audit);
-                        audit_cost = Some(outcome.cost);
-                    }
-                    Err(e) => {
-                        crate::log::info(&format!(
-                            "auto timing: Gemini lyrics audit unavailable ({})",
-                            e.0
-                        ));
-                    }
-                }
+            if cached_audit.is_some() {
+                crate::log::info("auto timing: reusing cached Gemini lyrics audit");
             }
-        }
-    }
+            cached_audit
+        } else {
+            None
+        };
 
     let mut extra = Map::new();
     extra.insert("timing_source".into(), json!(timing_source));
@@ -622,9 +588,6 @@ async fn time_song_at(
     }
     if let Some(audit) = lyrics_audit.as_ref() {
         extra.insert("lyrics_audit".into(), json!(audit));
-    }
-    if let Some(cost) = audit_cost {
-        extra.insert("audit_cost".into(), Value::Object(cost));
     }
     if let Some(quality) = forced_alignment_quality {
         extra.insert("forced_alignment_quality".into(), quality);
@@ -697,6 +660,89 @@ async fn time_song_at(
         list.splice(0..0, warnings.into_iter().map(Value::from));
     }
     Ok(out)
+}
+
+/// Layer 2 (Gemini audio-vs-lyrics audit): compares the singer recording against the song's lyrics when Layer 1
+/// (`fa_health.mismatch_detected`) flagged a mismatch. Reuses any cached audit matching `(singer_sha256, lyrics_sha256)`
+/// so repeated runs never re-bill.
+pub async fn audit_song_lyrics(
+    singer: &Path,
+    verses: &[String],
+    flagged_verses: &[usize],
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+) -> Result<Map<String, Value>, String> {
+    audit_song_lyrics_at(singer, verses, flagged_verses, cached, meta, None).await
+}
+
+async fn audit_song_lyrics_at(
+    singer: &Path,
+    verses: &[String],
+    flagged_verses: &[usize],
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+    gemini_endpoint: Option<(&str, &str)>,
+) -> Result<Map<String, Value>, String> {
+    let align_text = scribe::alignment_text(verses);
+    let lyrics_sha256 = sha256_bytes(align_text.as_bytes());
+    let path = singer.to_path_buf();
+    let singer_sha256 = tokio::task::spawn_blocking(move || sha256_file(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let mut out = Map::new();
+    out.insert("lyrics_audit_lyrics_sha256".into(), json!(lyrics_sha256));
+
+    if let Some(cached_audit) =
+        cached.and_then(|c| try_reuse_lyrics_audit(c, &singer_sha256, &lyrics_sha256))
+    {
+        crate::log::info("auto timing: reusing cached Gemini lyrics audit");
+        out.insert("lyrics_audit".into(), json!(cached_audit));
+        out.insert("reused_audit".into(), json!(true));
+        return Ok(out);
+    }
+
+    let client = match gemini_endpoint {
+        Some((u, k)) => gemini::Client::new_at(u.to_string(), k.to_string()),
+        None => {
+            let Ok(key) = gemini::api_key() else {
+                crate::log::info("auto timing: Gemini lyrics audit unavailable (missing API key)");
+                out.insert("reused_audit".into(), json!(false));
+                return Ok(out);
+            };
+            gemini::Client::new(key)
+        }
+    };
+
+    match gemini_lyrics_audit::audit_lyrics_with_client(
+        &client,
+        singer,
+        meta.title,
+        meta.artist,
+        verses,
+        flagged_verses,
+    )
+    .await
+    {
+        Ok(outcome) => {
+            crate::log::info(&format!(
+                "auto timing: Gemini lyrics audit match={} changes={}",
+                outcome.audit.overall_match,
+                outcome.audit.changes.len(),
+            ));
+            out.insert("lyrics_audit".into(), json!(outcome.audit));
+            out.insert("audit_cost".into(), Value::Object(outcome.cost));
+            out.insert("reused_audit".into(), json!(false));
+            Ok(out)
+        }
+        Err(e) => {
+            crate::log::info(&format!(
+                "auto timing: Gemini lyrics audit unavailable ({})",
+                e.0
+            ));
+            Err(e.0)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1552,19 +1598,49 @@ mod tests {
         .await
         .unwrap();
 
+        // Layer 1 flags the mismatch immediately without blocking on a fresh Gemini call
         assert_eq!(out["fa_health"]["mismatch_detected"], json!(true));
         assert_eq!(out["fa_health"]["flagged_verses"], json!([1]));
+        assert!(out.get("lyrics_audit").is_none());
+        assert_eq!(gemini_calls.load(Ordering::SeqCst), 0);
+
+        // Layer 2 follow-up endpoint runs Gemini once and returns audit + hash + cost
+        let audit_out = audit_song_lyrics_at(
+            &singer,
+            &verses,
+            &[1],
+            None,
+            SongMeta {
+                title: Some("Test Song"),
+                artist: None,
+            },
+            Some((&g_base, "g-key")),
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            out["lyrics_audit"]["overall_match"],
+            audit_out["lyrics_audit"]["overall_match"],
             json!("major_mismatch")
         );
-        assert_eq!(out["lyrics_audit"]["changes"].as_array().unwrap().len(), 1);
-        assert!(out.get("audit_cost").is_some());
+        assert_eq!(
+            audit_out["lyrics_audit"]["changes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(audit_out["reused_audit"], json!(false));
+        assert!(audit_out.get("audit_cost").is_some());
         assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
 
-        // Re-running with the returned transcript reuses the cached audit with ZERO additional Gemini calls
+        // Merging the audit into the saved transcript lets both time_song_at and audit_song_lyrics_at
+        // reuse it with ZERO additional Gemini calls
+        let mut stored_transcript = out["transcript"].clone();
+        stored_transcript["lyrics_audit"] = audit_out["lyrics_audit"].clone();
+        stored_transcript["lyrics_audit_lyrics_sha256"] =
+            audit_out["lyrics_audit_lyrics_sha256"].clone();
         let cached = CachedTranscript {
-            value: out["transcript"].clone(),
+            value: stored_transcript,
             allow_legacy_match: false,
         };
         let reused = time_song_at(
@@ -1584,6 +1660,19 @@ mod tests {
             json!("major_mismatch")
         );
         assert!(reused.get("audit_cost").is_none());
+
+        let reused_audit = audit_song_lyrics_at(
+            &singer,
+            &verses,
+            &[1],
+            Some(&cached),
+            SongMeta::default(),
+            Some((&g_base, "g-key")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reused_audit["reused_audit"], json!(true));
+        assert!(reused_audit.get("audit_cost").is_none());
         assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
     }
 }
