@@ -1,4 +1,5 @@
 import { $ } from "./dom.ts";
+import { sendTelemetryEvent } from "./telemetry.ts";
 
 // ==================== SELF-UPDATE (desktop app only) ====================
 // The desktop app checks in the background at startup whether a newer exe is published. This asks for the answer and, if
@@ -67,7 +68,10 @@ export function setupUpdateCheck(): void {
     }
   }
 
-  dismissBtn.addEventListener("click", () => modal.classList.remove("active"));
+  dismissBtn.addEventListener("click", () => {
+    modal.classList.remove("active");
+    sendTelemetryEvent({ event_type: "app_update", action: "dismiss", status: "ok" });
+  });
   installBtn.addEventListener("click", async () => {
     errorBox.hidden = true;
     try {

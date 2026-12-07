@@ -234,6 +234,11 @@ fn measure_font() -> Option<&'static MeasureFont> {
     .as_ref()
 }
 
+/// True when neither bold Arial nor a metric-compatible substitute was found on disk.
+pub fn using_fallback_font() -> bool {
+    measure_font().is_none()
+}
+
 /// Width of a line of bold Arial text, in multiples of the font's em size.
 pub fn text_width_em(line: &str) -> f64 {
     match measure_font() {

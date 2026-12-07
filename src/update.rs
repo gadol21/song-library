@@ -16,7 +16,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -24,7 +24,7 @@ use base64::Engine;
 use md5::{Digest, Md5};
 use serde_json::{json, Value};
 
-use crate::log;
+use crate::{log, telemetry};
 
 /// Wall-clock time with milliseconds, for the update's log lines: the old and the new process each write theirs to
 /// app.log, so the lines show where the time between "install" and the new window goes.
@@ -39,6 +39,14 @@ pub const UPDATE_URL: &str = "https://objectstorage.il-jerusalem-1.oraclecloud.c
 const DISABLE_VAR: &str = "SINGALONG_NO_UPDATE_CHECK";
 /// Passed to the new process: the id of the old one, which it waits for before it opens its window.
 const PREVIOUS_PID_VAR: &str = "SINGALONG_UPDATED_FROM_PID";
+/// Passed to the new process: git SHA of the exe that triggered the self-update.
+const PREVIOUS_SHA_VAR: &str = "SINGALONG_UPDATED_FROM_SHA";
+static UPDATED_FROM_SHA: OnceLock<Option<String>> = OnceLock::new();
+
+/// Git SHA of the previous build if this process was just launched by a self-update.
+pub fn updated_from_sha() -> Option<String> {
+    UPDATED_FROM_SHA.get().and_then(|v| v.clone())
+}
 
 #[derive(Clone, Debug)]
 struct Remote {
@@ -193,6 +201,7 @@ pub async fn check_at_startup() {
         return;
     }
     state().phase = Phase::Checking;
+    let started = Instant::now();
     match check_once(&exe, &update_url()).await {
         Ok(Some(remote)) => {
             log::info(&format!(
@@ -200,16 +209,36 @@ pub async fn check_at_startup() {
                 remote.size,
                 remote.published.as_deref().unwrap_or("?")
             ));
+            telemetry::record_app_update(&telemetry::AppUpdateReport {
+                action: "check",
+                status: "available",
+                latency_ms: Some(started.elapsed().as_millis() as u64),
+                output_bytes: Some(remote.size),
+                ..Default::default()
+            });
             let mut s = state();
             s.remote = Some(remote);
             s.phase = Phase::Available;
         }
         Ok(None) => {
             log::info("This is the newest version");
+            telemetry::record_app_update(&telemetry::AppUpdateReport {
+                action: "check",
+                status: "up_to_date",
+                latency_ms: Some(started.elapsed().as_millis() as u64),
+                ..Default::default()
+            });
             state().phase = Phase::UpToDate;
         }
         Err(e) => {
             log::warn(&format!("Update check failed: {}", e));
+            telemetry::record_app_update(&telemetry::AppUpdateReport {
+                action: "check",
+                status: "error",
+                latency_ms: Some(started.elapsed().as_millis() as u64),
+                error_message: Some(e),
+                ..Default::default()
+            });
             state().phase = Phase::UpToDate;
         }
     }
@@ -326,7 +355,8 @@ fn relaunch(exe: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(exe);
     command
         .args(std::env::args_os().skip(1))
-        .env(PREVIOUS_PID_VAR, std::process::id().to_string());
+        .env(PREVIOUS_PID_VAR, std::process::id().to_string())
+        .env(PREVIOUS_SHA_VAR, telemetry::git_sha());
     command
         .spawn()
         .map_err(|e| format!("אי אפשר להפעיל את הגרסה החדשה: {}", e))?;
@@ -336,6 +366,8 @@ fn relaunch(exe: &Path) -> Result<(), String> {
 async fn install() {
     let Some(exe) = exe_path() else { return };
     let new = sibling(&exe, "new");
+    let started = Instant::now();
+    let expected_bytes = state().remote.as_ref().map(|r| r.size);
     let result = async {
         let http = http_client();
         let url = update_url();
@@ -360,8 +392,16 @@ async fn install() {
         })
     }
     .await;
+    let latency_ms = started.elapsed().as_millis() as u64;
     match result {
         Ok(()) => {
+            telemetry::record_app_update(&telemetry::AppUpdateReport {
+                action: "install",
+                status: "ok",
+                latency_ms: Some(latency_ms),
+                output_bytes: expected_bytes,
+                ..Default::default()
+            });
             log::info(&format!(
                 "[update {}] The new process is started; this one exits",
                 stamp()
@@ -370,6 +410,14 @@ async fn install() {
         }
         Err(e) => {
             log::error(&format!("Update failed: {}", e));
+            telemetry::record_app_update(&telemetry::AppUpdateReport {
+                action: "install",
+                status: "error",
+                latency_ms: Some(latency_ms),
+                output_bytes: expected_bytes,
+                error_message: Some(e.clone()),
+                ..Default::default()
+            });
             let _ = std::fs::remove_file(&new);
             let mut s = state();
             s.phase = Phase::Available;
@@ -419,6 +467,12 @@ pub fn finish_previous_update() -> bool {
         stamp(),
         std::process::id()
     ));
+    let from_sha = std::env::var(PREVIOUS_SHA_VAR)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    std::env::remove_var(PREVIOUS_SHA_VAR);
+    let _ = UPDATED_FROM_SHA.set(from_sha);
     let updated = if let Some(pid) = std::env::var(PREVIOUS_PID_VAR)
         .ok()
         .and_then(|v| v.trim().parse::<u32>().ok())

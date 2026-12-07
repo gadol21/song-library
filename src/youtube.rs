@@ -233,9 +233,20 @@ async fn ensure_tools() -> Result<Tools, AudioDownloadError> {
     let http = http_client();
     for tool in &TOOLS {
         if !bin.join(tool.file).is_file() {
-            install(&http, tool, &bin).await.map_err(|e| {
-                AudioDownloadError(format!("הורדת רכיב ההורדה מיוטיוב נכשלה: {}", e))
-            })?;
+            let started = std::time::Instant::now();
+            let res = install(&http, tool, &bin).await;
+            let tool_name = if tool.file.starts_with("yt-dlp") {
+                "yt-dlp"
+            } else {
+                "quickjs"
+            };
+            crate::telemetry::record_tool_bootstrap(&crate::telemetry::ToolBootstrapReport {
+                tool: tool_name.into(),
+                latency_ms: started.elapsed().as_millis() as u64,
+                output_bytes: std::fs::metadata(bin.join(tool.file)).ok().map(|m| m.len()),
+                error_message: res.as_ref().err().cloned(),
+            });
+            res.map_err(|e| AudioDownloadError(format!("הורדת רכיב ההורדה מיוטיוב נכשלה: {}", e)))?;
             if tool.file.starts_with("yt-dlp") {
                 let _ = std::fs::write(bin.join(tool.file).with_extension("updated"), b"");
             }
@@ -316,6 +327,21 @@ impl CookieSource {
             CookieSource::Browser(name) => name.clone(),
         }
     }
+
+    fn telemetry_name(&self) -> String {
+        match self {
+            CookieSource::File(_) => "cookies_txt".into(),
+            CookieSource::Browser(name) => name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct DownloadTrace {
+    bot_check_hit: bool,
+    cookie_source: Option<String>,
+    retries: u32,
+    ytdlp_updated: bool,
 }
 
 /// The source that worked last, tried first next time
@@ -438,7 +464,10 @@ where
 
 /// Runs a yt-dlp attempt without cookies, or with the source that worked before. If YouTube asks for a sign-in, the cookie
 /// sources are tried one after the other and the one that works is remembered.
-async fn with_cookies<T, F, Fut>(attempt: F) -> Result<T, String>
+async fn with_cookies<T, F, Fut>(
+    attempt: F,
+    mut trace: Option<&mut DownloadTrace>,
+) -> Result<T, String>
 where
     F: Fn(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
@@ -447,6 +476,10 @@ where
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    let initial_source = remembered
+        .as_ref()
+        .map(CookieSource::telemetry_name)
+        .unwrap_or_else(|| "none".into());
     match try_sources(remembered, cookie_sources(), &attempt).await {
         Ok((value, worked)) => {
             if let Some(source) = worked {
@@ -454,23 +487,43 @@ where
                     "yt-dlp works with the cookies from {}",
                     source.describe()
                 ));
+                if let Some(tr) = trace {
+                    tr.bot_check_hit = true;
+                    tr.cookie_source = Some(source.telemetry_name());
+                }
                 *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+            } else if let Some(tr) = trace {
+                tr.cookie_source = Some(initial_source);
             }
             Ok(value)
         }
-        Err(CookieFailure::Other(e)) => Err(e),
+        Err(CookieFailure::Other(e)) => {
+            if let Some(tr) = trace {
+                tr.cookie_source = Some(initial_source);
+            }
+            Err(e)
+        }
         // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives
         Err(CookieFailure::SignIn(mut notes)) => {
+            if let Some(tr) = trace.as_deref_mut() {
+                tr.bot_check_hit = true;
+            }
             let file = paths().home.join(COOKIES_FILE);
             match crate::chrome_login::capture_cookies(&file).await {
                 Ok(file) => {
                     let source = CookieSource::File(file);
                     match attempt(source.args()).await {
                         Ok(value) => {
+                            if let Some(tr) = trace {
+                                tr.cookie_source = Some("chrome_login".into());
+                            }
                             *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
                             Ok(value)
                         }
                         Err(e) if is_bot_check(&e) => {
+                            if let Some(tr) = trace {
+                                tr.cookie_source = Some("chrome_login_failed".into());
+                            }
                             notes.push("יוטיוב ביקש התחברות גם אחרי ההתחברות בחלון Chrome".into());
                             Err(sign_in_message(&notes))
                         }
@@ -478,6 +531,9 @@ where
                     }
                 }
                 Err(e) => {
+                    if let Some(tr) = trace {
+                        tr.cookie_source = Some("none".into());
+                    }
                     notes.push(format!("התחברות בחלון Chrome: {}", e));
                     Err(sign_in_message(&notes))
                 }
@@ -571,21 +627,28 @@ async fn download_with_retries(
     work_dir: &Path,
     basename: &str,
     format: &str,
+    trace: &mut DownloadTrace,
 ) -> Result<(PathBuf, Value), AudioDownloadError> {
     let tools = ensure_tools().await?;
     let mut last_error = String::new();
     let mut updated = false;
-    let mut attempt = 0;
+    let mut attempt = 0u32;
     let mut clients_index = 0;
     while clients_index < PLAYER_CLIENT_ATTEMPTS.len() {
         let out_dir = work_dir.join(format!("attempt{}", attempt));
+        if attempt > 0 {
+            trace.retries = attempt;
+        }
         attempt += 1;
         std::fs::create_dir_all(&out_dir).map_err(|e| AudioDownloadError(e.to_string()))?;
         let (tools_ref, out_ref, clients) =
             (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
-        match with_cookies(|extra| async move {
-            run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await
-        })
+        match with_cookies(
+            |extra| async move {
+                run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await
+            },
+            Some(trace),
+        )
         .await
         {
             Ok(Some(info)) => return Ok((out_dir, info)),
@@ -604,6 +667,7 @@ async fn download_with_retries(
                 // YouTube changes often: the first refusal is the moment to make sure yt-dlp is current
                 if !updated {
                     updated = true;
+                    trace.ytdlp_updated = true;
                     self_update(&tools.ytdlp).await;
                     continue;
                 }
@@ -668,8 +732,11 @@ pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownlo
             tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
         }
         let tools_ref = &tools;
-        match with_cookies(|extra| async move { run_search(tools_ref, query, count, &extra).await })
-            .await
+        match with_cookies(
+            |extra| async move { run_search(tools_ref, query, count, &extra).await },
+            None,
+        )
+        .await
         {
             Ok(results) => return Ok(results),
             // Needs a sign-in and no cookies are to be had: trying again won't help
@@ -728,18 +795,99 @@ async fn run_search(
 
 /// Download the audio of a video link and convert it to MP3 (192 kbps). Returns (mp3 bytes, info).
 pub async fn download_audio_mp3(url: &str) -> Result<(Vec<u8>, MediaInfo), AudioDownloadError> {
-    let url = normalize_url(url)?;
+    let started = std::time::Instant::now();
+    let mut trace = DownloadTrace::default();
+    let url = match normalize_url(url) {
+        Ok(u) => u,
+        Err(e) => {
+            crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+                action: "download_audio",
+                url: Some(url.to_string()),
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_stage: Some("normalize_url".into()),
+                error_message: Some(e.0.clone()),
+                ..Default::default()
+            });
+            return Err(e);
+        }
+    };
     let work = tempfile::tempdir().map_err(|e| AudioDownloadError(e.to_string()))?;
-    let (out_dir, info) = download_with_retries(&url, work.path(), "audio", AUDIO_FORMAT).await?;
-    let file = downloaded(&out_dir, "audio")
-        .into_iter()
-        .next()
-        .ok_or_else(too_long_error)?;
-    let mp3 = tokio::task::spawn_blocking(move || crate::audio::convert_to_mp3(&file, 192))
+    let (out_dir, info) =
+        match download_with_retries(&url, work.path(), "audio", AUDIO_FORMAT, &mut trace).await {
+            Ok(v) => v,
+            Err(e) => {
+                crate::telemetry::record_youtube_download(
+                    &crate::telemetry::YoutubeDownloadReport {
+                        action: "download_audio",
+                        url: Some(url),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        bot_check_hit: trace.bot_check_hit,
+                        cookie_source: trace.cookie_source,
+                        retries: trace.retries,
+                        ytdlp_updated: trace.ytdlp_updated,
+                        error_stage: Some("ytdlp".into()),
+                        error_message: Some(e.0.clone()),
+                        ..Default::default()
+                    },
+                );
+                return Err(e);
+            }
+        };
+    let file = match downloaded(&out_dir, "audio").into_iter().next() {
+        Some(f) => f,
+        None => {
+            let e = too_long_error();
+            crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+                action: "download_audio",
+                url: Some(url),
+                latency_ms: started.elapsed().as_millis() as u64,
+                bot_check_hit: trace.bot_check_hit,
+                cookie_source: trace.cookie_source,
+                retries: trace.retries,
+                ytdlp_updated: trace.ytdlp_updated,
+                error_stage: Some("filter".into()),
+                error_message: Some(e.0.clone()),
+                ..Default::default()
+            });
+            return Err(e);
+        }
+    };
+    let mp3 = match tokio::task::spawn_blocking(move || crate::audio::convert_to_mp3(&file, 192))
         .await
-        .map_err(|e| AudioDownloadError(e.to_string()))?
-        .map_err(|e| AudioDownloadError(format!("ההמרה ל-MP3 נכשלה: {}", e)))?;
-    Ok((mp3, media_info(&info)))
+        .map_err(|e| AudioDownloadError(e.to_string()))
+        .and_then(|r| r.map_err(|e| AudioDownloadError(format!("ההמרה ל-MP3 נכשלה: {}", e))))
+    {
+        Ok(b) => b,
+        Err(e) => {
+            crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+                action: "download_audio",
+                url: Some(url),
+                latency_ms: started.elapsed().as_millis() as u64,
+                bot_check_hit: trace.bot_check_hit,
+                cookie_source: trace.cookie_source,
+                retries: trace.retries,
+                ytdlp_updated: trace.ytdlp_updated,
+                error_stage: Some("mp3_encode".into()),
+                error_message: Some(e.0.clone()),
+                ..Default::default()
+            });
+            return Err(e);
+        }
+    };
+    let mi = media_info(&info);
+    crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+        action: "download_audio",
+        url: Some(url),
+        latency_ms: started.elapsed().as_millis() as u64,
+        bot_check_hit: trace.bot_check_hit,
+        cookie_source: trace.cookie_source,
+        retries: trace.retries,
+        ytdlp_updated: trace.ytdlp_updated,
+        duration_sec: (mi.duration > 0.0).then_some(mi.duration),
+        output_bytes: Some(mp3.len() as u64),
+        ..Default::default()
+    });
+    Ok((mp3, mi))
 }
 
 /// Download a video with its sound inside work_dir, as an MP4. Returns (video file, info).
@@ -747,25 +895,109 @@ pub async fn download_video(
     url: &str,
     work_dir: &Path,
 ) -> Result<(PathBuf, MediaInfo), AudioDownloadError> {
-    let url = normalize_url(url)?;
-    let (out_dir, info) = download_with_retries(&url, work_dir, "video", VIDEO_FORMAT).await?;
+    let started = std::time::Instant::now();
+    let mut trace = DownloadTrace::default();
+    let url = match normalize_url(url) {
+        Ok(u) => u,
+        Err(e) => {
+            crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+                action: "download_video",
+                url: Some(url.to_string()),
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_stage: Some("normalize_url".into()),
+                error_message: Some(e.0.clone()),
+                ..Default::default()
+            });
+            return Err(e);
+        }
+    };
+    let (out_dir, info) =
+        match download_with_retries(&url, work_dir, "video", VIDEO_FORMAT, &mut trace).await {
+            Ok(v) => v,
+            Err(e) => {
+                crate::telemetry::record_youtube_download(
+                    &crate::telemetry::YoutubeDownloadReport {
+                        action: "download_video",
+                        url: Some(url),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        bot_check_hit: trace.bot_check_hit,
+                        cookie_source: trace.cookie_source,
+                        retries: trace.retries,
+                        ytdlp_updated: trace.ytdlp_updated,
+                        error_stage: Some("ytdlp".into()),
+                        error_message: Some(e.0.clone()),
+                        ..Default::default()
+                    },
+                );
+                return Err(e);
+            }
+        };
     let files = downloaded(&out_dir, "video");
     let failed = || AudioDownloadError("הורדת הסרטון נכשלה: לא נוצר קובץ וידאו".into());
     let video = match files.len() {
-        0 => return Err(failed()),
+        0 => {
+            let e = failed();
+            crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+                action: "download_video",
+                url: Some(url),
+                latency_ms: started.elapsed().as_millis() as u64,
+                bot_check_hit: trace.bot_check_hit,
+                cookie_source: trace.cookie_source,
+                retries: trace.retries,
+                ytdlp_updated: trace.ytdlp_updated,
+                error_stage: Some("missing_output".into()),
+                error_message: Some(e.0.clone()),
+                ..Default::default()
+            });
+            return Err(e);
+        }
         1 => files[0].clone(),
         _ => {
             // Separate video and audio streams: join them into one MP4, as yt-dlp's FFmpeg merger would
             let target = out_dir.join("video.mp4");
             let (files, t) = (files.clone(), target.clone());
-            tokio::task::spawn_blocking(move || crate::mp4::merge_streams(&files, &t))
-                .await
-                .map_err(|e| AudioDownloadError(e.to_string()))?
-                .map_err(|e| AudioDownloadError(format!("הורדת הסרטון נכשלה: {}", e)))?;
+            if let Err(e) =
+                tokio::task::spawn_blocking(move || crate::mp4::merge_streams(&files, &t))
+                    .await
+                    .map_err(|e| AudioDownloadError(e.to_string()))
+                    .and_then(|r| {
+                        r.map_err(|e| AudioDownloadError(format!("הורדת הסרטון נכשלה: {}", e)))
+                    })
+            {
+                crate::telemetry::record_youtube_download(
+                    &crate::telemetry::YoutubeDownloadReport {
+                        action: "download_video",
+                        url: Some(url),
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        bot_check_hit: trace.bot_check_hit,
+                        cookie_source: trace.cookie_source,
+                        retries: trace.retries,
+                        ytdlp_updated: trace.ytdlp_updated,
+                        error_stage: Some("merge_streams".into()),
+                        error_message: Some(e.0.clone()),
+                        ..Default::default()
+                    },
+                );
+                return Err(e);
+            }
             target
         }
     };
-    Ok((video, media_info(&info)))
+    let mi = media_info(&info);
+    let output_bytes = std::fs::metadata(&video).ok().map(|m| m.len());
+    crate::telemetry::record_youtube_download(&crate::telemetry::YoutubeDownloadReport {
+        action: "download_video",
+        url: Some(url),
+        latency_ms: started.elapsed().as_millis() as u64,
+        bot_check_hit: trace.bot_check_hit,
+        cookie_source: trace.cookie_source,
+        retries: trace.retries,
+        ytdlp_updated: trace.ytdlp_updated,
+        duration_sec: (mi.duration > 0.0).then_some(mi.duration),
+        output_bytes,
+        ..Default::default()
+    });
+    Ok((video, mi))
 }
 
 #[cfg(test)]

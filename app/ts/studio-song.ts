@@ -16,6 +16,7 @@ import { resetRecordingUi } from "./studio-recording.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
+import { noteAutosaveError, noteStudioDirty, resetStudioSessionTelemetry } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
@@ -86,6 +87,7 @@ export function scheduleSongSave(immediate = false): void {
     return;
   }
   songDirty = true;
+  noteStudioDirty();
   if (immediate) {
     if (isSongSaveable()) setSongSaveStatus("pending");
     void flushSongSave();
@@ -117,6 +119,7 @@ export function saveSongNow(): Promise<Song | null> {
     return Promise.resolve(null);
   }
   songDirty = true;
+  noteStudioDirty();
   if (isSongSaveable()) setSongSaveStatus("pending");
   return flushSongSave();
 }
@@ -329,6 +332,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   } catch (err) {
     if (sessionId === studioSessionId) {
       songDirty = true;
+      noteAutosaveError();
       setSongSaveStatus("error");
     }
     showToast(err instanceof Error && err.message ? err.message : "שגיאה בשמירת השיר", "error");
@@ -404,6 +408,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 }
 
 export function resetStudio(): void {
+  resetStudioSessionTelemetry();
   studioSessionId++;
   cancelPendingSongSave();
   cancelPendingVerseSync();

@@ -162,6 +162,15 @@ fn extract_member(archive: &Path, member: &str, dest: &Path) -> Result<(), Strin
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
+/// True when both ONNX Runtime and the htdemucs model are already downloaded on disk.
+pub fn is_ready_on_disk() -> bool {
+    let Some(runtime) = RUNTIME.as_ref() else {
+        return false;
+    };
+    let bin = &paths().bin;
+    bin.join(runtime.file).is_file() && bin.join(MODEL_FILE).is_file()
+}
+
 /// The ONNX Runtime library and the model, downloading whichever is missing (about 360 MB the first time).
 pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     let runtime = RUNTIME
@@ -173,26 +182,38 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     let http = http_client();
     let library = bin.join(runtime.file);
     if !library.is_file() {
+        let started = std::time::Instant::now();
         let archive = bin.join("onnxruntime-download.jar");
-        download(
-            &http,
-            RUNTIME_URL,
-            &archive,
-            RUNTIME_SHA256,
-            "רכיב ההרצה (ONNX Runtime)",
-            RUNTIME_BYTES,
-            report,
-        )
-        .await
-        .map_err(|e| format!("הורדת רכיב ההרצה נכשלה: {}", e))?;
-        report("מתקין את רכיב ההרצה", None);
-        let result = extract_member(&archive, runtime.member, &library);
-        let _ = std::fs::remove_file(&archive);
-        result.map_err(|e| format!("התקנת רכיב ההרצה נכשלה: {}", e))?;
+        let step: Result<(), String> = async {
+            download(
+                &http,
+                RUNTIME_URL,
+                &archive,
+                RUNTIME_SHA256,
+                "רכיב ההרצה (ONNX Runtime)",
+                RUNTIME_BYTES,
+                report,
+            )
+            .await
+            .map_err(|e| format!("הורדת רכיב ההרצה נכשלה: {}", e))?;
+            report("מתקין את רכיב ההרצה", None);
+            let result = extract_member(&archive, runtime.member, &library);
+            let _ = std::fs::remove_file(&archive);
+            result.map_err(|e| format!("התקנת רכיב ההרצה נכשלה: {}", e))
+        }
+        .await;
+        crate::telemetry::record_tool_bootstrap(&crate::telemetry::ToolBootstrapReport {
+            tool: "onnxruntime".into(),
+            latency_ms: started.elapsed().as_millis() as u64,
+            output_bytes: std::fs::metadata(&library).ok().map(|m| m.len()),
+            error_message: step.as_ref().err().cloned(),
+        });
+        step?;
     }
     let model = bin.join(MODEL_FILE);
     if !model.is_file() {
-        download(
+        let started = std::time::Instant::now();
+        let step = download(
             &http,
             MODEL_URL,
             &model,
@@ -202,7 +223,14 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
             report,
         )
         .await
-        .map_err(|e| format!("הורדת מודל הסרת השירה נכשלה: {}", e))?;
+        .map_err(|e| format!("הורדת מודל הסרת השירה נכשלה: {}", e));
+        crate::telemetry::record_tool_bootstrap(&crate::telemetry::ToolBootstrapReport {
+            tool: "htdemucs".into(),
+            latency_ms: started.elapsed().as_millis() as u64,
+            output_bytes: std::fs::metadata(&model).ok().map(|m| m.len()),
+            error_message: step.as_ref().err().cloned(),
+        });
+        step?;
     }
     Ok(Ready { library, model })
 }

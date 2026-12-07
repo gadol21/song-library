@@ -6,6 +6,7 @@ import { retimeVerseWithAi } from "./studio-ai.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
+import { noteManualVerseEdit } from "./telemetry.ts";
 import { verseQualityBadge } from "./timing-results.ts";
 import { isVerseTimed } from "./verses.ts";
 import {
@@ -83,7 +84,9 @@ export function renderVersesList(): void {
 
     // Nudge and Time Set Handlers (a verse with word timing moves with all its words)
     const moveVerse = (newStart: number) => {
+      const prevStart = verse.start_time;
       moveVerseStart(verse, newStart);
+      noteManualVerseEdit(prevStart !== null ? Math.abs(newStart - prevStart) * 1000 : undefined);
       renderVersesList();
       updateLivePreview(audio.currentTime);
       recordStudioChange();

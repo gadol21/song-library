@@ -4,6 +4,7 @@ import { renderSetlistAvailableSongs } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
 import { flushSongSave, resetStudio } from "./studio-song.ts";
+import { flushStudioSessionTelemetry } from "./telemetry.ts";
 
 export function setupNavigation(): void {
   document.querySelectorAll<HTMLElement>(".nav-btn").forEach((btn) => {
@@ -20,6 +21,7 @@ export function setupNavigation(): void {
 }
 
 export function switchTab(tabId: TabId): void {
+  const prevTab = app.activeTab;
   app.activeTab = tabId;
   document.querySelectorAll<HTMLElement>(".nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tabId);
@@ -28,6 +30,9 @@ export function switchTab(tabId: TabId): void {
     pane.classList.toggle("active", pane.id === `tab-${tabId}`);
   });
 
+  if (prevTab === "studio" && tabId !== "studio") {
+    flushStudioSessionTelemetry(false);
+  }
   if (tabId === "library") {
     void flushSongSave().then(() => loadSongs());
   } else if (tabId === "setlist") {

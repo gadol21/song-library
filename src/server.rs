@@ -239,8 +239,31 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         cut_from: number(form.text("cut_audio_from")).unwrap_or(0.0),
         cut_to: number(form.text("cut_audio_to")),
     };
-    let saved = tokio::task::spawn_blocking(move || -> std::io::Result<Song> {
+    let did_cut = request.cut_from > 0.0 || request.cut_to.is_some();
+    let cut_from = request.cut_from;
+    let cut_to = request.cut_to;
+    let is_convert = data
+        .get("convert_from_video")
+        .is_some_and(|v| py::truthy(Some(v)));
+    let req_song_id = data
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let req_title = data
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let req_artist = data
+        .get("artist")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let res = tokio::task::spawn_blocking(move || -> std::io::Result<(Song, bool)> {
         let mut song = Song::from_dict(data);
+        let existed_before = !song.id.is_empty() && storage::get_song(&song.id).is_some();
         let singer_replaced = if transcript.is_none() && !song.id.is_empty() {
             if let Some(new_hash) = &uploaded_singer_hash {
                 let old_hash = storage::get_song(&song.id)
@@ -299,12 +322,85 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         if saved.bpm.is_not_detected() && saved.has_audio() {
             crate::bpm::enqueue(&saved.id);
         }
-        Ok(saved)
+        Ok((saved, existed_before))
     })
     .await
-    .map_err(|e| internal(e.to_string()))?
-    .map_err(|e| internal(e.to_string()))?;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r.map_err(|e| e.to_string()));
+
+    let (saved, existed_before) = match res {
+        Ok(pair) => pair,
+        Err(err) => {
+            telemetry::record_song_milestone(&telemetry::SongMilestoneReport {
+                action: "song_save_error",
+                song_id: req_song_id,
+                title: req_title,
+                artist: req_artist,
+                error_message: Some(err.clone()),
+                ..Default::default()
+            });
+            return Err(internal(err));
+        }
+    };
+
+    let milestone_report =
+        |action: &'static str, detail: Option<Value>| telemetry::SongMilestoneReport {
+            action,
+            song_id: Some(saved.id.clone()),
+            title: saved.title.clone(),
+            artist: saved.artist.clone(),
+            audio_mode: song_audio_mode(&saved),
+            theme: Some(song_theme_name(&saved)),
+            has_word_timing: Some(song_has_word_timing(&saved)),
+            singer_recorded: Some(song_is_singer_recorded(&saved)),
+            duration_sec: saved.duration,
+            error_message: None,
+            detail,
+        };
+    if !existed_before {
+        telemetry::record_song_milestone(&milestone_report("song_created", None));
+    }
+    if is_convert {
+        telemetry::record_song_milestone(&milestone_report("song_converted", None));
+    }
+    if did_cut {
+        telemetry::record_song_milestone(&milestone_report(
+            "audio_cut",
+            Some(json!({ "cut_from": cut_from, "cut_to": cut_to })),
+        ));
+    }
     Ok(Json(saved.to_value()))
+}
+
+fn song_has_word_timing(song: &Song) -> bool {
+    song.verses.iter().any(|v| {
+        v.lines.as_ref().is_some_and(|ls| {
+            ls.iter()
+                .any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
+        })
+    })
+}
+
+fn song_audio_mode(song: &Song) -> Option<String> {
+    song.extra
+        .get("audio_mode")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn song_is_singer_recorded(song: &Song) -> bool {
+    song.extra
+        .get("singer_recorded")
+        .is_some_and(|v| py::truthy(Some(v)))
+}
+
+fn song_theme_name(song: &Song) -> String {
+    song.theme
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("blank")
+        .to_string()
 }
 
 /// A file that came with a request (or was stored): its bytes and extension (with the dot)
@@ -638,15 +734,21 @@ async fn set_song_bpm(
         },
         None => return Err(unprocessable("Field required: bpm")),
     };
+    let id_for_tel = id.clone();
     let found = tokio::task::spawn_blocking(move || {
-        storage::set_bpm(&id, bpm).map(|found| (found, bpm.map(|b| (b * 10.0).round() / 10.0)))
+        let prev_bpm = storage::get_song(&id).and_then(|s| s.bpm.value());
+        storage::set_bpm(&id, bpm)
+            .map(|found| (found, prev_bpm, bpm.map(|b| (b * 10.0).round() / 10.0)))
     })
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(|e| internal(e.to_string()))?;
     match found {
-        (true, bpm) => Ok(Json(json!({ "bpm": bpm }))),
-        (false, _) => Err(not_found("Song not found")),
+        (true, prev_bpm, bpm) => {
+            telemetry::record_bpm_override(&id_for_tel, prev_bpm, bpm);
+            Ok(Json(json!({ "bpm": bpm })))
+        }
+        (false, _, _) => Err(not_found("Song not found")),
     }
 }
 
@@ -903,16 +1005,54 @@ async fn import_video_start(multipart: Multipart) -> ApiResult<Json<Value>> {
 
     let id = jobs::create("מתחיל");
     let job = id.clone();
+    let mode = if input.is_some() { "file" } else { "url" };
+    let req_title = (!title.is_empty()).then(|| title.clone());
+    let req_artist = (!artist.is_empty()).then(|| artist.clone());
+    let started = Instant::now();
     tokio::spawn(async move {
         let report = |text: &str| jobs::update(&job, text, None);
         match import_video_job(&report, work.path(), title, artist, url, input, file_stem).await {
-            Ok(song) => jobs::finish_with_type(
-                &job,
-                serde_json::to_vec(&song).unwrap_or_default(),
-                "application/json",
-            ),
+            Ok(song) => {
+                telemetry::record_media_import(&telemetry::MediaImportReport {
+                    action: "video_import",
+                    mode,
+                    song_id: song.get("id").and_then(Value::as_str).map(String::from),
+                    title: song
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .or(req_title),
+                    artist: song
+                        .get("artist")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .or(req_artist),
+                    song_count: 1,
+                    imported_count: 1,
+                    duration_sec: song.get("duration").and_then(Value::as_f64),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ..Default::default()
+                });
+                jobs::finish_with_type(
+                    &job,
+                    serde_json::to_vec(&song).unwrap_or_default(),
+                    "application/json",
+                )
+            }
             Err(e) => {
                 log::warn(&format!("importing a video failed: {}", e));
+                telemetry::record_media_import(&telemetry::MediaImportReport {
+                    action: "video_import",
+                    mode,
+                    title: req_title,
+                    artist: req_artist,
+                    song_count: 1,
+                    failed_count: 1,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error_stage: Some("video_import".into()),
+                    error_message: Some(e.clone()),
+                    ..Default::default()
+                });
                 jobs::fail(&job, &e)
             }
         }
@@ -1007,8 +1147,31 @@ async fn import_csv_start(multipart: Multipart) -> ApiResult<Json<Value>> {
     let id = jobs::create("מתחיל");
     *running = Some((id.clone(), count));
     let job = id.clone();
+    let started = Instant::now();
     tokio::spawn(async move {
         let summary = import_csv_job(&job, rows).await;
+        let arr_len = |k: &str| summary.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+        let stopped = summary
+            .get("stopped")
+            .and_then(Value::as_str)
+            .map(String::from);
+        let canceled = summary
+            .get("cancelled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        telemetry::record_media_import(&telemetry::MediaImportReport {
+            action: "csv_import",
+            mode: "csv",
+            song_count: count,
+            imported_count: arr_len("imported"),
+            skipped_count: arr_len("skipped"),
+            failed_count: arr_len("failed"),
+            canceled,
+            latency_ms: started.elapsed().as_millis() as u64,
+            error_stage: stopped.as_ref().map(|_| "csv_stopped".into()),
+            error_message: stopped,
+            ..Default::default()
+        });
         jobs::finish_with_type(
             &job,
             serde_json::to_vec(&summary).unwrap_or_default(),
@@ -1235,12 +1398,31 @@ async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
 
     let id = jobs::create("מתחיל");
     let job = id.clone();
+    let cold_start = !vocals::is_ready_on_disk();
+    let started = Instant::now();
     tokio::spawn(async move {
         let _work = work; // the recording is deleted when the job ends
         match vocals_job(&job, input).await {
-            Ok(mp3) => jobs::finish(&job, mp3),
-            Err(e) => {
+            Ok((mp3, duration_sec)) => {
+                telemetry::record_vocal_removal(&telemetry::VocalRemovalReport {
+                    cold_start,
+                    duration_sec,
+                    output_bytes: Some(mp3.len() as u64),
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ..Default::default()
+                });
+                jobs::finish(&job, mp3)
+            }
+            Err((stage, e, duration_sec)) => {
                 log::warn(&format!("removing vocals failed: {}", e));
+                telemetry::record_vocal_removal(&telemetry::VocalRemovalReport {
+                    cold_start,
+                    duration_sec,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    error_stage: Some(stage.into()),
+                    error_message: Some(e.clone()),
+                    ..Default::default()
+                });
                 jobs::fail(&job, &e)
             }
         }
@@ -1249,15 +1431,23 @@ async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
 }
 
 /// The steps of removing the voice from a recording, reporting to the job as it goes; returns the instrumental as MP3.
-async fn vocals_job(job: &str, input: PathBuf) -> Result<Vec<u8>, String> {
+async fn vocals_job(
+    job: &str,
+    input: PathBuf,
+) -> Result<(Vec<u8>, Option<f64>), (&'static str, String, Option<f64>)> {
     let report = |text: &str, progress: Option<f64>| jobs::update(job, text, progress);
     report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
-    let ready = vocals::ensure_ready(&report).await?;
+    let ready = vocals::ensure_ready(&report)
+        .await
+        .map_err(|e| ("ensure_ready", e, None))?;
     report("טוען את ההקלטה", None);
     let recording = tokio::task::spawn_blocking(move || audio::decode(&input))
         .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("לא ניתן לקרוא את ההקלטה: {}", e))?;
+        .map_err(|e| ("decode", e.to_string(), None))?
+        .map_err(|e| ("decode", format!("לא ניתן לקרוא את ההקלטה: {}", e), None))?;
+    let duration_sec = (recording.rate > 0 && recording.channels > 0).then(|| {
+        recording.samples.len() as f64 / (recording.rate as f64 * recording.channels as f64)
+    });
     report("טוען את המודל (כחצי דקה)", None);
     let id = job.to_string();
     let instrumental = tokio::task::spawn_blocking(move || {
@@ -1270,11 +1460,14 @@ async fn vocals_job(job: &str, input: PathBuf) -> Result<Vec<u8>, String> {
         })
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| ("inference", e.to_string(), duration_sec))?
+    .map_err(|e| ("inference", e, duration_sec))?;
     report("שומר את גרסת הקריוקי", None);
-    tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
+    let mp3 = tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| ("encode_mp3", e.to_string(), duration_sec))?
+        .map_err(|e| ("encode_mp3", e, duration_sec))?;
+    Ok((mp3, duration_sec))
 }
 
 async fn job_status(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -1384,6 +1577,7 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     let mut req_ctx = telemetry::TimingRequestContext {
         attempt_id: attempt_id.clone(),
         parent_attempt_id: opt_field(&form, "parent_attempt_id"),
+        song_id: opt_field(&form, "song_id"),
         title: title_opt.clone(),
         artist: artist_opt.clone(),
         verses: Vec::new(),
@@ -1653,14 +1847,51 @@ async fn ai_audit_lyrics(multipart: Multipart) -> ApiResult<Json<Value>> {
 }
 
 #[derive(Deserialize)]
-struct TelemetryFeedbackBody {
+struct TelemetryEventBody {
+    #[serde(default)]
+    event_type: Option<String>,
     #[serde(default)]
     attempt_id: Option<String>,
-    feedback_kind: String,
+    #[serde(default)]
+    feedback_kind: Option<String>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    song_id: Option<String>,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
     artist: Option<String>,
+    #[serde(default)]
+    audio_mode: Option<String>,
+    #[serde(default)]
+    theme: Option<String>,
+    #[serde(default)]
+    has_word_timing: Option<bool>,
+    #[serde(default)]
+    singer_recorded: Option<bool>,
+    #[serde(default)]
+    duration_sec: Option<f64>,
+    #[serde(default)]
+    song_count: Option<usize>,
+    #[serde(default)]
+    changed_count: Option<usize>,
+    #[serde(default)]
+    manual_word_edits: Option<usize>,
+    #[serde(default)]
+    manual_verse_edits: Option<usize>,
+    #[serde(default)]
+    cleared_verses: Option<usize>,
+    #[serde(default)]
+    median_edit_delta_ms: Option<f64>,
+    #[serde(default)]
+    autosave_errors: Option<usize>,
+    #[serde(default)]
+    error_stage: Option<String>,
+    #[serde(default)]
+    error_message: Option<String>,
     #[serde(default)]
     karaoke_youtube_url: Option<String>,
     #[serde(default)]
@@ -1669,23 +1900,52 @@ struct TelemetryFeedbackBody {
     detail: Option<Value>,
 }
 
-/// Seamless fire-and-forget endpoint for post-timing studio override events (FA↔Scribe switch, review swaps, etc.).
+/// Seamless fire-and-forget endpoint for post-timing overrides and structured frontend lifecycle/diagnostic events.
+/// Also accepts `navigator.sendBeacon` payloads seamlessly.
 async fn telemetry_event(body: axum::body::Bytes) -> Json<Value> {
-    if let Ok(req) = serde_json::from_slice::<TelemetryFeedbackBody>(&body) {
-        if telemetry::ALLOWED_FEEDBACK_KINDS.contains(&req.feedback_kind.as_str()) {
-            let attempt_id = req
-                .attempt_id
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(telemetry::new_attempt_id);
-            telemetry::record_timing_feedback(
-                &attempt_id,
-                &req.feedback_kind,
-                req.title.as_deref(),
-                req.artist.as_deref(),
-                req.karaoke_youtube_url.as_deref(),
-                req.singer_youtube_url.as_deref(),
-                req.detail.as_ref(),
-            );
+    if let Ok(req) = serde_json::from_slice::<TelemetryEventBody>(&body) {
+        if let Some(kind) = req.feedback_kind.as_deref() {
+            if telemetry::ALLOWED_FEEDBACK_KINDS.contains(&kind) {
+                let attempt_id = req
+                    .attempt_id
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(telemetry::new_attempt_id);
+                telemetry::record_timing_feedback(
+                    &attempt_id,
+                    kind,
+                    req.song_id.as_deref(),
+                    req.title.as_deref(),
+                    req.artist.as_deref(),
+                    req.karaoke_youtube_url.as_deref(),
+                    req.singer_youtube_url.as_deref(),
+                    req.detail.as_ref(),
+                );
+            }
+        } else if let Some(ev_type) = req.event_type {
+            telemetry::record_frontend_event(&telemetry::FrontendEventInput {
+                event_type: ev_type,
+                attempt_id: req.attempt_id,
+                action: req.action,
+                status: req.status,
+                song_id: req.song_id,
+                title: req.title,
+                artist: req.artist,
+                audio_mode: req.audio_mode,
+                theme: req.theme,
+                has_word_timing: req.has_word_timing,
+                singer_recorded: req.singer_recorded,
+                duration_sec: req.duration_sec,
+                song_count: req.song_count,
+                changed_count: req.changed_count,
+                manual_word_edits: req.manual_word_edits,
+                manual_verse_edits: req.manual_verse_edits,
+                cleared_verses: req.cleared_verses,
+                median_edit_delta_ms: req.median_edit_delta_ms,
+                autosave_errors: req.autosave_errors,
+                error_stage: req.error_stage,
+                error_message: req.error_message,
+                detail: req.detail,
+            });
         }
     }
     Json(json!({"ok": true}))
@@ -1710,10 +1970,18 @@ async fn get_performance(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>>
 
 async fn save_performance(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let perf = parse_body(&body)?;
-    let saved = tokio::task::spawn_blocking(move || storage::save_performance(perf))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| internal(e.to_string()))?;
+    let (saved, song_count, video_song_count) = tokio::task::spawn_blocking(move || {
+        storage::save_performance(perf).map(|saved| {
+            let songs = storage::performance_songs(&saved);
+            let total = songs.len();
+            let videos = songs.iter().filter(|s| s.is_video()).count();
+            (saved, total, videos)
+        })
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(|e| internal(e.to_string()))?;
+    telemetry::record_performance_saved(song_count, video_song_count);
     Ok(dict_response(saved))
 }
 
@@ -1768,6 +2036,7 @@ fn file_name_of(p: &Path) -> String {
 }
 
 async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let started = Instant::now();
     let body = parse_body(&body)?;
     // Each song with audio waits for a click on its title slide (on unless turned off)
     let wait_for_click = match body.get("wait_for_click") {
@@ -1781,18 +2050,20 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
-    let (songs, prefix, theme): (Vec<Song>, String, Option<Dict>);
+    let (songs, prefix, theme, export_target): (Vec<Song>, String, Option<Dict>, &'static str);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
         songs = storage::performance_songs(&perf);
         prefix = py::get_str(&perf, "id", "performance").to_string();
         theme = Some(perf);
+        export_target = "performance";
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
         prefix = song_id_or(&song, "song").to_string();
         songs = vec![song];
         theme = None;
+        export_target = "song";
     } else {
         return Err(bad_request("Provide either performance_id or song_id"));
     }
@@ -1800,7 +2071,10 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         return Err(bad_request("No songs to export"));
     }
     let count = songs.len();
-    let path = tokio::task::spawn_blocking(move || {
+    let video_song_count = songs.iter().filter(|s| s.is_video()).count();
+    let total_duration: f64 = songs.iter().filter_map(|s| s.duration).sum();
+    let single = (export_target == "song").then(|| songs[0].clone());
+    let res = tokio::task::spawn_blocking(move || {
         pptx::generate_presentation(
             &songs,
             &prefix,
@@ -1810,8 +2084,40 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         )
     })
     .await
-    .map_err(|e| internal(e.to_string()))?
-    .map_err(internal)?;
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+
+    let mut report = telemetry::ExportJobReport {
+        export_format: "pptx",
+        export_target,
+        song_id: single.as_ref().map(|s| s.id.clone()),
+        title: single.as_ref().and_then(|s| s.title.clone()),
+        artist: single.as_ref().and_then(|s| s.artist.clone()),
+        theme: single.as_ref().map(song_theme_name),
+        audio_mode: single.as_ref().and_then(song_audio_mode),
+        has_word_timing: single.as_ref().map(song_has_word_timing),
+        song_count: count,
+        video_song_count,
+        duration_sec: (total_duration > 0.0).then_some(total_duration),
+        word_animation: Some(word_animation),
+        wait_for_click: Some(wait_for_click),
+        font_fallback: crate::text_fit::using_fallback_font(),
+        latency_ms: started.elapsed().as_millis() as u64,
+        ..Default::default()
+    };
+    let path = match res {
+        Ok(p) => {
+            report.output_bytes = std::fs::metadata(&p).ok().map(|m| m.len());
+            telemetry::record_export_job(&report);
+            p
+        }
+        Err(err) => {
+            report.error_stage = Some("export_pptx".into());
+            report.error_message = Some(err.clone());
+            telemetry::record_export_job(&report);
+            return Err(internal(err));
+        }
+    };
     let filename = file_name_of(&path);
     Ok(Json(json!({
         "success": true,
@@ -1859,6 +2165,7 @@ async fn export_video_progress(UrlPath(id): UrlPath<String>) -> Json<Value> {
 }
 
 async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let started = Instant::now();
     let body = parse_body(&body)?;
     let progress = video::Progress::default();
     let progress_id = opt_id(&body, "progress_id");
@@ -1890,12 +2197,39 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
             perf.get("title").cloned().unwrap_or(Value::Null),
             songs.len(),
         );
-        let path = tokio::task::spawn_blocking(move || {
+        let video_song_count = songs.iter().filter(|s| s.is_video()).count();
+        let total_duration: f64 = songs.iter().filter_map(|s| s.duration).sum();
+        let res = tokio::task::spawn_blocking(move || {
             video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate, progress)
         })
         .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(internal)?;
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+
+        let mut report = telemetry::ExportJobReport {
+            export_format: "video",
+            export_target: "performance",
+            song_count: count,
+            video_song_count,
+            duration_sec: (total_duration > 0.0).then_some(total_duration),
+            frame_rate: Some(frame_rate),
+            font_fallback: crate::text_fit::using_fallback_font(),
+            latency_ms: started.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+        let path = match res {
+            Ok(p) => {
+                report.output_bytes = std::fs::metadata(&p).ok().map(|m| m.len());
+                telemetry::record_export_job(&report);
+                p
+            }
+            Err(err) => {
+                report.error_stage = Some("export_video".into());
+                report.error_message = Some(err.clone());
+                telemetry::record_export_job(&report);
+                return Err(internal(err));
+            }
+        };
         let filename = file_name_of(&path);
         Ok(Json(json!({
             "success": true,
@@ -1908,12 +2242,42 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
         let song_title = song.title.clone().map_or(Value::Null, Value::String);
         let prefix = song_id_or(&song, "karaoke").to_string();
-        let path = tokio::task::spawn_blocking(move || {
+        let mut report = telemetry::ExportJobReport {
+            export_format: "video",
+            export_target: "song",
+            song_id: Some(song.id.clone()),
+            title: song.title.clone(),
+            artist: song.artist.clone(),
+            theme: Some(song_theme_name(&song)),
+            audio_mode: song_audio_mode(&song),
+            has_word_timing: Some(song_has_word_timing(&song)),
+            song_count: 1,
+            video_song_count: usize::from(song.is_video()),
+            duration_sec: song.duration,
+            frame_rate: Some(frame_rate),
+            font_fallback: crate::text_fit::using_fallback_font(),
+            ..Default::default()
+        };
+        let res = tokio::task::spawn_blocking(move || {
             video::generate_karaoke_video(&song, &prefix, None, frame_rate, progress)
         })
         .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(internal)?;
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        report.latency_ms = started.elapsed().as_millis() as u64;
+        let path = match res {
+            Ok(p) => {
+                report.output_bytes = std::fs::metadata(&p).ok().map(|m| m.len());
+                telemetry::record_export_job(&report);
+                p
+            }
+            Err(err) => {
+                report.error_stage = Some("export_video".into());
+                report.error_message = Some(err.clone());
+                telemetry::record_export_job(&report);
+                return Err(internal(err));
+            }
+        };
         let filename = file_name_of(&path);
         Ok(Json(json!({
             "success": true,
@@ -2136,6 +2500,60 @@ pub fn startup() {
     // Songs saved before the tempo was kept get theirs in the background
     std::thread::spawn(crate::bpm::enqueue_missing);
     crate::telemetry::start_background_uploader();
+    std::thread::spawn(emit_session_start_telemetry);
+}
+
+fn emit_session_start_telemetry() {
+    let songs = storage::list_songs(None);
+    let perfs = storage::list_performances();
+    let mut video_song_count = 0usize;
+    let mut timed_song_count = 0usize;
+    let mut themes = std::collections::BTreeMap::<String, usize>::new();
+    let mut audio_modes = std::collections::BTreeMap::<String, usize>::new();
+    for s in &songs {
+        if s.is_video() {
+            video_song_count += 1;
+        }
+        if song_has_word_timing(s) || s.verses.iter().any(|v| v.is_timed()) {
+            timed_song_count += 1;
+        }
+        *themes.entry(song_theme_name(s)).or_insert(0) += 1;
+        let mode = song_audio_mode(s).unwrap_or_else(|| {
+            if s.is_video() {
+                "video".into()
+            } else {
+                "two_versions".into()
+            }
+        });
+        *audio_modes.entry(mode).or_insert(0) += 1;
+    }
+    let updated_from_sha = crate::update::updated_from_sha();
+    if let Some(from_sha) = updated_from_sha.clone() {
+        telemetry::record_app_update(&telemetry::AppUpdateReport {
+            action: "relaunch_complete",
+            status: "ok",
+            from_sha: Some(from_sha),
+            ..Default::default()
+        });
+    }
+    let has_cookies_txt = crate::config::try_paths()
+        .map(|p| p.home.join("cookies.txt").is_file())
+        .unwrap_or(false);
+    telemetry::record_app_session_start(&telemetry::AppSessionStartReport {
+        song_count: songs.len(),
+        video_song_count,
+        timed_song_count,
+        performance_count: perfs.len(),
+        has_elevenlabs_key: crate::config::api_key(&["ELEVENLABS_API_KEY", "XI_API_KEY"]).is_some(),
+        has_gemini_key: crate::config::api_key(&["GOOGLE_AI_API_KEY", "GEMINI_API_KEY"]).is_some(),
+        has_youtube_key: crate::config::api_key(&karaoke_search::API_KEY_VARS).is_some(),
+        has_cookies_txt,
+        updated_from_sha,
+        detail: Some(json!({
+            "themes": themes,
+            "audio_modes": audio_modes,
+        })),
+    });
 }
 
 /// Serve on an address until the process ends.

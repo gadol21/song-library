@@ -28,6 +28,7 @@ import {
 import { studio } from "./state.ts";
 import { setPatchedSinger, setRecordedSinger, studioHasKaraoke, updateAudioUi } from "./studio-audio.ts";
 import { saveSongNow } from "./studio-song.ts";
+import { sendTelemetryEvent } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import { isVerseTimed } from "./verses.ts";
 
@@ -829,6 +830,15 @@ async function startRecording(sliceTarget: { from: number; to: number | null } |
     closeRecordModal();
     clearLevel();
     const message = microphoneError(err);
+    const errName = (err && typeof err === "object" && "name" in err ? String((err as { name?: unknown }).name) : "") || "RecordingError";
+    sendTelemetryEvent({
+      event_type: "singer_recording",
+      action: "error",
+      status: "error",
+      song_id: studio.song?.id || undefined,
+      error_stage: errName,
+      error_message: err instanceof Error ? err.message : message,
+    });
     setStatus(message, "error");
     showToast(message, "error");
     setButton(false);
@@ -873,7 +883,8 @@ async function saveFullRecording(chunks: CapturedChunk[], karaokeStartFrame: num
     const mono = await resample(samples, rate, RECORDING_SAMPLE_RATE);
     const title = $("song-title").value.trim();
     const file = new File([encodeWav(mono, RECORDING_SAMPLE_RATE)], `${title || "singer"}-recording.wav`, { type: "audio/wav" });
-    const trim = trimSecondsFor(samples.length / rate, maxSeconds);
+    const recSeconds = samples.length / rate;
+    const trim = trimSecondsFor(recSeconds, maxSeconds);
     undoSnapshot = null;
     slice = { from: null, to: null };
     setRecordedSinger(file, trim);
@@ -882,7 +893,22 @@ async function saveFullRecording(chunks: CapturedChunk[], karaokeStartFrame: num
     setPreviewFile(file);
     updateRecordingUi();
     setButton(false);
-    const details = `${formatClock(samples.length / rate)}, הפרש השהיה ${Math.round(latencySeconds * 1000)} ms`;
+    const latencyMs = Math.round(latencySeconds * 1000);
+    sendTelemetryEvent({
+      event_type: "singer_recording",
+      action: "full",
+      status: "ok",
+      song_id: studio.song?.id || undefined,
+      title: title || studio.song?.title || undefined,
+      duration_sec: Math.round(recSeconds * 10) / 10,
+      detail: {
+        latency_ms: latencyMs,
+        latency_capped: latencySeconds >= 0.599,
+        auto_trim_sec: trim,
+        karaoke_sec: Math.round(maxSeconds * 10) / 10,
+      },
+    });
+    const details = `${formatClock(recSeconds)}, הפרש השהיה ${latencyMs} ms`;
     if (studio.convertingVideoSong) {
       setStatus(`ההקלטה מוכנה (${details}). תישמר בספרייה בסיום ההמרה.`, "ok");
       showToast("ההקלטה מוכנה", "success");
@@ -898,6 +924,14 @@ async function saveFullRecording(chunks: CapturedChunk[], karaokeStartFrame: num
       }
     }
   } catch (err) {
+    sendTelemetryEvent({
+      event_type: "singer_recording",
+      action: "full",
+      status: "error",
+      song_id: studio.song?.id || undefined,
+      error_stage: "save_full_recording",
+      error_message: (err as Error).message,
+    });
     setStatus((err as Error).message, "error");
     showToast((err as Error).message, "error");
     updateRecordingUi();
@@ -933,7 +967,8 @@ async function saveSlicePatch(
     const title = $("song-title").value.trim();
     const file = new File([encodeWav(merged16k, RECORDING_SAMPLE_RATE)], `${title || "singer"}-recording.wav`, { type: "audio/wav" });
     const mergedSeconds = merged16k.length / RECORDING_SAMPLE_RATE;
-    const patchedEndSeconds = schedule.punchStart + patch16k.length / RECORDING_SAMPLE_RATE;
+    const patchSeconds = patch16k.length / RECORDING_SAMPLE_RATE;
+    const patchedEndSeconds = schedule.punchStart + patchSeconds;
     const trim = trimSecondsFor(mergedSeconds, maxSeconds);
 
     const rangeLabel = `${formatClock(schedule.punchStart)}–${formatClock(patchedEndSeconds)}`;
@@ -950,6 +985,20 @@ async function saveSlicePatch(
     setPreviewFile(file, Math.max(0, schedule.punchStart - 2));
     updateRecordingUi();
     setButton(false);
+    sendTelemetryEvent({
+      event_type: "singer_recording",
+      action: "slice",
+      status: "ok",
+      song_id: studio.song?.id || undefined,
+      title: title || studio.song?.title || undefined,
+      duration_sec: Math.round(patchSeconds * 10) / 10,
+      detail: {
+        latency_ms: Math.round(latencySeconds * 1000),
+        latency_capped: latencySeconds >= 0.599,
+        auto_trim_sec: trim,
+        merged_sec: Math.round(mergedSeconds * 10) / 10,
+      },
+    });
 
     if (studio.convertingVideoSong) {
       setStatus(`הקטע ${rangeLabel} עודכן בהקלטה. יישמר בספרייה בסיום ההמרה.`, "ok");
