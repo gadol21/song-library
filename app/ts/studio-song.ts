@@ -445,6 +445,7 @@ export function resetStudio(): void {
   studio.background = null;
   studio.transcript = null;
   studio.transcriptFresh = false;
+  studio.lastTimingAttemptId = null;
   clearTimingVersions();
   $("theme-prompt").value = "";
   updateSongThemeUi();

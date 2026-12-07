@@ -30,6 +30,7 @@ pub mod server;
 pub mod song;
 pub mod storage;
 pub mod sync;
+pub mod telemetry;
 pub mod text_fit;
 pub mod theme;
 pub mod ui_settings;

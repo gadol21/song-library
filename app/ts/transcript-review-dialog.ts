@@ -9,6 +9,7 @@ import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { sendTimingFeedback } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import {
   acceptAll,
@@ -200,8 +201,10 @@ function closeDialog(): void {
 function applyAndClose(): void {
   if (!review) return;
   exitPickMode();
+  let changedCount = 0;
   try {
     const changed = applyReview(studio.verses, review);
+    changedCount = changed.length;
     if (changed.length > 0) {
       // The lyrics box is the source of truth; set it to the corrected text (no input event, so nothing is re-split)
       $("song-raw-lyrics").value = studio.verses.map((v) => v.text).join("\n\n");
@@ -216,6 +219,7 @@ function applyAndClose(): void {
     showToast(`החלת התיקונים נכשלה: ${err instanceof Error ? err.message : String(err)}`, "error");
     return;
   }
+  sendTimingFeedback("transcript_review_applied", { changed_verses: changedCount });
   studio.transcriptFresh = false;
   closeDialog();
   recordStudioChange();

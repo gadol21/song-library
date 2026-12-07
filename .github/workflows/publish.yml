@@ -1,7 +1,11 @@
 # Builds the Windows exe on every push to main and publishes it to the Oracle Cloud bucket the desktop app updates from
-# (see src/update.rs). Needs one repository secret:
-#   OCI_WRITE_PAR_URL  a write pre-authenticated request URL: either the object's own URL (ends with
-#                      /o/SingAlongStudio.exe) or a bucket-wide one (ends with /o/), to which the file name is added
+# (see src/update.rs). Needs repository secret:
+#   OCI_WRITE_PAR_URL    a write pre-authenticated request URL: either the object's own URL (ends with
+#                        /o/SingAlongStudio.exe) or a bucket-wide one (ends with /o/), to which the file name is added
+# Optional telemetry secrets (baked into the release exe for automatic word-timing telemetry to Axiom):
+#   AXIOM_INGEST_TOKEN   write-only Axiom API token (scoped to Ingest on the telemetry dataset)
+#   AXIOM_DATASET        Axiom dataset name (defaults to singalong-timing if unset)
+#   AXIOM_EDGE_URL       Axiom edge base URL (defaults to https://eu-central-1.aws.edge.axiom.co if unset)
 # The read URL used to check the upload is the one embedded in the exe (UPDATE_URL in src/update.rs).
 name: Publish
 
@@ -31,6 +35,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
+        env:
+          SINGALONG_AXIOM_TOKEN: ${{ secrets.AXIOM_INGEST_TOKEN }}
+          SINGALONG_AXIOM_DATASET: ${{ secrets.AXIOM_DATASET }}
+          SINGALONG_AXIOM_URL: ${{ secrets.AXIOM_EDGE_URL }}
         run: cargo build --release
 
       - name: Upload to the bucket

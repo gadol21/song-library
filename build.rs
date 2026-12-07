@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    emit_build_info();
     build_web_ui();
 
     #[cfg(windows)]
@@ -23,6 +24,31 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+fn emit_build_info() {
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_TOKEN");
+    println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_DATASET");
+    println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_URL");
+    if Path::new(".git/HEAD").exists() {
+        println!("cargo:rerun-if-changed=.git/HEAD");
+    }
+    let sha = std::env::var("GITHUB_SHA")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().chars().take(12).collect::<String>())
+        .or_else(|| {
+            Command::new("git")
+                .args(["rev-parse", "--short=12", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=SINGALONG_GIT_SHA={}", sha);
 }
 
 fn build_web_ui() {

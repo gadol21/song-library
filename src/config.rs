@@ -22,6 +22,10 @@ pub fn paths() -> &'static Paths {
     PATHS.get().expect("config::init must run first")
 }
 
+pub fn try_paths() -> Option<&'static Paths> {
+    PATHS.get()
+}
+
 /// The settings folder: SINGALONG_HOME, else %APPDATA%\Sing-Along Studio for the desktop app,
 /// else the current folder (the project folder when started with run.bat / run.sh).
 pub fn default_home(desktop: bool) -> PathBuf {

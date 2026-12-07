@@ -49,6 +49,7 @@ import {
   positionAfterInsertions,
 } from "./timing-results.ts";
 import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
+import { sendTimingFeedback } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, ForcedAlignmentHealth, FoundVideo, Line, LyricsAudit, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -60,6 +61,7 @@ import { importVideo } from "./video-import.ts";
 /** What /api/ai/time-words answers */
 interface TimingResponse {
   detail?: string;
+  attempt_id?: string;
   timings: VerseTiming[];
   lines?: (Line[] | null)[];
   warnings: string[];
@@ -170,6 +172,7 @@ export function updateTimingSourceUi(): void {
 function switchTimingSource(source: TimingSource): void {
   const version = studio.timingVersions?.[source];
   if (!version || studio.activeTimingSource === source) return;
+  const previousSource = studio.activeTimingSource;
   const currentTexts = studio.verses.map((v) => v.text);
   const textsChanged = version.verses.length !== currentTexts.length || version.verses.some((t, i) => t !== currentTexts[i]);
   if (textsChanged) {
@@ -178,6 +181,11 @@ function switchTimingSource(source: TimingSource): void {
   }
   applyTimings(studio.verses, version.timings, version.lines);
   studio.activeTimingSource = source;
+  sendTimingFeedback("source_switched", {
+    from: previousSource,
+    to: source,
+    recommended: studio.recommendedTimingSource,
+  });
   studio.selectedWord = null;
   studio.expandedVerseId = null;
   studio.tapProgress = null;
@@ -217,6 +225,9 @@ async function runAiTiming(
     const data: TimingResponse = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "התזמון האוטומטי נכשל");
 
+    if (data.attempt_id) {
+      studio.lastTimingAttemptId = data.attempt_id;
+    }
     if (data.transcript) {
       studio.transcript = data.transcript;
       studio.transcriptFresh = true;
@@ -267,6 +278,11 @@ async function runAiTiming(
         const artist = $("song-artist").value.trim();
         if (title) auditForm.append("title", title);
         if (artist) auditForm.append("artist", artist);
+        if (data.attempt_id) auditForm.append("attempt_id", data.attempt_id);
+        const karaokeUrl = studio.youtubeUrl || studio.song?.youtube_url || "";
+        const singerUrl = studio.singerUrl || studio.song?.singer_youtube_url || "";
+        if (karaokeUrl) auditForm.append("karaoke_youtube_url", karaokeUrl);
+        if (singerUrl) auditForm.append("singer_youtube_url", singerUrl);
         if (studio.singerFile) auditForm.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
         if (studio.transcript) auditForm.append("cached_transcript", JSON.stringify(studio.transcript));
         if (studio.song?.id) auditForm.append("song_id", studio.song.id);
@@ -362,6 +378,7 @@ async function applySuggestedRepeats(target: string): Promise<void> {
   }
   const chosen = target === "all" ? pending.items : [pending.items[Number(target)]].filter((r): r is SuggestedRepeat => !!r);
   if (chosen.length === 0) return;
+  sendTimingFeedback("suggested_repeats_applied", { target, count: chosen.length });
   pendingRepeats = null;
   const nextTexts = insertSuggestedRepeats(pending.sentTexts, chosen);
   $("song-raw-lyrics").value = nextTexts.join("\n\n");
@@ -476,14 +493,20 @@ function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
 // The recordings the server times from: the singer version, and the karaoke version it is lined up with
 function appendTimingAudio(form: FormData): void {
   if (studio.singerFile) form.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
+  form.append("audio_mode", studio.audioMode);
   // Made from the singer version (or about to be): one timeline. Otherwise the server lines the two up.
   if (studio.singerRecorded) {
     form.append("same_timeline", "1"); // sung along with the karaoke version: nothing to line up
+    form.append("singer_recorded", "1");
   } else if (studio.audioMode === "singer_only" && (studio.karaokeDerived || !studioHasKaraoke())) {
     form.append("karaoke_from_singer", "1");
   } else if (studio.karaokeFile) {
     form.append("karaoke_audio", studio.karaokeFile, studio.karaokeFile.name || "karaoke.mp3");
   }
+  const karaokeUrl = studio.youtubeUrl || studio.song?.youtube_url || "";
+  const singerUrl = studio.singerUrl || studio.song?.singer_youtube_url || "";
+  if (karaokeUrl) form.append("karaoke_youtube_url", karaokeUrl);
+  if (singerUrl) form.append("singer_youtube_url", singerUrl);
   if (studio.transcript) form.append("cached_transcript", JSON.stringify(studio.transcript));
   if (studio.song && studio.song.id) form.append("song_id", studio.song.id); // the saved recordings
 }
@@ -519,6 +542,11 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
     const form = new FormData();
     // Without a usable window the whole song is timed and this verse's share is taken
     form.append("verses", JSON.stringify(windowed ? [sentText] : studio.verses.map((v) => v.text)));
+    const title = $("song-title").value.trim();
+    const artist = $("song-artist").value.trim();
+    if (title) form.append("title", title);
+    if (artist) form.append("artist", artist);
+    if (studio.lastTimingAttemptId) form.append("parent_attempt_id", studio.lastTimingAttemptId);
     if (windowed) {
       form.append("window_start", String(Math.max(0, from)));
       form.append("window_end", String(to));

@@ -3,11 +3,12 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{audio, gemini, gemini_lyrics_audit, scribe, storage, sync, word_timing};
+use crate::{audio, gemini, gemini_lyrics_audit, scribe, storage, sync, telemetry, word_timing};
 
 /// Optional song metadata passed to the Gemini lyrics audit for context.
 #[derive(Debug, Default, Clone, Copy)]
@@ -246,11 +247,76 @@ pub async fn time_song_with_meta(
     cached: Option<&CachedTranscript>,
     meta: SongMeta<'_>,
 ) -> Result<Map<String, Value>, String> {
-    time_song_at(singer, karaoke, verses, window, cached, meta, None, None).await
+    time_song_with_telemetry(singer, karaoke, verses, window, cached, meta)
+        .await
+        .0
+}
+
+/// Run automatic word timing and also return a structured `TimingPipelineReport` covering every stage (success or error).
+pub async fn time_song_with_telemetry(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+) -> (
+    Result<Map<String, Value>, String>,
+    telemetry::TimingPipelineReport,
+) {
+    let mut report = telemetry::TimingPipelineReport::default();
+    let started = Instant::now();
+    let res = time_song_at_report(
+        singer,
+        karaoke,
+        verses,
+        window,
+        cached,
+        meta,
+        None,
+        None,
+        &mut report,
+    )
+    .await;
+    report.latency_ms_total = started.elapsed().as_millis() as u64;
+    if let Err(ref err) = res {
+        report.error_message = Some(err.clone());
+        if report.error_stage.is_none() {
+            report.error_stage = Some("unknown".into());
+        }
+    }
+    (res, report)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+async fn time_song_at(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+    endpoint: Option<(&str, &str)>,
+    gemini_endpoint: Option<(&str, &str)>,
+) -> Result<Map<String, Value>, String> {
+    let mut report = telemetry::TimingPipelineReport::default();
+    time_song_at_report(
+        singer,
+        karaoke,
+        verses,
+        window,
+        cached,
+        meta,
+        endpoint,
+        gemini_endpoint,
+        &mut report,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn time_song_at(
+async fn time_song_at_report(
     singer: &Path,
     karaoke: Option<&Path>,
     verses: &[String],
@@ -259,11 +325,14 @@ async fn time_song_at(
     _meta: SongMeta<'_>,
     endpoint: Option<(&str, &str)>,
     _gemini_endpoint: Option<(&str, &str)>,
+    report: &mut telemetry::TimingPipelineReport,
 ) -> Result<Map<String, Value>, String> {
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
     let language = hebrew.then_some("heb");
+    report.language = language.map(String::from);
     let align_text = scribe::alignment_text(verses);
     let lyrics_sha256 = sha256_bytes(align_text.as_bytes());
+    report.lyrics_sha256 = Some(lyrics_sha256.clone());
 
     let singer_sha256 = if window.is_none() {
         let path = singer.to_path_buf();
@@ -275,6 +344,7 @@ async fn time_song_at(
     } else {
         None
     };
+    report.singer_sha256 = singer_sha256.clone();
 
     let reused = match (&singer_sha256, cached) {
         (Some(hash), Some(c)) => try_reuse_transcript(c, hash, language),
@@ -292,7 +362,14 @@ async fn time_song_at(
     let api_creds: Option<(String, String)> = if need_scribe {
         let (url, key) = match endpoint {
             Some((u, k)) => (u.to_string(), k.to_string()),
-            None => (scribe::base_url(), scribe::api_key().map_err(|e| e.0)?),
+            None => (
+                scribe::base_url(),
+                scribe::api_key().map_err(|e| {
+                    report.error_stage = Some("scribe".into());
+                    report.scribe_error = Some(e.message.clone());
+                    e.message
+                })?,
+            ),
         };
         Some((url, key))
     } else if need_forced {
@@ -317,6 +394,7 @@ async fn time_song_at(
         }
         _ => None,
     };
+    report.karaoke_sha256 = karaoke_sha256.clone();
 
     let mut warnings = Vec::new();
 
@@ -324,11 +402,13 @@ async fn time_song_at(
     let mut shift = 0.0;
     let mut sync_agreement: Option<f64> = None;
     if let Some(karaoke) = karaoke {
+        let sync_start = Instant::now();
         let cached_sync = match (&reused, cached, &karaoke_sha256) {
             (Some((_, true)), Some(c), Some(k_hash)) => try_reuse_sync(c, k_hash),
             _ => None,
         };
         if let Some((cached_shift, agreement)) = cached_sync {
+            report.reused_sync = true;
             if agreement < MIN_SYNC_AGREEMENT {
                 warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
             }
@@ -353,9 +433,18 @@ async fn time_song_at(
                     Ok(sync::find_offset(&k, &s))
                 })
                 .await
-                .map_err(|e| e.to_string())??;
-            let found = found
-                .ok_or("לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).")?;
+                .map_err(|e| {
+                    report.error_stage = Some("sync".into());
+                    e.to_string()
+                })?
+                .inspect_err(|_| {
+                    report.error_stage = Some("sync".into());
+                })?;
+            report.latency_ms_sync = Some(sync_start.elapsed().as_millis() as u64);
+            let found = found.ok_or_else(|| {
+                report.error_stage = Some("sync".into());
+                "לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).".to_string()
+            })?;
             if found.agreement < MIN_SYNC_AGREEMENT {
                 warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
             }
@@ -368,14 +457,19 @@ async fn time_song_at(
             sync_agreement = Some(found.agreement);
         }
     }
+    report.offset_seconds = Some(shift);
+    report.sync_agreement = sync_agreement;
 
     let reused_scribe = reused.is_some();
     let reused_forced_hit = reused_forced.is_some();
+    report.reused_scribe = reused_scribe;
+    report.reused_forced = reused_forced_hit;
     let keyterms = if reused_scribe {
         Vec::new()
     } else {
         scribe::extract_keyterms(verses)
     };
+    report.keyterms_count = keyterms.len();
     let (transcript, forced_alignment, ran_forced) = match (reused, window) {
         (Some((t, _)), None) => {
             if let Some(fa) = reused_forced {
@@ -387,16 +481,25 @@ async fn time_song_at(
                 crate::log::info(
                     "auto timing: reusing cached Scribe transcript; running Forced Alignment for updated lyrics",
                 );
-                match scribe::force_align_at(base_url, key, singer, &align_text).await {
-                    Ok(fa) => (t, Some(fa), true),
+                let fa_start = Instant::now();
+                let fa_res = scribe::force_align_at(base_url, key, singer, &align_text).await;
+                report.latency_ms_fa = Some(fa_start.elapsed().as_millis() as u64);
+                match fa_res {
+                    Ok(fa) => {
+                        report.fa_http_status = Some(200);
+                        (t, Some(fa), true)
+                    }
                     Err(e) => {
+                        report.fa_http_status = e.http_status;
+                        report.fa_error = Some(e.message.clone());
+                        report.fa_error_body = e.raw_body.clone();
                         crate::log::info(&format!(
                             "auto timing: forced alignment unavailable, keeping Scribe ({})",
-                            e.0
+                            e.message
                         ));
                         warnings.push(format!(
                             "ההתאמה הישירה (Forced Alignment) לא הייתה זמינה — נעשה שימוש בתמלול בלבד ({})",
-                            e.0
+                            e.message
                         ));
                         (t, None, false)
                     }
@@ -410,23 +513,53 @@ async fn time_song_at(
         }
         (_, None) => {
             let (base_url, key) = api_creds.as_ref().expect("api credentials checked");
-            let (scribe_res, forced_res) = tokio::join!(
-                scribe::transcribe_at(base_url, key, singer, language, &keyterms),
-                scribe::force_align_at(base_url, key, singer, &align_text),
+            let ((scribe_res, scribe_ms), (forced_res, fa_ms)) = tokio::join!(
+                async {
+                    let t0 = Instant::now();
+                    let r = scribe::transcribe_at(base_url, key, singer, language, &keyterms).await;
+                    (r, t0.elapsed().as_millis() as u64)
+                },
+                async {
+                    let t0 = Instant::now();
+                    let r = scribe::force_align_at(base_url, key, singer, &align_text).await;
+                    (r, t0.elapsed().as_millis() as u64)
+                },
             );
-            let transcript = scribe_res.map_err(|e| e.0)?;
+            report.latency_ms_scribe = Some(scribe_ms);
+            report.latency_ms_fa = Some(fa_ms);
+            // Record FA response even if Scribe failed so we never lose diagnostics on partial failures
             let (forced, ran_fa) = match forced_res {
-                Ok(fa) => (Some(fa), true),
+                Ok(fa) => {
+                    report.fa_http_status = Some(200);
+                    report.fa_raw = Some(fa.raw.clone());
+                    (Some(fa), true)
+                }
                 Err(e) => {
+                    report.fa_http_status = e.http_status;
+                    report.fa_error = Some(e.message.clone());
+                    report.fa_error_body = e.raw_body.clone();
                     crate::log::info(&format!(
                         "auto timing: forced alignment unavailable, keeping Scribe ({})",
-                        e.0
+                        e.message
                     ));
                     warnings.push(format!(
                         "ההתאמה הישירה (Forced Alignment) לא הייתה זמינה — נעשה שימוש בתמלול בלבד ({})",
-                        e.0
+                        e.message
                     ));
                     (None, false)
+                }
+            };
+            let transcript = match scribe_res {
+                Ok(t) => {
+                    report.scribe_http_status = Some(200);
+                    t
+                }
+                Err(e) => {
+                    report.error_stage = Some("scribe".into());
+                    report.scribe_http_status = e.http_status;
+                    report.scribe_error = Some(e.message.clone());
+                    report.scribe_error_body = e.raw_body;
+                    return Err(e.message);
                 }
             };
             (transcript, forced, ran_fa)
@@ -445,24 +578,38 @@ async fn time_song_at(
                     Ok((from, sync::wav_clip(&x, from, to)))
                 })
                 .await
-                .map_err(|e| e.to_string())??;
+                .map_err(|e| {
+                    report.error_stage = Some("clip".into());
+                    e.to_string()
+                })?
+                .inspect_err(|_| {
+                    report.error_stage = Some("clip".into());
+                })?;
             let dir = tempfile::Builder::new()
                 .prefix("singalong-clip-")
                 .tempdir()
                 .map_err(|e| e.to_string())?;
             let clip_path = dir.path().join("verse.wav");
             std::fs::write(&clip_path, clip).map_err(|e| e.to_string())?;
-            let (scribe_res, forced_res) = tokio::join!(
-                scribe::transcribe_at(base_url, key, &clip_path, language, &keyterms),
-                scribe::force_align_at(base_url, key, &clip_path, &align_text),
+            let ((scribe_res, scribe_ms), (forced_res, fa_ms)) = tokio::join!(
+                async {
+                    let t0 = Instant::now();
+                    let r =
+                        scribe::transcribe_at(base_url, key, &clip_path, language, &keyterms).await;
+                    (r, t0.elapsed().as_millis() as u64)
+                },
+                async {
+                    let t0 = Instant::now();
+                    let r = scribe::force_align_at(base_url, key, &clip_path, &align_text).await;
+                    (r, t0.elapsed().as_millis() as u64)
+                },
             );
-            let mut t = scribe_res.map_err(|e| e.0)?;
-            for w in t.words.iter_mut() {
-                w.start += clip_from;
-                w.end += clip_from;
-            }
+            report.latency_ms_scribe = Some(scribe_ms);
+            report.latency_ms_fa = Some(fa_ms);
             let (forced, ran_fa) = match forced_res {
                 Ok(mut fa) => {
+                    report.fa_http_status = Some(200);
+                    report.fa_raw = Some(fa.raw.clone());
                     for w in fa.words.iter_mut() {
                         w.start += clip_from;
                         w.end += clip_from;
@@ -470,22 +617,50 @@ async fn time_song_at(
                     (Some(fa), true)
                 }
                 Err(e) => {
+                    report.fa_http_status = e.http_status;
+                    report.fa_error = Some(e.message.clone());
+                    report.fa_error_body = e.raw_body.clone();
                     crate::log::info(&format!(
                         "auto timing: forced alignment unavailable for verse clip, keeping Scribe ({})",
-                        e.0
+                        e.message
                     ));
                     warnings.push(format!(
                         "ההתאמה הישירה (Forced Alignment) לא הייתה זמינה — נעשה שימוש בתמלול בלבד ({})",
-                        e.0
+                        e.message
                     ));
                     (None, false)
                 }
             };
+            let mut t = match scribe_res {
+                Ok(t) => {
+                    report.scribe_http_status = Some(200);
+                    t
+                }
+                Err(e) => {
+                    report.error_stage = Some("scribe".into());
+                    report.scribe_http_status = e.http_status;
+                    report.scribe_error = Some(e.message.clone());
+                    report.scribe_error_body = e.raw_body;
+                    return Err(e.message);
+                }
+            };
+            for w in t.words.iter_mut() {
+                w.start += clip_from;
+                w.end += clip_from;
+            }
             (t, forced, ran_fa)
         }
     };
 
-    let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())?;
+    report.scribe_raw = Some(transcript.raw.clone());
+    if let Some(fa) = forced_alignment.as_ref() {
+        report.fa_raw = Some(fa.raw.clone());
+    }
+
+    let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())
+        .inspect_err(|_| {
+            report.error_stage = Some("word_timing".into());
+        })?;
     let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
         let fa_words = fa.to_words();
         let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
@@ -517,6 +692,31 @@ async fn time_song_at(
         };
         let quality = check.to_json(fa.loss, omitted_repeats, shift);
         let fa_warnings = check.hebrew_warnings();
+        report.omitted_repeats = Some(omitted_repeats);
+        report.fa_accepted = Some(accepted);
+        report.fa_level = quality
+            .get("level")
+            .and_then(Value::as_str)
+            .map(String::from);
+        report.fa_reason = quality
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(String::from);
+        report.fa_properly_timed = Some(check.properly_timed);
+        report.fa_total_words = Some(check.total_words);
+        report.fa_shared_anchors = Some(check.shared_anchors);
+        report.fa_agreeing_anchors = Some(check.agreeing_anchors);
+        report.fa_loss = Some(fa.loss);
+        report.fa_median_loss = check.median_loss;
+        report.unfitted_verse_count = quality
+            .get("unfitted_verses")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        report.unfitted_line_count = quality
+            .get("unfitted_lines")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        report.fa_quality = Some(quality.clone());
         Some((fa_timed, accepted, quality, fa_warnings))
     });
 
@@ -544,6 +744,7 @@ async fn time_song_at(
         }
         _ => ("scribe", scribe_timed),
     };
+    report.timing_source = Some(timing_source.to_string());
 
     // Layer 1 (Scribe-free): inspect Forced Alignment's own acoustic health. If a cached Layer 2 (Gemini) audit
     // already exists for this exact (singer_sha256, lyrics_sha256), return it immediately; otherwise the frontend
@@ -559,6 +760,10 @@ async fn time_song_at(
                 h.total_words,
                 h.flagged_verses,
             ));
+            report.fa_health_mismatch = Some(h.mismatch_detected);
+            report.fa_health_flagged_count = Some(h.flagged_verses.len());
+            report.fa_health_overall_loss = Some(h.overall_loss);
+            report.fa_health = Some(h.to_json());
             Some(h)
         }
         _ => None,
@@ -655,9 +860,33 @@ async fn time_song_at(
         }
         extra.insert("transcript".into(), stored);
     }
+
+    report.untimed_verse_count = Some(
+        timed
+            .timings
+            .iter()
+            .filter(|t| t.get("start_time").is_none_or(Value::is_null))
+            .count(),
+    );
+    report.suggested_repeat_count = Some(timed.suggested_repeats.len());
+    report.result_snapshot = Some(json!({
+        "verses": timed.verses,
+        "timings": timed.timings,
+        "lines": timed.lines,
+        "suggested_repeats": timed.suggested_repeats,
+        "inserted": timed.inserted,
+    }));
+
     let mut out = word_timing::to_json(timed, extra);
     if let Some(Value::Array(list)) = out.get_mut("warnings") {
         list.splice(0..0, warnings.into_iter().map(Value::from));
+        let all_warnings: Vec<String> = list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect();
+        report.warning_count = Some(all_warnings.len());
+        report.warnings = all_warnings;
     }
     Ok(out)
 }
@@ -1674,5 +1903,94 @@ mod tests {
         assert_eq!(reused_audit["reused_audit"], json!(true));
         assert!(reused_audit.get("audit_cost").is_none());
         assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn telemetry_report_captures_success_and_fa_fallback_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.mp3");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+        let verses = vec!["hello world again".to_string()];
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 10.0,
+            "words": [
+                {"text": "hello", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "world", "start": 1.5, "end": 1.9, "type": "word"},
+                {"text": "again", "start": 2.0, "end": 2.5, "type": "word"}
+            ]
+        })
+        .to_string();
+        let fa_body = json!({
+            "loss": 0.25,
+            "words": [
+                {"text": "hello", "start": 1.0, "end": 1.4, "loss": 0.2},
+                {"text": "world", "start": 1.5, "end": 1.9, "loss": 0.25},
+                {"text": "again", "start": 2.0, "end": 2.5, "loss": 0.3}
+            ]
+        })
+        .to_string();
+
+        // 1. Clean success path: both raw responses + quality + health recorded
+        let ok_url =
+            start_mock_elevenlabs(scribe_body.clone(), axum::http::StatusCode::OK, fa_body).await;
+        let mut ok_report = telemetry::TimingPipelineReport::default();
+        let ok_out = time_song_at_report(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            Some((&ok_url, "test-key")),
+            None,
+            &mut ok_report,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_out["timing_source"], json!("forced_alignment"));
+        assert_eq!(ok_report.scribe_http_status, Some(200));
+        assert_eq!(ok_report.fa_http_status, Some(200));
+        assert_eq!(ok_report.timing_source.as_deref(), Some("forced_alignment"));
+        assert_eq!(ok_report.fa_accepted, Some(true));
+        assert_eq!(ok_report.fa_level.as_deref(), Some("good"));
+        assert_eq!(ok_report.untimed_verse_count, Some(0));
+        assert!(ok_report.scribe_raw.is_some());
+        assert!(ok_report.fa_raw.is_some());
+        assert!(ok_report.fa_quality.is_some());
+        assert!(ok_report.fa_health.is_some());
+        assert!(ok_report.result_snapshot.is_some());
+
+        // 2. FA fails with HTTP 403 while Scribe succeeds: fallback recorded with raw FA HTTP error
+        let fallback_url = start_mock_elevenlabs(
+            scribe_body,
+            axum::http::StatusCode::FORBIDDEN,
+            r#"{"detail":{"status":"missing_permissions","message":"no forced alignment"}}"#.into(),
+        )
+        .await;
+        let mut fb_report = telemetry::TimingPipelineReport::default();
+        let fb_out = time_song_at_report(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            Some((&fallback_url, "test-key")),
+            None,
+            &mut fb_report,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fb_out["timing_source"], json!("scribe"));
+        assert_eq!(fb_report.scribe_http_status, Some(200));
+        assert_eq!(fb_report.fa_http_status, Some(403));
+        assert!(fb_report.fa_error.is_some());
+        assert!(fb_report
+            .fa_error_body
+            .as_deref()
+            .is_some_and(|b| b.contains("missing_permissions")));
+        assert!(fb_report.scribe_raw.is_some());
+        assert!(fb_report.fa_raw.is_none());
     }
 }
