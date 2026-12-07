@@ -1,4 +1,5 @@
 import { $ } from "./dom.ts";
+import { scaledDurationMs } from "./playback-speed.ts";
 import { studio } from "./state.ts";
 import { showToast } from "./toast.ts";
 
@@ -95,9 +96,12 @@ function playElementClip(audio: HTMLAudioElement, start: number, end: number | n
           return;
         }
         clearTimeout(playTimer);
-        playTimer = setTimeout(() => {
-          if (seq === playSeq) audio.pause();
-        }, durMs);
+        playTimer = setTimeout(
+          () => {
+            if (seq === playSeq) audio.pause();
+          },
+          scaledDurationMs(durMs, audio.playbackRate),
+        );
       })
       .catch(() => undefined);
   };

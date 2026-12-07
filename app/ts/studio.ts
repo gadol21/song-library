@@ -1,6 +1,7 @@
 import { $, setIcon } from "./dom.ts";
 import { askVideoOptions, exportSongVideo } from "./exports.ts";
 import { formatTime } from "./format.ts";
+import { setupPlaybackSpeed } from "./playback-speed.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
@@ -44,6 +45,7 @@ export function setupStudio(): void {
   setupSingerRecording();
   setupAudioCut();
   setupStudioHistory();
+  setupPlaybackSpeed($("studio-speed"), () => [audio], { blurOnClick: true });
   document.querySelectorAll<HTMLInputElement>(".file-picker input[type=file]").forEach((input) => {
     input.addEventListener("change", () => syncFilePicker(input));
   });

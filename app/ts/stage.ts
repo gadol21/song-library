@@ -2,6 +2,8 @@ import { setTextBackground, songHighlightColor, validHex } from "./colors.ts";
 import { $, $one, setIcon } from "./dom.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
 import { formatTime, textDirection } from "./format.ts";
+import { setupPlaybackSpeed } from "./playback-speed.ts";
+import type { SpeedController } from "./playback-speed.ts";
 import { performanceColors } from "./performances.ts";
 import { currentSetlistSongs } from "./setlist.ts";
 import { isVideoSong } from "./songs.ts";
@@ -19,6 +21,7 @@ let fsSongs: Song[] = [];
 let fsCurrentSongIndex = 0;
 let fsCurrentVerseIndex = -1;
 let fsAutoSync = true;
+let fsSpeed: SpeedController | null = null;
 let fsAutohideTimer: ReturnType<typeof setTimeout> | undefined;
 let fsSessionStartMs: number | null = null;
 const fsPlayedSongIds = new Set<string>();
@@ -103,6 +106,7 @@ export function setupFullscreenStage(): void {
   const scrubber = $("fs-timeline-scrubber");
   const autoSyncBtn = $("fs-toggle-autosync");
   const dock = $("fs-player-dock");
+  fsSpeed = setupPlaybackSpeed($("fs-speed"), () => [audio], { blurOnClick: true });
 
   $("fs-close-btn").addEventListener("click", () => closeFullscreenStage());
   window.addEventListener("pagehide", () => flushStageSessionTelemetry(true));
@@ -398,6 +402,7 @@ function closeFullscreenStage(): void {
   const audio = $("fs-audio");
   audio.pause();
   audio.src = "";
+  fsSpeed?.setSpeed(1);
   if (document.exitFullscreen) {
     document.exitFullscreen().catch(() => {});
   }
