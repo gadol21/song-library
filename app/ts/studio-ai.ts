@@ -32,9 +32,10 @@ import {
   updateTimingHint,
   updateTimingLock,
 } from "./studio-audio.ts";
+import { cutToSave } from "./studio-cut.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
-import { scheduleSongSave } from "./studio-song.ts";
+import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
@@ -450,13 +451,21 @@ function timingPrerequisitesMissing(): boolean {
   return false;
 }
 
-function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
+async function autoTimeWords(skipConfirm = false): Promise<void> {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
     return;
   }
   if (timingPrerequisitesMissing()) return;
+  if (cutToSave()) {
+    if (studio.convertingVideoSong) {
+      showToast('לחץ קודם "החל חיתוך" או בטל את החיתוך לפני התזמון האוטומטי', "error");
+      return;
+    }
+    const saved = await saveCurrentSong(false, { applyCut: true, validate: false });
+    if (!saved) return;
+  }
   if (!skipConfirm) {
     const verseTexts = studio.verses.map((v) => v.text);
     const minified = findMinifiedVerses(verseTexts);

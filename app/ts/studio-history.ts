@@ -8,7 +8,7 @@ import { UndoHistory, matchHistoryShortcut } from "./history.ts";
 import { app, studio } from "./state.ts";
 import type { StudioBackground } from "./state.ts";
 import { updateAiLyricsButton, updateTimingSourceUi } from "./studio-ai.ts";
-import { updateAudioUi } from "./studio-audio.ts";
+import { syncStudioAudioForMode, updateAudioUi } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
@@ -192,6 +192,7 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   studio.timingNeeded = snap.timingNeeded;
   studio.activeTimingSource = studio.timingVersions ? snap.activeTimingSource : null;
   studio.audioMode = snap.audioMode;
+  if (prev?.audioMode !== snap.audioMode) syncStudioAudioForMode();
   studio.cut = { from: snap.cut.from, to: snap.cut.to };
   studio.theme = snap.theme;
   for (const key of COLOR_KEYS) {

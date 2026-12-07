@@ -5,14 +5,14 @@ import { $, icon } from "./dom.ts";
 import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
-import { updateCutUi } from "./studio-cut.ts";
+import { clearCut, cutToSave, updateCutUi } from "./studio-cut.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
-import { scheduleSongSave } from "./studio-song.ts";
+import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import type { AudioMode, JobStatus } from "./types.ts";
+import type { AudioMode, JobStatus, Song } from "./types.ts";
 import { isVerseTimed } from "./verses.ts";
 
 // The song's audio: karaoke + singer versions, or a singer version alone.
@@ -23,6 +23,39 @@ import { isVerseTimed } from "./verses.ts";
 /** words light up this long before the singer starts them (LEAD_SECONDS in word_timing.rs) */
 export const WORD_LEAD_SECONDS = 0.2;
 
+/** Which track #studio-audio is currently loaded with */
+type PlayingTrack = "none" | "karaoke" | "singer";
+let playingTrack: PlayingTrack = "none";
+let studioAudioObjectUrl: string | null = null;
+
+function setStudioAudioSrc(src: string, track: PlayingTrack, isObjectUrl = false): void {
+  const audio = $("studio-audio");
+  if (studioAudioObjectUrl && studioAudioObjectUrl !== src) {
+    URL.revokeObjectURL(studioAudioObjectUrl);
+    studioAudioObjectUrl = null;
+  }
+  if (isObjectUrl) studioAudioObjectUrl = src;
+  playingTrack = track;
+  if (!src) {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+    $("audio-time-display").innerText = "00:00.0 / 00:00.0";
+    $("audio-scrubber").value = "0";
+    return;
+  }
+  audio.src = src;
+  audio.load();
+}
+
+export function resetStudioAudioPlayer(): void {
+  setStudioAudioSrc("", "none");
+}
+
+export function loadStudioAudioFromUrl(url: string, track: "karaoke" | "singer"): void {
+  setStudioAudioSrc(url, track);
+}
+
 export function studioHasKaraoke(): boolean {
   return !!studio.karaokeFile || !!(studio.song && studio.song.has_audio);
 }
@@ -31,12 +64,58 @@ export function studioHasSinger(): boolean {
   return !!studio.singerFile || !!(studio.song && studio.song.has_singer);
 }
 
+/** True when the studio player plays the singer track (singer_only mode before vocal removal, or when karaoke is stale) */
+export function studioPlaysSinger(): boolean {
+  return studio.audioMode === "singer_only" && (!studioHasKaraoke() || studio.karaokeStale) && studioHasSinger();
+}
+
+/** True when #studio-audio has a playable track (karaoke, or singer in singer_only mode before vocal removal) */
+export function studioHasPlayableAudio(): boolean {
+  return studioHasKaraoke() || studioPlaysSinger();
+}
+
+/** Loads the right audio track for a saved song being opened in the studio */
+export function loadStudioAudioForSong(song: Song): void {
+  const v = song.updated_at || 0;
+  if (studioPlaysSinger() && song.has_singer) {
+    setStudioAudioSrc(`/api/songs/${encodeURIComponent(song.id)}/singer?v=${v}`, "singer");
+  } else if (song.has_audio) {
+    setStudioAudioSrc(`/api/songs/${encodeURIComponent(song.id)}/audio?v=${v}`, "karaoke");
+  } else {
+    setStudioAudioSrc("", "none");
+  }
+}
+
+/** Switches #studio-audio when the audio mode changes between singer_only and two_versions */
+export function syncStudioAudioForMode(): void {
+  const wanted: PlayingTrack = studioPlaysSinger() ? "singer" : studioHasKaraoke() ? "karaoke" : "none";
+  if (wanted === playingTrack) return;
+  clearCut();
+  if (wanted === "singer") {
+    if (studio.singerFile) {
+      setStudioAudioSrc(URL.createObjectURL(studio.singerFile), "singer", true);
+    } else if (studio.song?.has_singer) {
+      setStudioAudioSrc(`/api/songs/${encodeURIComponent(studio.song.id)}/singer?v=${studio.song.updated_at || 0}`, "singer");
+    }
+  } else if (wanted === "karaoke") {
+    if (studio.karaokeFile) {
+      setStudioAudioSrc(URL.createObjectURL(studio.karaokeFile), "karaoke", true);
+    } else if (studio.song?.has_audio) {
+      setStudioAudioSrc(`/api/songs/${encodeURIComponent(studio.song.id)}/audio?v=${studio.song.updated_at || 0}`, "karaoke");
+    }
+  } else {
+    setStudioAudioSrc("", "none");
+  }
+}
+
 /** True when a transcript already exists for the current singer recording (in memory or saved with the song) */
 export function studioHasReusableTranscript(): boolean {
   if (studio.transcript) return true;
   if (studio.singerFile || !studio.song?.has_transcript) return false;
-  // Cutting a studio-recorded singer cuts the singer file itself, so its pre-cut transcript no longer matches its audio
-  return !(studio.song.singer_recorded && (studio.song.audio_trim_start ?? 0) > 0);
+  // Cutting a shared-timeline song (studio-recorded singer or singer-only mode) cuts the singer file itself,
+  // so its pre-cut transcript no longer matches its audio
+  const sharedTimeline = !!(studio.song.singer_recorded || studio.song.karaoke_from_singer || studio.song.audio_mode === "singer_only");
+  return !(sharedTimeline && (studio.song.audio_trim_start ?? 0) > 0);
 }
 
 // A saved song whose karaoke audio was made from its singer version (older songs did not keep the singer version itself)
@@ -93,13 +172,15 @@ export function updateAudioUi(): void {
   updateTimingLock();
 }
 
-/** Locks (greys out) the timing panel while the words still have to be timed automatically */
+const TIMING_LOCKED_SELECTORS = ".studio-right #btn-tap-sync, .studio-right > .studio-preview-wrap, .studio-right > .studio-verses-wrap";
+
+/** Locks (greys out) the timing controls while the words still have to be timed automatically (keeping playback and cutting open) */
 export function updateTimingLock(): void {
   const locked = studio.timingNeeded;
   $("btn-timing-unlock").closest(".studio-right")?.classList.toggle("timing-locked", locked);
   $("timing-lock-banner").hidden = !locked;
-  for (const child of document.querySelectorAll<HTMLElement>(".studio-right > :not(.panel-header):not(.timing-lock-banner)")) {
-    child.inert = locked; // also stops keyboard focus
+  for (const el of document.querySelectorAll<HTMLElement>(TIMING_LOCKED_SELECTORS)) {
+    el.inert = locked; // also stops keyboard focus
   }
 }
 
@@ -124,6 +205,7 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.karaokeStale = false;
   studio.recordingTrimApplied = null;
   if (!derived) {
+    clearCut();
     clearTimingVersions();
     requireTiming();
   }
@@ -132,9 +214,7 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
     studio.recordingStale = true;
     studio.recordingTrimSeconds = null;
   }
-  const audio = $("studio-audio");
-  audio.src = URL.createObjectURL(file);
-  audio.load();
+  setStudioAudioSrc(URL.createObjectURL(file), "karaoke", true);
   updateAudioUi();
   scheduleSongSave(true);
 }
@@ -154,6 +234,10 @@ function setSinger(file: File, url: string | null, autosave = true): void {
   // A karaoke version made from a kept singer recording becomes stale when that singer is replaced.
   // An older library song did not keep its singer version, so choosing the singer version again is taken to be that same recording.
   if (studio.karaokeDerived && (studio.karaokeFile || hadSinger)) studio.karaokeStale = true;
+  if (studioPlaysSinger()) {
+    clearCut();
+    setStudioAudioSrc(URL.createObjectURL(file), "singer", true);
+  }
   updateAudioUi();
   void refreshTranscriptReview(true);
   void refreshForcedAlignmentReview(true);
@@ -255,6 +339,7 @@ export function setupAudioSources(): void {
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="audio-mode"]')) {
     radio.addEventListener("change", () => {
       studio.audioMode = radio.value as AudioMode;
+      syncStudioAudioForMode();
       updateAudioUi();
       recordStudioChange();
       scheduleSongSave();
@@ -286,7 +371,7 @@ export function setupAudioSources(): void {
 async function singerBlob(): Promise<Blob | null> {
   if (studio.singerFile) return studio.singerFile;
   if (studio.song && studio.song.has_singer) {
-    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/singer`);
+    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/singer?v=${Date.now()}`);
     if (res.ok) return await res.blob();
   }
   return null;
@@ -300,6 +385,16 @@ async function deriveKaraoke(): Promise<void> {
     return;
   }
   if (studioHasKaraoke() && !studio.karaokeDerived && !confirm("גרסת הקריוקי הקיימת תוחלף בגרסה שתיווצר מגרסת הזמר. להמשיך?")) return;
+
+  // Apply any pending cut before vocal removal so vocals are removed only from the kept portion
+  if (cutToSave()) {
+    if (studio.convertingVideoSong) {
+      showToast('לחץ קודם "החל חיתוך" או בטל את החיתוך לפני הסרת השירה', "error");
+      return;
+    }
+    const saved = await saveCurrentSong(false, { applyCut: true, validate: false });
+    if (!saved) return;
+  }
 
   const button = $("btn-derive-karaoke");
   const bar = $("derive-progress-bar");

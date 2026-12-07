@@ -138,6 +138,109 @@ fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f6
     Some((offset, agreement))
 }
 
+/// Minimum extra audio (seconds) outside the aligned karaoke span before clipping singer audio for transcription/FA.
+const MIN_KARAOKE_CLIP_MARGIN_SECONDS: f64 = 1.0;
+/// Small safety pad (seconds) kept at each cut edge so words right on the boundary are not clipped.
+const KARAOKE_CLIP_PAD_SECONDS: f64 = 0.25;
+/// Minimum clipped singer duration (seconds) to send for alignment.
+const MIN_CLIPPED_SINGER_SECONDS: f64 = 5.0;
+
+/// When the karaoke track is a shorter cut (or lacks an intro/outro present in the singer recording), returns the
+/// `(from, to)` span of the singer recording that overlaps the karaoke track so Scribe and Forced Alignment run only
+/// on the kept portion. Returns `None` when the two already cover the same span or sync agreement is too low.
+fn karaoke_singer_clip(shift: f64, agreement: f64, k_dur: f64, s_dur: f64) -> Option<(f64, f64)> {
+    if agreement < MIN_SYNC_AGREEMENT
+        || !k_dur.is_finite()
+        || k_dur <= 0.0
+        || !s_dur.is_finite()
+        || s_dur <= 0.0
+    {
+        return None;
+    }
+    // Karaoke [0, k_dur] maps to singer [-shift, k_dur - shift]
+    let raw_start = (-shift).clamp(0.0, s_dur);
+    let raw_end = (k_dur - shift).clamp(0.0, s_dur);
+    let trim_start = raw_start >= MIN_KARAOKE_CLIP_MARGIN_SECONDS;
+    let trim_end = s_dur - raw_end >= MIN_KARAOKE_CLIP_MARGIN_SECONDS;
+    if !trim_start && !trim_end {
+        return None;
+    }
+    let clip_from = if trim_start {
+        (raw_start - KARAOKE_CLIP_PAD_SECONDS).max(0.0)
+    } else {
+        0.0
+    };
+    let clip_to = if trim_end {
+        (raw_end + KARAOKE_CLIP_PAD_SECONDS).min(s_dur)
+    } else {
+        s_dur
+    };
+    if clip_to - clip_from < MIN_CLIPPED_SINGER_SECONDS {
+        return None;
+    }
+    Some((
+        crate::py::round_to(clip_from, 3),
+        crate::py::round_to(clip_to, 3),
+    ))
+}
+
+fn cached_singer_clip(cached: &CachedTranscript) -> Option<(f64, f64)> {
+    let arr = cached.value.get("singer_clip")?.as_array()?;
+    if arr.len() != 2 {
+        return None;
+    }
+    let from = arr[0].as_f64().filter(|v| v.is_finite() && *v >= 0.0)?;
+    let to = arr[1].as_f64().filter(|v| v.is_finite() && *v > from)?;
+    Some((from, to))
+}
+
+fn clips_match(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some((af, at)), Some((bf, bt))) => (af - bf).abs() <= 0.5 && (at - bt).abs() <= 0.5,
+        _ => false,
+    }
+}
+
+fn shift_json_timestamps(list: Option<&mut Value>, delta: f64) {
+    let Some(items) = list.and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        for key in ["start", "end"] {
+            if let Some(v) = obj.get(key).and_then(Value::as_f64) {
+                obj.insert(key.into(), json!(v + delta));
+            }
+        }
+    }
+}
+
+fn shift_transcript_timestamps(t: &mut scribe::Transcript, delta: f64) {
+    if delta == 0.0 {
+        return;
+    }
+    for w in t.words.iter_mut() {
+        w.start += delta;
+        w.end += delta;
+    }
+    shift_json_timestamps(t.raw.get_mut("words"), delta);
+}
+
+fn shift_forced_alignment_timestamps(fa: &mut scribe::ForcedAlignment, delta: f64) {
+    if delta == 0.0 {
+        return;
+    }
+    for w in fa.words.iter_mut() {
+        w.start += delta;
+        w.end += delta;
+    }
+    shift_json_timestamps(fa.raw.get_mut("words"), delta);
+    shift_json_timestamps(fa.raw.get_mut("characters"), delta);
+}
+
 /// True when Scribe found an omitted repeat or minified-verse continuation that Forced Alignment could not align.
 /// Regular omitted repeats are ignored if Forced Alignment already cleanly covers their time span (which guards
 /// against Scribe mishearing unusual passages as repeats), whereas `replace_verse` expansions always disqualify
@@ -346,8 +449,131 @@ async fn time_song_at_report(
     };
     report.singer_sha256 = singer_sha256.clone();
 
-    let reused = match (&singer_sha256, cached) {
+    let karaoke_sha256 = match (window, karaoke) {
+        (None, Some(k)) => {
+            let path = k.to_path_buf();
+            Some(
+                tokio::task::spawn_blocking(move || sha256_file(&path))
+                    .await
+                    .map_err(|e| e.to_string())??,
+            )
+        }
+        _ => None,
+    };
+    report.karaoke_sha256 = karaoke_sha256.clone();
+
+    // Preliminary check (ignoring singer_clip) to know whether cached sync can be reused without decoding audio
+    let prelim_reused = match (&singer_sha256, cached) {
         (Some(hash), Some(c)) => try_reuse_transcript(c, hash, language),
+        _ => None,
+    };
+
+    let mut warnings = Vec::new();
+
+    // Where the karaoke recording is relative to the singer recording
+    let mut shift = 0.0;
+    let mut sync_agreement: Option<f64> = None;
+    // When karaoke is shorter than singer (e.g. cut before timing), clip singer to the overlapping span
+    let mut singer_clip: Option<(f64, f64)> = None;
+    let mut decoded_singer_16k: Option<Vec<f32>> = None;
+    if let Some(karaoke) = karaoke {
+        let sync_start = Instant::now();
+        let cached_sync = match (&prelim_reused, cached, &karaoke_sha256) {
+            (Some((_, true)), Some(c), Some(k_hash)) => try_reuse_sync(c, k_hash),
+            _ => None,
+        };
+        if let Some((cached_shift, agreement)) = cached_sync {
+            report.reused_sync = true;
+            if agreement < MIN_SYNC_AGREEMENT {
+                warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
+            }
+            crate::log::info(&format!(
+                "auto timing: reusing cached sync offset {:+.3} s (agreement {:.0} %)",
+                cached_shift,
+                agreement * 100.0
+            ));
+            shift = cached_shift;
+            sync_agreement = Some(agreement);
+            if window.is_none() {
+                singer_clip = cached.and_then(cached_singer_clip);
+            }
+        } else {
+            struct SyncOutcome {
+                sync: sync::Sync,
+                clip: Option<(f64, f64)>,
+                singer_16k: Option<Vec<f32>>,
+            }
+            let (singer_path, karaoke_path) = (singer.to_path_buf(), karaoke.to_path_buf());
+            let want_clip = window.is_none();
+            let found =
+                tokio::task::spawn_blocking(move || -> Result<Option<SyncOutcome>, String> {
+                    let k = sync::mono_16k(
+                        &audio::decode(&karaoke_path)
+                            .map_err(|e| format!("קובץ השמע של השיר (גרסת הקריוקי): {}", e))?,
+                    );
+                    let s = sync::mono_16k(
+                        &audio::decode(&singer_path).map_err(|e| format!("גרסת הזמר: {}", e))?,
+                    );
+                    let Some(sync_res) = sync::find_offset(&k, &s) else {
+                        return Ok(None);
+                    };
+                    let clip = if want_clip {
+                        let k_dur = k.len() as f64 / sync::RATE as f64;
+                        let s_dur = s.len() as f64 / sync::RATE as f64;
+                        karaoke_singer_clip(-sync_res.offset, sync_res.agreement, k_dur, s_dur)
+                    } else {
+                        None
+                    };
+                    let singer_16k = clip.map(|_| s);
+                    Ok(Some(SyncOutcome {
+                        sync: sync_res,
+                        clip,
+                        singer_16k,
+                    }))
+                })
+                .await
+                .map_err(|e| {
+                    report.error_stage = Some("sync".into());
+                    e.to_string()
+                })?
+                .inspect_err(|_| {
+                    report.error_stage = Some("sync".into());
+                })?;
+            report.latency_ms_sync = Some(sync_start.elapsed().as_millis() as u64);
+            let SyncOutcome {
+                sync: found,
+                clip,
+                singer_16k: kept_singer,
+            } = found.ok_or_else(|| {
+                report.error_stage = Some("sync".into());
+                "לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).".to_string()
+            })?;
+            if found.agreement < MIN_SYNC_AGREEMENT {
+                warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
+            }
+            crate::log::info(&format!(
+                "auto timing: singer = karaoke {:+.3} s (agreement {:.0} %)",
+                found.offset,
+                found.agreement * 100.0
+            ));
+            shift = -found.offset;
+            sync_agreement = Some(found.agreement);
+            singer_clip = clip;
+            decoded_singer_16k = kept_singer;
+            if let Some((from, to)) = singer_clip {
+                crate::log::info(&format!(
+                    "auto timing: clipping singer audio to aligned karaoke span [{:.2}s, {:.2}s]",
+                    from, to
+                ));
+            }
+        }
+    }
+    report.offset_seconds = Some(shift);
+    report.sync_agreement = sync_agreement;
+
+    // A cached transcript only applies if it was produced for the same singer clip span
+    let reused = match (prelim_reused, cached) {
+        (Some(hit), Some(c)) if clips_match(cached_singer_clip(c), singer_clip) => Some(hit),
         _ => None,
     };
     let reused_forced = match (&singer_sha256, cached) {
@@ -383,83 +609,6 @@ async fn time_song_at_report(
         None
     };
 
-    let karaoke_sha256 = match (window, karaoke) {
-        (None, Some(k)) => {
-            let path = k.to_path_buf();
-            Some(
-                tokio::task::spawn_blocking(move || sha256_file(&path))
-                    .await
-                    .map_err(|e| e.to_string())??,
-            )
-        }
-        _ => None,
-    };
-    report.karaoke_sha256 = karaoke_sha256.clone();
-
-    let mut warnings = Vec::new();
-
-    // Where the karaoke recording is relative to the singer recording
-    let mut shift = 0.0;
-    let mut sync_agreement: Option<f64> = None;
-    if let Some(karaoke) = karaoke {
-        let sync_start = Instant::now();
-        let cached_sync = match (&reused, cached, &karaoke_sha256) {
-            (Some((_, true)), Some(c), Some(k_hash)) => try_reuse_sync(c, k_hash),
-            _ => None,
-        };
-        if let Some((cached_shift, agreement)) = cached_sync {
-            report.reused_sync = true;
-            if agreement < MIN_SYNC_AGREEMENT {
-                warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
-            }
-            crate::log::info(&format!(
-                "auto timing: reusing cached sync offset {:+.3} s (agreement {:.0} %)",
-                cached_shift,
-                agreement * 100.0
-            ));
-            shift = cached_shift;
-            sync_agreement = Some(agreement);
-        } else {
-            let (singer, karaoke) = (singer.to_path_buf(), karaoke.to_path_buf());
-            let found =
-                tokio::task::spawn_blocking(move || -> Result<Option<sync::Sync>, String> {
-                    let k = sync::mono_16k(
-                        &audio::decode(&karaoke)
-                            .map_err(|e| format!("קובץ השמע של השיר (גרסת הקריוקי): {}", e))?,
-                    );
-                    let s = sync::mono_16k(
-                        &audio::decode(&singer).map_err(|e| format!("גרסת הזמר: {}", e))?,
-                    );
-                    Ok(sync::find_offset(&k, &s))
-                })
-                .await
-                .map_err(|e| {
-                    report.error_stage = Some("sync".into());
-                    e.to_string()
-                })?
-                .inspect_err(|_| {
-                    report.error_stage = Some("sync".into());
-                })?;
-            report.latency_ms_sync = Some(sync_start.elapsed().as_millis() as u64);
-            let found = found.ok_or_else(|| {
-                report.error_stage = Some("sync".into());
-                "לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).".to_string()
-            })?;
-            if found.agreement < MIN_SYNC_AGREEMENT {
-                warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
-            }
-            crate::log::info(&format!(
-                "auto timing: singer = karaoke {:+.3} s (agreement {:.0} %)",
-                found.offset,
-                found.agreement * 100.0
-            ));
-            shift = -found.offset;
-            sync_agreement = Some(found.agreement);
-        }
-    }
-    report.offset_seconds = Some(shift);
-    report.sync_agreement = sync_agreement;
-
     let reused_scribe = reused.is_some();
     let reused_forced_hit = reused_forced.is_some();
     report.reused_scribe = reused_scribe;
@@ -470,6 +619,43 @@ async fn time_song_at_report(
         scribe::extract_keyterms(verses)
     };
     report.keyterms_count = keyterms.len();
+
+    // Prepare clipped singer WAV when full-song timing needs Scribe or FA on a cut karaoke's overlapping singer span
+    let will_call_api_full =
+        window.is_none() && api_creds.is_some() && (!reused_scribe || !reused_forced_hit);
+    let (_clip_dir, clipped_singer_path, clip_offset) = match (will_call_api_full, singer_clip) {
+        (true, Some((clip_from, clip_to))) => {
+            let singer_path = singer.to_path_buf();
+            let predecoded = decoded_singer_16k.take();
+            let wav = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+                let s = match predecoded {
+                    Some(samples) => samples,
+                    None => sync::mono_16k(
+                        &audio::decode(&singer_path).map_err(|e| format!("גרסת הזמר: {}", e))?,
+                    ),
+                };
+                Ok(sync::wav_clip(&s, clip_from, clip_to))
+            })
+            .await
+            .map_err(|e| {
+                report.error_stage = Some("clip".into());
+                e.to_string()
+            })?
+            .inspect_err(|_| {
+                report.error_stage = Some("clip".into());
+            })?;
+            let dir = tempfile::Builder::new()
+                .prefix("singalong-singer-clip-")
+                .tempdir()
+                .map_err(|e| e.to_string())?;
+            let path = dir.path().join("singer-clip.wav");
+            std::fs::write(&path, wav).map_err(|e| e.to_string())?;
+            (Some(dir), Some(path), clip_from)
+        }
+        _ => (None, None, 0.0),
+    };
+    let effective_singer = clipped_singer_path.as_deref().unwrap_or(singer);
+
     let (transcript, forced_alignment, ran_forced) = match (reused, window) {
         (Some((t, _)), None) => {
             if let Some(fa) = reused_forced {
@@ -482,10 +668,12 @@ async fn time_song_at_report(
                     "auto timing: reusing cached Scribe transcript; running Forced Alignment for updated lyrics",
                 );
                 let fa_start = Instant::now();
-                let fa_res = scribe::force_align_at(base_url, key, singer, &align_text).await;
+                let fa_res =
+                    scribe::force_align_at(base_url, key, effective_singer, &align_text).await;
                 report.latency_ms_fa = Some(fa_start.elapsed().as_millis() as u64);
                 match fa_res {
-                    Ok(fa) => {
+                    Ok(mut fa) => {
+                        shift_forced_alignment_timestamps(&mut fa, clip_offset);
                         report.fa_http_status = Some(200);
                         (t, Some(fa), true)
                     }
@@ -516,12 +704,15 @@ async fn time_song_at_report(
             let ((scribe_res, scribe_ms), (forced_res, fa_ms)) = tokio::join!(
                 async {
                     let t0 = Instant::now();
-                    let r = scribe::transcribe_at(base_url, key, singer, language, &keyterms).await;
+                    let r =
+                        scribe::transcribe_at(base_url, key, effective_singer, language, &keyterms)
+                            .await;
                     (r, t0.elapsed().as_millis() as u64)
                 },
                 async {
                     let t0 = Instant::now();
-                    let r = scribe::force_align_at(base_url, key, singer, &align_text).await;
+                    let r =
+                        scribe::force_align_at(base_url, key, effective_singer, &align_text).await;
                     (r, t0.elapsed().as_millis() as u64)
                 },
             );
@@ -529,7 +720,8 @@ async fn time_song_at_report(
             report.latency_ms_fa = Some(fa_ms);
             // Record FA response even if Scribe failed so we never lose diagnostics on partial failures
             let (forced, ran_fa) = match forced_res {
-                Ok(fa) => {
+                Ok(mut fa) => {
+                    shift_forced_alignment_timestamps(&mut fa, clip_offset);
                     report.fa_http_status = Some(200);
                     report.fa_raw = Some(fa.raw.clone());
                     (Some(fa), true)
@@ -550,7 +742,8 @@ async fn time_song_at_report(
                 }
             };
             let transcript = match scribe_res {
-                Ok(t) => {
+                Ok(mut t) => {
+                    shift_transcript_timestamps(&mut t, clip_offset);
                     report.scribe_http_status = Some(200);
                     t
                 }
@@ -813,7 +1006,9 @@ async fn time_song_at_report(
     let lyrics_audit: Option<gemini_lyrics_audit::LyricsAudit> =
         if fa_health.as_ref().is_some_and(|h| h.mismatch_detected) {
             let cached_audit = match (&singer_sha256, cached) {
-                (Some(hash), Some(c)) => try_reuse_lyrics_audit(c, hash, &lyrics_sha256),
+                (Some(hash), Some(c)) if clips_match(cached_singer_clip(c), singer_clip) => {
+                    try_reuse_lyrics_audit(c, hash, &lyrics_sha256)
+                }
                 _ => None,
             };
             if cached_audit.is_some() {
@@ -885,6 +1080,9 @@ async fn time_song_at_report(
             "offset_seconds": shift,
             "response": transcript.raw
         });
+        if let (Some((from, to)), Some(obj)) = (singer_clip, stored.as_object_mut()) {
+            obj.insert("singer_clip".into(), json!([from, to]));
+        }
         if let (Some(fa), Some(obj)) = (forced_alignment.as_ref(), stored.as_object_mut()) {
             obj.insert("forced_alignment".into(), fa.raw.clone());
             obj.insert(
@@ -981,9 +1179,40 @@ async fn audit_song_lyrics_at(
         }
     };
 
+    // If the timing run clipped the singer audio to match a cut karaoke track, audit only that same clipped span
+    let audit_clip = cached
+        .filter(|c| {
+            c.value
+                .get("singer_sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s == singer_sha256)
+        })
+        .and_then(cached_singer_clip);
+    let (_audit_clip_dir, clipped_audit_path) = if let Some((clip_from, clip_to)) = audit_clip {
+        let singer_path = singer.to_path_buf();
+        let wav = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+            let s = sync::mono_16k(
+                &audio::decode(&singer_path).map_err(|e| format!("גרסת הזמר: {}", e))?,
+            );
+            Ok(sync::wav_clip(&s, clip_from, clip_to))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let dir = tempfile::Builder::new()
+            .prefix("singalong-audit-clip-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let path = dir.path().join("singer-clip.wav");
+        std::fs::write(&path, wav).map_err(|e| e.to_string())?;
+        (Some(dir), Some(path))
+    } else {
+        (None, None)
+    };
+    let effective_singer = clipped_audit_path.as_deref().unwrap_or(singer);
+
     match gemini_lyrics_audit::audit_lyrics_with_client(
         &client,
-        singer,
+        effective_singer,
         meta.title,
         meta.artist,
         verses,
@@ -2066,5 +2295,186 @@ mod tests {
         assert_eq!(fb_report.scribe_cost_usd, Some(expected_scribe));
         assert_eq!(fb_report.fa_cost_usd, Some(0.0));
         assert_eq!(fb_report.cost_usd, Some(expected_scribe));
+    }
+
+    #[test]
+    fn karaoke_singer_clip_computes_overlap_and_ignores_minor_margins() {
+        // Same-span tracks (offset < 1s) -> no clip
+        assert_eq!(karaoke_singer_clip(-0.45, 0.95, 200.0, 200.0), None);
+        // Low sync agreement -> never clip
+        assert_eq!(karaoke_singer_clip(-30.0, 0.3, 120.0, 200.0), None);
+        // Both start and end cut off karaoke (karaoke is [30s, 150s] of a 200s singer)
+        assert_eq!(
+            karaoke_singer_clip(-30.0, 0.9, 120.0, 200.0),
+            Some((29.75, 150.25))
+        );
+        // End-only cut off karaoke (karaoke is [0s, 110s] of a 200s singer)
+        assert_eq!(
+            karaoke_singer_clip(0.0, 0.9, 110.0, 200.0),
+            Some((0.0, 110.25))
+        );
+        // Start-only cut off karaoke (karaoke is [20s, 200s] of a 200s singer)
+        assert_eq!(
+            karaoke_singer_clip(-20.0, 0.9, 180.0, 200.0),
+            Some((19.75, 200.0))
+        );
+    }
+
+    #[tokio::test]
+    async fn two_versions_cut_karaoke_clips_singer_before_scribe_and_forced_alignment() {
+        use axum::{routing::post, Router};
+        use std::sync::{Arc, Mutex};
+
+        // Synthetic click track: 60s full singer, karaoke cut to [15s, 45s] (30s long)
+        let mut times = Vec::new();
+        let mut t = 0.3;
+        let mut n = 42u32;
+        while t < 59.0 {
+            times.push(t);
+            n = n.wrapping_mul(1103515245).wrapping_add(12345);
+            t += 0.2 + (n >> 16) as f64 % 600.0 / 1000.0;
+        }
+        let make_clicks = |ts: &[f64], secs: f64| -> Vec<f32> {
+            let mut x = vec![0.0f32; (secs * sync::RATE as f64) as usize];
+            for (idx, &at_sec) in ts.iter().enumerate() {
+                let at = (at_sec * sync::RATE as f64) as usize;
+                for k in 0..400 {
+                    if at + k < x.len() {
+                        x[at + k] = ((k as f32 * (0.3 + 0.05 * (idx % 7) as f32)).sin())
+                            * (1.0 - k as f32 / 400.0);
+                    }
+                }
+            }
+            x
+        };
+        let singer_samples = make_clicks(&times, 60.0);
+        let karaoke_times: Vec<f64> = times
+            .iter()
+            .filter(|&&ts| (15.0..=45.0).contains(&ts))
+            .map(|&ts| ts - 15.0)
+            .collect();
+        let karaoke_samples = make_clicks(&karaoke_times, 30.0);
+
+        let dir = tempfile::tempdir().unwrap();
+        let singer_path = dir.path().join("singer.wav");
+        let karaoke_path = dir.path().join("karaoke.wav");
+        let full_singer_wav = sync::wav_clip(&singer_samples, 0.0, 60.0);
+        std::fs::write(&singer_path, &full_singer_wav).unwrap();
+        std::fs::write(&karaoke_path, sync::wav_clip(&karaoke_samples, 0.0, 30.0)).unwrap();
+
+        let scribe_bytes = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let fa_bytes = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let sb = scribe_bytes.clone();
+        let fb = fa_bytes.clone();
+
+        // Mock returns timestamps in clip coordinates (starting at 1.25s into the ~30.5s clip, which is ~16.0s in singer = ~1.0s in karaoke)
+        let scribe_body = json!({
+            "language_code": "eng",
+            "audio_duration_secs": 30.5,
+            "words": [
+                {"text": "one", "start": 1.25, "end": 1.65, "type": "word"},
+                {"text": "two", "start": 1.75, "end": 2.15, "type": "word"},
+                {"text": "three", "start": 2.25, "end": 2.65, "type": "word"},
+                {"text": "four", "start": 2.75, "end": 3.15, "type": "word"},
+                {"text": "five", "start": 3.25, "end": 3.65, "type": "word"},
+                {"text": "six", "start": 3.75, "end": 4.15, "type": "word"}
+            ]
+        })
+        .to_string();
+        let fa_body = json!({
+            "loss": 0.12,
+            "words": [
+                {"text": "one", "start": 1.25, "end": 1.65, "loss": 0.1},
+                {"text": "two", "start": 1.75, "end": 2.15, "loss": 0.1},
+                {"text": "three", "start": 2.25, "end": 2.65, "loss": 0.1},
+                {"text": "four", "start": 2.75, "end": 3.15, "loss": 0.1},
+                {"text": "five", "start": 3.25, "end": 3.65, "loss": 0.1},
+                {"text": "six", "start": 3.75, "end": 4.15, "loss": 0.1}
+            ],
+            "characters": []
+        })
+        .to_string();
+
+        let app = Router::new()
+            .route(
+                "/v1/speech-to-text",
+                post(move |body: axum::body::Bytes| {
+                    let sb = sb.clone();
+                    let body_out = scribe_body.clone();
+                    async move {
+                        sb.lock().unwrap().push(body.len());
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            body_out,
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(move |body: axum::body::Bytes| {
+                    let fb = fb.clone();
+                    let body_out = fa_body.clone();
+                    async move {
+                        fb.lock().unwrap().push(body.len());
+                        (
+                            [(axum::http::header::CONTENT_TYPE, "application/json")],
+                            body_out,
+                        )
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://{}", addr);
+
+        let verses = vec!["one two three".to_string(), "four five six".to_string()];
+        let out = time_song_at(
+            &singer_path,
+            Some(&karaoke_path),
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            Some((&url, "test-key")),
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Both Scribe and FA must have received the ~30.5s clipped WAV, far smaller than the 60s singer WAV
+        let s_sent = scribe_bytes.lock().unwrap()[0];
+        let f_sent = fa_bytes.lock().unwrap()[0];
+        assert!(
+            s_sent < full_singer_wav.len() * 2 / 3,
+            "Scribe received {} bytes vs full {} bytes",
+            s_sent,
+            full_singer_wav.len()
+        );
+        assert!(
+            f_sent < full_singer_wav.len() * 2 / 3,
+            "FA received {} bytes vs full {} bytes",
+            f_sent,
+            full_singer_wav.len()
+        );
+
+        // Word "one" was at 1.25s in the clip starting at ~14.75s -> ~16.0s in singer -> ~1.0s in karaoke -> 0.8s with 0.2s lead
+        assert_eq!(out["timing_source"], json!("forced_alignment"));
+        let start = out["timings"][0]["start_time"].as_f64().unwrap();
+        assert!((start - 0.8).abs() < 0.05, "expected ~0.8s, got {}", start);
+
+        // Stored transcript preserves singer_clip and shifted raw timestamps so review_from_transcript reproduces timings
+        let stored = &out["transcript"];
+        let clip = stored["singer_clip"].as_array().unwrap();
+        assert!((clip[0].as_f64().unwrap() - 14.75).abs() < 0.05);
+        assert!((clip[1].as_f64().unwrap() - 45.25).abs() < 0.05);
+        let review = review_from_transcript(&verses, stored).unwrap();
+        let rev_start = review["timing_versions"]["forced_alignment"]["timings"][0]["start_time"]
+            .as_f64()
+            .unwrap();
+        assert!((rev_start - start).abs() < 0.01);
     }
 }

@@ -238,6 +238,8 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         // The user cut the start and/or the end of the audio the studio shows
         cut_from: number(form.text("cut_audio_from")).unwrap_or(0.0),
         cut_to: number(form.text("cut_audio_to")),
+        // When the studio is playing the singer track (e.g. singer_only before vocal removal), cut the singer directly
+        cut_target_singer: form.text("cut_target") == "singer",
     };
     let did_cut = request.cut_from > 0.0 || request.cut_to.is_some();
     let cut_from = request.cut_from;
@@ -305,9 +307,10 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         if let Some(png) = &background_png {
             storage::save_background(&saved.id, png)?;
         }
+        let has_timed_verses = saved.verses.iter().any(|v| v.start_time.is_some());
         if let Some(t) = &transcript {
             storage::save_transcript(&saved.id, t)?;
-        } else if singer_replaced {
+        } else if singer_replaced || (plan.singer_cut && !has_timed_verses) {
             storage::delete_transcript(&saved.id)?;
         }
         if plan.cut_from > 0.0 {
@@ -415,6 +418,8 @@ struct AudioRequest {
     /// the user cut off the start up to here and/or the end from `cut_to`, on the audio the studio shows
     cut_from: f64,
     cut_to: Option<f64>,
+    /// true when the studio is cutting the singer audio directly (e.g. singer_only before vocal removal)
+    cut_target_singer: bool,
 }
 
 /// What the save did to the audio, for after the song is stored
@@ -422,8 +427,10 @@ struct AudioPlan {
     full: FullAudio,
     /// the song already had a full-length copy
     had_full: bool,
-    /// seconds cut off the start of the karaoke audio
+    /// seconds cut off the start of the song audio
     cut_from: f64,
+    /// true when the singer file itself was trimmed
+    singer_cut: bool,
 }
 
 /// What a save does with the full-length copy of the karaoke audio
@@ -493,14 +500,34 @@ fn plan_audio(
     let mut full = FullAudio::Keep;
     let mut start = if uploaded { 0.0 } else { previous_start };
     let mut cut_from = 0.0;
+    let mut singer_cut = false;
 
     if request.cut_from > 0.0 || request.cut_to.is_some() {
-        let source = if uploaded {
+        let karaoke_source = if uploaded {
             audio.clone()
         } else {
             id.as_deref().and_then(saved_audio)
         };
-        if let Some(source) = source {
+        if request.cut_target_singer || karaoke_source.is_none() {
+            // Cutting the singer audio directly (e.g. singer_only mode before vocal removal, or after replacing singer)
+            let own = singer
+                .clone()
+                .filter(|(b, _)| !b.is_empty())
+                .or_else(|| id.as_deref().and_then(saved_singer));
+            if let Some(own) = own {
+                if let Some((mp3, length)) =
+                    trim_song_audio(&own, request.cut_from, request.cut_to)?
+                {
+                    *singer = Some((mp3, ".mp3".to_string()));
+                    song.duration = Some(py::round_to(length, 1));
+                    for verse in song.verses.iter_mut() {
+                        verse.shift_times(request.cut_from, length);
+                    }
+                    cut_from = request.cut_from;
+                    singer_cut = true;
+                }
+            }
+        } else if let Some(source) = karaoke_source {
             match trim_song_audio(&source, request.cut_from, request.cut_to)? {
                 Some((mp3, length)) => {
                     *audio = Some((mp3, ".mp3".to_string()));
@@ -513,12 +540,18 @@ fn plan_audio(
                     if uploaded || existing_full.is_none() {
                         full = FullAudio::Store(source);
                     }
-                    // A recording of the singer made over the karaoke audio shares its timeline: cut it the same way
+                    // When the singer recording shares the karaoke timeline (recorded in the studio, or karaoke was
+                    // derived from it in singer-only mode), cut the singer the exact same way so transcription and
+                    // forced alignment never run on the cut-off start or end.
                     let recorded = song
                         .extra
                         .get("singer_recorded")
                         .is_some_and(|v| py::truthy(Some(v)));
-                    if cut_from > 0.0 && recorded {
+                    let karaoke_from_singer = song
+                        .extra
+                        .get("karaoke_from_singer")
+                        .is_some_and(|v| py::truthy(Some(v)));
+                    if recorded || karaoke_from_singer {
                         let own = singer
                             .clone()
                             .filter(|(b, _)| !b.is_empty())
@@ -528,6 +561,7 @@ fn plan_audio(
                                 trim_song_audio(&own, request.cut_from, request.cut_to)?
                             {
                                 *singer = Some((mp3, ".mp3".to_string()));
+                                singer_cut = true;
                             }
                         }
                     }
@@ -589,6 +623,7 @@ fn plan_audio(
         full,
         had_full: existing_full.is_some(),
         cut_from,
+        singer_cut,
     })
 }
 
@@ -1687,15 +1722,21 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         .or_else(|| {
             let s = song.as_ref()?;
             let value = storage::read_transcript(&s.id)?;
-            let trimmed_recording = s
+            let shared_timeline = s
                 .extra
                 .get("singer_recorded")
                 .is_some_and(|v| py::truthy(Some(v)))
-                && s.extra
+                || s.extra
+                    .get("karaoke_from_singer")
+                    .is_some_and(|v| py::truthy(Some(v)));
+            let trimmed_recording = shared_timeline
+                && (s
+                    .extra
                     .get(AUDIO_TRIM_START)
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0)
-                    > 0.0;
+                    > 0.0
+                    || s.has_full_audio.unwrap_or(false));
             let allow_legacy_match = !singer_was_uploaded
                 && !trimmed_recording
                 && file_mtime_not_newer(&singer, &storage::transcript_path(&s.id));
@@ -2612,5 +2653,86 @@ mod tests {
         }
         // The page is made of many small modules
         assert!(seen.len() > 20, "{:?}", seen);
+    }
+
+    fn test_wav(seconds: f64) -> AudioFile {
+        let samples = vec![0.1f32; (seconds * crate::sync::RATE as f64) as usize];
+        (crate::sync::wav_clip(&samples, 0.0, seconds), ".wav".into())
+    }
+
+    fn mp3_duration(file: &AudioFile) -> f64 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("out{}", file.1));
+        std::fs::write(&path, &file.0).unwrap();
+        audio::probe_duration(&path)
+    }
+
+    #[test]
+    fn plan_audio_cuts_singer_directly_when_no_karaoke_exists_yet() {
+        let mut song = Song::from_dict(serde_json::Map::new());
+        song.extra.insert("audio_mode".into(), json!("singer_only"));
+        let mut audio: Option<AudioFile> = None;
+        let mut singer: Option<AudioFile> = Some(test_wav(12.0));
+        let req = AudioRequest {
+            trim_to: None,
+            restore_full: false,
+            cut_from: 2.0,
+            cut_to: Some(9.0),
+            cut_target_singer: true,
+        };
+        let plan = plan_audio(&mut song, &mut audio, &mut singer, &req).unwrap();
+        assert!(plan.singer_cut);
+        assert_eq!(plan.cut_from, 2.0);
+        assert!(audio.is_none());
+        let cut_singer = singer.as_ref().unwrap();
+        assert_eq!(cut_singer.1, ".mp3");
+        let dur = mp3_duration(cut_singer);
+        assert!((dur - 7.0).abs() < 0.25, "expected ~7s, got {}", dur);
+        assert_eq!(song.duration, Some(7.0));
+    }
+
+    #[test]
+    fn plan_audio_cuts_derived_karaoke_and_singer_together_for_start_and_end_cuts() {
+        let mut song = Song::from_dict(serde_json::Map::new());
+        song.extra.insert("audio_mode".into(), json!("singer_only"));
+        song.extra.insert("karaoke_from_singer".into(), json!(true));
+        let mut audio: Option<AudioFile> = Some(test_wav(12.0));
+        let mut singer: Option<AudioFile> = Some(test_wav(12.0));
+        let req = AudioRequest {
+            trim_to: None,
+            restore_full: false,
+            cut_from: 3.0,
+            cut_to: Some(10.0),
+            cut_target_singer: false,
+        };
+        let plan = plan_audio(&mut song, &mut audio, &mut singer, &req).unwrap();
+        assert!(plan.singer_cut);
+        let k_dur = mp3_duration(audio.as_ref().unwrap());
+        let s_dur = mp3_duration(singer.as_ref().unwrap());
+        assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);
+        assert!((s_dur - 7.0).abs() < 0.25, "singer dur={}", s_dur);
+    }
+
+    #[test]
+    fn plan_audio_cuts_recorded_singer_on_end_only_cut() {
+        let mut song = Song::from_dict(serde_json::Map::new());
+        song.extra
+            .insert("audio_mode".into(), json!("two_versions"));
+        song.extra.insert("singer_recorded".into(), json!(true));
+        let mut audio: Option<AudioFile> = Some(test_wav(12.0));
+        let mut singer: Option<AudioFile> = Some(test_wav(12.0));
+        let req = AudioRequest {
+            trim_to: None,
+            restore_full: false,
+            cut_from: 0.0,
+            cut_to: Some(7.0),
+            cut_target_singer: false,
+        };
+        let plan = plan_audio(&mut song, &mut audio, &mut singer, &req).unwrap();
+        assert!(plan.singer_cut);
+        let k_dur = mp3_duration(audio.as_ref().unwrap());
+        let s_dur = mp3_duration(singer.as_ref().unwrap());
+        assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);
+        assert!((s_dur - 7.0).abs() < 0.25, "singer dur={}", s_dur);
     }
 }
