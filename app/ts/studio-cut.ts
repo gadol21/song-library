@@ -2,14 +2,16 @@ import { NO_CUT, cutProblem, effectiveCut, keptSeconds, keptShares } from "./aud
 import { $ } from "./dom.ts";
 import { formatClock } from "./format.ts";
 import { studio } from "./state.ts";
-import { studioHasKaraoke } from "./studio-audio.ts";
+import { studioHasPlayableAudio } from "./studio-audio.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
+import { isVerseTimed } from "./verses.ts";
 
 // Cutting the start and/or the end off the song's audio by hand. Nothing is cut until the user clicks "החל חיתוך"
-// (or explicitly saves / exports), so autosave never truncates the audio while the user is still choosing edges.
-// Until then the player plays all of it, except that it starts at the cut start and stops at the cut end.
+// (or explicitly saves / exports / starts automatic timing or vocal removal), so autosave never truncates the audio
+// while the user is still choosing edges. Until then the player plays all of it, except that it starts at the cut start
+// and stops at the cut end.
 
 /** The cut the song is saved with, or null (nothing is cut) */
 export function cutToSave(): { from: number; to: number | null } | null {
@@ -26,7 +28,7 @@ export function updateCutUi(): void {
   const audio = $("studio-audio");
   const duration = audio.duration;
   const known = Number.isFinite(duration) && duration > 0;
-  $("cut-box").hidden = !studioHasKaraoke();
+  $("cut-box").hidden = !studioHasPlayableAudio();
   const cut = known ? effectiveCut(studio.cut, duration) : null;
   const pendingRecordingCut =
     studio.recordingTrimSeconds !== null &&
@@ -38,6 +40,9 @@ export function updateCutUi(): void {
   $("btn-cut-apply").hidden = !cut;
   $("btn-cut-clear").hidden = !cut;
   $("cut-track").hidden = !cut;
+  $("cut-hint").textContent = studio.verses.some(isVerseTimed)
+    ? 'עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.'
+    : 'עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". התזמון האוטומטי והסרת השירה ירוצו רק על הקטע שנשמר.';
   const status = $("cut-status");
   if (!cut) {
     status.textContent = pendingRecordingCut ? "החיתוך לפי ההקלטה פעיל. בטל אותו קודם כדי לחתוך ידנית." : "";

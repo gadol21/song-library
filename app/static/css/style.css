@@ -1436,6 +1436,7 @@ main {
 
 .cut-box[hidden],
 .cut-track[hidden],
+#btn-cut-apply[hidden],
 #btn-cut-clear[hidden] {
   display: none;
 }
@@ -5904,7 +5905,9 @@ body.picking-color * {
   font-weight: 600;
 }
 .timing-lock-banner[hidden] { display: none; }
-.studio-right.timing-locked > :not(.panel-header):not(.timing-lock-banner) {
+.studio-right.timing-locked #btn-tap-sync,
+.studio-right.timing-locked > .studio-preview-wrap,
+.studio-right.timing-locked > .studio-verses-wrap {
   opacity: 0.35;
   filter: grayscale(1);
   pointer-events: none;

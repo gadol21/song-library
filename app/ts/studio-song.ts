@@ -8,11 +8,20 @@ import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSav
 import { songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
-import { showSourceTab, studioHasKaraoke, studioHasSinger, updateAudioUi } from "./studio-audio.ts";
+import {
+  loadStudioAudioForSong,
+  loadStudioAudioFromUrl,
+  resetStudioAudioPlayer,
+  showSourceTab,
+  studioHasKaraoke,
+  studioHasSinger,
+  studioPlaysSinger,
+  updateAudioUi,
+} from "./studio-audio.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
-import { resetRecordingUi } from "./studio-recording.ts";
+import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
@@ -204,6 +213,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
 
   // Manual cut is only applied when asked for explicitly (never mid-autosave while adjusting edges)
   const cut = options.applyCut ? cutToSave() : null;
+  const cutTarget: "karaoke" | "singer" = studioPlaysSinger() ? "singer" : "karaoke";
   const { trimTo: trimSeconds, restoreFull } = recordingTrimAction({
     recordingTrimSeconds: studio.recordingTrimSeconds,
     recordingTrimApplied: studio.recordingTrimApplied,
@@ -231,6 +241,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   if (cut) {
     formData.append("cut_audio_from", String(cut.from));
     if (cut.to !== null) formData.append("cut_audio_to", String(cut.to));
+    if (cutTarget === "singer") formData.append("cut_target", "singer");
   }
   if (trimSeconds !== null) formData.append("trim_audio_to", String(trimSeconds));
   if (restoreFull) formData.append("restore_full_audio", "1");
@@ -283,8 +294,15 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       studio.recordingTrimApplied = null;
     }
     if (cut) {
-      // The server moved the verse times with the cut, and cut a recording of the singer the same way
-      studio.karaokeFile = null;
+      // The server moved the verse times with the cut, and cut any shared-timeline singer audio the same way
+      const singerWasCut = cutTarget === "singer" || studio.singerRecorded || studio.karaokeDerived;
+      if (cutTarget !== "singer") studio.karaokeFile = null;
+      if (singerWasCut) {
+        studio.singerFile = null;
+        studio.transcript = null;
+        studio.transcriptFresh = false;
+      }
+      if (studio.singerRecorded) reloadRecordingPreviewFromServer();
       studio.recordingTrimSeconds = null;
       studio.recordingTrimApplied = null;
       studio.verses = JSON.parse(JSON.stringify(saved.verses || []));
@@ -292,7 +310,6 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       studio.selectedWord = null;
       studio.expandedVerseId = null;
       studio.tapProgress = null;
-      if (studio.singerRecorded) studio.singerFile = null;
       clearTimingVersions();
       clearCut();
       renderVersesList();
@@ -300,10 +317,10 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       resetStudioHistory();
     }
     if (trimSeconds !== null || restoreFull || cut) {
-      // The server modified the stored karaoke audio: play that copy
-      const audio = $("studio-audio");
-      audio.src = `/api/songs/${encodeURIComponent(saved.id)}/audio?v=${Date.now()}`;
-      audio.load();
+      // The server modified the stored audio: play that copy
+      const track: "karaoke" | "singer" = cut && cutTarget === "singer" ? "singer" : "karaoke";
+      const endpoint = track === "singer" ? "singer" : "audio";
+      loadStudioAudioFromUrl(`/api/songs/${encodeURIComponent(saved.id)}/${endpoint}?v=${Date.now()}`, track);
     }
     if (studio.convertingVideoSong) {
       studio.convertingVideoSong = false; // the video was replaced by this song
@@ -392,10 +409,8 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   $("verse-count-badge").innerText = `זוהו ${studio.verses.length} בתים`;
   renderVersesList();
 
-  const audio = $("studio-audio");
   // The version keeps the browser from replaying an earlier copy of the audio after it was changed (cut or replaced)
-  audio.src = `/api/songs/${encodeURIComponent(song.id)}/audio?v=${song.updated_at || 0}`;
-  audio.load();
+  loadStudioAudioForSong(song);
   updateAudioUi();
   updateLivePreview(0); // the preview showed the song that was open before
 
@@ -455,11 +470,7 @@ export function resetStudio(): void {
   $("theme-prompt").value = "";
   updateSongThemeUi();
   $("verse-count-badge").innerText = "זוהו 0 בתים";
-  const audio = $("studio-audio");
-  audio.pause();
-  audio.src = "";
-  $("audio-time-display").innerText = "00:00.0 / 00:00.0";
-  $("audio-scrubber").value = "0";
+  resetStudioAudioPlayer();
   renderVersesList();
   updateLivePreview(0); // empty again, like the verse list
   updateAudioUi();
