@@ -163,7 +163,29 @@ pub struct Transcript {
 }
 
 #[derive(Debug)]
-pub struct ScribeError(pub String);
+pub struct ScribeError {
+    pub message: String,
+    pub http_status: Option<u16>,
+    pub raw_body: Option<String>,
+}
+
+impl ScribeError {
+    pub fn msg(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            http_status: None,
+            raw_body: None,
+        }
+    }
+
+    pub fn http(status: u16, raw_body: String, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            http_status: Some(status),
+            raw_body: Some(raw_body),
+        }
+    }
+}
 
 pub(crate) fn base_url() -> String {
     // ELEVENLABS_API_BASE_URL lets tests point at a stand-in server
@@ -177,8 +199,8 @@ pub(crate) fn base_url() -> String {
 
 pub fn api_key() -> Result<String, ScribeError> {
     config::api_key(&API_KEY_VARS).ok_or_else(|| {
-        ScribeError(
-            "לא הוגדר מפתח ELEVENLABS_API_KEY (ראה .env.example). המפתח נדרש לתזמון המילים.".into(),
+        ScribeError::msg(
+            "לא הוגדר מפתח ELEVENLABS_API_KEY (ראה .env.example). המפתח נדרש לתזמון המילים.",
         )
     })
 }
@@ -188,7 +210,7 @@ pub fn parse_response(v: &Value) -> Result<Transcript, ScribeError> {
     let words = v
         .get("words")
         .and_then(Value::as_array)
-        .ok_or_else(|| ScribeError("התשובה של ElevenLabs לא הייתה בפורמט צפוי.".into()))?;
+        .ok_or_else(|| ScribeError::msg("התשובה של ElevenLabs לא הייתה בפורמט צפוי."))?;
     let mut out = Vec::new();
     for w in words {
         if w.get("type")
@@ -256,7 +278,7 @@ fn friendly_error(status: u16, body: &str) -> ScribeError {
             }
         ),
     };
-    ScribeError(text)
+    ScribeError::http(status, body.to_string(), text)
 }
 
 /// Minimum intra-word silence gap between consecutive characters that indicates a stray leading/trailing
@@ -349,7 +371,7 @@ fn trim_stretched_word_by_chars(
 /// Parse an ElevenLabs `/v1/forced-alignment` response (`words: [{text, start, end, loss}], loss`).
 pub fn parse_forced_alignment(v: &Value) -> Result<ForcedAlignment, ScribeError> {
     let words = v.get("words").and_then(Value::as_array).ok_or_else(|| {
-        ScribeError("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.".into())
+        ScribeError::msg("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.")
     })?;
     let chars_opt: Option<Vec<(&str, f64, f64)>> = v
         .get("characters")
@@ -469,7 +491,7 @@ pub(crate) async fn transcribe_at(
 ) -> Result<Transcript, ScribeError> {
     let bytes = tokio::fs::read(audio)
         .await
-        .map_err(|e| ScribeError(e.to_string()))?;
+        .map_err(|e| ScribeError::msg(e.to_string()))?;
     let name = audio
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -501,7 +523,7 @@ pub(crate) async fn transcribe_at(
         .send()
         .await
         .map_err(|e| {
-            ScribeError(format!(
+            ScribeError::msg(format!(
                 "החיבור ל-ElevenLabs נכשל: {}",
                 e.to_string().replace(key, "***")
             ))
@@ -510,14 +532,18 @@ pub(crate) async fn transcribe_at(
     let body = response
         .text()
         .await
-        .map_err(|e| ScribeError(e.to_string()))?;
+        .map_err(|e| ScribeError::msg(e.to_string()))?;
     if !(200..300).contains(&status) {
         return Err(friendly_error(status, &body));
     }
-    parse_response(
-        &serde_json::from_str(&body)
-            .map_err(|_| ScribeError("התשובה של ElevenLabs לא הייתה בפורמט צפוי.".into()))?,
-    )
+    let parsed: Value = serde_json::from_str(&body).map_err(|_| {
+        ScribeError::http(
+            status,
+            body.clone(),
+            "התשובה של ElevenLabs לא הייתה בפורמט צפוי.",
+        )
+    })?;
+    parse_response(&parsed).map_err(|e| ScribeError::http(status, body, e.message))
 }
 
 /// Force-align a known lyric transcript to a recording via ElevenLabs `/v1/forced-alignment`.
@@ -533,11 +559,11 @@ pub(crate) async fn force_align_at(
     text: &str,
 ) -> Result<ForcedAlignment, ScribeError> {
     if text.trim().is_empty() {
-        return Err(ScribeError("אין טקסט להתאמה ישירה.".into()));
+        return Err(ScribeError::msg("אין טקסט להתאמה ישירה."));
     }
     let bytes = tokio::fs::read(audio)
         .await
-        .map_err(|e| ScribeError(e.to_string()))?;
+        .map_err(|e| ScribeError::msg(e.to_string()))?;
     let name = audio
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -559,7 +585,7 @@ pub(crate) async fn force_align_at(
         .send()
         .await
         .map_err(|e| {
-            ScribeError(format!(
+            ScribeError::msg(format!(
                 "החיבור ל-ElevenLabs נכשל: {}",
                 e.to_string().replace(key, "***")
             ))
@@ -568,13 +594,18 @@ pub(crate) async fn force_align_at(
     let body = response
         .text()
         .await
-        .map_err(|e| ScribeError(e.to_string()))?;
+        .map_err(|e| ScribeError::msg(e.to_string()))?;
     if !(200..300).contains(&status) {
         return Err(friendly_error(status, &body));
     }
-    parse_forced_alignment(&serde_json::from_str(&body).map_err(|_| {
-        ScribeError("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.".into())
-    })?)
+    let parsed: Value = serde_json::from_str(&body).map_err(|_| {
+        ScribeError::http(
+            status,
+            body.clone(),
+            "התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.",
+        )
+    })?;
+    parse_forced_alignment(&parsed).map_err(|e| ScribeError::http(status, body, e.message))
 }
 
 #[cfg(test)]
@@ -856,15 +887,17 @@ mod tests {
 
     #[test]
     fn errors_are_explained() {
-        assert!(friendly_error(401, "{}").0.contains("מפתח"));
+        let e401 = friendly_error(401, "{}");
+        assert!(e401.message.contains("מפתח"));
+        assert_eq!(e401.http_status, Some(401));
         assert!(friendly_error(
             422,
             r#"{"detail":{"status":"quota_exceeded","message":"x"}}"#
         )
-        .0
+        .message
         .contains("מכסת"));
         assert!(friendly_error(500, r#"{"detail":{"message":"boom"}}"#)
-            .0
+            .message
             .contains("boom"));
     }
 }

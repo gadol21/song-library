@@ -28,6 +28,7 @@ import type {
   VerseTimingState,
   WordTimingSource,
 } from "./timing-results.ts";
+import { sendTimingFeedback } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import { firstUntimedVerseIndex } from "./verses.ts";
 import { clearVerseTiming } from "./word-editor.ts";
@@ -188,6 +189,14 @@ function applyTimingSourceToWord(vi: number, li: number, wi: number, source: Tim
     clampedScribeKeys.delete(key);
   }
   const wordText = studio.verses[vi]?.lines?.[li]?.words?.[wi]?.text ?? "";
+  sendTimingFeedback("fa_review_override", {
+    scope: "word",
+    verse: vi,
+    line: li,
+    word: wi,
+    text: wordText,
+    to_source: source,
+  });
   studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
   selected = null;
   renderVersesList();
@@ -205,6 +214,7 @@ function applyTimingSourceToVerse(vi: number, source: TimingSource): void {
     showToast(source === "scribe" ? "אין תזמון Scribe זמין לבית זה" : "אין תזמון התאמה ישירה זמין לבית זה", "error");
     return;
   }
+  sendTimingFeedback("fa_review_override", { scope: "verse", verse: vi, to_source: source });
   clearClampedKeysForVerse(vi);
   if (studio.selectedWord?.verseId === verse.id) studio.selectedWord = null;
   if (studio.expandedVerseId === verse.id) studio.expandedVerseId = null;
@@ -221,6 +231,7 @@ function applyTimingSourceToVerse(vi: number, source: TimingSource): void {
 function clearVerseInReview(vi: number): void {
   const verse = studio.verses[vi];
   if (!verse) return;
+  sendTimingFeedback("fa_review_override", { scope: "clear_verse", verse: vi });
   clearClampedKeysForVerse(vi);
   clearVerseTiming(verse);
   selected = null;

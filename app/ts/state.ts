@@ -75,6 +75,8 @@ export const studio = {
   pendingLyricsAudit: null as { sentTexts: string[]; audit: LyricsAudit } | null,
   /** fit quality diagnostics from the last Forced Alignment run (per-verse and per-line issues) */
   forcedAlignmentQuality: null as ForcedAlignmentQuality | null,
+  /** server-generated telemetry attempt_id of the most recent automatic timing run */
+  lastTimingAttemptId: null as string | null,
   background: null as StudioBackground | null,
   /** set when the song's audio came from a YouTube link (enables AI timing) */
   youtubeUrl: null as string | null,

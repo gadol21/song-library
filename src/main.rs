@@ -89,6 +89,7 @@ fn main() {
         #[cfg(windows)]
         attach_parent_console();
         config::init(config::default_home(false));
+        singalong::telemetry::set_run_mode("server");
         let host = arg_value(&args, "--host").unwrap_or_else(|| "0.0.0.0".into());
         let port = arg_value(&args, "--port")
             .and_then(|p| p.parse().ok())
@@ -98,12 +99,14 @@ fn main() {
     }
     #[cfg(windows)]
     {
+        singalong::telemetry::set_run_mode("desktop");
         singalong::desktop::run();
     }
     #[cfg(not(windows))]
     {
         singalong::log::info("No desktop window on this platform; starting the web server.");
         config::init(config::default_home(false));
+        singalong::telemetry::set_run_mode("server");
         run_server("0.0.0.0".into(), 8000);
     }
 }

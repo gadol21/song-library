@@ -4,6 +4,7 @@ import { applyLyricsAuditChanges, formatAudioRange, formatVerseList, hasActionab
 import type { AuditChangeSelection } from "./lyrics-audit.ts";
 import { studio } from "./state.ts";
 import { scheduleSongSave } from "./studio-song.ts";
+import { sendTimingFeedback } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import type { LyricsAudit } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -200,6 +201,14 @@ export function openLyricsAuditModal(): void {
 }
 
 export function closeLyricsAuditModal(): void {
+  const pending = studio.pendingLyricsAudit;
+  if (pending && $("lyrics-audit-modal").classList.contains("active")) {
+    sendTimingFeedback("lyrics_audit_decision", {
+      decision: "dismissed",
+      total_count: pending.audit.changes.length,
+      overall_match: pending.audit.overall_match,
+    });
+  }
   stopSingerSnippet();
   revokeSingerUrl();
   const audio = $("la-singer-audio");
@@ -217,6 +226,15 @@ async function approveAndRetime(): Promise<void> {
     showToast("לא ניתן להשאיר את השיר ללא מילים כלל", "error");
     return;
   }
+  const selectedCount = selections.filter((s) => s.checked).length;
+  const editedCount = selections.filter((s, i) => s.checked && s.editedText !== pending.audit.changes[i]?.proposed_verses.join("\n\n")).length;
+  sendTimingFeedback("lyrics_audit_decision", {
+    decision: "approved",
+    selected_count: selectedCount,
+    total_count: pending.audit.changes.length,
+    edited_count: editedCount,
+    overall_match: pending.audit.overall_match,
+  });
   stopSingerSnippet();
   revokeSingerUrl();
   $("lyrics-audit-modal").classList.remove("active");

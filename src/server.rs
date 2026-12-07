@@ -1,6 +1,7 @@
 //! The HTTP API and the web UI: the same routes, bodies and status codes as the Python app's FastAPI main.py.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, Request};
@@ -19,7 +20,7 @@ use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
     artist_search, audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics,
-    jobs, karaoke_search, pptx, sample, storage, ui_settings, video, vocals, youtube,
+    jobs, karaoke_search, pptx, sample, storage, telemetry, ui_settings, video, vocals, youtube,
 };
 
 /// The page and its styles
@@ -1284,21 +1285,124 @@ fn file_mtime_not_newer(singer: &Path, transcript: &Path) -> bool {
 /// recording starts where the karaoke audio does), the karaoke version as the file `karaoke_audio` or the saved song `song_id`. Optional `window_start` and
 /// `window_end` (seconds on the karaoke timeline) limit the transcription to that piece, for timing a single verse again.
 /// Optional `cached_transcript` (JSON) lets the server skip re-transcribing when the singer recording has not changed.
+fn probe_audio_meta(path: &Path) -> (Option<String>, Option<u64>, Option<f64>) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| format!(".{}", e.to_ascii_lowercase()));
+    let bytes = std::fs::metadata(path).ok().map(|m| m.len());
+    let raw_dur = audio::probe_duration(path);
+    let duration = (raw_dur.is_finite() && raw_dur > 0.0).then_some(raw_dur);
+    (ext, bytes, duration)
+}
+
 async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let attempt_id = telemetry::new_attempt_id();
     let mut form = read_form(multipart, &["karaoke_audio", "singer_audio"]).await?;
-    let verses_raw = form
-        .fields
-        .get("verses")
-        .and_then(Value::as_str)
-        .ok_or_else(|| unprocessable("Field required: verses"))?;
-    let verses = serde_json::from_str::<Value>(verses_raw)
-        .ok()
-        .and_then(|v| string_list(Some(&v)))
-        .ok_or_else(|| bad_request("רשימת הבתים אינה תקינה"))?;
-    let from_singer = form.text("karaoke_from_singer") == "1" || form.text("same_timeline") == "1";
     let song = Some(form.text("song_id"))
         .filter(|s| !s.is_empty())
         .and_then(|id| storage::get_song(&id));
+
+    let opt_field = |form: &Form, key: &str| {
+        let v = form.text(key);
+        (!v.is_empty()).then_some(v)
+    };
+    let title_opt = opt_field(&form, "title").or_else(|| {
+        song.as_ref()
+            .and_then(|s| s.title.clone())
+            .filter(|s| !s.is_empty())
+    });
+    let artist_opt = opt_field(&form, "artist").or_else(|| {
+        song.as_ref()
+            .and_then(|s| s.artist.clone())
+            .filter(|s| !s.is_empty())
+    });
+    let karaoke_youtube_url = opt_field(&form, "karaoke_youtube_url").or_else(|| {
+        song.as_ref()
+            .and_then(|s| s.youtube_url.clone())
+            .filter(|s| !s.is_empty())
+    });
+    let singer_youtube_url = opt_field(&form, "singer_youtube_url").or_else(|| {
+        song.as_ref()
+            .and_then(|s| s.extra.get("singer_youtube_url"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    });
+    let audio_mode = opt_field(&form, "audio_mode").or_else(|| {
+        song.as_ref()
+            .and_then(|s| s.extra.get("audio_mode"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    });
+    let karaoke_from_singer = form.text("karaoke_from_singer") == "1";
+    let same_timeline = form.text("same_timeline") == "1";
+    let from_singer = karaoke_from_singer || same_timeline;
+    let singer_recorded = form.text("singer_recorded") == "1"
+        || same_timeline
+        || song.as_ref().is_some_and(|s| {
+            s.extra
+                .get("singer_recorded")
+                .is_some_and(|v| py::truthy(Some(v)))
+        });
+    let audio_trim_start = song
+        .as_ref()
+        .and_then(|s| s.extra.get(AUDIO_TRIM_START))
+        .and_then(Value::as_f64);
+
+    let number =
+        |form: &Form, key: &str| form.text(key).parse::<f64>().ok().filter(|v| v.is_finite());
+    let window = match (number(&form, "window_start"), number(&form, "window_end")) {
+        (Some(from), Some(to)) if to > from => Some((from, to)),
+        _ => None,
+    };
+
+    let mut req_ctx = telemetry::TimingRequestContext {
+        attempt_id: attempt_id.clone(),
+        parent_attempt_id: opt_field(&form, "parent_attempt_id"),
+        title: title_opt.clone(),
+        artist: artist_opt.clone(),
+        verses: Vec::new(),
+        audio_mode,
+        same_timeline,
+        karaoke_from_singer,
+        singer_recorded,
+        window,
+        karaoke_youtube_url,
+        singer_youtube_url,
+        audio_trim_start,
+        ..Default::default()
+    };
+
+    let record_validation_err = |ctx: &telemetry::TimingRequestContext, msg: &str| {
+        let report = telemetry::TimingPipelineReport {
+            error_stage: Some("validation".into()),
+            error_message: Some(msg.to_string()),
+            ..Default::default()
+        };
+        telemetry::record_timing_attempt(ctx, &report);
+    };
+
+    let verses_raw = match form.fields.get("verses").and_then(Value::as_str) {
+        Some(v) => v,
+        None => {
+            record_validation_err(&req_ctx, "Field required: verses");
+            return Err(unprocessable("Field required: verses"));
+        }
+    };
+    let verses = match serde_json::from_str::<Value>(verses_raw)
+        .ok()
+        .and_then(|v| string_list(Some(&v)))
+    {
+        Some(v) => v,
+        None => {
+            record_validation_err(&req_ctx, "רשימת הבתים אינה תקינה");
+            return Err(bad_request("רשימת הבתים אינה תקינה"));
+        }
+    };
+    req_ctx.verses = verses.clone();
+
     let saved_path = |path_of: fn(&Song) -> &Option<String>| {
         song.as_ref()
             .and_then(|s| path_of(s).as_deref())
@@ -1322,26 +1426,37 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     };
     let uploaded_singer = upload("singer_audio", "singer")?;
     let singer_was_uploaded = uploaded_singer.is_some();
-    let singer = uploaded_singer
-        .or_else(|| saved_path(|s| &s.singer_path))
-        .ok_or_else(|| bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."))?;
+    let singer = match uploaded_singer.or_else(|| saved_path(|s| &s.singer_path)) {
+        Some(p) => p,
+        None => {
+            record_validation_err(&req_ctx, "חסרה גרסת זמר. הוסף הקלטה עם שירה.");
+            return Err(bad_request("חסרה גרסת זמר. הוסף הקלטה עם שירה."));
+        }
+    };
     let karaoke = if from_singer {
         None
     } else {
-        Some(
-            upload("karaoke_audio", "karaoke")?
-                .or_else(|| saved_path(|s| &s.audio_path))
-                .ok_or_else(|| {
-                    bad_request("חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר.")
-                })?,
-        )
+        match upload("karaoke_audio", "karaoke")?.or_else(|| saved_path(|s| &s.audio_path)) {
+            Some(p) => Some(p),
+            None => {
+                let msg = "חסרה גרסת קריוקי. הוסף אותה, או בחר ביצירת קריוקי מגרסת הזמר.";
+                record_validation_err(&req_ctx, msg);
+                return Err(bad_request(msg));
+            }
+        }
     };
-    // Timing one verse again: only the piece of the singer recording around it (karaoke timeline) is transcribed
-    let number = |key: &str| form.text(key).parse::<f64>().ok().filter(|v| v.is_finite());
-    let window = match (number("window_start"), number("window_end")) {
-        (Some(from), Some(to)) if to > from => Some((from, to)),
-        _ => None,
-    };
+
+    let (s_ext, s_bytes, s_dur) = probe_audio_meta(&singer);
+    req_ctx.singer_ext = s_ext;
+    req_ctx.singer_bytes = s_bytes;
+    req_ctx.singer_duration_sec = s_dur;
+    if let Some(k_path) = karaoke.as_deref() {
+        let (k_ext, k_bytes, k_dur) = probe_audio_meta(k_path);
+        req_ctx.karaoke_ext = k_ext;
+        req_ctx.karaoke_bytes = k_bytes;
+        req_ctx.karaoke_duration_sec = k_dur;
+    }
+
     let cached = form
         .fields
         .get("cached_transcript")
@@ -1372,25 +1487,11 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
                 allow_legacy_match,
             })
         });
-    let title_field = form.text("title");
-    let artist_field = form.text("artist");
     let meta = auto_timing::SongMeta {
-        title: if !title_field.is_empty() {
-            Some(title_field.as_str())
-        } else {
-            song.as_ref()
-                .and_then(|s| s.title.as_deref())
-                .filter(|s| !s.is_empty())
-        },
-        artist: if !artist_field.is_empty() {
-            Some(artist_field.as_str())
-        } else {
-            song.as_ref()
-                .and_then(|s| s.artist.as_deref())
-                .filter(|s| !s.is_empty())
-        },
+        title: title_opt.as_deref(),
+        artist: artist_opt.as_deref(),
     };
-    auto_timing::time_song_with_meta(
+    let (res, report) = auto_timing::time_song_with_telemetry(
         &singer,
         karaoke.as_deref(),
         &verses,
@@ -1398,15 +1499,30 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         cached.as_ref(),
         meta,
     )
-    .await
-    .map(dict_response)
-    .map_err(bad_request)
+    .await;
+    telemetry::record_timing_attempt(&req_ctx, &report);
+    match res {
+        Ok(mut out) => {
+            out.insert("attempt_id".into(), json!(attempt_id));
+            Ok(dict_response(out))
+        }
+        Err(e) => Err(bad_request(e)),
+    }
 }
 
 /// Layer 2 Gemini audio-vs-lyrics audit: called automatically by the studio right after `/api/ai/time-words` when
 /// Layer 1 (`fa_health.mismatch_detected`) flags a mismatch, so the UI can show a live progress update while Gemini runs.
 async fn ai_audit_lyrics(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let started = Instant::now();
     let mut form = read_form(multipart, &["singer_audio"]).await?;
+    let attempt_id = {
+        let v = form.text("attempt_id");
+        if v.is_empty() {
+            telemetry::new_attempt_id()
+        } else {
+            v
+        }
+    };
     let verses_raw = form
         .fields
         .get("verses")
@@ -1461,26 +1577,95 @@ async fn ai_audit_lyrics(multipart: Multipart) -> ApiResult<Json<Value>> {
 
     let title_field = form.text("title");
     let artist_field = form.text("artist");
-    let meta = auto_timing::SongMeta {
-        title: if !title_field.is_empty() {
-            Some(title_field.as_str())
-        } else {
-            song.as_ref()
-                .and_then(|s| s.title.as_deref())
-                .filter(|s| !s.is_empty())
-        },
-        artist: if !artist_field.is_empty() {
-            Some(artist_field.as_str())
-        } else {
-            song.as_ref()
-                .and_then(|s| s.artist.as_deref())
-                .filter(|s| !s.is_empty())
-        },
+    let title_opt = if !title_field.is_empty() {
+        Some(title_field.as_str())
+    } else {
+        song.as_ref()
+            .and_then(|s| s.title.as_deref())
+            .filter(|s| !s.is_empty())
     };
-    auto_timing::audit_song_lyrics(&singer, &verses, &flagged_verses, cached.as_ref(), meta)
-        .await
-        .map(dict_response)
-        .map_err(bad_request)
+    let artist_opt = if !artist_field.is_empty() {
+        Some(artist_field.as_str())
+    } else {
+        song.as_ref()
+            .and_then(|s| s.artist.as_deref())
+            .filter(|s| !s.is_empty())
+    };
+    let karaoke_url_field = form.text("karaoke_youtube_url");
+    let singer_url_field = form.text("singer_youtube_url");
+    let karaoke_url = if !karaoke_url_field.is_empty() {
+        Some(karaoke_url_field.as_str())
+    } else {
+        song.as_ref()
+            .and_then(|s| s.youtube_url.as_deref())
+            .filter(|s| !s.is_empty())
+    };
+    let singer_url = if !singer_url_field.is_empty() {
+        Some(singer_url_field.as_str())
+    } else {
+        song.as_ref()
+            .and_then(|s| s.extra.get("singer_youtube_url"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let meta = auto_timing::SongMeta {
+        title: title_opt,
+        artist: artist_opt,
+    };
+    let res =
+        auto_timing::audit_song_lyrics(&singer, &verses, &flagged_verses, cached.as_ref(), meta)
+            .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    telemetry::record_lyrics_audit(
+        &attempt_id,
+        title_opt,
+        artist_opt,
+        karaoke_url,
+        singer_url,
+        &flagged_verses,
+        elapsed_ms,
+        res.as_ref().map_err(String::as_str),
+    );
+    res.map(dict_response).map_err(bad_request)
+}
+
+#[derive(Deserialize)]
+struct TelemetryFeedbackBody {
+    #[serde(default)]
+    attempt_id: Option<String>,
+    feedback_kind: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    karaoke_youtube_url: Option<String>,
+    #[serde(default)]
+    singer_youtube_url: Option<String>,
+    #[serde(default)]
+    detail: Option<Value>,
+}
+
+/// Seamless fire-and-forget endpoint for post-timing studio override events (FA↔Scribe switch, review swaps, etc.).
+async fn telemetry_event(body: axum::body::Bytes) -> Json<Value> {
+    if let Ok(req) = serde_json::from_slice::<TelemetryFeedbackBody>(&body) {
+        if telemetry::ALLOWED_FEEDBACK_KINDS.contains(&req.feedback_kind.as_str()) {
+            let attempt_id = req
+                .attempt_id
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(telemetry::new_attempt_id);
+            telemetry::record_timing_feedback(
+                &attempt_id,
+                &req.feedback_kind,
+                req.title.as_deref(),
+                req.artist.as_deref(),
+                req.karaoke_youtube_url.as_deref(),
+                req.singer_youtube_url.as_deref(),
+                req.detail.as_ref(),
+            );
+        }
+    }
+    Json(json!({"ok": true}))
 }
 
 // ---------------------------------------------------------------- performances
@@ -1887,6 +2072,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/ai/find-singer", post(ai_find_singer))
         .route("/api/ai/time-words", post(ai_time_words))
         .route("/api/ai/audit-lyrics", post(ai_audit_lyrics))
+        .route("/api/telemetry/event", post(telemetry_event))
         .route("/api/audio/remove-vocals", post(remove_vocals_start))
         .route("/api/jobs/{id}", get(job_status))
         .route("/api/jobs/{id}/result", get(job_result))
@@ -1926,6 +2112,7 @@ pub fn startup() {
     sample::seed_sample_data_if_empty();
     // Songs saved before the tempo was kept get theirs in the background
     std::thread::spawn(crate::bpm::enqueue_missing);
+    crate::telemetry::start_background_uploader();
 }
 
 /// Serve on an address until the process ends.

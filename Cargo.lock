@@ -2979,6 +2979,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "fdk-aac-sys",
+ "flate2",
  "futures-util",
  "indexmap",
  "jpeg-decoder",
