@@ -38,6 +38,7 @@ import { scheduleSongSave } from "./studio-song.ts";
 import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
+import { isGoodForcedAlignmentChosen } from "./transcript-review.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import {
   applyRetiming,
@@ -228,11 +229,6 @@ async function runAiTiming(
     if (data.attempt_id) {
       studio.lastTimingAttemptId = data.attempt_id;
     }
-    if (data.transcript) {
-      studio.transcript = data.transcript;
-      studio.transcriptFresh = true;
-      updateTimingHint();
-    }
     const notes = [...data.warnings];
     const edited = studio.verses.length !== sentTexts.length || studio.verses.some((v, i) => v.text !== sentTexts[i]);
     let timed = 0;
@@ -253,6 +249,12 @@ async function runAiTiming(
     } else {
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
       clearTimingVersions();
+    }
+    if (data.transcript) {
+      studio.transcript = data.transcript;
+      const faChosen = !edited && isGoodForcedAlignmentChosen(data.timing_source ?? null, data.timing_source ?? null, data.forced_alignment_quality ?? null);
+      studio.transcriptFresh = !edited && !faChosen;
+      updateTimingHint();
     }
     if (timed > 0) {
       studio.timingNeeded = false;
