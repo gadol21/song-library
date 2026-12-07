@@ -4,6 +4,7 @@ import {
   AI_DIALOG_REMATCH,
   AI_DIALOG_SINGER,
   AI_DIALOG_TIMING,
+  hideAiModal,
   renderAiCost,
   renderAiWarnings,
   renderForcedAlignmentQuality,
@@ -12,11 +13,14 @@ import {
   showAiError,
   showAiProgress,
   showAiResult,
+  updateAiProgress,
 } from "./ai-dialog.ts";
 import { errorDetail, sendJson } from "./api.ts";
 import { $, icon } from "./dom.ts";
 import { formatTime, formatVideoLength } from "./format.ts";
 import { NO_HTML, SafeHtml, html } from "./html.ts";
+import { hasActionableAudit } from "./lyrics-audit.ts";
+import { openLyricsAuditModal, setupLyricsAuditDialog } from "./lyrics-audit-dialog.ts";
 import { studio } from "./state.ts";
 import {
   WORD_LEAD_SECONDS,
@@ -46,7 +50,7 @@ import {
 } from "./timing-results.ts";
 import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
-import type { AiCost, FoundVideo, Line, TranscriptionUsage, Verse } from "./types.ts";
+import type { AiCost, ForcedAlignmentHealth, FoundVideo, Line, LyricsAudit, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
 import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
 import { importVideo } from "./video-import.ts";
@@ -68,6 +72,9 @@ interface TimingResponse {
   reused_scribe?: boolean;
   timing_source?: TimingSource;
   timing_versions?: TimingVersions;
+  fa_health?: ForcedAlignmentHealth;
+  lyrics_audit?: LyricsAudit;
+  audit_cost?: AiCost;
   forced_alignment_quality?: ForcedAlignmentQuality;
   usage?: TranscriptionUsage;
   cost?: AiCost;
@@ -113,12 +120,13 @@ const TIMING_SOURCE_LABELS: Record<TimingSource, string> = {
   scribe: "תמלול (Scribe)",
 };
 
-/** Clears the cached alternative timing versions (e.g. when audio, lyrics, or song changes) */
+/** Clears the cached alternative timing versions and any stale lyrics audit (e.g. when audio, lyrics, or song changes) */
 export function clearTimingVersions(): void {
   const hadQuality = studio.forcedAlignmentQuality !== null;
   studio.timingVersions = null;
   studio.activeTimingSource = null;
   studio.recommendedTimingSource = null;
+  studio.pendingLyricsAudit = null;
   studio.forcedAlignmentQuality = null;
   updateTimingSourceUi();
   if (hadQuality) renderVersesList();
@@ -243,13 +251,80 @@ async function runAiTiming(
     studio.tapProgress = null;
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
-    void refreshTranscriptReview(true);
-    void refreshForcedAlignmentReview(true);
     if (timed > 0) recordStudioChange();
     if (timed > 0 || data.transcript) scheduleSongSave(true);
 
+    // Layer 2 follow-up: if Layer 1 flagged a mismatch and no cached audit came back yet, update the progress message
+    // so the user knows why it's taking a few extra seconds, then run /api/ai/audit-lyrics automatically.
+    let audit = data.lyrics_audit;
+    if (!edited && data.fa_health?.mismatch_detected && !audit) {
+      updateAiProgress("נראה שחלק מהמילים לא תואמות להקלטה — בודק מה מושר בפועל...", "התזמון כבר נשמר; בדיקת המילים ב-AI לוקחת בדרך כלל כ-15–30 שניות.");
+      try {
+        const auditForm = new FormData();
+        auditForm.append("verses", JSON.stringify(sentTexts));
+        auditForm.append("flagged_verses", JSON.stringify(data.fa_health.flagged_verses));
+        const title = $("song-title").value.trim();
+        const artist = $("song-artist").value.trim();
+        if (title) auditForm.append("title", title);
+        if (artist) auditForm.append("artist", artist);
+        if (studio.singerFile) auditForm.append("singer_audio", studio.singerFile, studio.singerFile.name || "singer.mp3");
+        if (studio.transcript) auditForm.append("cached_transcript", JSON.stringify(studio.transcript));
+        if (studio.song?.id) auditForm.append("song_id", studio.song.id);
+        const auditRes = await fetch("/api/ai/audit-lyrics", { method: "POST", body: auditForm });
+        if (auditRes.ok) {
+          const auditData: { lyrics_audit?: LyricsAudit; lyrics_audit_lyrics_sha256?: string } = await auditRes.json().catch(() => ({}));
+          if (auditData.lyrics_audit) {
+            audit = auditData.lyrics_audit;
+            // Cache inside studio.transcript and save so repeated runs never re-bill Gemini
+            if (studio.transcript && typeof studio.transcript === "object") {
+              const tObj = studio.transcript as Record<string, unknown>;
+              tObj.lyrics_audit = audit;
+              if (auditData.lyrics_audit_lyrics_sha256) {
+                tObj.lyrics_audit_lyrics_sha256 = auditData.lyrics_audit_lyrics_sha256;
+              }
+              scheduleSongSave(true);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: timings are already saved; fall through to the regular timing summary
+      }
+    }
+
+    const stillUnedited = studio.verses.length === sentTexts.length && studio.verses.every((v, i) => v.text === sentTexts[i]);
+    const hasAudit = stillUnedited && hasActionableAudit(audit);
+    studio.pendingLyricsAudit = hasAudit ? { sentTexts, audit: audit! } : null;
+    void refreshTranscriptReview(true);
+    void refreshForcedAlignmentReview(true);
+
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
     if (repeats.length > 0) pendingRepeats = { sentTexts, items: repeats };
+
+    // Streamlined flow #1: when Layer 1+2 found concrete lyrics mismatches, hand straight off to the approval modal
+    if (hasAudit) {
+      hideAiModal();
+      openLyricsAuditModal();
+      return;
+    }
+
+    // Streamlined flow #2: when Forced Alignment matched cleanly (or Gemini cleared a Layer 1 false alarm) with no warnings or repeats, auto-close with a toast
+    const cleanMatch =
+      !edited &&
+      timed === sentTexts.length &&
+      data.timing_source === "forced_alignment" &&
+      notes.length === 0 &&
+      repeats.length === 0 &&
+      (!data.fa_health?.mismatch_detected || audit?.overall_match === "exact");
+    if (cleanMatch) {
+      hideAiModal();
+      showToast(`תוזמנו ${timed} בתים בהצלחה`, "success");
+      return;
+    }
+
+    if (!edited && data.fa_health?.mismatch_detected && !audit && data.fa_health.flagged_verses.length > 0) {
+      const nums = data.fa_health.flagged_verses.map((v) => v + 1).join(", ");
+      notes.unshift(`נראה שהמילים בבתים ${nums} לא תואמות במלואן להקלטה הזו.`);
+    }
 
     const usageBlock = data.reused_transcript
       ? html`<p class="ai-note">גרסת הזמר והמילים לא השתנו, ולכן השתמשנו בתמלול ובהתאמה הקיימים מהמטמון (ללא קריאת API וללא עלות נוספת).</p>`
@@ -308,6 +383,15 @@ export function setupAutoTiming(): void {
   $("song-raw-lyrics").addEventListener("input", () => {
     clearTimingVersions();
     updateTimingHint();
+    void refreshTranscriptReview();
+  });
+  setupLyricsAuditDialog({
+    onApproveRetime: async () => {
+      await autoTimeWords(true);
+    },
+    onClose: () => {
+      void refreshTranscriptReview();
+    },
   });
   // The dialog shared by every AI feature
   $("ai-modal-close").addEventListener("click", () => {
@@ -377,6 +461,10 @@ function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
     (verseTexts) => {
       const form = new FormData();
       form.append("verses", JSON.stringify(verseTexts));
+      const title = $("song-title").value.trim();
+      const artist = $("song-artist").value.trim();
+      if (title) form.append("title", title);
+      if (artist) form.append("artist", artist);
       appendTimingAudio(form);
       return fetch("/api/ai/time-words", { method: "POST", body: form });
     },

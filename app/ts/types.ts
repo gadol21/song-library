@@ -159,6 +159,42 @@ export interface FoundVideo {
   views?: number;
 }
 
+/** Layer 1 Scribe-free diagnostics computed from Forced Alignment's own word timings and acoustic losses */
+export interface ForcedAlignmentHealth {
+  mismatch_detected: boolean;
+  overall_loss: number;
+  properly_timed: number;
+  total_words: number;
+  properly_timed_share: number;
+  /** 0-based indices of written verses that diverged from the recording */
+  flagged_verses: number[];
+  verse_median_losses: number[];
+}
+
+export interface LyricsAuditChange {
+  title_he: string;
+  kind: "replace" | "delete" | "insert";
+  /** 1-based inclusive start/end verses for replace/delete */
+  from_verse: number | null;
+  to_verse: number | null;
+  /** 1-based verse to insert after (0 = before verse 1) for insert */
+  after_verse: number | null;
+  /** Approximate seconds in the singer recording for snippet playback */
+  approx_start: number | null;
+  approx_end: number | null;
+  proposed_verses: string[];
+  notes_he: string;
+}
+
+/** Layer 2 Gemini audio-vs-lyrics audit result */
+export interface LyricsAudit {
+  overall_match: "exact" | "minor_differences" | "major_mismatch" | "wrong_song";
+  summary_he: string;
+  /** 1-based verse numbers that match the recording accurately */
+  matching_verses: number[];
+  changes: LyricsAuditChange[];
+}
+
 export interface ArtistSuggestion {
   artist: string;
   matched_title?: string;

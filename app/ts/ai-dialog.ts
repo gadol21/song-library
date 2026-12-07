@@ -67,6 +67,12 @@ export function showAiProgress(message: string): void {
   $("ai-timing-modal").classList.add("active");
 }
 
+/** Updates the progress copy while an AI step transitions to a follow-up phase (keeps the elapsed timer running) */
+export function updateAiProgress(message: string, usual?: string): void {
+  $("ai-modal-progress-text").innerText = message;
+  if (usual !== undefined) $("ai-modal-usual").innerText = usual;
+}
+
 export function showAiResult(content: SafeHtml): void {
   clearInterval(aiTimerInterval);
   $("ai-modal-progress").hidden = true;
@@ -74,6 +80,12 @@ export function showAiResult(content: SafeHtml): void {
   result.innerHTML = content.value;
   result.hidden = false;
   $("ai-modal-close").hidden = false;
+}
+
+/** Closes the AI modal cleanly (used when auto-dismissing a clean timing run or handing off to the lyrics audit modal) */
+export function hideAiModal(): void {
+  clearInterval(aiTimerInterval);
+  $("ai-timing-modal").classList.remove("active");
 }
 
 /** The result of an AI call that failed */

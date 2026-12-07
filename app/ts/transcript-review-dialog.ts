@@ -1,6 +1,8 @@
 import { $, icon } from "./dom.ts";
 import { formatTime } from "./format.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
+import { hasActionableAudit } from "./lyrics-audit.ts";
+import { openLyricsAuditModal } from "./lyrics-audit-dialog.ts";
 import { playReviewClip, preloadSingerAudio, releaseSingerAudio, stopClipPlayback } from "./singer-clip-player.ts";
 import { studio } from "./state.ts";
 import { recordStudioChange } from "./studio-history.ts";
@@ -85,7 +87,7 @@ async function currentTranscript(): Promise<unknown> {
   }
 }
 
-/** Shows the button (and the banner when some heard words differ from the lyrics) when the song has a transcript */
+/** Shows the button (and reuses the single banner slot for either a pending AI lyrics audit or Scribe diffs) */
 export async function refreshTranscriptReview(forgetStored = false): Promise<void> {
   if (forgetStored) {
     fetched = null;
@@ -94,10 +96,31 @@ export async function refreshTranscriptReview(forgetStored = false): Promise<voi
   const transcript = await currentTranscript();
   const button = $("btn-review-transcript");
   const banner = $("transcript-banner");
+  const bannerBtn = $("btn-banner-review");
   const probe = transcript ? startReview(studio.verses, transcript) : null;
   const available = !!probe && probe.heard.length > 0 && probe.tokens.length > 0;
   button.hidden = !available;
+
+  // Pending AI lyrics audit takes priority in the single banner slot (never show two banners)
+  const pendingAudit = studio.pendingLyricsAudit;
+  if (pendingAudit && hasActionableAudit(pendingAudit.audit)) {
+    banner.hidden = false;
+    banner.classList.add("is-audit");
+    banner.dataset.mode = "audit";
+    $("transcript-banner-text").textContent = pendingAudit.audit.summary_he || "נראה שחלק מהמילים לא תואמות להקלטה. יש הצעות לתיקון ממתינות לאישור.";
+    bannerBtn.textContent = "הצג הצעות לתיקון";
+    return;
+  }
+  banner.classList.remove("is-audit");
+  delete banner.dataset.mode;
+  bannerBtn.textContent = "בדיקת התמלול";
+
   if (!available || !probe) {
+    banner.hidden = true;
+    return;
+  }
+  // When Forced Alignment already matched cleanly, suppress Scribe's false-alarm diff banner
+  if (studio.activeTimingSource === "forced_alignment" && studio.recommendedTimingSource === "forced_alignment") {
     banner.hidden = true;
     return;
   }
@@ -113,7 +136,13 @@ export async function refreshTranscriptReview(forgetStored = false): Promise<voi
 export function setupTranscriptReview(): void {
   const openDialog = () => void openTranscriptReview();
   $("btn-review-transcript").addEventListener("click", openDialog);
-  $("btn-banner-review").addEventListener("click", openDialog);
+  $("btn-banner-review").addEventListener("click", () => {
+    if ($("transcript-banner").dataset.mode === "audit") {
+      openLyricsAuditModal();
+    } else {
+      openDialog();
+    }
+  });
   $("tr-close").addEventListener("click", closeDialog);
   $("tr-cancel").addEventListener("click", closeDialog);
   $("tr-apply").addEventListener("click", applyAndClose);

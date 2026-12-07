@@ -2029,6 +2029,179 @@ fn evaluate_forced_alignment_inner(
     }
 }
 
+/// Maximum acceptable overall forced-alignment acoustic loss before flagging a likely lyrics/audio mismatch
+const MAX_FORCED_OVERALL_LOSS: f64 = 3.8;
+/// Per-verse median word loss above this indicates the verse was likely skipped or sung with different words
+const MAX_FORCED_VERSE_MEDIAN_LOSS: f64 = 4.0;
+/// Share of a verse's words that must be properly timed (not collapsed, bunched, or >6s stretched)
+const MIN_FORCED_VERSE_TIMED_SHARE: f64 = 0.75;
+
+/// Scribe-free health report derived purely from ElevenLabs Forced Alignment's own word timings and acoustic losses.
+/// Identifies when the written lyrics diverge from the recording (skipped verses, wrong version, altered lines).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForcedAlignmentHealth {
+    pub mismatch_detected: bool,
+    pub overall_loss: f64,
+    pub properly_timed: usize,
+    pub total_words: usize,
+    pub properly_timed_share: f64,
+    /// 0-based indices of verses whose timings or acoustic loss indicate a mismatch with the audio
+    pub flagged_verses: Vec<usize>,
+    /// Per-verse median word acoustic loss (0.0 if the verse has no aligned words or loss data)
+    pub verse_median_losses: Vec<f64>,
+}
+
+impl ForcedAlignmentHealth {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "mismatch_detected": self.mismatch_detected,
+            "overall_loss": py::round_to(self.overall_loss, 3),
+            "properly_timed": self.properly_timed,
+            "total_words": self.total_words,
+            "properly_timed_share": py::round_to(self.properly_timed_share, 3),
+            "flagged_verses": self.flagged_verses,
+            "verse_median_losses": self.verse_median_losses.iter().map(|&l| py::round_to(l, 3)).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// Diagnose whether Forced Alignment itself indicates that `verse_texts` do not match the recording, without relying on
+/// Scribe's transcription. Checks per-word duration sanity (collapsed <0.02s, bunched, or >6s stretched) and acoustic loss.
+pub fn diagnose_forced_alignment(
+    verse_texts: &[String],
+    forced: &crate::scribe::ForcedAlignment,
+) -> ForcedAlignmentHealth {
+    let verses: Vec<Vec<Vec<String>>> = verse_texts.iter().map(|t| split_verse(t)).collect();
+    let lyrics: Vec<String> = verses.iter().flatten().flatten().cloned().collect();
+    let verse_of: Vec<usize> = verses
+        .iter()
+        .enumerate()
+        .flat_map(|(v, verse)| std::iter::repeat_n(v, verse.iter().map(|l| l.len()).sum()))
+        .collect();
+    let total_words = lyrics.iter().filter(|w| has_letters(w)).count();
+    let verse_count = verses.len();
+    if total_words == 0 || forced.words.is_empty() {
+        return ForcedAlignmentHealth {
+            mismatch_detected: false,
+            overall_loss: forced.loss,
+            properly_timed: 0,
+            total_words,
+            properly_timed_share: 0.0,
+            flagged_verses: Vec::new(),
+            verse_median_losses: vec![0.0; verse_count],
+        };
+    }
+
+    // Track per-unit acoustic loss alongside the aligned units
+    let mut fa_units = Vec::with_capacity(forced.words.len());
+    let mut fa_unit_losses = Vec::with_capacity(forced.words.len());
+    for word in &forced.words {
+        let parts = units(&word.text);
+        if !has_letters(&word.text) {
+            if let Some(last) = fa_units.last_mut() {
+                let last_word: &mut Word = last;
+                last_word.text.push_str(&word.text);
+            }
+            continue;
+        }
+        let n = parts.len();
+        let span = word.end - word.start;
+        for (k, text) in parts.into_iter().enumerate() {
+            let (start, end) = (
+                word.start + span * k as f64 / n as f64,
+                word.start + span * (k + 1) as f64 / n as f64,
+            );
+            fa_units.push(Word { text, start, end });
+            fa_unit_losses.push(word.loss);
+        }
+    }
+
+    // Align raw units (including bunched) just to read per-verse acoustic losses even when a verse collapsed
+    let raw_sung: Vec<String> = fa_units.iter().map(|w| w.text.clone()).collect();
+    let raw_matched = align_verses_detailed(&raw_sung, &lyrics, &verse_of);
+
+    let fa_kept = drop_bunched(&fa_units);
+    let fa_sung: Vec<String> = fa_kept.iter().map(|&k| fa_units[k].text.clone()).collect();
+    let fa_matched = align_verses_detailed(&fa_sung, &lyrics, &verse_of);
+
+    let mut properly_timed = 0usize;
+    let mut last_start = f64::NEG_INFINITY;
+    let mut verse_total = vec![0usize; verse_count];
+    let mut verse_ok = vec![0usize; verse_count];
+    let mut verse_losses: Vec<Vec<f64>> = vec![Vec::new(); verse_count];
+
+    for (j, lyric) in lyrics.iter().enumerate() {
+        if !has_letters(lyric) {
+            continue;
+        }
+        let vi = verse_of[j];
+        verse_total[vi] += 1;
+        if let Some(rm) = raw_matched[j] {
+            let loss = fa_unit_losses[rm.first_heard()];
+            if loss.is_finite() {
+                verse_losses[vi].push(loss);
+            }
+        }
+        let Some(fa_m) = fa_matched[j] else {
+            continue;
+        };
+        let fa_word = &fa_units[fa_kept[fa_m.first_heard()]];
+        let fa_start = match_start_seconds(fa_m, &fa_units, &fa_kept);
+        let dur = fa_word.end - fa_word.start;
+        let min_dur = if lyric.chars().any(is_unspaced) {
+            MIN_UNSPACED_UNIT_DURATION_SECONDS
+        } else {
+            MIN_WORD_DURATION_SECONDS
+        };
+        let valid_time = fa_word.start.is_finite()
+            && fa_word.end.is_finite()
+            && fa_word.start >= 0.0
+            && dur >= min_dur
+            && dur <= MAX_WORD_DURATION_SECONDS
+            && fa_start >= last_start - 1e-6;
+        if valid_time {
+            properly_timed += 1;
+            verse_ok[vi] += 1;
+            last_start = fa_start;
+        }
+    }
+
+    let mut verse_median_losses = Vec::with_capacity(verse_count);
+    let mut flagged_verses = Vec::new();
+    for vi in 0..verse_count {
+        let losses = &mut verse_losses[vi];
+        losses.sort_by(|a, b| a.total_cmp(b));
+        let med = if losses.is_empty() {
+            0.0
+        } else {
+            losses[losses.len() / 2]
+        };
+        verse_median_losses.push(med);
+        if verse_total[vi] == 0 {
+            continue;
+        }
+        let v_share = verse_ok[vi] as f64 / verse_total[vi] as f64;
+        if v_share < MIN_FORCED_VERSE_TIMED_SHARE || med >= MAX_FORCED_VERSE_MEDIAN_LOSS {
+            flagged_verses.push(vi);
+        }
+    }
+
+    let properly_timed_share = properly_timed as f64 / total_words as f64;
+    let mismatch_detected = properly_timed_share < MIN_FORCED_PROPERLY_TIMED_SHARE
+        || forced.loss >= MAX_FORCED_OVERALL_LOSS
+        || !flagged_verses.is_empty();
+
+    ForcedAlignmentHealth {
+        mismatch_detected,
+        overall_loss: forced.loss,
+        properly_timed,
+        total_words,
+        properly_timed_share,
+        flagged_verses,
+        verse_median_losses,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2597,6 +2770,59 @@ mod tests {
         let wrong = evaluate_forced_alignment(&verses, &clean_fa, &wrong_scribe);
         assert!(!wrong.accepted, "{:?}", wrong);
         assert_eq!(wrong.reason, "too_few_scribe_anchors");
+    }
+
+    #[test]
+    fn diagnose_forced_alignment_flags_mismatched_verses_without_scribe() {
+        use crate::scribe::{AlignedWord, ForcedAlignment};
+
+        let verses = vec![
+            "one two three four five".to_string(),
+            "six seven eight nine ten".to_string(),
+            "eleven twelve thirteen fourteen fifteen".to_string(),
+        ];
+
+        // Clean alignment across all 3 verses -> no mismatch
+        let mut clean_words = Vec::new();
+        for (vi, v) in verses.iter().enumerate() {
+            for (wi, text) in v.split_whitespace().enumerate() {
+                let start = 1.0 + vi as f64 * 10.0 + wi as f64 * 0.5;
+                clean_words.push(AlignedWord {
+                    text: text.into(),
+                    start,
+                    end: start + 0.35,
+                    loss: 0.9,
+                });
+            }
+        }
+        let clean = ForcedAlignment {
+            words: clean_words.clone(),
+            loss: 0.9,
+            audio_seconds: 25.0,
+            raw: json!({}),
+        };
+        let ok = diagnose_forced_alignment(&verses, &clean);
+        assert!(!ok.mismatch_detected, "{:?}", ok);
+        assert!(ok.flagged_verses.is_empty());
+
+        // Verse 2 collapsed to 0.001s spikes with high loss (as when verse 2 wasn't sung)
+        let mut broken_words = clean_words.clone();
+        for w in &mut broken_words[5..10] {
+            w.start = 5.0;
+            w.end = 5.001;
+            w.loss = 8.5;
+        }
+        let broken = ForcedAlignment {
+            words: broken_words,
+            loss: 4.2,
+            audio_seconds: 25.0,
+            raw: json!({}),
+        };
+        let diag = diagnose_forced_alignment(&verses, &broken);
+        assert!(diag.mismatch_detected, "{:?}", diag);
+        assert_eq!(diag.flagged_verses, vec![1]);
+        assert!(diag.verse_median_losses[1] >= 8.0);
+        assert!(diag.verse_median_losses[0] < 1.5);
     }
 
     #[test]
