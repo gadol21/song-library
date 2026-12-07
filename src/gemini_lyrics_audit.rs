@@ -271,8 +271,8 @@ pub fn parse_audit_json(raw_text: &str, verse_count: usize) -> Result<LyricsAudi
                 })
                 .unwrap_or_default();
             let approx_start = opt_seconds(item.get("approx_start"));
-            let approx_end = opt_seconds(item.get("approx_end"))
-                .map(|e| approx_start.map_or(e, |s| e.max(s)));
+            let approx_end =
+                opt_seconds(item.get("approx_end")).map(|e| approx_start.map_or(e, |s| e.max(s)));
 
             match kind {
                 "replace" | "delete" => {
@@ -640,7 +640,10 @@ mod tests {
 
         assert_eq!(outcome.audit.overall_match, "major_mismatch");
         assert_eq!(outcome.audit.changes.len(), 1);
-        assert_eq!(outcome.audit.changes[0].proposed_verses, vec!["מילים נכונות"]);
+        assert_eq!(
+            outcome.audit.changes[0].proposed_verses,
+            vec!["מילים נכונות"]
+        );
         assert!(deleted.load(Ordering::SeqCst));
         assert!(outcome.cost["total_cost_usd"].as_f64().unwrap() > 0.0);
     }

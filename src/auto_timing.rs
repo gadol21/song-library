@@ -688,10 +688,7 @@ async fn time_song_at(
         }
         if let (Some(audit), Some(obj)) = (lyrics_audit.as_ref(), stored.as_object_mut()) {
             obj.insert("lyrics_audit".into(), json!(audit));
-            obj.insert(
-                "lyrics_audit_lyrics_sha256".into(),
-                json!(lyrics_sha256),
-            );
+            obj.insert("lyrics_audit_lyrics_sha256".into(), json!(lyrics_sha256));
         }
         extra.insert("transcript".into(), stored);
     }
@@ -951,8 +948,8 @@ mod tests {
             Some((&url, "test-key")),
             None,
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
 
         assert_eq!(out.get("timing_source"), Some(&json!("forced_alignment")));
         // "three" got its exact forced-alignment time 2.6 - 0.2 lead = 2.4
@@ -1048,8 +1045,8 @@ mod tests {
             Some((&url, "test-key")),
             None,
         )
-            .await
-            .unwrap();
+        .await
+        .unwrap();
         assert_eq!(out.get("timing_source"), Some(&json!("scribe")));
         assert_eq!(out["timings"][0]["start_time"], json!(0.8));
         // Even when Scribe was recommended, both versions remain available to switch between
@@ -1483,12 +1480,7 @@ mod tests {
         })
         .to_string();
 
-        let el_url = start_mock_elevenlabs(
-            scribe_body,
-            StatusCode::OK,
-            broken_forced_body,
-        )
-        .await;
+        let el_url = start_mock_elevenlabs(scribe_body, StatusCode::OK, broken_forced_body).await;
 
         let gemini_calls = Arc::new(AtomicUsize::new(0));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1562,7 +1554,10 @@ mod tests {
 
         assert_eq!(out["fa_health"]["mismatch_detected"], json!(true));
         assert_eq!(out["fa_health"]["flagged_verses"], json!([1]));
-        assert_eq!(out["lyrics_audit"]["overall_match"], json!("major_mismatch"));
+        assert_eq!(
+            out["lyrics_audit"]["overall_match"],
+            json!("major_mismatch")
+        );
         assert_eq!(out["lyrics_audit"]["changes"].as_array().unwrap().len(), 1);
         assert!(out.get("audit_cost").is_some());
         assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
@@ -1584,7 +1579,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(reused["lyrics_audit"]["overall_match"], json!("major_mismatch"));
+        assert_eq!(
+            reused["lyrics_audit"]["overall_match"],
+            json!("major_mismatch")
+        );
         assert!(reused.get("audit_cost").is_none());
         assert_eq!(gemini_calls.load(Ordering::SeqCst), 1);
     }
