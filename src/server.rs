@@ -789,34 +789,57 @@ async fn find_artists(Query(q): Query<ArtistLookupQuery>) -> Json<Value> {
     }))
 }
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let started = Instant::now();
     let body = parse_body(&body)?;
     let (title, artist) = (
         required_str(&body, "title")?,
         required_str(&body, "artist")?,
     );
-    gemini_lyrics::find_lyrics(&title, &artist)
-        .await
-        .map(dict_response)
-        .map_err(|e| bad_request(e.0))
+    let mut incurred_cost = None;
+    let res = gemini_lyrics::find_lyrics_with_cost(&title, &artist, &mut incurred_cost).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    telemetry::record_lyrics_search(
+        &title,
+        &artist,
+        elapsed_ms,
+        incurred_cost.as_ref(),
+        res.as_ref().map_err(|e| e.0.as_str()),
+    );
+    res.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let started = Instant::now();
     let body = parse_body(&body)?;
     let title = required_str(&body, "title")?;
+    let artist = optional_str(&body, "artist");
+    let lyrics = optional_str(&body, "lyrics");
+    let prompt = optional_str(&body, "prompt");
     // The text's color on the slide: the show's default unless the page says otherwise
     let text_color = Some(optional_str(&body, "text_color"))
         .filter(|c| crate::theme::is_hex_color(c))
         .unwrap_or_else(|| crate::theme::Theme::default().text_color);
-    gemini_background::generate_background(
+    let mut incurred_cost = None;
+    let res = gemini_background::generate_background_with_cost(
         &title,
-        &optional_str(&body, "artist"),
-        &optional_str(&body, "lyrics"),
-        &optional_str(&body, "prompt"),
+        &artist,
+        &lyrics,
+        &prompt,
         &text_color,
+        &mut incurred_cost,
     )
-    .await
-    .map(dict_response)
-    .map_err(|e| bad_request(e.0))
+    .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    telemetry::record_background_generation(
+        &title,
+        &artist,
+        !prompt.trim().is_empty(),
+        &text_color,
+        elapsed_ms,
+        incurred_cost.as_ref(),
+        res.as_ref().map_err(|e| e.0.as_str()),
+    );
+    res.map(dict_response).map_err(|e| bad_request(e.0))
 }
 
 async fn ai_find_singer(body: axum::body::Bytes) -> ApiResult<Json<Value>> {

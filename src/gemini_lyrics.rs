@@ -345,6 +345,16 @@ fn add_costs(mut total: Map<String, Value>, cost: &Map<String, Value>) -> Map<St
 
 /// Find a song's lyrics on the web. Returns {"lyrics", "source_url", "search_queries", "cost"}.
 pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>, GeminiError> {
+    find_lyrics_with_cost(title, artist, &mut None).await
+}
+
+/// Like [`find_lyrics`], also recording the Gemini cost incurred so far into `incurred_cost` even
+/// if a later step fails (e.g. no pages could be fetched or no lyrics were extracted).
+pub async fn find_lyrics_with_cost(
+    title: &str,
+    artist: &str,
+    incurred_cost: &mut Option<Map<String, Value>>,
+) -> Result<Map<String, Value>, GeminiError> {
     let (title, artist) = (py::strip(title), py::strip(artist));
     if title.is_empty() || artist.is_empty() {
         return Err(GeminiError(
@@ -353,6 +363,18 @@ pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>
     }
     let client = Client::new(gemini::api_key()?);
     let found = search_pages(&client, title, artist).await?;
+    // List price, shown struck through and left out of the total: we assume the free monthly allowance is never used up
+    let search_cost = found.queries.len() as f64 * SEARCH_PRICE_PER_1000 / 1000.0;
+    let attach_search = |cost: &mut Map<String, Value>| {
+        cost.insert("search_query_count".into(), json!(found.queries.len()));
+        cost.insert("search_price_per_1000".into(), json!(SEARCH_PRICE_PER_1000));
+        cost.insert("search_free_per_month".into(), json!(SEARCH_FREE_PER_MONTH));
+        cost.insert("search_cost_usd".into(), json!(search_cost));
+    };
+    let mut partial = found.cost.clone();
+    attach_search(&mut partial);
+    *incurred_cost = Some(partial);
+
     let pages = fetch_pages(&found.links).await;
     log::info(&format!(
         "find_lyrics: {:?} by {:?}: search found {} links, read {} pages: {:?}",
@@ -368,20 +390,15 @@ pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>
         ));
     }
     let result = extract_lyrics(&client, title, artist, &pages).await?;
+    let mut cost = add_costs(found.cost, &result.cost);
+    attach_search(&mut cost);
+    *incurred_cost = Some(cost.clone());
     if result.lyrics.is_empty() {
         return Err(GeminiError(
             "לא נמצאו מילים לשיר הזה בדפים שנמצאו. בדוק את שם השיר והאמן, או הדבק את המילים ידנית."
                 .into(),
         ));
     }
-
-    let mut cost = add_costs(found.cost, &result.cost);
-    // List price, shown struck through and left out of the total: we assume the free monthly allowance is never used up
-    let search_cost = found.queries.len() as f64 * SEARCH_PRICE_PER_1000 / 1000.0;
-    cost.insert("search_query_count".into(), json!(found.queries.len()));
-    cost.insert("search_price_per_1000".into(), json!(SEARCH_PRICE_PER_1000));
-    cost.insert("search_free_per_month".into(), json!(SEARCH_FREE_PER_MONTH));
-    cost.insert("search_cost_usd".into(), json!(search_cost));
 
     let mut out = Map::new();
     out.insert("lyrics".into(), json!(result.lyrics));
