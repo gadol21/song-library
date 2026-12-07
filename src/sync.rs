@@ -144,9 +144,15 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
             .collect()
     };
     let (kc, sc) = (coarse(&k), coarse(&s));
-    let steps_per_second = (RATE as usize / HOP / COARSE_FACTOR) as f64;
-    let max_lag = (MAX_SHIFT_SECONDS * steps_per_second) as i64;
-    let min_overlap = (20.0 * steps_per_second) as usize;
+    let per_second = RATE as usize / HOP;
+    let steps_per_second = (per_second / COARSE_FACTOR) as f64;
+    let k_secs = k.len() as f64 / per_second as f64;
+    let s_secs = s.len() as f64 / per_second as f64;
+    // Allow larger offsets when one track was cut much shorter than the other (e.g. >60s cut off the start)
+    let max_shift = MAX_SHIFT_SECONDS.max((s_secs - k_secs).abs() + 15.0);
+    let max_lag = (max_shift * steps_per_second) as i64;
+    let min_overlap_secs = 20.0_f64.min((k_secs.min(s_secs) * 0.7).max(4.0));
+    let min_overlap = (min_overlap_secs * steps_per_second) as usize;
     let best_coarse = (-max_lag..=max_lag)
         .filter_map(|lag| correlation(&kc, &sc, lag, min_overlap).map(|c| (c, lag)))
         .max_by(|a, b| a.0.total_cmp(&b.0))?
@@ -160,11 +166,11 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
         .1;
 
     // Check stretch by stretch whether the same shift holds (a karaoke track at another tempo would drift)
-    let per_second = RATE as usize / HOP;
-    let (win, stride) = (15 * per_second, 10 * per_second);
+    let win = (15 * per_second).min(k.len());
+    let stride = (10 * per_second).min((win / 2).max(1));
     let (mut agree, mut total) = (0, 0);
     let mut at = 0;
-    while at + win <= k.len() {
+    while win >= 4 * per_second && at + win <= k.len() {
         let piece = &k[at..at + win];
         let local = (best - per_second as i64 / 2..=best + per_second as i64 / 2)
             .filter_map(|lag| {
@@ -270,6 +276,31 @@ mod tests {
         let times: Vec<f64> = (0..80).map(|i| 0.2 + i as f64 * 0.5).collect(); // 120 BPM
         let bpm = estimate_bpm(&clicks(&times, 42.0)).unwrap();
         assert!((bpm - 120.0).abs() < 1.5, "{}", bpm);
+    }
+
+    #[test]
+    fn finds_the_shift_when_karaoke_was_cut_deep_into_the_song() {
+        let mut times = Vec::new();
+        let mut t = 0.3;
+        let mut n = 7u32;
+        while t < 150.0 {
+            times.push(t);
+            n = n.wrapping_mul(1103515245).wrapping_add(12345);
+            t += 0.2 + (n >> 16) as f64 % 600.0 / 1000.0;
+        }
+        let singer = clicks(&times, 155.0);
+        // Karaoke kept only [75s, 130s] of the song
+        let karaoke = clicks(
+            &times
+                .iter()
+                .filter(|&&t| (75.0..=130.0).contains(&t))
+                .map(|&t| t - 75.0)
+                .collect::<Vec<_>>(),
+            55.0,
+        );
+        let sync = find_offset(&karaoke, &singer).unwrap();
+        assert!((sync.offset - 75.0).abs() < 0.015, "{:?}", sync);
+        assert!(sync.agreement > 0.8, "{:?}", sync);
     }
 
     #[test]

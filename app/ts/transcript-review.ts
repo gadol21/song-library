@@ -1,4 +1,5 @@
 import { round2 } from "./format.ts";
+import type { ForcedAlignmentQuality, TimingSource } from "./timing-results.ts";
 import type { Line, Verse } from "./types.ts";
 import { refreshWordTimes, WORD_GAP } from "./words.ts";
 
@@ -833,4 +834,41 @@ export function applyReview(verses: Verse[], review: Review): number[] {
     if (verse.end_time > next.start_time! - 0.1) verse.end_time = round2(Math.max(lastStart + 0.1, next.start_time! - 0.1));
   });
   return changedText;
+}
+
+export interface TranscriptDiffBannerContext {
+  available: boolean;
+  differingWords: number;
+  transcriptFresh: boolean;
+  activeTimingSource: TimingSource | null;
+  recommendedTimingSource: TimingSource | null;
+  forcedAlignmentQuality: Pick<ForcedAlignmentQuality, "accepted" | "level"> | null;
+}
+
+/**
+ * True when Forced Alignment is good/accepted and currently chosen, so Scribe's word-diff
+ * warning banner does not need to be shown.
+ */
+export function isGoodForcedAlignmentChosen(
+  activeTimingSource: TimingSource | null,
+  recommendedTimingSource: TimingSource | null,
+  forcedAlignmentQuality: Pick<ForcedAlignmentQuality, "accepted" | "level"> | null | undefined,
+): boolean {
+  if (activeTimingSource !== "forced_alignment") return false;
+  if (forcedAlignmentQuality) {
+    return forcedAlignmentQuality.accepted && forcedAlignmentQuality.level !== "poor";
+  }
+  return recommendedTimingSource === "forced_alignment";
+}
+
+/**
+ * True when the Scribe word-diff warning banner ("X מתוך Y המילים שהתמלול שמע שונות ממה שכתבת...")
+ * should be shown. Suppressed whenever good/accepted Forced Alignment is chosen.
+ */
+export function shouldShowTranscriptDiffBanner(ctx: TranscriptDiffBannerContext): boolean {
+  if (!ctx.available || ctx.differingWords <= 0 || !ctx.transcriptFresh) return false;
+  if (isGoodForcedAlignmentChosen(ctx.activeTimingSource, ctx.recommendedTimingSource, ctx.forcedAlignmentQuality)) {
+    return false;
+  }
+  return true;
 }

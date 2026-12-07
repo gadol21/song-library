@@ -614,6 +614,11 @@
               </button>
               <input type="range" id="audio-scrubber" class="range" min="0" max="100" value="0" step="0.1" aria-label="מיקום בשיר">
               <div class="time-display" id="audio-time-display">00:00.0 / 00:00.0</div>
+              <div class="playback-speed" id="studio-speed" role="group" aria-label="מהירות השמעה" title="מהירות השמעה">
+                <button type="button" class="speed-btn active" data-speed="1" aria-pressed="true">1×</button>
+                <button type="button" class="speed-btn" data-speed="1.5" aria-pressed="false">1.5×</button>
+                <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
+              </div>
             </div>
 
             <button class="tap-button" id="btn-tap-sync">
@@ -856,6 +861,11 @@
       </div>
 
       <div class="fs-toggles">
+        <div class="playback-speed playback-speed-dark" id="fs-speed" role="group" aria-label="מהירות השמעה" title="מהירות השמעה">
+          <button type="button" class="speed-btn active" data-speed="1" aria-pressed="true">1×</button>
+          <button type="button" class="speed-btn" data-speed="1.5" aria-pressed="false">1.5×</button>
+          <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
+        </div>
         <button class="fs-pill-btn" id="fs-toggle-autosync" title="סנכרון שקופיות אוטומטי לפי המוזיקה">
           <span id="fs-autosync-dot" class="status-dot on"></span>
           <span id="fs-autosync-label">סנכרון מוזיקה: פועל</span>
@@ -887,8 +897,15 @@
         <div class="stage-preview-lyrics" id="modal-preview-lyrics"></div>
       </div>
 
-      <audio id="modal-audio" controls class="modal-audio"></audio>
       <video id="modal-video" class="modal-video" controls playsinline hidden></video>
+      <div class="modal-player-bar">
+        <audio id="modal-audio" controls class="modal-audio"></audio>
+        <div class="playback-speed" id="modal-speed" role="group" aria-label="מהירות השמעה" title="מהירות השמעה">
+          <button type="button" class="speed-btn active" data-speed="1" aria-pressed="true">1×</button>
+          <button type="button" class="speed-btn" data-speed="1.5" aria-pressed="false">1.5×</button>
+          <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
+        </div>
+      </div>
 
       <div class="modal-footer modal-export-row">
         <button class="btn btn-secondary" id="modal-export-pptx">

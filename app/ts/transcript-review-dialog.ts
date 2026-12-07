@@ -25,6 +25,7 @@ import {
   linkWithNext,
   placed,
   removeAddedGroup,
+  shouldShowTranscriptDiffBanner,
   startReview,
   takeToken,
   tokenStarts,
@@ -54,6 +55,7 @@ let bulkModeManual = false;
 /** the transcript of the saved song, fetched once */
 let fetched: { songId: string; data: unknown } | null = null;
 let reviewOffsetSeconds = 0;
+let refreshSeq = 0;
 
 function exitPickMode(): void {
   pickMode = false;
@@ -90,11 +92,13 @@ async function currentTranscript(): Promise<unknown> {
 
 /** Shows the button (and reuses the single banner slot for either a pending AI lyrics audit or Scribe diffs) */
 export async function refreshTranscriptReview(forgetStored = false): Promise<void> {
+  const seq = ++refreshSeq;
   if (forgetStored) {
     fetched = null;
     releaseSingerAudio();
   }
   const transcript = await currentTranscript();
+  if (seq !== refreshSeq) return;
   const button = $("btn-review-transcript");
   const banner = $("transcript-banner");
   const bannerBtn = $("btn-banner-review");
@@ -120,18 +124,23 @@ export async function refreshTranscriptReview(forgetStored = false): Promise<voi
     banner.hidden = true;
     return;
   }
-  // When Forced Alignment already matched cleanly, suppress Scribe's false-alarm diff banner
-  if (studio.activeTimingSource === "forced_alignment" && studio.recommendedTimingSource === "forced_alignment") {
-    banner.hidden = true;
-    return;
-  }
   const differing = placed(probe)
     .filter((p) => p.status === "fix")
     .reduce((n, p) => n + p.group.heard, 0);
-  // The banner is for a transcript that was just made in this session and not yet reviewed; the button is always there
-  banner.hidden = differing === 0 || !studio.transcriptFresh;
-  $("transcript-banner-text").textContent =
-    `${differing} מתוך ${probe.heard.length} המילים שהתמלול שמע שונות ממה שכתבת. הזמנים נראים תקינים, אפשר לתקן רק את המילים.`;
+  // The banner is for a transcript that was just made in this session and not yet reviewed; suppressed when good Forced Alignment is chosen
+  const showBanner = shouldShowTranscriptDiffBanner({
+    available,
+    differingWords: differing,
+    transcriptFresh: studio.transcriptFresh,
+    activeTimingSource: studio.activeTimingSource,
+    recommendedTimingSource: studio.recommendedTimingSource,
+    forcedAlignmentQuality: studio.forcedAlignmentQuality,
+  });
+  banner.hidden = !showBanner;
+  if (showBanner) {
+    $("transcript-banner-text").textContent =
+      `${differing} מתוך ${probe.heard.length} המילים שהתמלול שמע שונות ממה שכתבת. הזמנים נראים תקינים, אפשר לתקן רק את המילים.`;
+  }
 }
 
 export function setupTranscriptReview(): void {

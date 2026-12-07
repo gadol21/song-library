@@ -1208,6 +1208,15 @@ export function setupSingerRecording(): void {
   updateAudioUi();
 }
 
+/** Clears any in-memory preview blob so the next updateRecordingUi reloads the cut recording from the server */
+export function reloadRecordingPreviewFromServer(): void {
+  pausePreviewPlayers();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  loadedPreviewSongKey = null;
+  syncedKaraokeSrc = "";
+}
+
 /** Called when the studio opens another song or starts a new one */
 export function resetRecordingUi(): void {
   session?.finish(false);

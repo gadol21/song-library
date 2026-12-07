@@ -32,12 +32,14 @@ import {
   updateTimingHint,
   updateTimingLock,
 } from "./studio-audio.ts";
+import { cutToSave } from "./studio-cut.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
-import { scheduleSongSave } from "./studio-song.ts";
+import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
+import { isGoodForcedAlignmentChosen } from "./transcript-review.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import {
   applyRetiming,
@@ -228,11 +230,6 @@ async function runAiTiming(
     if (data.attempt_id) {
       studio.lastTimingAttemptId = data.attempt_id;
     }
-    if (data.transcript) {
-      studio.transcript = data.transcript;
-      studio.transcriptFresh = true;
-      updateTimingHint();
-    }
     const notes = [...data.warnings];
     const edited = studio.verses.length !== sentTexts.length || studio.verses.some((v, i) => v.text !== sentTexts[i]);
     let timed = 0;
@@ -253,6 +250,12 @@ async function runAiTiming(
     } else {
       notes.push("המילים שונו בזמן התזמון, ולכן התוצאה לא הוחלה");
       clearTimingVersions();
+    }
+    if (data.transcript) {
+      studio.transcript = data.transcript;
+      const faChosen = !edited && isGoodForcedAlignmentChosen(data.timing_source ?? null, data.timing_source ?? null, data.forced_alignment_quality ?? null);
+      studio.transcriptFresh = !edited && !faChosen;
+      updateTimingHint();
     }
     if (timed > 0) {
       studio.timingNeeded = false;
@@ -448,13 +451,21 @@ function timingPrerequisitesMissing(): boolean {
   return false;
 }
 
-function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
+async function autoTimeWords(skipConfirm = false): Promise<void> {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
     return;
   }
   if (timingPrerequisitesMissing()) return;
+  if (cutToSave()) {
+    if (studio.convertingVideoSong) {
+      showToast('לחץ קודם "החל חיתוך" או בטל את החיתוך לפני התזמון האוטומטי', "error");
+      return;
+    }
+    const saved = await saveCurrentSong(false, { applyCut: true, validate: false });
+    if (!saved) return;
+  }
   if (!skipConfirm) {
     const verseTexts = studio.verses.map((v) => v.text);
     const minified = findMinifiedVerses(verseTexts);

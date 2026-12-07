@@ -4,6 +4,8 @@ import { exportSongPptx, exportSongVideo } from "./exports.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
 import { textDirection } from "./format.ts";
 import { html, setHtml } from "./html.ts";
+import { setupPlaybackSpeed } from "./playback-speed.ts";
+import type { SpeedController } from "./playback-speed.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
 import { forgetPreviewText, renderWordFill, setPreviewText } from "./studio-preview.ts";
 import type { WordFillCache } from "./studio-preview.ts";
@@ -23,8 +25,10 @@ interface ModalPlayer {
 
 // The library player's lyrics box shows the song's own colors (as the live stage does); without them, the default panel
 let modalPlayer: ModalPlayer | null = null;
+let modalSpeed: SpeedController | null = null;
 
 export function setupPreviewModal(): void {
+  modalSpeed = setupPlaybackSpeed($("modal-speed"), () => [$("modal-audio"), $("modal-video")]);
   $("modal-close-btn").addEventListener("click", () => {
     const modal = $("preview-modal");
     setModalFullscreen(false);
@@ -52,6 +56,7 @@ export function openPreviewModal(song: Song): void {
   forgetPreviewText(lyricsBox);
   lyricsBox.setAttribute("dir", song.verses && song.verses.length > 0 && textDirection(song.verses[0]!.text) === "rtl" ? "rtl" : "ltr");
   setModalFullscreenLabel(false);
+  modalSpeed?.setSpeed(1);
 
   // An imported karaoke video is played as the video it is; our songs show their lyrics with the audio
   const videoSong = isVideoSong(song);

@@ -133,6 +133,7 @@ export interface DomIds {
   "fs-prev-song": HTMLButtonElement;
   "fs-restart-song": HTMLButtonElement;
   "fs-song-title": HTMLSpanElement;
+  "fs-speed": HTMLDivElement;
   "fs-timeline-scrubber": HTMLInputElement;
   "fs-toggle-autosync": HTMLButtonElement;
   "fs-verse-index": HTMLSpanElement;
@@ -173,6 +174,7 @@ export interface DomIds {
   "modal-preview-lyrics": HTMLDivElement;
   "modal-song-artist": HTMLDivElement;
   "modal-song-title": HTMLHeadingElement;
+  "modal-speed": HTMLDivElement;
   "modal-video": HTMLVideoElement;
   "perf-count": HTMLElement;
   "perf-date": HTMLInputElement;
@@ -260,6 +262,7 @@ export interface DomIds {
   "stage-preview-title": HTMLDivElement;
   "studio-audio": HTMLAudioElement;
   "studio-save-status": HTMLSpanElement;
+  "studio-speed": HTMLDivElement;
   "studio-timing-error": HTMLDivElement;
   "tab-library": HTMLElement;
   "tab-setlist": HTMLElement;
