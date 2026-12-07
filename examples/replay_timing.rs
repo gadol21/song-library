@@ -38,12 +38,19 @@ async fn fetch_from_axiom(
         "['{}'] | where attempt_id == \"{}\" | sort by _time asc",
         dataset, safe_id
     );
+    let trimmed = base_url.trim_end_matches('/');
+    let after_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let query_url = if after_scheme.eq_ignore_ascii_case("api.axiom.co") {
+        format!("{}/v1/datasets/_apl?format=legacy", trimmed)
+    } else {
+        format!("{}/v1/query/_apl?format=legacy", trimmed)
+    };
     let client = reqwest::Client::new();
     let resp = client
-        .post(format!(
-            "{}/v1/datasets/_apl?format=legacy",
-            base_url.trim_end_matches('/')
-        ))
+        .post(query_url)
         .header("Authorization", format!("Bearer {}", token))
         .header("Content-Type", "application/json")
         .body(json!({ "apl": apl }).to_string())
@@ -332,9 +339,11 @@ async fn main() {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "singalong-timing".into());
     let base_url = std::env::var("SINGALONG_TELEMETRY_URL")
+        .or_else(|_| std::env::var("SINGALONG_AXIOM_URL"))
+        .or_else(|_| std::env::var("AXIOM_EDGE_URL"))
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "https://api.axiom.co".into());
+        .unwrap_or_else(|| "https://eu-central-1.aws.edge.axiom.co".into());
 
     let events = fetch_from_axiom(&id, &dataset, token.trim(), &base_url)
         .await

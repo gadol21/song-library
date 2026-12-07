@@ -29,7 +29,7 @@ use tokio::sync::Notify;
 use crate::{config, log};
 
 const SCHEMA_VERSION: u32 = 1;
-const DEFAULT_AXIOM_URL: &str = "https://api.axiom.co";
+const DEFAULT_AXIOM_URL: &str = "https://eu-central-1.aws.edge.axiom.co";
 const DEFAULT_DATASET: &str = "singalong-timing";
 /// Above this byte length, a serialized JSON field is stored gzipped+base64 in its `*_gz_b64` sibling column
 /// so we stay comfortably under Axiom's 1 MB per-field limit.
@@ -65,12 +65,24 @@ pub struct EndpointConfig {
 }
 
 impl EndpointConfig {
+    /// Resolve the Axiom ingest URL:
+    /// - If `base_url` already carries an explicit path (e.g. `https://eu-central-1.aws.edge.axiom.co/v1/ingest/singalong-timing`), use it as-is.
+    /// - If `base_url` is the legacy `api.axiom.co` host, use `/v1/datasets/{dataset}/ingest`.
+    /// - Otherwise (Axiom regional edge hosts like `eu-central-1.aws.edge.axiom.co` and local mock servers), use `/v1/ingest/{dataset}`.
     pub fn ingest_url(&self) -> String {
-        format!(
-            "{}/v1/datasets/{}/ingest",
-            self.base_url.trim_end_matches('/'),
-            self.dataset
-        )
+        let trimmed = self.base_url.trim_end_matches('/');
+        let after_scheme = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .unwrap_or(trimmed);
+        if after_scheme.contains('/') {
+            return trimmed.to_string();
+        }
+        if after_scheme.eq_ignore_ascii_case("api.axiom.co") {
+            format!("{}/v1/datasets/{}/ingest", trimmed, self.dataset)
+        } else {
+            format!("{}/v1/ingest/{}", trimmed, self.dataset)
+        }
     }
 }
 
@@ -124,8 +136,18 @@ fn resolve_config_inner() -> Option<EndpointConfig> {
                 .map(String::from)
         })
         .unwrap_or_else(|| DEFAULT_DATASET.to_string());
-    let base_url = env_non_empty(&["SINGALONG_TELEMETRY_URL"])
-        .unwrap_or_else(|| DEFAULT_AXIOM_URL.to_string());
+    let base_url = env_non_empty(&[
+        "SINGALONG_TELEMETRY_URL",
+        "SINGALONG_AXIOM_URL",
+        "AXIOM_EDGE_URL",
+    ])
+    .or_else(|| {
+        option_env!("SINGALONG_AXIOM_URL")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    })
+    .unwrap_or_else(|| DEFAULT_AXIOM_URL.to_string());
     Some(EndpointConfig {
         base_url,
         dataset,
@@ -1086,7 +1108,7 @@ mod tests {
         let received: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
         let captured = received.clone();
         let app = Router::new().route(
-            "/v1/datasets/{dataset}/ingest",
+            "/v1/ingest/{dataset}",
             post(move |headers: HeaderMap, body: Bytes| {
                 let captured = captured.clone();
                 async move {
@@ -1148,5 +1170,38 @@ mod tests {
         assert!(!p1.exists());
         assert!(p2.exists());
         assert!(p3.exists());
+    }
+
+    #[test]
+    fn ingest_url_matches_eu_edge_full_url_and_legacy_host() {
+        let eu = EndpointConfig {
+            base_url: DEFAULT_AXIOM_URL.into(),
+            dataset: DEFAULT_DATASET.into(),
+            token: "xaat-x".into(),
+        };
+        assert_eq!(
+            eu.ingest_url(),
+            "https://eu-central-1.aws.edge.axiom.co/v1/ingest/singalong-timing"
+        );
+
+        let explicit = EndpointConfig {
+            base_url: "https://eu-central-1.aws.edge.axiom.co/v1/ingest/custom-ds/".into(),
+            dataset: "ignored".into(),
+            token: "xaat-x".into(),
+        };
+        assert_eq!(
+            explicit.ingest_url(),
+            "https://eu-central-1.aws.edge.axiom.co/v1/ingest/custom-ds"
+        );
+
+        let legacy = EndpointConfig {
+            base_url: "https://api.axiom.co".into(),
+            dataset: "singalong-timing".into(),
+            token: "xaat-x".into(),
+        };
+        assert_eq!(
+            legacy.ingest_url(),
+            "https://api.axiom.co/v1/datasets/singalong-timing/ingest"
+        );
     }
 }

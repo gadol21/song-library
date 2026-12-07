@@ -30,6 +30,7 @@ fn emit_build_info() {
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_TOKEN");
     println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_DATASET");
+    println!("cargo:rerun-if-env-changed=SINGALONG_AXIOM_URL");
     if Path::new(".git/HEAD").exists() {
         println!("cargo:rerun-if-changed=.git/HEAD");
     }

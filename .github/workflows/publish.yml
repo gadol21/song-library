@@ -5,6 +5,7 @@
 # Optional telemetry secrets (baked into the release exe for automatic word-timing telemetry to Axiom):
 #   AXIOM_INGEST_TOKEN   write-only Axiom API token (scoped to Ingest on the telemetry dataset)
 #   AXIOM_DATASET        Axiom dataset name (defaults to singalong-timing if unset)
+#   AXIOM_EDGE_URL       Axiom edge base URL (defaults to https://eu-central-1.aws.edge.axiom.co if unset)
 # The read URL used to check the upload is the one embedded in the exe (UPDATE_URL in src/update.rs).
 name: Publish
 
@@ -37,6 +38,7 @@ jobs:
         env:
           SINGALONG_AXIOM_TOKEN: ${{ secrets.AXIOM_INGEST_TOKEN }}
           SINGALONG_AXIOM_DATASET: ${{ secrets.AXIOM_DATASET }}
+          SINGALONG_AXIOM_URL: ${{ secrets.AXIOM_EDGE_URL }}
         run: cargo build --release
 
       - name: Upload to the bucket
