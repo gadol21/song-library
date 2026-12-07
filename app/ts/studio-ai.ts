@@ -7,6 +7,7 @@ import {
   hideAiModal,
   renderAiCost,
   renderAiWarnings,
+  renderForcedAlignmentQuality,
   renderTranscriptionUsage,
   setAiDialogText,
   showAiError,
@@ -30,13 +31,23 @@ import {
   updateTimingHint,
   updateTimingLock,
 } from "./studio-audio.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
-import { updateSongThemeUi } from "./studio-theme.ts";
+import { maybeAutoGenerateBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { openForcedAlignmentReview, refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import { applyRetiming, applyTimings, insertSuggestedRepeats, positionAfterInsertions } from "./timing-results.ts";
-import type { SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
+import {
+  applyRetiming,
+  applyTimings,
+  expandMinifiedVerses,
+  findMinifiedVerses,
+  formatQualitySummary,
+  insertSuggestedRepeats,
+  positionAfterInsertions,
+} from "./timing-results.ts";
+import type { ForcedAlignmentQuality, SuggestedRepeat, TimingSource, TimingVersions, VerseTiming } from "./timing-results.ts";
 import { showToast } from "./toast.ts";
 import type { AiCost, ForcedAlignmentHealth, FoundVideo, Line, LyricsAudit, TranscriptionUsage, Verse } from "./types.ts";
 import { syncVersesFromLyrics } from "./verse-sync.ts";
@@ -57,11 +68,13 @@ interface TimingResponse {
   suggested_repeats?: SuggestedRepeat[];
   transcript?: unknown;
   reused_transcript?: boolean;
+  reused_scribe?: boolean;
   timing_source?: TimingSource;
   timing_versions?: TimingVersions;
   fa_health?: ForcedAlignmentHealth;
   lyrics_audit?: LyricsAudit;
   audit_cost?: AiCost;
+  forced_alignment_quality?: ForcedAlignmentQuality;
   usage?: TranscriptionUsage;
   cost?: AiCost;
 }
@@ -71,23 +84,32 @@ let pendingRepeats: { sentTexts: string[]; items: SuggestedRepeat[] } | null = n
 
 function renderSuggestedRepeats(repeats: readonly SuggestedRepeat[]): SafeHtml {
   if (!repeats.length) return NO_HTML;
+  const hasExpand = repeats.some((r) => r.replace_verse !== undefined && r.replace_verse !== null);
+  const allExpand = repeats.every((r) => r.replace_verse !== undefined && r.replace_verse !== null);
+  const title = allExpand
+    ? "נמצאו בתים מקוצרים שהמשכם נשמע בהקלטה (המילים לא שונו):"
+    : hasExpand
+      ? "נשמעו בהקלטה חזרות או המשכים של בתים מקוצרים שאינם כתובים במילים (המילים לא שונו):"
+      : "נשמעו בהקלטה חזרות שאינן כתובות במילים (המילים לא שונו):";
+  const allLabel = hasExpand ? `החל הכל (${repeats.length})` : `הוסף הכל (${repeats.length})`;
   const addAll =
     repeats.length > 1
-      ? html`<button type="button" class="btn btn-sm btn-secondary" data-add-repeat="all">${icon("plus")}<span>הוסף הכל (${repeats.length})</span></button>`
+      ? html`<button type="button" class="btn btn-sm btn-secondary" data-add-repeat="all">${icon("plus")}<span>${allLabel}</span></button>`
       : "";
   return html`
     <div class="ai-repeat-suggestions">
       <div class="ai-repeat-head">
-        <div class="ai-repeat-title">${icon("alert")}<span>נשמעו בהקלטה חזרות שאינן כתובות במילים (המילים לא שונו):</span></div>
+        <div class="ai-repeat-title">${icon("alert")}<span>${title}</span></div>
         ${addAll}
       </div>
-      ${repeats.map(
-        (r, i) => html`
+      ${repeats.map((r, i) => {
+        const isExpand = r.replace_verse !== undefined && r.replace_verse !== null;
+        return html`
           <div class="ai-repeat-item">
             <span>${r.message}</span>
-            <button type="button" class="btn btn-sm btn-secondary" data-add-repeat="${i}">${icon("plus")}<span>הוסף</span></button>
-          </div>`,
-      )}
+            <button type="button" class="btn btn-sm btn-secondary" data-add-repeat="${i}">${icon("plus")}<span>${isExpand ? "הרחב" : "הוסף"}</span></button>
+          </div>`;
+      })}
       <small class="ai-repeat-hint">אם מדובר בתמלול שגוי, התעלם מהצעה זו — המילים שלך נשארו כפי שכתבת.</small>
     </div>`;
 }
@@ -99,11 +121,14 @@ const TIMING_SOURCE_LABELS: Record<TimingSource, string> = {
 
 /** Clears the cached alternative timing versions and any stale lyrics audit (e.g. when audio, lyrics, or song changes) */
 export function clearTimingVersions(): void {
+  const hadQuality = studio.forcedAlignmentQuality !== null;
   studio.timingVersions = null;
   studio.activeTimingSource = null;
   studio.recommendedTimingSource = null;
   studio.pendingLyricsAudit = null;
+  studio.forcedAlignmentQuality = null;
   updateTimingSourceUi();
+  if (hadQuality) renderVersesList();
 }
 
 /** Shows the Forced Alignment / Scribe switcher bar whenever both versions are available */
@@ -112,7 +137,13 @@ export function updateTimingSourceUi(): void {
   const versions = studio.timingVersions;
   const available = !!(versions?.forced_alignment && versions?.scribe && studio.activeTimingSource);
   bar.hidden = !available;
-  if (!available) return;
+  const pill = $("timing-quality-pill");
+  const reviewBtn = $("btn-review-alignment");
+  reviewBtn.hidden = !studio.forcedAlignmentQuality;
+  if (!available) {
+    pill.hidden = true;
+    return;
+  }
   const active = studio.activeTimingSource!;
   const forcedBtn = $("btn-source-forced");
   const scribeBtn = $("btn-source-scribe");
@@ -120,6 +151,16 @@ export function updateTimingSourceUi(): void {
   forcedBtn.setAttribute("aria-pressed", String(active === "forced_alignment"));
   scribeBtn.classList.toggle("active", active === "scribe");
   scribeBtn.setAttribute("aria-pressed", String(active === "scribe"));
+  const quality = studio.forcedAlignmentQuality;
+  if (quality) {
+    const summary = formatQualitySummary(quality);
+    pill.hidden = false;
+    pill.className = `timing-quality-pill ${summary.level} clickable`;
+    pill.textContent = summary.label;
+    pill.title = `${summary.detail} (לחץ לבדיקת התאמה אוטומטית)`;
+  } else {
+    pill.hidden = true;
+  }
   const rec = studio.recommendedTimingSource;
   $("timing-source-note").textContent = rec ? `מומלץ אוטומטית: ${TIMING_SOURCE_LABELS[rec]}` : "";
 }
@@ -144,6 +185,7 @@ function switchTimingSource(source: TimingSource): void {
   updateLivePreview($("studio-audio").currentTime);
   updateTimingSourceUi();
   void refreshTranscriptReview();
+  recordStudioChange();
   scheduleSongSave(true);
   showToast(`הוחלף לתזמון לפי ${TIMING_SOURCE_LABELS[source]}`, "info");
 }
@@ -188,10 +230,12 @@ async function runAiTiming(
         studio.timingVersions = data.timing_versions;
         studio.activeTimingSource = data.timing_source ?? "scribe";
         studio.recommendedTimingSource = studio.activeTimingSource;
+        studio.forcedAlignmentQuality = data.forced_alignment_quality ?? null;
       } else {
         studio.timingVersions = null;
         studio.activeTimingSource = null;
         studio.recommendedTimingSource = null;
+        studio.forcedAlignmentQuality = null;
       }
       updateTimingSourceUi();
     } else {
@@ -210,6 +254,8 @@ async function runAiTiming(
     const hasAudit = !edited && hasActionableAudit(data.lyrics_audit);
     studio.pendingLyricsAudit = hasAudit ? { sentTexts, audit: data.lyrics_audit! } : null;
     void refreshTranscriptReview(true);
+    void refreshForcedAlignmentReview(true);
+    if (timed > 0) recordStudioChange();
     if (timed > 0 || data.transcript) scheduleSongSave(true);
 
     const repeats = !edited && Array.isArray(data.suggested_repeats) ? data.suggested_repeats : [];
@@ -241,12 +287,11 @@ async function runAiTiming(
       notes.unshift(`נראה שהמילים בבתים ${nums} לא תואמות במלואן להקלטה הזו.`);
     }
 
-    const usageBlock =
-      data.reused_transcript && !data.usage
-        ? html`<p class="ai-note">גרסת הזמר לא השתנתה, ולכן השתמשנו בתמלול הקיים והתאמנו רק את המילים מחדש (ללא תמלול מחדש וללא עלות נוספת).</p>`
-        : data.cost
-          ? renderAiCost(data.cost)
-          : renderTranscriptionUsage(data.usage);
+    const usageBlock = data.reused_transcript
+      ? html`<p class="ai-note">גרסת הזמר והמילים לא השתנו, ולכן השתמשנו בתמלול ובהתאמה הקיימים מהמטמון (ללא קריאת API וללא עלות נוספת).</p>`
+      : data.cost
+        ? renderAiCost(data.cost)
+        : renderTranscriptionUsage(data.usage);
     const sourceNote =
       data.timing_source === "forced_alignment"
         ? "התזמון מבוסס על התאמה ישירה למילים (Forced Alignment) לאחר שרוב המילים תוזמנו בהצלחה."
@@ -256,6 +301,7 @@ async function runAiTiming(
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
+      ${renderForcedAlignmentQuality(edited ? undefined : data.forced_alignment_quality)}
       ${renderAiWarnings(notes)}
       ${renderSuggestedRepeats(repeats)}
       <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
@@ -289,9 +335,11 @@ export function setupAutoTiming(): void {
   $("btn-ai-timing").addEventListener("click", () => void autoTimeWords());
   $("btn-source-forced").addEventListener("click", () => switchTimingSource("forced_alignment"));
   $("btn-source-scribe").addEventListener("click", () => switchTimingSource("scribe"));
+  $("timing-quality-pill").addEventListener("click", () => void openForcedAlignmentReview());
   $("btn-timing-unlock").addEventListener("click", () => {
     studio.timingNeeded = false;
     updateTimingLock();
+    recordStudioChange();
   });
   $("song-raw-lyrics").addEventListener("input", () => {
     clearTimingVersions();
@@ -312,7 +360,14 @@ export function setupAutoTiming(): void {
     $("ai-timing-modal").classList.remove("active");
   });
   $("ai-modal-result").addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest<HTMLElement>("[data-add-repeat]");
+    const targetEl = e.target as Element;
+    if (targetEl.closest("[data-open-fa-review]")) {
+      pendingRepeats = null;
+      $("ai-timing-modal").classList.remove("active");
+      void openForcedAlignmentReview();
+      return;
+    }
+    const btn = targetEl.closest<HTMLElement>("[data-add-repeat]");
     if (!btn) return;
     void applySuggestedRepeats(btn.dataset.addRepeat!);
   });
@@ -344,6 +399,22 @@ function autoTimeWords(skipConfirm = false): Promise<void> | undefined {
     return;
   }
   if (timingPrerequisitesMissing()) return;
+  if (!skipConfirm) {
+    const verseTexts = studio.verses.map((v) => v.text);
+    const minified = findMinifiedVerses(verseTexts);
+    if (minified.length > 0) {
+      const prompt =
+        minified.length === 1
+          ? `בית ${minified[0].target_verse + 1} נראה מקוצר ("${minified[0].short_text}") — קיצור כזה פוגע בהתאמה הישירה.\nלהרחיב אותו אוטומטית למילות בית ${minified[0].source_verse + 1} המלאות לפני התזמון?`
+          : `נמצאו ${minified.length} בתים מקוצרים (${minified.map((m) => `בית ${m.target_verse + 1}`).join(", ")}) — קיצור כזה פוגע בהתאמה הישירה.\nלהרחיב אותם אוטומטית למילים המלאות לפני התזמון?`;
+      if (confirm(prompt)) {
+        const expanded = expandMinifiedVerses(verseTexts, minified);
+        $("song-raw-lyrics").value = expanded.join("\n\n");
+        syncVersesFromLyrics();
+        recordStudioChange();
+      }
+    }
+  }
   const rematch = studioHasReusableTranscript();
   const progress = rematch ? "מתאים את המילים לתמלול הקיים..." : "מתמלל את גרסת הזמר ומתזמן כל מילה...";
   return runAiTiming(
@@ -434,6 +505,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       studio.tapProgress = null;
       renderVersesList();
       updateLivePreview(audio.currentTime);
+      recordStudioChange();
       scheduleSongSave(true);
       notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
     }
@@ -574,11 +646,14 @@ async function findLyricsWithAi(): Promise<void> {
     clearTimingVersions();
     syncVersesFromLyrics();
     updateSongThemeUi();
+    recordStudioChange();
     scheduleSongSave(true);
+    const autoBgStarted = maybeAutoGenerateBackground({ title, artist, lyrics: data.lyrics });
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} נמצאו מילים (${studio.verses.length} בתים)</p>
       ${data.source_url ? html`<p class="ai-note">מקור: <span dir="ltr">${new URL(data.source_url).hostname.replace(/^www\./, "")}</span></p>` : ""}
       <p class="ai-note">Gemini מצא את הדף בחיפוש בגוגל והעתיק ממנו את המילים. מומלץ לעבור עליהן לפני השימוש.</p>
+      ${autoBgStarted ? html`<p class="ai-note">יוצר כעת תמונת רקע מותאמת למילים ברקע — אפשר לסגור ולהמשיך לעבוד, והרקע יופיע אוטומטית.</p>` : ""}
       ${renderAiCost(data.cost)}
     `);
   } catch (err) {

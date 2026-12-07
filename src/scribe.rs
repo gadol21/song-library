@@ -241,7 +241,10 @@ fn friendly_error(status: u16, body: &str) -> ScribeError {
         402 | 429 => "מכסת ElevenLabs נגמרה או שיש יותר מדי בקשות. נסה שוב מאוחר יותר.".to_string(),
         _ if code == "quota_exceeded" => "מכסת ElevenLabs נגמרה.".to_string(),
         _ if code == "missing_permissions" => {
-            format!("למפתח ElevenLabs חסרה הרשאה לתמלול: {}", message)
+            format!(
+                "למפתח ElevenLabs חסרה הרשאה (ודא ש-Speech to Text ו-Forced Alignment מאופשרים): {}",
+                message
+            )
         }
         _ => format!(
             "התמלול ב-ElevenLabs נכשל ({}): {}",
@@ -256,12 +259,121 @@ fn friendly_error(status: u16, body: &str) -> ScribeError {
     ScribeError(text)
 }
 
+/// Minimum intra-word silence gap between consecutive characters that indicates a stray leading/trailing
+/// character snapped across an instrumental break or unscripted vocalization (rather than melismatic singing).
+const MAX_INTRA_WORD_CHAR_GAP_SECONDS: f64 = 3.0;
+/// Only trim a word via `characters` when the word exceeds this duration (matching `word_timing`'s max word
+/// duration), so genuinely held singing notes are left untouched.
+const STRETCHED_WORD_TRIM_THRESHOLD_SECONDS: f64 = 6.0;
+/// Minimum span for a trimmed character cluster (prevents promoting zero-length collapsed stubs).
+const MIN_TRIMMED_CLUSTER_DURATION_SECONDS: f64 = 0.02;
+/// Maximum distance to the adjacent word on the cluster's side to confirm the cluster is anchored to singing.
+const MAX_CLUSTER_NEIGHBOR_GAP_SECONDS: f64 = 1.0;
+
+#[derive(Clone, Copy)]
+struct CharCluster {
+    count: usize,
+    start: f64,
+    end: f64,
+}
+
+/// If a stretched word (`end - start > 6 s`) split into exactly two character clusters separated by a long gap
+/// (`>= 3 s`), return the dominant, neighbor-anchored cluster's `(start, end)` so a stray first/last letter stuck
+/// on an earlier vocalization or trailing instrumental doesn't pull the whole word off-beat.
+fn trim_stretched_word_by_chars(
+    chars: &[(f64, f64)],
+    prev_end: Option<f64>,
+    next_start: Option<f64>,
+) -> Option<(f64, f64)> {
+    if chars.len() < 2 {
+        return None;
+    }
+    let mut clusters: Vec<CharCluster> = Vec::new();
+    for &(cs, ce) in chars {
+        let ce = ce.max(cs);
+        if let Some(last) = clusters.last_mut() {
+            if cs - last.end < MAX_INTRA_WORD_CHAR_GAP_SECONDS {
+                last.count += 1;
+                last.end = last.end.max(ce);
+                continue;
+            }
+        }
+        clusters.push(CharCluster {
+            count: 1,
+            start: cs,
+            end: ce,
+        });
+    }
+    if clusters.len() != 2 {
+        return None;
+    }
+    let (c0, c1) = (clusters[0], clusters[1]);
+    let valid = |c: CharCluster| {
+        let d = c.end - c.start;
+        (MIN_TRIMMED_CLUSTER_DURATION_SECONDS..=STRETCHED_WORD_TRIM_THRESHOLD_SECONDS).contains(&d)
+    };
+    let c0_gap = prev_end.map(|pe| (c0.start - pe).abs());
+    let c1_gap = next_start.map(|ns| (ns - c1.end).abs());
+    let anchored = |gap: Option<f64>| gap.is_none_or(|g| g <= MAX_CLUSTER_NEIGHBOR_GAP_SECONDS);
+
+    let chosen = if c1.count > c0.count && valid(c1) && anchored(c1_gap) {
+        c1
+    } else if c0.count > c1.count && valid(c0) && anchored(c0_gap) {
+        c0
+    } else if c0.count == c1.count {
+        // Equal-size split (e.g. a 2-letter word split 1+1 across a break): pick the valid cluster
+        // that sits strictly closer to its adjacent word.
+        match (valid(c0), valid(c1), c0_gap, c1_gap) {
+            (_, true, Some(g0), Some(g1)) if g1 < g0 && g1 <= MAX_CLUSTER_NEIGHBOR_GAP_SECONDS => {
+                c1
+            }
+            (true, _, Some(g0), Some(g1)) if g0 < g1 && g0 <= MAX_CLUSTER_NEIGHBOR_GAP_SECONDS => {
+                c0
+            }
+            (_, true, None, Some(g1)) if g1 <= MAX_CLUSTER_NEIGHBOR_GAP_SECONDS => c1,
+            (true, _, Some(g0), None) if g0 <= MAX_CLUSTER_NEIGHBOR_GAP_SECONDS => c0,
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+
+    if prev_end.is_some_and(|pe| chosen.start < pe - 0.05)
+        || next_start.is_some_and(|ns| chosen.end > ns + 0.05)
+    {
+        return None;
+    }
+    Some((chosen.start, chosen.end))
+}
+
 /// Parse an ElevenLabs `/v1/forced-alignment` response (`words: [{text, start, end, loss}], loss`).
 pub fn parse_forced_alignment(v: &Value) -> Result<ForcedAlignment, ScribeError> {
     let words = v.get("words").and_then(Value::as_array).ok_or_else(|| {
         ScribeError("התשובה של ElevenLabs (forced alignment) לא הייתה בפורמט צפוי.".into())
     })?;
+    let chars_opt: Option<Vec<(&str, f64, f64)>> = v
+        .get("characters")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .map(|c| {
+                    let text = c.get("text").and_then(Value::as_str)?;
+                    let start = c
+                        .get("start")
+                        .and_then(Value::as_f64)
+                        .filter(|x| x.is_finite())?;
+                    let end = c
+                        .get("end")
+                        .and_then(Value::as_f64)
+                        .filter(|x| x.is_finite())?;
+                    Some((text, start, end))
+                })
+                .collect()
+        });
+
     let mut out = Vec::new();
+    let mut word_chars: Vec<Option<Vec<(f64, f64)>>> = Vec::new();
+    let mut char_cursor = 0usize;
     for w in words {
         let (Some(text), Some(start), Some(end)) = (
             w.get("text").and_then(Value::as_str),
@@ -270,6 +382,25 @@ pub fn parse_forced_alignment(v: &Value) -> Result<ForcedAlignment, ScribeError>
         ) else {
             continue;
         };
+        let char_len = text.chars().count();
+        let matched_chars = chars_opt.as_ref().and_then(|all| {
+            let slice = all.get(char_cursor..char_cursor + char_len)?;
+            let mut joined = String::with_capacity(text.len());
+            for &(ct, _, _) in slice {
+                joined.push_str(ct);
+            }
+            if joined != text {
+                return None;
+            }
+            let spans: Vec<(f64, f64)> = slice
+                .iter()
+                .filter(|(ct, _, _)| !ct.trim().is_empty())
+                .map(|&(_, s, e)| (s, e))
+                .collect();
+            Some(spans)
+        });
+        char_cursor += char_len;
+
         let trimmed = text.trim();
         if !trimmed.is_empty() && trimmed.chars().any(|c| c.is_alphanumeric()) {
             let loss = w
@@ -283,8 +414,27 @@ pub fn parse_forced_alignment(v: &Value) -> Result<ForcedAlignment, ScribeError>
                 end: end.max(start),
                 loss,
             });
+            word_chars.push(matched_chars);
         }
     }
+
+    for i in 0..out.len() {
+        if out[i].end - out[i].start <= STRETCHED_WORD_TRIM_THRESHOLD_SECONDS {
+            continue;
+        }
+        let Some(spans) = word_chars[i].as_deref() else {
+            continue;
+        };
+        let prev_end = (i > 0).then(|| out[i - 1].end);
+        let next_start = out.get(i + 1).map(|w| w.start);
+        if let Some((new_start, new_end)) =
+            trim_stretched_word_by_chars(spans, prev_end, next_start)
+        {
+            out[i].start = new_start;
+            out[i].end = new_end;
+        }
+    }
+
     let loss = v
         .get("loss")
         .and_then(Value::as_f64)
@@ -568,6 +718,102 @@ mod tests {
         assert!((fa.loss - 0.18).abs() < 1e-12);
         assert!((fa.audio_seconds - 2.1).abs() < 1e-12);
         assert!(parse_forced_alignment(&serde_json::json!({"nope": 1})).is_err());
+    }
+
+    #[test]
+    fn parse_forced_alignment_trims_stray_char_across_long_break_without_touching_held_or_shattered_words(
+    ) {
+        let mk_char =
+            |t: &str, s: f64, e: f64| serde_json::json!({"text": t, "start": s, "end": e});
+        let v = serde_json::json!({
+            "loss": 2.1,
+            "characters": [
+                // "הללי" 151.78..152.78 + space
+                mk_char("ה", 151.78, 152.04),
+                mk_char("ל", 152.04, 152.14),
+                mk_char("ל", 152.52, 152.62),
+                mk_char("י", 152.62, 152.78),
+                mk_char(" ", 152.78, 153.58),
+                // "אודה": leading 'א' stuck at 154.30 on an unscripted "אהה", rest at 179.28..180.14
+                mk_char("א", 154.30, 154.40),
+                mk_char("ו", 179.28, 179.58),
+                mk_char("ד", 179.58, 179.64),
+                mk_char("ה", 179.68, 180.14),
+                mk_char(" ", 180.14, 180.20),
+                // "לאלי" 180.20..181.38 + space
+                mk_char("ל", 180.20, 180.30),
+                mk_char("א", 180.30, 181.04),
+                mk_char("ל", 181.04, 181.16),
+                mk_char("י", 181.16, 181.38),
+                mk_char(" ", 181.38, 181.90),
+                // 2-letter word "כל" split 1+1 across a 14.8 s break; 'ל' sits right before next word
+                mk_char("כ", 181.92, 182.04),
+                mk_char("ל", 196.82, 196.90),
+                mk_char(" ", 196.90, 196.94),
+                // "עוד" 196.94..197.40 + space
+                mk_char("ע", 196.94, 197.10),
+                mk_char("ו", 197.10, 197.25),
+                mk_char("ד", 197.25, 197.40),
+                mk_char(" ", 197.40, 198.00),
+                // Held singing note <= 6 s ("תביאו" 198.00..203.00 with 4.5 s internal hold): must NOT trim
+                mk_char("ת", 198.00, 198.20),
+                mk_char("ב", 198.20, 198.30),
+                mk_char("י", 202.80, 202.88),
+                mk_char("א", 202.88, 202.94),
+                mk_char("ו", 202.94, 203.00),
+                mk_char(" ", 203.00, 203.10),
+                // Shattered 3-cluster word ("גלגל" 203.10..235.74): must NOT trim
+                mk_char("ג", 203.10, 203.12),
+                mk_char("ל", 210.00, 210.10),
+                mk_char("ג", 210.10, 210.14),
+                mk_char("ל", 235.70, 235.74),
+            ],
+            "words": [
+                {"text": "הללי", "start": 151.78, "end": 152.78, "loss": 2.0},
+                {"text": " ", "start": 152.78, "end": 153.58, "loss": 2.0},
+                {"text": "אודה", "start": 154.30, "end": 180.14, "loss": 3.15},
+                {"text": " ", "start": 180.14, "end": 180.20, "loss": 2.0},
+                {"text": "לאלי", "start": 180.20, "end": 181.38, "loss": 2.0},
+                {"text": " ", "start": 181.38, "end": 181.90, "loss": 2.0},
+                {"text": "כל", "start": 181.92, "end": 196.90, "loss": 2.35},
+                {"text": " ", "start": 196.90, "end": 196.94, "loss": 2.0},
+                {"text": "עוד", "start": 196.94, "end": 197.40, "loss": 1.8},
+                {"text": " ", "start": 197.40, "end": 198.00, "loss": 2.0},
+                {"text": "תביאו", "start": 198.00, "end": 203.00, "loss": 1.9},
+                {"text": " ", "start": 203.00, "end": 203.10, "loss": 2.0},
+                {"text": "גלגל", "start": 203.10, "end": 235.74, "loss": 5.3},
+            ]
+        });
+        let fa = parse_forced_alignment(&v).unwrap();
+        assert_eq!(fa.words.len(), 7);
+        // "אודה" snapped from 154.30 to 179.28..180.14
+        assert!(
+            (fa.words[1].start - 179.28).abs() < 1e-9,
+            "{:?}",
+            fa.words[1]
+        );
+        assert!((fa.words[1].end - 180.14).abs() < 1e-9, "{:?}", fa.words[1]);
+        // "כל" snapped from 181.92 to 196.82..196.90 (closer to "עוד" at 196.94 than to "לאלי" at 181.38)
+        assert!(
+            (fa.words[3].start - 196.82).abs() < 1e-9,
+            "{:?}",
+            fa.words[3]
+        );
+        assert!((fa.words[3].end - 196.90).abs() < 1e-9, "{:?}", fa.words[3]);
+        // "תביאו" (5.0 s held note) untouched
+        assert!(
+            (fa.words[5].start - 198.00).abs() < 1e-9,
+            "{:?}",
+            fa.words[5]
+        );
+        assert!((fa.words[5].end - 203.00).abs() < 1e-9, "{:?}", fa.words[5]);
+        // "גלגל" (3 scattered clusters) untouched so quality validation flags it as stretched
+        assert!(
+            (fa.words[6].start - 203.10).abs() < 1e-9,
+            "{:?}",
+            fa.words[6]
+        );
+        assert!((fa.words[6].end - 235.74).abs() < 1e-9, "{:?}", fa.words[6]);
     }
 
     #[tokio::test]

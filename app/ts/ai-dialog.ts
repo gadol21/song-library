@@ -1,6 +1,8 @@
 import { $, icon } from "./dom.ts";
 import { formatIsoDateHe } from "./format.ts";
 import { NO_HTML, SafeHtml, html } from "./html.ts";
+import { formatQualitySummary } from "./timing-results.ts";
+import type { ForcedAlignmentQuality } from "./timing-results.ts";
 import type { AiCost, TranscriptionUsage } from "./types.ts";
 
 // The dialog every AI feature shares: a progress view while the server works, then the result and what it cost.
@@ -128,12 +130,52 @@ export function renderAiCost(cost: AiCost): SafeHtml {
     </p>`;
 }
 
+/** Summary of Forced Alignment fit quality, including any verses or lines that were not cleanly fitted */
+export function renderForcedAlignmentQuality(q: ForcedAlignmentQuality | undefined): SafeHtml {
+  if (!q) return NO_HTML;
+  const summary = formatQualitySummary(q);
+  const issues: SafeHtml[] = [];
+  if (q.unfitted_verses.length > 0) {
+    const nums = q.unfitted_verses.map((i) => i + 1).join(", ");
+    issues.push(html`<div><strong>בתים שלא הותאמו:</strong> ${q.unfitted_verses.length === 1 ? `בית ${nums}` : `בתים ${nums}`}</div>`);
+  }
+  if (q.unfitted_lines.length > 0) {
+    const items = q.unfitted_lines
+      .slice(0, 5)
+      .map((l) => `בית ${(l.verse ?? 0) + 1} שורה ${l.line + 1}`)
+      .join(" · ");
+    const more = q.unfitted_lines.length > 5 ? ` (+${q.unfitted_lines.length - 5})` : "";
+    issues.push(html`<div><strong>שורות שלא הותאמו:</strong> ${items}${more}</div>`);
+  }
+  return html`
+    <div class="fa-quality-box ${summary.level}">
+      <div class="fa-quality-head">
+        <strong>איכות התאמה ישירה (Forced Alignment):</strong>
+        <span class="fa-quality-label">${summary.label}</span>
+      </div>
+      <div class="fa-quality-detail">${summary.detail}</div>
+      ${issues}
+      <div class="fa-quality-actions">
+        <button type="button" class="btn btn-sm btn-secondary" data-open-fa-review="1">${icon("check")}<span>בדיקת התאמה אוטומטית</span></button>
+      </div>
+    </div>`;
+}
+
 /** What a transcription cost (the automatic word timing) */
 export function renderTranscriptionUsage(usage: TranscriptionUsage | undefined): SafeHtml {
   if (!usage) return NO_HTML;
   const minutes = (usage.audio_seconds / 60).toFixed(1);
   const faCost = usage.forced_alignment_cost_usd;
-  const scribeCost = faCost !== undefined ? Math.max(0, usage.cost_usd - faCost) : usage.cost_usd;
+  const reusedScribe = !!usage.reused_scribe;
+  const scribeCost = reusedScribe ? 0 : faCost !== undefined ? Math.max(0, usage.cost_usd - faCost) : usage.cost_usd;
+  const scribeRow = reusedScribe
+    ? NO_HTML
+    : html`
+      <tr>
+        <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
+            <small>$${usage.price_per_hour} לשעת שמע</small></td>
+        <td>${formatUsd(scribeCost)}</td>
+      </tr>`;
   const forcedRow =
     faCost !== undefined
       ? html`
@@ -143,20 +185,13 @@ export function renderTranscriptionUsage(usage: TranscriptionUsage | undefined):
         <td>${formatUsd(faCost)}</td>
       </tr>`
       : NO_HTML;
-  const scribeRow =
-    scribeCost > 0 || faCost === undefined
-      ? html`
-      <tr>
-        <td>תמלול: ${minutes} דקות שמע (ElevenLabs Scribe v2)<br>
-            <small>$${usage.price_per_hour} לשעת שמע</small></td>
-        <td>${formatUsd(scribeCost)}</td>
-      </tr>`
-      : NO_HTML;
+  const reusedNote = reusedScribe
+    ? html`<p class="ai-note">גרסת הזמר לא השתנתה — התמלול (Scribe) נטען מהמטמון ללא עלות, ורק ההתאמה הישירה (Forced Alignment) רצה מחדש עבור המילים המעודכנות.</p>`
+    : NO_HTML;
   return html`
+    ${reusedNote}
     <div class="ai-result-cost">${formatUsd(usage.cost_usd)}</div>
-    <table class="ai-cost-table">
-      ${scribeRow}${forcedRow}
-    </table>
+    <table class="ai-cost-table">${scribeRow}${forcedRow}</table>
     <p class="ai-note">
       זה המחיר לפי התעריף בתשלום.
       הסכום בשקלים לפי $1 = ₪${usdToIls.toFixed(2)}${usdToIlsLive ? "" : " (שער קבוע, השער העדכני לא זמין)"}; התעריף ליחידה מוצג בדולרים.

@@ -6,11 +6,14 @@ import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { updateCutUi } from "./studio-cut.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
+import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { AudioMode, JobStatus } from "./types.ts";
+import { isVerseTimed } from "./verses.ts";
 
 // The song's audio: karaoke + singer versions, or a singer version alone.
 // Words are timed from the version with the singer (a transcript says when every word is sung). The karaoke version is
@@ -153,6 +156,7 @@ function setSinger(file: File, url: string | null, autosave = true): void {
   if (studio.karaokeDerived && (studio.karaokeFile || hadSinger)) studio.karaokeStale = true;
   updateAudioUi();
   void refreshTranscriptReview(true);
+  void refreshForcedAlignmentReview(true);
   if (autosave) scheduleSongSave(true);
 }
 
@@ -162,6 +166,22 @@ export function setRecordedSinger(file: File, trimSeconds: number | null): void 
   studio.singerRecorded = true;
   studio.recordingTrimSeconds = trimSeconds;
   updateAudioUi();
+}
+
+/** A slice of the studio recording was re-recorded (or undone): keeps existing verse timings unlocked so the user can either re-time the whole song or just individual verses */
+export function setPatchedSinger(file: File, trimSeconds: number | null): void {
+  studio.singerFile = file;
+  studio.singerUrl = null;
+  studio.transcript = null;
+  studio.transcriptFresh = false;
+  clearTimingVersions();
+  if (!studio.verses.some(isVerseTimed)) requireTiming();
+  studio.singerRecorded = true;
+  studio.recordingStale = false;
+  studio.recordingTrimSeconds = trimSeconds;
+  updateAudioUi();
+  void refreshTranscriptReview(true);
+  void refreshForcedAlignmentReview(true);
 }
 
 // Downloads the audio of a YouTube (or other video) link as MP3
@@ -189,6 +209,7 @@ function fillDetailsIfEmpty(title: string, artist: string): void {
   if (title && !titleInput.value.trim()) titleInput.value = title;
   if (artist && !artistInput.value.trim()) artistInput.value = artist;
   updateAiLyricsButton(); // setting a value from code fires no input event
+  recordStudioChange();
 }
 
 export function showSourceTab(boxId: string, pane: string): void {
@@ -235,6 +256,7 @@ export function setupAudioSources(): void {
     radio.addEventListener("change", () => {
       studio.audioMode = radio.value as AudioMode;
       updateAudioUi();
+      recordStudioChange();
       scheduleSongSave();
     });
   }

@@ -721,6 +721,20 @@ async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
     file_response(&path, "application/json", None, &headers).await
 }
 
+async fn song_forced_alignment_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
+    let transcript =
+        storage::read_transcript(&id).ok_or_else(|| not_found("Transcript not found"))?;
+    let verses: Vec<String> = song
+        .verses
+        .iter()
+        .map(|v| v.text.clone().unwrap_or_default())
+        .collect();
+    let review = auto_timing::review_from_transcript(&verses, &transcript)
+        .ok_or_else(|| not_found("Forced alignment not available"))?;
+    Ok(Json(review))
+}
+
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     let path = storage::lrc_path(&id);
     if !path.exists() {
@@ -1479,17 +1493,15 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
-    let (songs, title, prefix, theme): (Vec<Song>, String, String, Option<Dict>);
+    let (songs, prefix, theme): (Vec<Song>, String, Option<Dict>);
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
         songs = storage::performance_songs(&perf);
-        title = py::get_str(&perf, "title", "שירה בציבור").to_string();
         prefix = py::get_str(&perf, "id", "performance").to_string();
         theme = Some(perf);
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
-        title = song.title().to_string();
         prefix = song_id_or(&song, "song").to_string();
         songs = vec![song];
         theme = None;
@@ -1503,7 +1515,6 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let path = tokio::task::spawn_blocking(move || {
         pptx::generate_presentation(
             &songs,
-            &title,
             &prefix,
             theme.as_ref(),
             wait_for_click,
@@ -1784,6 +1795,10 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route("/api/songs/{id}/transcript", get(song_transcript))
+        .route(
+            "/api/songs/{id}/forced-alignment-review",
+            get(song_forced_alignment_review),
+        )
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/find-artists", get(find_artists))

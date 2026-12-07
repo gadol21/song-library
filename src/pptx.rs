@@ -5,8 +5,10 @@
 //! also advance by themselves, each shown for exactly its verse, and the audio starts playing on its own.
 //! Every slide has decorative music notes in its side margins (`notes.rs`, the same ones the video shows).
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::audio;
 use crate::background;
@@ -15,8 +17,8 @@ use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
 use crate::song::{Song, Verse};
 use crate::storage::detect_language;
-use crate::text_fit::{fit_font_size, line_height_em};
-use crate::theme::{resolve_theme, Theme};
+use crate::text_fit::{bold_arial_candidates, fit_font_size, line_height_em};
+use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
 // Text box geometry (inches). python-pptx text boxes have 0.1in side and 0.05in top/bottom insets.
 const INSET_X: f64 = 0.1;
@@ -304,9 +306,9 @@ struct SlideXml {
     transition: Option<String>,
     audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
     video: Option<(u32, f64)>, // (shape id of the video object, its length in seconds): plays by itself when the slide appears
-    words: Option<WordAnim>,
-    background: Option<String>, // relationship id of the picture that fills the slide
-    rels: Vec<(String, String)>, // (type, target); rId1 is the layout
+    song_timeline: Option<SongTimeline>, // single-slide bookmark-driven audio + verse/line animations
+    background: Option<String>,          // relationship id of the picture that fills the slide
+    rels: Vec<(String, String)>,         // (type, target); rId1 is the layout
 }
 
 impl SlideXml {
@@ -317,7 +319,7 @@ impl SlideXml {
             transition: None,
             audio: None,
             video: None,
-            words: None,
+            song_timeline: None,
             background: None,
             rels: vec![(RT_LAYOUT.into(), "../slideLayouts/slideLayout7.xml".into())],
         }
@@ -329,7 +331,7 @@ impl SlideXml {
         self.background = Some(rid);
     }
 
-    fn rect(&mut self, x: i64, y: i64, cx: i64, cy: i64, color: &str) {
+    fn rect(&mut self, x: i64, y: i64, cx: i64, cy: i64, color: &str) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
         self.shapes.push_str(&format!(
@@ -338,6 +340,7 @@ impl SlideXml {
             n = id - 1,
             c = hex(color)
         ));
+        id
     }
 
     /// The decorative music notes around the edge, each a freeform shape (one path per part, so overlaps keep one color).
@@ -408,6 +411,19 @@ impl SlideXml {
         id
     }
 
+    /// Embedded PNG picture placed at exact EMU coordinates `(x, y, cx, cy)`.
+    fn pic(&mut self, media_name: &str, x: i64, y: i64, cx: i64, cy: i64) -> u32 {
+        let rid = self.rel(RT_IMAGE, &format!("../media/{}", media_name));
+        let id = self.next_id;
+        self.next_id += 1;
+        self.shapes.push_str(&format!(
+            r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {n}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+            id = id,
+            n = id - 1,
+        ));
+        id
+    }
+
     fn rel(&mut self, kind: &str, target: &str) -> String {
         self.rels.push((kind.into(), target.into()));
         format!("rId{}", self.rels.len())
@@ -424,9 +440,10 @@ impl SlideXml {
             )),
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
-            tm = match self.video {
-                Some((shape, seconds)) => video_timing(shape, seconds),
-                None => slide_timing(self.audio, self.words.as_ref()).unwrap_or_default(),
+            tm = match (&self.video, &self.song_timeline) {
+                (Some((shape, seconds)), _) => video_timing(*shape, *seconds),
+                (None, Some(tl)) => song_timing_xml(tl),
+                (None, None) => slide_timing(self.audio).unwrap_or_default(),
             }
         )
     }
@@ -525,98 +542,29 @@ fn paragraph(p: &Para) -> Result<String, String> {
     Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
 }
 
-/// A lyrics line in which only the letters numbered `from..to` (counting non-whitespace characters from `first_letter`
-/// at the line's start) are shown; the rest keeps its place but has no fill. Laid out exactly like `paragraph`.
-fn reveal_paragraph(
-    p: &Para,
-    first_letter: usize,
-    from: usize,
-    to: usize,
-) -> Result<String, String> {
-    let hidden = format!(
-        r#"<a:rPr sz="{}"{}><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#,
-        font_sz(p.size_pt)?,
-        if p.bold { r#" b="1""# } else { "" }
-    );
-    let flush = |runs: &mut String, text: &mut String, shown: bool| {
-        if !text.is_empty() {
-            runs.push_str(&format!(
-                "<a:r>{}<a:t>{}</a:t></a:r>",
-                if shown { "" } else { hidden.as_str() },
-                xml_text(text)
-            ));
-            text.clear();
-        }
-    };
-    let mut runs = String::new();
-    let mut text = String::new();
-    let mut shown = false;
-    let mut letter = first_letter;
-    for c in p.text.chars() {
-        if c == '\n' || c == '\u{0b}' {
-            flush(&mut runs, &mut text, shown);
-            runs.push_str("<a:br/>");
-            continue;
-        }
-        // Whitespace has no ink: it takes the state of the letter before it
-        let now = if c.is_whitespace() {
-            shown
-        } else {
-            letter += 1;
-            (from..to).contains(&(letter - 1))
-        };
-        if now != shown {
-            flush(&mut runs, &mut text, shown);
-            shown = now;
-        }
-        text.push(c);
-    }
-    flush(&mut runs, &mut text, shown);
-    Ok(format!("<a:p>{}{}</a:p>", paragraph_props(p)?, runs))
-}
-
-/// A stylish title slide introducing the song.
-fn title_slide(
+/// Add the title slide's foreground shapes (accent bar + title/artist box) and return their shape ids.
+fn add_title_content(
+    s: &mut SlideXml,
     song: &Song,
     theme: &Theme,
     sizes: &Sizes,
-    perf_title: &str,
-    bg: Option<&str>,
-) -> Result<SlideXml, String> {
-    let mut s = SlideXml::new();
-    match bg {
-        Some(name) => s.set_background(name),
-        None => s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color),
-    }
-    s.music_notes(theme);
-    s.rect(
+) -> Result<Vec<u32>, String> {
+    let bar = s.rect(
         inches(1.5),
         inches(1.8),
         inches(10.333),
         inches(0.08),
         &theme.title_color,
     );
-    let mut paras = Vec::new();
-    if !perf_title.is_empty() {
-        paras.push(paragraph(&Para {
-            text: perf_title,
-            size_pt: 20.0,
-            bold: false,
-            color: &theme.text_color,
-            highlight: theme.text_bg_color.as_deref(),
-            space_before_pt: None,
-            line_spacing: None,
-        })?);
-    }
-    paras.push(paragraph(&Para {
+    let mut paras = vec![paragraph(&Para {
         text: song_title(song),
         size_pt: sizes.title,
         bold: true,
         color: &theme.title_color,
         highlight: theme.text_bg_color.as_deref(),
-        space_before_pt: Some(14.0),
+        space_before_pt: None,
         line_spacing: None,
-    })?);
+    })?];
     let artist = song.artist();
     if !artist.is_empty() {
         paras.push(paragraph(&Para {
@@ -629,7 +577,26 @@ fn title_slide(
             line_spacing: None,
         })?);
     }
-    s.textbox(TITLE_BOX, &paras);
+    let text = s.textbox(TITLE_BOX, &paras);
+    Ok(vec![bar, text])
+}
+
+/// A stylish title slide introducing the song.
+fn title_slide(
+    song: &Song,
+    theme: &Theme,
+    sizes: &Sizes,
+    bg: Option<&str>,
+) -> Result<SlideXml, String> {
+    let mut s = SlideXml::new();
+    match bg {
+        Some(name) => s.set_background(name),
+        None => {
+            s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+        }
+    }
+    s.music_notes(theme);
+    add_title_content(&mut s, song, theme, sizes)?;
     Ok(s)
 }
 
@@ -672,7 +639,9 @@ fn verse_slide(
     let mut s = SlideXml::new();
     match bg {
         Some(name) => s.set_background(name),
-        None => s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color),
+        None => {
+            s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+        }
     }
     s.music_notes(theme);
     let header = header_text(song, verse, index, total);
@@ -775,126 +744,992 @@ fn auto_advance(seconds: f64) -> String {
     )
 }
 
-/// Word-by-word coloring of a verse slide. PowerPoint animates text only a paragraph at a time (an effect aimed at a
-/// range of characters ends up coloring the whole line at once), so the fill is built from whole shapes: over the plain
-/// lyrics lie boxes with the same text in the highlight color, each showing just the next few letters of a word, and
-/// each appearing at its time. The finished boxes stay, so the word fills in letter by letter.
-struct WordAnim {
-    boxes: Vec<(u32, i64)>, // (shape id, milliseconds after the slide appears)
+/// Earliest audio timestamp (ms) that uses an audio bookmark trigger (`p14:bmkLst`). Events before this run directly
+/// in `mainSeq` with `delay` so playback starting at 0.0 never misses a `time="0"` bookmark.
+const MIN_BOOKMARK_MS: i64 = 50;
+/// Shortest wipe duration (ms); shorter highlights use an instant Appear instead of a degenerate wipe.
+const MIN_WIPE_MS: i64 = 20;
+/// Canvas resolution used to rasterize pixel-aligned base verses and per-word highlight overlays (144 px/in = 2 px/pt).
+const RASTER_W: f64 = 1920.0;
+const RASTER_H: f64 = 1080.0;
+const PX_PER_IN: f64 = RASTER_H / 7.5; // 144.0
+
+/// Bold Arial font loaded once for shaping and rasterizing pixel-aligned verse + per-word highlight PNGs.
+struct BoldFont {
+    data: &'static [u8],
+    upem: f64,
+    ascender: f64,
+    descender: f64,
 }
 
-/// One reveal: the letters `from..to` of the verse (non-whitespace characters, counted over all its lines) appear
-/// `delay_ms` after the slide does.
-#[derive(Debug, PartialEq)]
-struct Reveal {
-    delay_ms: i64,
-    from: usize,
-    to: usize,
+fn bold_font() -> Option<&'static BoldFont> {
+    static FONT: OnceLock<Option<BoldFont>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        for path in bold_arial_candidates() {
+            if let Ok(bytes) = std::fs::read(&path) {
+                let data: &'static [u8] = Box::leak(bytes.into_boxed_slice());
+                if let Ok(face) = ttf_parser::Face::parse(data, 0) {
+                    return Some(BoldFont {
+                        data,
+                        upem: face.units_per_em() as f64,
+                        ascender: face.ascender() as f64,
+                        descender: (-face.descender() as f64).max(0.0),
+                    });
+                }
+            }
+        }
+        None
+    })
+    .as_ref()
 }
 
-/// Longest time a word's letters wait for the next to be shown: a word is shown in pieces about this long (at most
-/// one letter each), which keeps the number of boxes in check.
-const REVEAL_STEP_SECONDS: f64 = 0.12;
+struct GlyphSink<'a> {
+    pb: &'a mut tiny_skia::PathBuilder,
+    x: f32,
+    y: f32,
+    scale: f32,
+}
 
-/// The reveals that fill in the words of `verse` as they are sung, or None if the verse has no usable word timing (the
-/// same condition and steps as the video's: see `video::karaoke_steps`). A word's letters are shown in equal pieces
-/// from its start to its end; `appears` is the song time at which the verse's slide appears.
-fn word_reveals(verse: &Verse, appears: f64) -> Option<Vec<Reveal>> {
-    let steps = crate::video::karaoke_steps(verse)?;
-    let mut reveals = Vec::new();
-    for (start, end, before, n) in steps {
-        if n == 0 {
+impl ttf_parser::OutlineBuilder for GlyphSink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb
+            .move_to(self.x + x * self.scale, self.y - y * self.scale);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb
+            .line_to(self.x + x * self.scale, self.y - y * self.scale);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.pb.quad_to(
+            self.x + x1 * self.scale,
+            self.y - y1 * self.scale,
+            self.x + x * self.scale,
+            self.y - y * self.scale,
+        );
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.pb.cubic_to(
+            self.x + x1 * self.scale,
+            self.y - y1 * self.scale,
+            self.x + x2 * self.scale,
+            self.y - y2 * self.scale,
+            self.x + x * self.scale,
+            self.y - y * self.scale,
+        );
+    }
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
+/// One cropped RGBA PNG positioned on the 1920x1080 slide canvas.
+struct RasterImage {
+    left: i64,
+    top: i64,
+    w: usize,
+    h: usize,
+    png: Vec<u8>,
+}
+
+impl RasterImage {
+    fn emu_rect(&self) -> (i64, i64, i64, i64) {
+        let sx = SLIDE_WIDTH as f64 / RASTER_W;
+        let sy = SLIDE_HEIGHT as f64 / RASTER_H;
+        let x = (self.left as f64 * sx).round() as i64;
+        let y = (self.top as f64 * sy).round() as i64;
+        let r = ((self.left + self.w as i64) as f64 * sx).round() as i64;
+        let b = ((self.top + self.h as i64) as f64 * sy).round() as i64;
+        (x, y, (r - x).max(1), (b - y).max(1))
+    }
+}
+
+/// Encode straight-alpha RGBA pixels as a fast PNG.
+fn encode_rgba_png(rgba: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_filter(png::Filter::Sub);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// Rasterize a single-color vector path into a tightly cropped transparent RGBA PNG.
+fn rasterize_path(
+    path: &tiny_skia::Path,
+    rgb: (u8, u8, u8),
+) -> Result<Option<RasterImage>, String> {
+    let b = path.bounds();
+    let left = (b.left() as f64).floor() as i64 - 1;
+    let top = (b.top() as f64).floor() as i64 - 1;
+    let right = (b.right() as f64).ceil() as i64 + 1;
+    let bottom = (b.bottom() as f64).ceil() as i64 + 1;
+    let (w, h) = (
+        (right - left).max(1) as usize,
+        (bottom - top).max(1) as usize,
+    );
+    let Some(mut mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    let transform = tiny_skia::Transform::from_translate(-left as f32, -top as f32);
+    mask.fill_path(path, tiny_skia::FillRule::Winding, true, transform);
+    let mut rgba = vec![0u8; w * h * 4];
+    for (px, &a) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.data()) {
+        if a != 0 {
+            px[0] = rgb.0;
+            px[1] = rgb.1;
+            px[2] = rgb.2;
+            px[3] = a;
+        }
+    }
+    Ok(Some(RasterImage {
+        left,
+        top,
+        w,
+        h,
+        png: encode_rgba_png(&rgba, w, h)?,
+    }))
+}
+
+/// Rasterize the base verse text (and optional per-line rounded background pills) into one transparent RGBA PNG.
+fn rasterize_base_verse(
+    text_path: &tiny_skia::Path,
+    text_rgb: (u8, u8, u8),
+    bg_path: Option<(&tiny_skia::Path, (u8, u8, u8))>,
+) -> Result<Option<RasterImage>, String> {
+    let Some((bg, bg_rgb)) = bg_path else {
+        return rasterize_path(text_path, text_rgb);
+    };
+    let tb = text_path.bounds();
+    let bb = bg.bounds();
+    let left = (tb.left().min(bb.left()) as f64).floor() as i64 - 1;
+    let top = (tb.top().min(bb.top()) as f64).floor() as i64 - 1;
+    let right = (tb.right().max(bb.right()) as f64).ceil() as i64 + 1;
+    let bottom = (tb.bottom().max(bb.bottom()) as f64).ceil() as i64 + 1;
+    let (w, h) = (
+        (right - left).max(1) as usize,
+        (bottom - top).max(1) as usize,
+    );
+    let transform = tiny_skia::Transform::from_translate(-left as f32, -top as f32);
+
+    let Some(mut bg_mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    bg_mask.fill_path(bg, tiny_skia::FillRule::Winding, true, transform);
+    let Some(mut tx_mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+        return Ok(None);
+    };
+    tx_mask.fill_path(text_path, tiny_skia::FillRule::Winding, true, transform);
+
+    let mut rgba = vec![0u8; w * h * 4];
+    for (px, (&ba, &ta)) in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(bg_mask.data().iter().zip(tx_mask.data()))
+    {
+        if ba == 0 && ta == 0 {
             continue;
         }
-        let pieces = (((end - start) / REVEAL_STEP_SECONDS).round() as usize).clamp(1, n);
-        let mut shown = before;
-        for j in 1..=pieces {
-            let to = before + (n * j).div_ceil(pieces);
-            let at = start + (end - start) * (j - 1) as f64 / pieces as f64;
-            reveals.push(Reveal {
-                delay_ms: py::round_int(((at - appears) * 1000.0).max(0.0)),
-                from: shown,
-                to,
-            });
-            shown = to;
+        // Straight-alpha source-over: text over background pill
+        let a_t = ta as f32 / 255.0;
+        let a_b = ba as f32 / 255.0;
+        let a_out = a_t + a_b * (1.0 - a_t);
+        if a_out > 0.0 {
+            let blend = |ct: u8, cb: u8| {
+                ((ct as f32 * a_t + cb as f32 * a_b * (1.0 - a_t)) / a_out).round() as u8
+            };
+            px[0] = blend(text_rgb.0, bg_rgb.0);
+            px[1] = blend(text_rgb.1, bg_rgb.1);
+            px[2] = blend(text_rgb.2, bg_rgb.2);
+            px[3] = (a_out * 255.0).round() as u8;
         }
     }
-    (!reveals.is_empty()).then_some(reveals)
+    Ok(Some(RasterImage {
+        left,
+        top,
+        w,
+        h,
+        png: encode_rgba_png(&rgba, w, h)?,
+    }))
 }
 
-/// The paragraphs of a lyrics box that shows only the letters `from..to` of the verse, in the given color.
-fn reveal_paragraphs(
-    verse: &Verse,
-    sizes: &Sizes,
-    color: &str,
-    from: usize,
-    to: usize,
-) -> Result<Vec<String>, String> {
-    let mut paras = Vec::new();
-    let mut first_letter = 0;
-    for line in verse.text_lines() {
-        let para = Para {
-            text: &line,
-            size_pt: sizes.verse,
-            bold: true,
-            color,
-            highlight: None,
-            space_before_pt: None,
-            line_spacing: Some(VERSE_LINE_SPACING),
-        };
-        paras.push(reveal_paragraph(&para, first_letter, from, to)?);
-        first_letter += line.chars().filter(|c| !c.is_whitespace()).count();
+struct ShapedGlyph {
+    glyph: u16,
+    x: f64,
+    dx: f64,
+    dy: f64,
+    cluster: usize,
+}
+
+fn shape_run(
+    face: &rustybuzz::Face<'_>,
+    slice: &str,
+    byte_offset: usize,
+    rtl: bool,
+    pen: &mut f64,
+    out_glyphs: &mut Vec<ShapedGlyph>,
+) {
+    if slice.is_empty() {
+        return;
     }
-    Ok(paras)
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(slice);
+    buffer.set_direction(if rtl {
+        rustybuzz::Direction::RightToLeft
+    } else {
+        rustybuzz::Direction::LeftToRight
+    });
+    let out = rustybuzz::shape(face, &[], buffer);
+    for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+        out_glyphs.push(ShapedGlyph {
+            glyph: info.glyph_id as u16,
+            x: *pen,
+            dx: pos.x_offset as f64,
+            dy: pos.y_offset as f64,
+            cluster: byte_offset + info.cluster as usize,
+        });
+        *pen += pos.x_advance as f64;
+    }
 }
 
-/// Timing tree of a slide, or None if it has neither audio nor word animation. Everything starts by itself when the
-/// slide appears: the audio plays from its start (the media node spans `across_slides` slides) and each reveal's
-/// box appears after its own delay.
-fn slide_timing(audio: Option<(u32, usize)>, words: Option<&WordAnim>) -> Option<String> {
-    if audio.is_none() && words.is_none() {
+/// Split an RTL line into alternating RTL and embedded ASCII-alphanumeric LTR runs so numbers/English words
+/// (e.g. "שיר 2025 חדש") stay readable left-to-right while the line flows right-to-left.
+fn split_rtl_runs(text: &str) -> Vec<(usize, usize, bool)> {
+    let mut runs = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0;
+    let mut rtl_start = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_alphanumeric() {
+            let ltr_start = chars[i].0;
+            let mut j = i + 1;
+            let mut last_alnum = i;
+            while j < chars.len() {
+                let c = chars[j].1;
+                if c.is_ascii_alphanumeric() {
+                    last_alnum = j;
+                    j += 1;
+                } else if matches!(c, '\'' | '.' | ':' | '-')
+                    && j + 1 < chars.len()
+                    && chars[j + 1].1.is_ascii_alphanumeric()
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let ltr_end = chars
+                .get(last_alnum + 1)
+                .map_or(text.len(), |&(idx, _)| idx);
+            if ltr_start > rtl_start {
+                runs.push((rtl_start, ltr_start, true));
+            }
+            runs.push((ltr_start, ltr_end, false));
+            i = last_alnum + 1;
+            rtl_start = ltr_end;
+        } else {
+            i += 1;
+        }
+    }
+    if rtl_start < text.len() {
+        runs.push((rtl_start, text.len(), true));
+    }
+    runs
+}
+
+fn shape_pptx_line(font: &BoldFont, text: &str, rtl: bool) -> (Vec<ShapedGlyph>, f64) {
+    let face = rustybuzz::Face::from_slice(font.data, 0).expect("font parsed before");
+    let mut glyphs = Vec::new();
+    let mut pen = 0.0;
+    if !rtl || !text.chars().any(|c| c.is_ascii_alphanumeric()) {
+        shape_run(&face, text, 0, rtl, &mut pen, &mut glyphs);
+        return (glyphs, pen);
+    }
+    for (start, end, run_rtl) in split_rtl_runs(text).into_iter().rev() {
+        shape_run(
+            &face,
+            &text[start..end],
+            start,
+            run_rtl,
+            &mut pen,
+            &mut glyphs,
+        );
+    }
+    (glyphs, pen)
+}
+
+/// One rasterized highlight word together with its clamped start/end timestamps (seconds) and sweep direction.
+struct RasterWord {
+    image: RasterImage,
+    start_s: f64,
+    end_s: f64,
+    rtl: bool,
+}
+
+/// One rasterized line's highlight words (grouped so all words on a line share one audio bookmark).
+struct RasterLine {
+    words: Vec<RasterWord>,
+}
+
+/// Rasterized base image for a whole verse plus its pixel-aligned per-word highlight overlays.
+struct RasterVerse {
+    base: RasterImage,
+    lines: Vec<RasterLine>,
+}
+
+/// Rasterize an animated verse into 1 base transparent PNG plus 1 tightly-cropped highlight PNG per timed word,
+/// guaranteed to sit at 0.0 px alignment error with zero next-word bleed.
+fn rasterize_animated_verse(
+    timed_lines: &[TimedLine],
+    size_pt: f64,
+    text_color: &str,
+    highlight_color: &str,
+    text_bg_color: Option<&str>,
+    min_time: f64,
+    max_time: Option<f64>,
+) -> Result<Option<RasterVerse>, String> {
+    let Some(font) = bold_font() else {
+        return Ok(None);
+    };
+    let face = ttf_parser::Face::parse(font.data, 0).map_err(|e| e.to_string())?;
+    let font_px = size_pt * (PX_PER_IN / 72.0); // 2.0 px per pt on 1920x1080
+    let scale = font_px / font.upem;
+    let asc = font.ascender * scale;
+    let desc = font.descender * scale;
+    let line_h = size_pt * line_height_em() * (PX_PER_IN / 72.0);
+    let step = line_h * VERSE_LINE_SPACING;
+    let box_center_x = (VERSE_BOX.0 + VERSE_BOX.2 / 2.0) * PX_PER_IN;
+    let box_top = VERSE_BOX.1 * PX_PER_IN;
+    let box_h = VERSE_BOX.3 * PX_PER_IN;
+    let total_h = step * timed_lines.len().saturating_sub(1) as f64 + (asc + desc);
+    let first_baseline = box_top + (box_h - total_h) / 2.0 + asc;
+
+    let mut base_pb = tiny_skia::PathBuilder::new();
+    let mut bg_pb = text_bg_color.map(|_| tiny_skia::PathBuilder::new());
+    let hi_rgb = hex_to_rgb(highlight_color);
+    let mut out_lines = Vec::with_capacity(timed_lines.len());
+
+    let clamp_t = |t: f64| {
+        let t = t.max(min_time);
+        max_time.map_or(t, |hi| t.min(hi))
+    };
+
+    for (i, tl) in timed_lines.iter().enumerate() {
+        let rtl = detect_language(&tl.text) == "he";
+        let (glyphs, width_units) = shape_pptx_line(font, &tl.text, rtl);
+        let width_px = width_units * scale;
+        let x0 = box_center_x - width_px / 2.0;
+        let baseline = first_baseline + i as f64 * step;
+
+        if let Some(pb) = bg_pb.as_mut() {
+            if !tl.text.trim().is_empty() && width_px > 0.0 {
+                let pad_x = line_h * 0.25;
+                let pad_y = line_h * 0.04;
+                let l = (x0 - pad_x) as f32;
+                let t = (baseline - asc - pad_y) as f32;
+                let r = (x0 + width_px + pad_x) as f32;
+                let b = (baseline + desc + pad_y) as f32;
+                if let Some(rect) = tiny_skia::Rect::from_ltrb(l, t, r, b) {
+                    pb.push_rect(rect);
+                }
+            }
+        }
+
+        for g in &glyphs {
+            let mut sink = GlyphSink {
+                pb: &mut base_pb,
+                x: (x0 + (g.x + g.dx) * scale) as f32,
+                y: (baseline - g.dy * scale) as f32,
+                scale: scale as f32,
+            };
+            face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+        }
+
+        let mut words = Vec::with_capacity(tl.spans.len());
+        for span in &tl.spans {
+            let start_s = span.start.max(min_time);
+            if max_time.is_some_and(|hi| start_s >= hi) {
+                continue;
+            }
+            let end_s = clamp_t(span.end).max(start_s);
+            let mut w_pb = tiny_skia::PathBuilder::new();
+            for g in &glyphs {
+                if g.cluster >= span.byte_start && g.cluster < span.byte_end {
+                    let mut sink = GlyphSink {
+                        pb: &mut w_pb,
+                        x: (x0 + (g.x + g.dx) * scale) as f32,
+                        y: (baseline - g.dy * scale) as f32,
+                        scale: scale as f32,
+                    };
+                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                }
+            }
+            if let Some(w_path) = w_pb.finish() {
+                if let Some(image) = rasterize_path(&w_path, hi_rgb)? {
+                    let word_text = &tl.text[span.byte_start..span.byte_end];
+                    let word_rtl = if rtl {
+                        detect_language(word_text) == "he"
+                            || !word_text.chars().any(|c| c.is_ascii_alphanumeric())
+                    } else {
+                        false
+                    };
+                    words.push(RasterWord {
+                        image,
+                        start_s,
+                        end_s,
+                        rtl: word_rtl,
+                    });
+                }
+            }
+        }
+        if !words.is_empty() {
+            out_lines.push(RasterLine { words });
+        }
+    }
+
+    let Some(base_path) = base_pb.finish() else {
+        return Ok(None);
+    };
+    let bg_finished = bg_pb.and_then(|pb| pb.finish());
+    let bg_arg = bg_finished.as_ref().zip(text_bg_color.map(hex_to_rgb));
+    let Some(base) = rasterize_base_verse(&base_path, hex_to_rgb(text_color), bg_arg)? else {
+        return Ok(None);
+    };
+    Ok(Some(RasterVerse {
+        base,
+        lines: out_lines,
+    }))
+}
+
+/// One timed word (or whole line when only line timing exists) located inside its line's text.
+#[derive(Debug, Clone, PartialEq)]
+struct TimedSpan {
+    byte_start: usize,
+    byte_end: usize,
+    start: f64,
+    end: f64,
+}
+
+/// One line of a verse together with its timed spans (same validation rules as `video::karaoke_steps`).
+#[derive(Debug, Clone, PartialEq)]
+struct TimedLine {
+    text: String,
+    spans: Vec<TimedSpan>,
+}
+
+/// Extract per-line timed word spans for a verse, or None if the verse has no usable timing matching its current text.
+fn verse_timed_lines(verse: &Verse) -> Option<Vec<TimedLine>> {
+    let timed = verse.lines.as_ref()?;
+    let shown = verse.text_lines();
+    if timed.len() != shown.len() || timed.is_empty() {
         return None;
     }
-    let mut id = 4; // ids 1-4 are the fixed containers below
+    let same = |a: &str, b: &str| a.split_whitespace().eq(b.split_whitespace());
+    let mut out = Vec::with_capacity(shown.len());
+    let mut prev_start = f64::NEG_INFINITY;
+    for (line, text) in timed.iter().zip(shown) {
+        if !same(line.text.as_deref()?, &text) {
+            return None;
+        }
+        let words = line.words.as_ref().filter(|w| !w.is_empty());
+        let words_match = words.is_some_and(|w| {
+            w.iter()
+                .filter_map(|x| x.text.as_deref())
+                .flat_map(str::chars)
+                .filter(|c| !c.is_whitespace())
+                .eq(text.chars().filter(|c| !c.is_whitespace()))
+        });
+        let mut spans = Vec::new();
+        if let (Some(words), true) = (words, words_match) {
+            let mut chars = text.char_indices().filter(|&(_, c)| !c.is_whitespace());
+            for w in words {
+                let n = w
+                    .text
+                    .as_deref()?
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .count();
+                if n == 0 {
+                    continue;
+                }
+                let (byte_start, first_ch) = chars.next()?;
+                let mut byte_end = byte_start + first_ch.len_utf8();
+                for _ in 1..n {
+                    let (idx, ch) = chars.next()?;
+                    byte_end = idx + ch.len_utf8();
+                }
+                let start = w.start_time?;
+                if start < prev_start {
+                    return None;
+                }
+                prev_start = start;
+                let end = w.end_time.unwrap_or(start).max(start);
+                spans.push(TimedSpan {
+                    byte_start,
+                    byte_end,
+                    start,
+                    end,
+                });
+            }
+        } else {
+            let start = line.start_time?;
+            if start < prev_start {
+                return None;
+            }
+            prev_start = start;
+            let end = line.end_time.unwrap_or(start).max(start);
+            spans.push(TimedSpan {
+                byte_start: 0,
+                byte_end: text.len(),
+                start,
+                end,
+            });
+        }
+        out.push(TimedLine { text, spans });
+    }
+    Some(out)
+}
+
+/// One animation action triggered at a cue timestamp (plus an optional `delay_ms` offset within a line bookmark).
+#[derive(Debug, Clone, PartialEq)]
+enum SlideEffect {
+    Show {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+    },
+    Hide {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+    },
+    /// Tight per-word Wipe (`presetID="22" presetClass="entr"`) so only the active word fills and the next stays hidden.
+    Wipe {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+        dur_ms: i64,
+        rtl: bool,
+    },
+}
+
+impl SlideEffect {
+    fn delay_ms(&self) -> i64 {
+        match *self {
+            SlideEffect::Show { delay_ms, .. }
+            | SlideEffect::Hide { delay_ms, .. }
+            | SlideEffect::Wipe { delay_ms, .. } => delay_ms,
+        }
+    }
+}
+
+/// Simultaneous (or line-grouped) effects fired by one timestamp on the song's audio timeline.
+#[derive(Debug, Clone, PartialEq)]
+struct TimedCue {
+    time_ms: i64,
+    effects: Vec<SlideEffect>,
+}
+
+/// Timing of a single-slide song driven by audio bookmarks (`p14:bmkLst` / `p14:bmkTgt`).
+struct SongTimeline {
+    audio_spid: u32,
+    audio_dur_ms: i64,
+    cues: Vec<TimedCue>,
+    builds: Vec<(u32, u32)>,
+}
+
+/// Build one slide holding the entire timed song: the audio plays continuously from 0, audio bookmarks lock verse
+/// swaps and line starts to the audio clock, and each timed word is its own tightly-cropped transparent PNG wiped
+/// smoothly from start to end so the next word never colors early.
+#[allow(clippy::too_many_arguments)]
+fn bookmark_song_slide(
+    song: &Song,
+    theme: &Theme,
+    sizes: &Sizes,
+    bg: Option<&str>,
+    plan: &SlidePlan,
+    audio_name: &str,
+    media: &mut Vec<Media>,
+    img_seq: &mut usize,
+) -> Result<SlideXml, String> {
+    let mut s = SlideXml::new();
+    match bg {
+        Some(name) => s.set_background(name),
+        None => {
+            s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+        }
+    }
+    s.music_notes(theme);
+
+    let mut grp_counts: HashMap<u32, u32> = HashMap::new();
+    let mut builds: Vec<(u32, u32)> = Vec::new();
+    // (bookmark_time_ms, priority [0=Hide, 1=Show, 2=Word], effect)
+    let mut raw_cues: Vec<(i64, u8, SlideEffect)> = Vec::new();
+
+    let alloc_grp =
+        |grp_counts: &mut HashMap<u32, u32>, builds: &mut Vec<(u32, u32)>, spid: u32| -> u32 {
+            let g = *grp_counts.entry(spid).or_insert(0);
+            *grp_counts.get_mut(&spid).unwrap() += 1;
+            builds.push((spid, g));
+            g
+        };
+
+    let mut push_png = |slide: &mut SlideXml, img: RasterImage| -> u32 {
+        *img_seq += 1;
+        let name = format!("karaoke{}.png", *img_seq);
+        let (x, y, cx, cy) = img.emu_rect();
+        let spid = slide.pic(&name, x, y, cx, cy);
+        media.push(Media {
+            name,
+            content_type: Some("image/png"),
+            data: img.png,
+        });
+        spid
+    };
+
+    let verses = &song.verses;
+    let v0_ms = py::round_int((plan.verse_appears[0] * 1000.0).max(0.0));
+
+    // When the audio begins during the intro, show the title shapes from t = 0 and hide them when Verse 1 appears.
+    if plan.audio_on_title {
+        for spid in add_title_content(&mut s, song, theme, sizes)? {
+            let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
+            raw_cues.push((
+                v0_ms,
+                0,
+                SlideEffect::Hide {
+                    spid,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
+        }
+    }
+
+    // Thin divider under the verse header: shared by all verses.
+    let divider_spid = s.rect(
+        inches(1.0),
+        inches(1.3),
+        inches(11.333),
+        inches(0.02),
+        &theme.title_color,
+    );
+    if plan.audio_on_title {
+        let grp_id = alloc_grp(&mut grp_counts, &mut builds, divider_spid);
+        raw_cues.push((
+            v0_ms,
+            1,
+            SlideEffect::Show {
+                spid: divider_spid,
+                grp_id,
+                delay_ms: 0,
+            },
+        ));
+    }
+
+    let highlight_color = crate::theme::highlight_color(song, &theme.text_color);
+    for (i, verse) in verses.iter().enumerate() {
+        let appears_s = plan.verse_appears[i];
+        let appears_ms = py::round_int((appears_s * 1000.0).max(0.0));
+        let next_appears_s = plan.verse_appears.get(i + 1).copied();
+        let next_appears_ms = next_appears_s.map(|t| py::round_int((t * 1000.0).max(0.0)));
+        if next_appears_ms.is_some_and(|exit| exit <= appears_ms) {
+            continue;
+        }
+        let initially_visible = i == 0 && !plan.audio_on_title;
+        let mut verse_spids = Vec::new();
+
+        // Header ("Song • Verse i of N")
+        let header = header_text(song, verse, i + 1, verses.len());
+        let header_p = paragraph(&Para {
+            text: &header,
+            size_pt: sizes.header,
+            bold: true,
+            color: &theme.title_color,
+            highlight: theme.text_bg_color.as_deref(),
+            space_before_pt: None,
+            line_spacing: None,
+        })?;
+        let hdr_spid = s.textbox(HEADER_BOX, &[header_p]);
+        verse_spids.push(hdr_spid);
+        if !initially_visible {
+            let grp_id = alloc_grp(&mut grp_counts, &mut builds, hdr_spid);
+            raw_cues.push((
+                appears_ms,
+                1,
+                SlideEffect::Show {
+                    spid: hdr_spid,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
+        }
+
+        // Animated verse: 1 base PNG + 1 tightly-cropped highlight PNG per timed word (1 audio bookmark per line)
+        let raster = verse_timed_lines(verse)
+            .map(|tl| {
+                rasterize_animated_verse(
+                    &tl,
+                    sizes.verse,
+                    &theme.text_color,
+                    &highlight_color,
+                    theme.text_bg_color.as_deref(),
+                    appears_s,
+                    next_appears_s,
+                )
+            })
+            .transpose()?
+            .flatten();
+
+        if let Some(rv) = raster {
+            let base_spid = push_png(&mut s, rv.base);
+            verse_spids.push(base_spid);
+            if !initially_visible {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, base_spid);
+                raw_cues.push((
+                    appears_ms,
+                    1,
+                    SlideEffect::Show {
+                        spid: base_spid,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+            for line in rv.lines {
+                let line_start_ms = py::round_int((line.words[0].start_s * 1000.0).max(0.0));
+                for word in line.words {
+                    let word_spid = push_png(&mut s, word.image);
+                    verse_spids.push(word_spid);
+                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, word_spid);
+                    let start_ms = py::round_int((word.start_s * 1000.0).max(0.0));
+                    let end_ms = py::round_int((word.end_s * 1000.0).max(0.0)).max(start_ms);
+                    let delay_ms = (start_ms - line_start_ms).max(0);
+                    let dur_ms = end_ms - start_ms;
+                    let eff = if dur_ms >= MIN_WIPE_MS {
+                        SlideEffect::Wipe {
+                            spid: word_spid,
+                            grp_id,
+                            delay_ms,
+                            dur_ms,
+                            rtl: word.rtl,
+                        }
+                    } else {
+                        SlideEffect::Show {
+                            spid: word_spid,
+                            grp_id,
+                            delay_ms,
+                        }
+                    };
+                    raw_cues.push((line_start_ms, 2, eff));
+                }
+            }
+        } else {
+            // Untimed-word verse (or missing system font): plain native lyrics textbox
+            let paras = verse_paragraphs(
+                verse,
+                sizes,
+                &theme.text_color,
+                theme.text_bg_color.as_deref(),
+            )?;
+            let box_spid = s.textbox(VERSE_BOX, &paras);
+            verse_spids.push(box_spid);
+            if !initially_visible {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, box_spid);
+                raw_cues.push((
+                    appears_ms,
+                    1,
+                    SlideEffect::Show {
+                        spid: box_spid,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+        }
+
+        if let Some(exit_ms) = next_appears_ms {
+            for spid in verse_spids {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
+                raw_cues.push((
+                    exit_ms,
+                    0,
+                    SlideEffect::Hide {
+                        spid,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+        }
+    }
+
+    // Merge simultaneous cues into one timestamped bucket (Hide -> Show -> Word wipes ordered by offset)
+    raw_cues.sort_by_key(|(t, prio, eff)| (*t, *prio, eff.delay_ms()));
+    let mut cues: Vec<TimedCue> = Vec::new();
+    for (time_ms, _, eff) in raw_cues {
+        if let Some(last) = cues.last_mut().filter(|c| c.time_ms == time_ms) {
+            last.effects.push(eff);
+        } else {
+            cues.push(TimedCue {
+                time_ms,
+                effects: vec![eff],
+            });
+        }
+    }
+
+    let bookmarks: Vec<(String, i64)> = cues
+        .iter()
+        .filter(|c| c.time_ms >= MIN_BOOKMARK_MS)
+        .enumerate()
+        .map(|(k, c)| (format!("B{}", k + 1), c.time_ms))
+        .collect();
+    let audio_spid = embed_audio_with_bookmarks(&mut s, audio_name, &bookmarks);
+
+    let song_dur_s =
+        if plan.audio_on_title { plan.title } else { 0.0 } + plan.verses.iter().sum::<f64>();
+    let audio_dur_ms = py::round_int(song_dur_s * 1000.0).max(1);
+    s.song_timeline = Some(SongTimeline {
+        audio_spid,
+        audio_dur_ms,
+        cues,
+        builds,
+    });
+    s.transition = Some(auto_advance(song_dur_s));
+    Ok(s)
+}
+
+/// Format one `SlideEffect` node inside a timing container.
+fn effect_xml(
+    eff: &SlideEffect,
+    node_type: &str,
+    base_delay: i64,
+    next: &mut impl FnMut() -> u32,
+) -> String {
+    let delay = base_delay + eff.delay_ms();
+    match eff {
+        SlideEffect::Show { spid, grp_id, .. } => format!(
+            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+            a = next(),
+            b = next(),
+        ),
+        SlideEffect::Hide { spid, grp_id, .. } => format!(
+            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="exit" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+            a = next(),
+            b = next(),
+        ),
+        SlideEffect::Wipe {
+            spid,
+            grp_id,
+            dur_ms,
+            rtl,
+            ..
+        } => {
+            // In PowerPoint OOXML: wipe(left) sweeps left-to-right (LTR), wipe(right) sweeps right-to-left (Hebrew RTL)
+            let (subtype, filter) = if *rtl {
+                (2, "wipe(right)")
+            } else {
+                (8, "wipe(left)")
+            };
+            format!(
+                r#"<p:par><p:cTn id="{a}" presetID="22" presetClass="entr" presetSubtype="{subtype}" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="{filter}"><p:cBhvr><p:cTn id="{c}" dur="{dur_ms}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
+                a = next(),
+                b = next(),
+                c = next(),
+            )
+        }
+    }
+}
+
+/// Timing tree of a single-slide bookmark-driven song. Uses `<mc:AlternateContent>` with `<mc:Choice Requires="p14">`
+/// whenever audio bookmarks are present so PowerPoint 2010+ locks every verse switch and line wipe to the audio clock.
+fn song_timing_xml(tl: &SongTimeline) -> String {
+    let mut id = 4u32; // ids 1-4 are the fixed tmRoot/mainSeq containers
     let mut next = || {
         id += 1;
         id
     };
-    let mut effects = String::new();
-    if let Some((shape, _)) = audio {
-        effects.push_str(&format!(
-            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
-            a = next(),
-            b = next(),
-            shape = shape
-        ));
-    }
-    if let Some(w) = words {
-        for &(shape, delay) in &w.boxes {
-            effects.push_str(&format!(
-                r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="withEffect"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
-                a = next(),
-                b = next(),
-            ));
+
+    let play_cmd = |a: u32, b: u32| {
+        format!(
+            r#"<p:par><p:cTn id="{a}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="withEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="{b}" dur="{dur}" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
+            dur = tl.audio_dur_ms,
+            spid = tl.audio_spid,
+        )
+    };
+    let audio_node = |node_id: u32| {
+        format!(
+            r#"<p:audio><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="{node_id}" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
+            spid = tl.audio_spid,
+        )
+    };
+
+    let mut main_effects = play_cmd(next(), next());
+    for cue in tl.cues.iter().filter(|c| c.time_ms < MIN_BOOKMARK_MS) {
+        for eff in &cue.effects {
+            main_effects.push_str(&effect_xml(eff, "withEffect", cue.time_ms, &mut next));
         }
     }
-    let media = audio.map_or(String::new(), |(shape, n)| {
-        format!(
-            r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="{id}" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
-            id = next(),
-            shape = shape,
-            n = n
-        )
-    });
-    let builds = words.map_or(String::new(), |w| {
-        let each: String = w
-            .boxes
+
+    let mut extra_nodes = audio_node(next());
+    let mut bmk_index = 0usize;
+    for cue in tl.cues.iter().filter(|c| c.time_ms >= MIN_BOOKMARK_MS) {
+        bmk_index += 1;
+        let bmk_name = format!("B{}", bmk_index);
+        let seq_id = next();
+        let outer_id = next();
+        let inner_id = next();
+        let mut seq_effects = String::new();
+        for (idx, eff) in cue.effects.iter().enumerate() {
+            let nt = if idx == 0 {
+                "clickEffect"
+            } else {
+                "withEffect"
+            };
+            seq_effects.push_str(&effect_xml(eff, nt, 0, &mut next));
+        }
+        extra_nodes.push_str(&format!(
+            r#"<p:seq concurrent="1" nextAc="seek"><p:cTn id="{seq_id}" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst><p:cond evt="onMediaBookmark" delay="0"><p:tgtEl><p14:bmkTgt spid="{spid}" bmkName="{bmk_name}"/></p:tgtEl></p:cond></p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst><p:par><p:cTn id="{outer_id}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="{inner_id}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>{seq_effects}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:nextCondLst><p:cond evt="onMediaBookmark" delay="0"><p:tgtEl><p14:bmkTgt spid="{spid}" bmkName="{bmk_name}"/></p:tgtEl></p:cond></p:nextCondLst></p:seq>"#,
+            spid = tl.audio_spid,
+        ));
+    }
+
+    let builds = if tl.builds.is_empty() {
+        String::new()
+    } else {
+        let each: String = tl
+            .builds
             .iter()
-            .map(|(shape, _)| format!(r#"<p:bldP spid="{}" grpId="0"/>"#, shape))
+            .map(|(spid, grp_id)| format!(r#"<p:bldP spid="{}" grpId="{}"/>"#, spid, grp_id))
             .collect();
         format!("<p:bldLst>{}</p:bldLst>", each)
-    });
-    Some(timing_xml(&effects, &media, &builds))
+    };
+
+    let choice = timing_xml(&main_effects, &extra_nodes, &builds);
+    if bmk_index == 0 {
+        return choice;
+    }
+    let fallback = timing_xml(&play_cmd(5, 6), &audio_node(7), "");
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+    )
+}
+
+/// Timing tree of a classic multi-slide audio slide: starts playing from 0 and spans `across_slides` slides.
+fn slide_timing(audio: Option<(u32, usize)>) -> Option<String> {
+    let (shape, n) = audio?;
+    let effects = format!(
+        r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
+    );
+    let media = format!(
+        r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
+    );
+    Some(timing_xml(&effects, &media, ""))
 }
 
 /// The timing tree around a slide's effects: they start by themselves when the slide appears.
@@ -925,20 +1760,39 @@ struct Media {
     data: Vec<u8>,
 }
 
-/// Embed the audio in the slide, set to start automatically and keep playing across the next slides.
-fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
+/// Embed an audio shape in `slide` with optional `p14:bmkLst` media bookmarks; returns its shape id.
+fn embed_audio_with_bookmarks(
+    slide: &mut SlideXml,
+    audio_name: &str,
+    bookmarks: &[(String, i64)],
+) -> u32 {
     let audio_rid = slide.rel(RT_AUDIO, &format!("../media/{}", audio_name));
     let media_rid = slide.rel(RT_MEDIA, &format!("../media/{}", audio_name));
     let image_rid = slide.rel(RT_IMAGE, "../media/image1.png");
     let id = slide.next_id;
     slide.next_id += 1;
+    let p14_media = if bookmarks.is_empty() {
+        format!(
+            r#"<p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{media_rid}"/>"#
+        )
+    } else {
+        let items: String = bookmarks
+            .iter()
+            .map(|(name, ms)| format!(r#"<p14:bmk name="{}" time="{}"/>"#, xml_attr(name), ms))
+            .collect();
+        format!(
+            r#"<p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{media_rid}"><p14:bmkLst>{items}</p14:bmkLst></p14:media>"#
+        )
+    };
     slide.shapes.push_str(&format!(
-        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Song audio" descr="image.png"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:audioFile r:link="{a}"/><p:extLst><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="{m}"/></p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="{i}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="91440" y="91440"/><a:ext cx="274320" cy="274320"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
-        id = id,
-        a = audio_rid,
-        m = media_rid,
-        i = image_rid
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Song audio" descr="image.png"><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr><a:audioFile r:link="{audio_rid}"/><p:extLst><p:ext uri="{{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}}">{p14_media}</p:ext></p:extLst></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="{image_rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="91440" y="91440"/><a:ext cx="274320" cy="274320"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
     ));
+    id
+}
+
+/// Embed the audio in the slide, set to start automatically and keep playing across the next slides.
+fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
+    let id = embed_audio_with_bookmarks(slide, audio_name, &[]);
     slide.audio = Some((id, across_slides));
 }
 
@@ -983,7 +1837,6 @@ fn video_song_slides(
     song: &Song,
     video: &Path,
     theme: &Theme,
-    title: &str,
     wait_for_click: bool,
     media: &mut Vec<Media>,
 ) -> Result<Vec<SlideXml>, String> {
@@ -1010,7 +1863,7 @@ fn video_song_slides(
     });
 
     let sizes = song_font_sizes(song);
-    let mut intro = title_slide(song, theme, &sizes, title, None)?;
+    let mut intro = title_slide(song, theme, &sizes, None)?;
     // Waits for a click, or moves on by itself after a few seconds
     if !wait_for_click {
         intro.transition = Some(auto_advance(LEAD_IN_SECONDS));
@@ -1099,7 +1952,6 @@ fn song_background(
 /// word timing, like the video).
 pub fn generate_presentation(
     songs: &[Song],
-    title: &str,
     filename_prefix: &str,
     theme: Option<&Dict>,
     wait_for_click: bool,
@@ -1112,6 +1964,7 @@ pub fn generate_presentation(
     let mut slides: Vec<SlideXml> = Vec::new();
     let mut media: Vec<Media> = Vec::new();
     let mut icon_used = false;
+    let mut img_seq = 0usize;
     let mut backgrounds: Vec<(String, String)> = Vec::new(); // (picture key, media part name), one entry per distinct picture
 
     for song in songs {
@@ -1121,7 +1974,6 @@ pub fn generate_presentation(
                 song,
                 &video,
                 &theme,
-                title,
                 wait_for_click,
                 &mut media,
             )?);
@@ -1131,8 +1983,112 @@ pub fn generate_presentation(
         let sizes = song_font_sizes(song);
         let bg = song_background(song, &theme, &mut backgrounds, &mut media)?;
         let bg = bg.as_deref();
-        let first = slides.len();
-        slides.push(title_slide(song, &theme, &sizes, title, bg)?);
+
+        // Check audio + timing before building slides: with `word_animation` on, a timed song with audio runs on one
+        // bookmark-driven slide (after an optional title slide) so word fills wipe smoothly with zero audio drift.
+        let audio = song
+            .audio_file()
+            .and_then(|p| powerpoint_audio(&p).map(|(ext, data)| (p, ext, data)));
+        if let Some((audio_path, ext, data)) = audio {
+            let plan = slide_durations(song, audio_duration(song, &audio_path));
+            // Like python-pptx's next_partname: the first free /ppt/media/audioN<ext>
+            let mut n = 1;
+            let name = loop {
+                let candidate = format!("audio{}{}", n, ext);
+                if !media.iter().any(|m| m.name == candidate) {
+                    break candidate;
+                }
+                n += 1;
+            };
+            if let (true, Some(plan)) = (word_animation, &plan) {
+                if wait_for_click || !plan.audio_on_title {
+                    let mut intro = title_slide(song, &theme, &sizes, bg)?;
+                    if !wait_for_click {
+                        intro.transition = Some(auto_advance(LEAD_IN_SECONDS));
+                    }
+                    slides.push(intro);
+                }
+                slides.push(bookmark_song_slide(
+                    song,
+                    &theme,
+                    &sizes,
+                    bg,
+                    plan,
+                    &name,
+                    &mut media,
+                    &mut img_seq,
+                )?);
+                media.push(Media {
+                    name,
+                    content_type: content_type_for(&ext),
+                    data,
+                });
+                icon_used = true;
+                continue;
+            }
+
+            let first = slides.len();
+            slides.push(title_slide(song, &theme, &sizes, bg)?);
+            for (i, verse) in verses.iter().enumerate() {
+                slides.push(verse_slide(
+                    song,
+                    verse,
+                    i + 1,
+                    verses.len(),
+                    &theme,
+                    &sizes,
+                    bg,
+                )?);
+            }
+            let mut count = slides.len() - first;
+            // Seconds each slide of the song is shown (None: until the presenter clicks)
+            let mut durations: Option<Vec<Option<f64>>> = plan.as_ref().map(|p| {
+                std::iter::once(p.title)
+                    .chain(p.verses.iter().copied())
+                    .map(Some)
+                    .collect()
+            });
+            let mut audio_slide = if plan.as_ref().is_some_and(|p| !p.audio_on_title) && count > 1 {
+                1
+            } else {
+                0
+            };
+            if wait_for_click {
+                // The first title slide waits for a click; the audio starts on the slide after it
+                if plan.as_ref().is_some_and(|p| p.audio_on_title) {
+                    // An identical copy of the title carries the audio and the intro time, so nothing changes on screen
+                    slides.insert(first + 1, title_slide(song, &theme, &sizes, bg)?);
+                    count += 1;
+                    if let Some(d) = durations.as_mut() {
+                        d.insert(0, None);
+                    }
+                    audio_slide = 1;
+                } else if plan.is_some() {
+                    if let Some(d) = durations.as_mut() {
+                        d[0] = None;
+                    }
+                } else if count > 1 {
+                    audio_slide = 1;
+                }
+            }
+            if let Some(durations) = &durations {
+                for (slide, secs) in slides[first..].iter_mut().zip(durations) {
+                    if let Some(secs) = secs {
+                        slide.transition = Some(auto_advance(*secs));
+                    }
+                }
+            }
+            embed_audio(&mut slides[first + audio_slide], &name, count - audio_slide);
+            media.push(Media {
+                name,
+                content_type: content_type_for(&ext),
+                data,
+            });
+            icon_used = true;
+            continue;
+        }
+
+        slides.push(title_slide(song, &theme, &sizes, bg)?);
         for (i, verse) in verses.iter().enumerate() {
             slides.push(verse_slide(
                 song,
@@ -1144,89 +2100,6 @@ pub fn generate_presentation(
                 bg,
             )?);
         }
-        let mut count = slides.len() - first;
-
-        let Some(audio_path) = song.audio_file() else {
-            continue;
-        };
-        let Some((ext, data)) = powerpoint_audio(&audio_path) else {
-            continue;
-        };
-        let plan = slide_durations(song, audio_duration(song, &audio_path));
-        // Seconds each slide of the song is shown (None: until the presenter clicks)
-        let mut durations: Option<Vec<Option<f64>>> = plan.as_ref().map(|p| {
-            std::iter::once(p.title)
-                .chain(p.verses.iter().copied())
-                .map(Some)
-                .collect()
-        });
-        let mut audio_slide = if plan.as_ref().is_some_and(|p| !p.audio_on_title) && count > 1 {
-            1
-        } else {
-            0
-        };
-        if wait_for_click {
-            // The first title slide waits for a click; the audio starts on the slide after it
-            if plan.as_ref().is_some_and(|p| p.audio_on_title) {
-                // An identical copy of the title carries the audio and the intro time, so nothing changes on screen
-                slides.insert(first + 1, title_slide(song, &theme, &sizes, title, bg)?);
-                count += 1;
-                if let Some(d) = durations.as_mut() {
-                    d.insert(0, None);
-                }
-                audio_slide = 1;
-            } else if plan.is_some() {
-                if let Some(d) = durations.as_mut() {
-                    d[0] = None;
-                }
-            } else if count > 1 {
-                audio_slide = 1;
-            }
-        }
-        if let Some(durations) = &durations {
-            for (slide, secs) in slides[first..].iter_mut().zip(durations) {
-                if let Some(secs) = secs {
-                    slide.transition = Some(auto_advance(*secs));
-                }
-            }
-        }
-        if let (true, Some(plan)) = (word_animation, &plan) {
-            let color = crate::theme::highlight_color(song, &theme.text_color);
-            let verse_slides = first + count - verses.len();
-            for (i, verse) in verses.iter().enumerate() {
-                let slide = &mut slides[verse_slides + i];
-                // Highlighted copies of the lyrics go over the plain ones only if the words are animated
-                if let Some(reveals) = word_reveals(verse, plan.verse_appears[i]) {
-                    let mut boxes = Vec::with_capacity(reveals.len());
-                    for r in &reveals {
-                        boxes.push((
-                            slide.textbox(
-                                VERSE_BOX,
-                                &reveal_paragraphs(verse, &sizes, &color, r.from, r.to)?,
-                            ),
-                            r.delay_ms,
-                        ));
-                    }
-                    slide.words = Some(WordAnim { boxes });
-                }
-            }
-        }
-        // Like python-pptx's next_partname: the first free /ppt/media/audioN<ext>
-        let mut n = 1;
-        let name = loop {
-            let candidate = format!("audio{}{}", n, ext);
-            if !media.iter().any(|m| m.name == candidate) {
-                break candidate;
-            }
-            n += 1;
-        };
-        embed_audio(&mut slides[first + audio_slide], &name, count - audio_slide);
-        media.push(Media {
-            name,
-            content_type: content_type_for(&ext),
-            data,
-        });
-        icon_used = true;
     }
 
     let timestamp = py::time_now() as i64;
@@ -1301,12 +2174,14 @@ fn write_package(
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    // Videos and sound are compressed already: storing them saves minutes on a big deck and costs nothing in size
+    // Videos, sound and PNGs are compressed already: storing them saves time on big decks and costs nothing in size
     let stored =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     let mut put = |name: &str, data: &[u8]| -> Result<(), String> {
-        let compressed =
-            !(name.ends_with(".mp4") || name.ends_with(".mp3") || name.ends_with(".m4a"));
+        let compressed = !(name.ends_with(".mp4")
+            || name.ends_with(".mp3")
+            || name.ends_with(".m4a")
+            || name.ends_with(".png"));
         zip.start_file(name, if compressed { options } else { stored })
             .map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
@@ -1389,7 +2264,7 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    fn verse() -> Value {
+    fn sample_verse() -> Value {
         serde_json::json!({
             "text": "Listen, baby\nNo way",
             "start_time": 10.0, "end_time": 15.0,
@@ -1401,12 +2276,18 @@ mod tests {
         })
     }
 
-    fn reveals(v: &Value, appears: f64) -> Vec<(i64, usize, usize)> {
-        word_reveals(&Verse::from_value(v.clone()), appears)
-            .unwrap()
-            .iter()
-            .map(|r| (r.delay_ms, r.from, r.to))
-            .collect()
+    fn hebrew_verse() -> Value {
+        serde_json::json!({
+            "text": "עוד לא תמו כל פלאייך",
+            "start_time": 16.0, "end_time": 20.0,
+            "lines": [
+                {"text": "עוד לא תמו כל פלאייך", "start_time": 16.0, "end_time": 19.0, "words": [
+                    {"text": "עוד", "start_time": 16.0, "end_time": 16.4},
+                    {"text": "לא", "start_time": 16.6, "end_time": 17.0},
+                    {"text": "תמו", "start_time": 17.2, "end_time": 17.8},
+                    {"text": "כל", "start_time": 18.0, "end_time": 18.3},
+                    {"text": "פלאייך", "start_time": 18.4, "end_time": 19.0}]}]
+        })
     }
 
     #[test]
@@ -1427,110 +2308,338 @@ mod tests {
     }
 
     #[test]
-    fn words_are_shown_in_pieces_from_their_start_to_their_end() {
-        // "Listen," (7 letters, 1 s) in pieces of about 0.12 s, at most a letter each: 7 pieces of one letter; "baby"
-        // (4 letters, 0.5 s) in 4; "No" (2 letters, 0.4 s) in 2; "way" (3 letters, 0.4 s) in 3
-        let r = reveals(&verse(), 8.0);
-        assert_eq!(r.len(), 7 + 4 + 2 + 3);
-        // Letters are shown in order, with no gaps or overlaps, and the first piece of a word comes at its start
-        assert!(r.windows(2).all(|w| w[0].2 == w[1].1 && w[0].0 <= w[1].0));
-        assert_eq!((r[0], r[6]), ((2000, 0, 1), (2000 + 857, 6, 7)));
-        assert_eq!(r[7], (3500, 7, 8));
-        assert_eq!(r.last().unwrap().2, 16); // "Listen," "baby" "No" "way" = 7 + 4 + 2 + 3 letters
-                                             // A word timed as instant is shown at once
-        let instant = serde_json::json!({
-            "text": "שלום עולם", "start_time": 1.0,
-            "lines": [{"text": "שלום עולם", "start_time": 1.0, "end_time": 2.0, "words": [
-                {"text": "שלום", "start_time": 1.0, "end_time": 1.0}, {"text": "עולם", "start_time": 1.5, "end_time": 1.5}]}]
+    fn verse_timed_lines_locates_words_and_rejects_edited_verses() {
+        let tl = verse_timed_lines(&Verse::from_value(sample_verse())).unwrap();
+        assert_eq!(tl.len(), 2);
+        assert_eq!(
+            &tl[0].text[tl[0].spans[0].byte_start..tl[0].spans[0].byte_end],
+            "Listen,"
+        );
+        assert_eq!(
+            &tl[0].text[tl[0].spans[1].byte_start..tl[0].spans[1].byte_end],
+            "baby"
+        );
+        assert_eq!(
+            &tl[1].text[tl[1].spans[0].byte_start..tl[1].spans[0].byte_end],
+            "No"
+        );
+        assert_eq!(
+            &tl[1].text[tl[1].spans[1].byte_start..tl[1].spans[1].byte_end],
+            "way"
+        );
+
+        // Hebrew UTF-8 byte offsets map cleanly to each word
+        let he = verse_timed_lines(&Verse::from_value(hebrew_verse())).unwrap();
+        let words: Vec<&str> = he[0]
+            .spans
+            .iter()
+            .map(|s| &he[0].text[s.byte_start..s.byte_end])
+            .collect();
+        assert_eq!(words, vec!["עוד", "לא", "תמו", "כל", "פלאייך"]);
+
+        // Line-only timing (without words) yields one span for the whole line
+        let line_only = serde_json::json!({
+            "text": "Hello world", "start_time": 1.0,
+            "lines": [{"text": "Hello world", "start_time": 1.0, "end_time": 2.5}]
         });
-        assert_eq!(reveals(&instant, 0.0), vec![(1000, 0, 4), (1500, 4, 8)]);
-        // A word that starts before its slide appears is shown right away
-        assert_eq!(reveals(&instant, 1.5)[0].0, 0);
-        // A verse whose text was edited after timing, or one without lines, gets no animation
-        let mut edited = instant.clone();
-        edited["text"] = serde_json::json!("שלום עולם יפה");
-        assert!(word_reveals(&Verse::from_value(edited), 0.0).is_none());
-        assert!(word_reveals(
-            &Verse::from_value(serde_json::json!({"text": "a b", "start_time": 1.0})),
-            0.0
-        )
+        let lo = verse_timed_lines(&Verse::from_value(line_only)).unwrap();
+        assert_eq!(lo[0].spans.len(), 1);
+        assert_eq!(
+            &lo[0].text[lo[0].spans[0].byte_start..lo[0].spans[0].byte_end],
+            "Hello world"
+        );
+
+        // Edited text or missing lines gets no animation
+        let mut edited = sample_verse();
+        edited["text"] = serde_json::json!("Listen, baby!\nNo way");
+        assert!(verse_timed_lines(&Verse::from_value(edited)).is_none());
+        assert!(verse_timed_lines(&Verse::from_value(
+            serde_json::json!({"text": "a b", "start_time": 1.0})
+        ))
         .is_none());
     }
 
     #[test]
-    fn a_reveal_box_keeps_the_layout_and_shows_only_its_letters() {
-        let para = Para {
-            text: "Hi, you",
-            size_pt: 40.0,
-            bold: true,
-            color: "#FFD84D",
-            highlight: None,
-            space_before_pt: None,
-            line_spacing: Some(1.25),
-        };
-        let plain = paragraph(&para).unwrap();
-        // Letters 2..5 of the verse are "H i , y o u" = 0 1 2 3 4 5: ",", "y", "o" (the line starts at letter 0)
-        let part = reveal_paragraph(&para, 0, 2, 5).unwrap();
-        let props = &plain[..plain.find("</a:pPr>").unwrap()];
-        assert!(
-            part.starts_with(props),
-            "same paragraph properties as the plain line"
-        );
-        let hidden = r#"<a:rPr sz="4000" b="1"><a:noFill/><a:latin typeface="Arial"/></a:rPr>"#;
-        assert!(part.ends_with(&format!(r#"<a:r>{h}<a:t>Hi</a:t></a:r><a:r><a:t>, yo</a:t></a:r><a:r>{h}<a:t>u</a:t></a:r></a:p>"#, h = hidden)));
-        // The text of all the runs is the line's text, so PowerPoint lays it out the same way
-        let text: String = part
-            .split("<a:t>")
-            .skip(1)
-            .map(|r| r.split("</a:t>").next().unwrap())
-            .collect();
-        assert_eq!(text, "Hi, you");
-        // A line that starts at letter 6 of the verse is cut at its own letters
-        assert!(reveal_paragraph(&para, 6, 0, 6)
+    fn rasterize_animated_verse_aligns_words_inside_base_and_respects_rtl() {
+        if bold_font().is_none() {
+            return;
+        }
+        // English LTR: word 0 ("Listen,") sits to the LEFT of word 1 ("baby")
+        let en_tl = verse_timed_lines(&Verse::from_value(sample_verse())).unwrap();
+        let rv = rasterize_animated_verse(
+            &en_tl,
+            60.0,
+            "#FFFFFF",
+            "#FFD84D",
+            Some("#1E3A8A"),
+            8.0,
+            Some(15.5),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(rv.lines.len(), 2);
+        assert_eq!(rv.lines[0].words.len(), 2);
+        let w0 = &rv.lines[0].words[0];
+        let w1 = &rv.lines[0].words[1];
+        assert!(!w0.rtl && !w1.rtl);
+        assert!(w0.image.left + (w0.image.w as i64) <= w1.image.left + 2);
+        // Every word sits inside the base verse bounding box
+        assert!(w0.image.left >= rv.base.left && w0.image.top >= rv.base.top);
+        assert!(w1.image.left + w1.image.w as i64 <= rv.base.left + rv.base.w as i64);
+
+        // Hebrew RTL: word 0 ("עוד") sits to the RIGHT of word 1 ("לא")
+        let he_tl = verse_timed_lines(&Verse::from_value(hebrew_verse())).unwrap();
+        let hrv = rasterize_animated_verse(&he_tl, 60.0, "#FFFFFF", "#FFD84D", None, 15.0, None)
             .unwrap()
-            .contains(&format!("{}<a:t>Hi, you</a:t>", hidden)));
-        assert!(reveal_paragraph(&para, 0, 0, 99)
+            .unwrap();
+        assert_eq!(hrv.lines.len(), 1);
+        assert_eq!(hrv.lines[0].words.len(), 5);
+        let hw0 = &hrv.lines[0].words[0];
+        let hw1 = &hrv.lines[0].words[1];
+        assert!(hw0.rtl && hw1.rtl);
+        assert!(hw0.image.left >= hw1.image.left + hw1.image.w as i64 - 2);
+
+        // Mixed Hebrew + digits keeps embedded digits LTR while preserving RTL word order
+        let mixed = serde_json::json!({
+            "text": "שיר 2025 חדש",
+            "start_time": 1.0, "end_time": 4.0,
+            "lines": [{"text": "שיר 2025 חדש", "start_time": 1.0, "end_time": 4.0, "words": [
+                {"text": "שיר", "start_time": 1.0, "end_time": 1.8},
+                {"text": "2025", "start_time": 2.0, "end_time": 2.8},
+                {"text": "חדש", "start_time": 3.0, "end_time": 3.8}
+            ]}]
+        });
+        let mtl = verse_timed_lines(&Verse::from_value(mixed)).unwrap();
+        let mrv = rasterize_animated_verse(&mtl, 60.0, "#FFFFFF", "#FFD84D", None, 0.0, None)
             .unwrap()
-            .contains("<a:r><a:t>Hi, you</a:t></a:r>"));
+            .unwrap();
+        let mw = &mrv.lines[0].words;
+        assert!(mw[0].rtl && !mw[1].rtl && mw[2].rtl);
+        assert!(mw[0].image.left > mw[1].image.left && mw[1].image.left > mw[2].image.left);
+
+        // Words starting at or after max_time are omitted
+        let clipped =
+            rasterize_animated_verse(&en_tl, 60.0, "#FFFFFF", "#FFD84D", None, 8.0, Some(10.0))
+                .unwrap()
+                .unwrap();
+        assert!(clipped.lines.is_empty());
     }
 
     #[test]
-    fn timing_tree_holds_the_audio_and_the_word_effects() {
-        let anim = WordAnim {
-            boxes: vec![(7, 0), (8, 3500)],
-        };
-        let both = slide_timing(Some((5, 4)), Some(&anim)).unwrap();
-        assert!(both.contains(r#"cmd="playFrom(0.0)""#) && both.contains(r#"numSld="4""#));
-        assert_eq!(
-            both.matches(r#"presetID="1" presetClass="entr""#).count(),
-            2
-        );
-        assert!(
-            both.contains(r#"<p:cond delay="3500"/>"#) && both.contains(r#"<p:spTgt spid="8"/>"#)
-        );
-        assert!(!both.contains("charRg"));
-        assert!(both.contains(
-            r#"<p:bldLst><p:bldP spid="7" grpId="0"/><p:bldP spid="8" grpId="0"/></p:bldLst>"#
-        ));
-        // Every timing node has its own id
-        let ids: Vec<&str> = both
+    fn bookmark_song_slide_uses_line_bookmarks_and_per_word_wipes() {
+        let song = Song::from_value(serde_json::json!({
+            "title": "Test Song",
+            "artist": "Singer",
+            "verses": [sample_verse(), hebrew_verse()]
+        }));
+        let theme = resolve_theme(None);
+        let sizes = song_font_sizes(&song);
+        let plan = slide_durations(&song, 22.0).unwrap();
+        assert!(plan.audio_on_title);
+
+        let mut media = Vec::new();
+        let mut img_seq = 0;
+        let slide = bookmark_song_slide(
+            &song,
+            &theme,
+            &sizes,
+            None,
+            &plan,
+            "audio1.mp3",
+            &mut media,
+            &mut img_seq,
+        )
+        .unwrap();
+        let xml = slide.xml();
+
+        // Bookmarks declared inside p14:media and referenced via p14:bmkTgt in AlternateContent
+        assert!(xml.contains("<p14:bmkLst>"));
+        assert!(xml.contains(r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">"#));
+        assert!(xml.contains(r#"evt="onMediaBookmark""#));
+        assert!(xml.contains("<p14:bmkTgt "));
+        assert!(xml.contains("<mc:Fallback>"));
+
+        if bold_font().is_some() {
+            // 2 base verse PNGs + 9 per-word highlight PNGs (2 + 2 + 5)
+            assert_eq!(media.len(), 2 + 9);
+            // Per-word wipes: 4 English wipe(left) + 5 Hebrew wipe(right)
+            assert_eq!(xml.matches(r#"filter="wipe(left)""#).count(), 4);
+            assert_eq!(xml.matches(r#"filter="wipe(right)""#).count(), 5);
+            // Word 2 of line 1 ("baby" at 11.5s vs line start 10.0s) carries delay="1500" under line 1's bookmark
+            assert!(xml.contains(r#"<p:cond delay="1500"/>"#));
+            // Only 1 bookmark per distinct verse/line start (V0=7s, L0_0=10s, L0_1=13s, V1=14.15s, L1_0=16s => 5 bookmarks, NOT 9+!)
+            assert_eq!(xml.matches("<p14:bmk ").count(), 5);
+        }
+
+        // Every <p:cTn id="..."> inside <mc:Choice> is unique
+        let choice = xml
+            .split("<mc:Choice ")
+            .nth(1)
+            .unwrap()
+            .split("</mc:Choice>")
+            .next()
+            .unwrap();
+        let ids: Vec<u32> = choice
             .split(r#"<p:cTn id=""#)
             .skip(1)
-            .map(|r| r.split('"').next().unwrap())
+            .map(|r| r.split('"').next().unwrap().parse().unwrap())
             .collect();
         let mut sorted = ids.clone();
-        sorted.sort_by_key(|i| i.parse::<u32>().unwrap());
+        sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len());
-        // Without words the tree is the audio-only one; without audio there is no media node
-        let audio = slide_timing(Some((5, 4)), None).unwrap();
+
+        // Verse 0 starting at t = 0 (audio_on_title = false): early (<50ms) line runs in mainSeq with per-word delays
+        let early_song = Song::from_value(serde_json::json!({
+            "title": "Immediate",
+            "verses": [{
+                "text": "Go now",
+                "start_time": 0.0, "end_time": 3.0,
+                "lines": [{"text": "Go now", "start_time": 0.0, "end_time": 2.0, "words": [
+                    {"text": "Go", "start_time": 0.0, "end_time": 0.5},
+                    {"text": "now", "start_time": 1.0, "end_time": 2.0}]}]
+            }]
+        }));
+        let eplan = slide_durations(&early_song, 4.0).unwrap();
+        assert!(!eplan.audio_on_title);
+        let mut emedia = Vec::new();
+        let mut eseq = 0;
+        let eslide = bookmark_song_slide(
+            &early_song,
+            &theme,
+            &song_font_sizes(&early_song),
+            None,
+            &eplan,
+            "audio1.mp3",
+            &mut emedia,
+            &mut eseq,
+        )
+        .unwrap();
+        let exml = eslide.xml();
+        if bold_font().is_some() {
+            assert_eq!(exml.matches(r#"filter="wipe(left)""#).count(), 2);
+            assert!(exml.contains(r#"<p:cond delay="1000"/>"#));
+        }
+        assert!(!exml.contains("<p14:bmkLst>")); // single line starting at t = 0 runs directly in mainSeq
+    }
+
+    #[test]
+    fn classic_slide_timing_is_audio_only() {
+        let audio = slide_timing(Some((5, 4))).unwrap();
+        assert!(audio.contains(r#"cmd="playFrom(0.0)""#) && audio.contains(r#"numSld="4""#));
         assert!(
             audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
                 && !audio.contains("entr")
                 && !audio.contains("bldLst")
         );
-        let words = slide_timing(None, Some(&anim)).unwrap();
-        assert!(!words.contains("<p:audio>") && words.contains("entr"));
-        assert!(slide_timing(None, None).is_none());
+        assert!(slide_timing(None).is_none());
+    }
+
+    #[test]
+    fn title_slide_contains_only_song_title_and_artist() {
+        let song = Song::from_value(serde_json::json!({
+            "title": "My Song",
+            "artist": "My Artist",
+            "verses": []
+        }));
+        let theme = resolve_theme(None);
+        let sizes = song_font_sizes(&song);
+        let xml = title_slide(&song, &theme, &sizes, None).unwrap().xml();
+        assert_eq!(xml.matches("<a:t>My Song</a:t>").count(), 1);
+        assert_eq!(xml.matches("<a:t>My Artist</a:t>").count(), 1);
+        assert_eq!(xml.matches("<a:t>").count(), 2);
+    }
+
+    #[test]
+    fn bookmark_song_package_writes_valid_pptx() {
+        // 8-second silent 8kHz 16-bit mono WAV so PowerPoint can open and play it end-to-end
+        let samples = 8000usize * 8;
+        let data_bytes = (samples * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        wav.resize(44 + data_bytes as usize, 0);
+
+        let song = Song::from_value(serde_json::json!({
+            "title": "שיר בדיקה",
+            "artist": "Test Artist",
+            "verses": [
+                {
+                    "text": "One two three\nFour five",
+                    "start_time": 2.2, "end_time": 4.8,
+                    "lines": [
+                        {"text": "One two three", "start_time": 2.2, "end_time": 3.4, "words": [
+                            {"text": "One", "start_time": 2.2, "end_time": 2.5},
+                            {"text": "two", "start_time": 2.7, "end_time": 3.0},
+                            {"text": "three", "start_time": 3.1, "end_time": 3.4}
+                        ]},
+                        {"text": "Four five", "start_time": 3.7, "end_time": 4.6, "words": [
+                            {"text": "Four", "start_time": 3.7, "end_time": 4.1},
+                            {"text": "five", "start_time": 4.3, "end_time": 4.6}
+                        ]}
+                    ]
+                },
+                {
+                    "text": "עוד לא תמו כל פלאייך",
+                    "start_time": 5.0, "end_time": 7.6,
+                    "lines": [
+                        {"text": "עוד לא תמו כל פלאייך", "start_time": 5.0, "end_time": 7.4, "words": [
+                            {"text": "עוד", "start_time": 5.0, "end_time": 5.3},
+                            {"text": "לא", "start_time": 5.5, "end_time": 5.8},
+                            {"text": "תמו", "start_time": 6.0, "end_time": 6.4},
+                            {"text": "כל", "start_time": 6.6, "end_time": 6.8},
+                            {"text": "פלאייך", "start_time": 6.9, "end_time": 7.4}
+                        ]}
+                    ]
+                }
+            ]
+        }));
+        let theme = resolve_theme(None);
+        let sizes = song_font_sizes(&song);
+        let plan = slide_durations(&song, 8.0).unwrap();
+        let mut media = vec![Media {
+            name: "audio1.wav".into(),
+            content_type: Some("audio/wav"),
+            data: wav,
+        }];
+        let mut img_seq = 0;
+        let song_slide = bookmark_song_slide(
+            &song,
+            &theme,
+            &sizes,
+            None,
+            &plan,
+            "audio1.wav",
+            &mut media,
+            &mut img_seq,
+        )
+        .unwrap();
+        let out = std::env::temp_dir().join("singalong_bmk_test.pptx");
+        write_package(&out, &[song_slide], &media, true).unwrap();
+
+        let file = std::fs::File::open(&out).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let mut s1 = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("ppt/slides/slide1.xml").unwrap(),
+            &mut s1,
+        )
+        .unwrap();
+        assert!(s1.contains("<p14:bmkLst>") && s1.contains("<p14:bmkTgt "));
+        assert!(archive.by_name("ppt/media/audio1.wav").is_ok());
+        if bold_font().is_some() {
+            assert!(archive.by_name("ppt/media/karaoke1.png").is_ok());
+        }
+        let _ = std::fs::remove_file(&out);
     }
 }

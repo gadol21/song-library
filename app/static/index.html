@@ -37,6 +37,7 @@
       <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
       <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
       <symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="m12 14 3-3"/><circle cx="12" cy="14" r="8"/></symbol>
@@ -59,6 +60,8 @@
       <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
       <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></symbol>
+      <symbol id="i-redo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
     </defs>
   </svg>
 
@@ -164,6 +167,16 @@
         </div>
         <div class="page-actions">
           <span id="studio-save-status" class="studio-save-status"></span>
+          <div class="history-actions" role="group" aria-label="ביטול ושחזור פעולות">
+            <button type="button" class="history-btn" id="btn-studio-undo" disabled title="בטל (Ctrl+Z)">
+              <svg class="icon"><use href="#i-undo"/></svg>
+              <span>בטל</span>
+            </button>
+            <button type="button" class="history-btn" id="btn-studio-redo" disabled title="בצע שוב (Ctrl+Y)">
+              <svg class="icon"><use href="#i-redo"/></svg>
+              <span>בצע שוב</span>
+            </button>
+          </div>
           <button class="btn btn-ghost" id="btn-studio-reset">
             <svg class="icon"><use href="#i-restart"/></svg>
             <span>איפוס</span>
@@ -336,14 +349,53 @@
                     <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
                     <span id="record-label">הקלט</span>
                   </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-record-undo" hidden title="שחזר את ההקלטה הקודמת לפני התיקון">
+                    <svg class="icon"><use href="#i-restart"/></svg>
+                    <span>בטל תיקון</span>
+                  </button>
                   <small class="derive-status" id="record-status"></small>
                 </div>
                 <label class="record-trim" id="record-trim-row" hidden>
                   <input type="checkbox" id="record-trim" checked>
                   <span id="record-trim-label"></span>
                 </label>
-                <div class="record-lyrics" id="record-lyrics" dir="auto" hidden></div>
-                <audio id="record-preview" controls hidden></audio>
+                <div class="record-preview-box" id="record-preview-box" hidden>
+                  <div class="record-preview-head">
+                    <span class="record-preview-title">האזנה להקלטה</span>
+                    <label class="record-mix-toggle">
+                      <input type="checkbox" id="record-preview-mix" checked>
+                      <span>השמע עם קריוקי</span>
+                    </label>
+                  </div>
+                  <audio id="record-preview" controls></audio>
+                  <audio id="record-preview-karaoke" hidden></audio>
+                </div>
+                <div class="record-slice-box" id="record-slice-box" hidden>
+                  <div class="record-slice-head">
+                    <span class="record-slice-title"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה מחדש של קטע</span></span>
+                    <small class="derive-status" id="record-slice-status"></small>
+                  </div>
+                  <div class="record-slice-track" id="record-slice-track" title="לחץ כדי לדלג לנקודה בשיר">
+                    <div class="record-slice-preroll" id="record-slice-preroll" hidden></div>
+                    <div class="record-slice-range" id="record-slice-range" hidden></div>
+                    <div class="record-slice-playhead" id="record-slice-playhead"></div>
+                  </div>
+                  <div class="record-slice-row">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-start" title="קבע את תחילת הקטע להקלטה מחדש לפי מיקום הנגן">
+                      <svg class="icon"><use href="#i-timer"/></svg><span>קבע התחלה מכאן</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-end" title="קבע את סוף הקטע (לא חובה — בלי סוף ההקלטה נמשכת עד עצירה)">
+                      <svg class="icon"><use href="#i-clock"/></svg><span>קבע סוף מכאן (לא חובה)</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-clear" hidden>
+                      <svg class="icon"><use href="#i-x"/></svg><span>נקה</span>
+                    </button>
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-record-slice" disabled>
+                      <svg class="icon"><use href="#i-mic"/></svg><span id="record-slice-btn-label">הקלט קטע</span>
+                    </button>
+                  </div>
+                  <small class="audio-option-help">עצור את הנגן רגע לפני הקטע שרוצים לתקן ולחץ "קבע התחלה". לפני תחילת ההקלטה יושמע הקריוקי בלבד ל-4 שניות כהקדמה.</small>
+                </div>
               </div>
 
               <!-- Singer-only mode: the karaoke version is made from this recording -->
@@ -426,11 +478,14 @@
               <span class="theme-name">Spotlight Stage</span>
               <small>זרקור על במה חשוכה</small>
             </label>
-            <label class="theme-card">
+            <label class="theme-card" id="theme-card-ai">
               <input type="radio" name="song-theme" value="ai">
-              <span class="theme-swatch theme-ai"><svg class="icon"><use href="#i-sparkles"/></svg></span>
+              <span class="theme-swatch theme-ai">
+                <svg class="icon" id="theme-ai-icon"><use href="#i-sparkles"/></svg>
+                <span class="ai-spinner-inline theme-ai-spinner" id="theme-ai-spinner" hidden aria-hidden="true"></span>
+              </span>
               <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
-              <small>תמונה שנוצרת לפי השיר</small>
+              <small id="theme-ai-subtitle">תמונה שנוצרת לפי השיר</small>
             </label>
           </div>
 
@@ -473,11 +528,17 @@
             <small id="color-settings-hint"></small>
           </div>
 
+          <div class="ai-background-status" id="ai-background-status" hidden>
+            <span class="ai-spinner-inline" aria-hidden="true"></span>
+            <span>יוצר רקע מותאם למילים ברקע...</span>
+          </div>
+
           <div class="ai-background-box" id="ai-background-box" hidden>
             <div class="input-group">
               <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
               <button type="button" class="btn btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <svg class="icon" id="btn-ai-background-icon"><use href="#i-sparkles"/></svg>
+                <span class="ai-spinner-inline" id="btn-ai-background-spinner" hidden aria-hidden="true"></span>
                 <span id="btn-ai-background-text">צור רקע</span>
                 <span class="ai-badge">AI</span>
               </button>
@@ -511,6 +572,10 @@
                 <svg class="icon"><use href="#i-check"/></svg>
                 <span>בדיקת תמלול</span>
               </button>
+              <button type="button" class="btn btn-sm" id="btn-review-alignment" hidden title="בדיקת איכות ההתאמה הישירה מילה אחר מילה והשוואה מול התמלול">
+                <svg class="icon"><use href="#i-check"/></svg>
+                <span>בדיקת התאמה אוטומטית</span>
+              </button>
             </div>
           </div>
 
@@ -527,6 +592,7 @@
               <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
               <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
             </div>
+            <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
             <small class="timing-source-note" id="timing-source-note"></small>
           </div>
 
@@ -588,6 +654,10 @@
               <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
               <div class="stage-preview-lyrics" id="stage-preview-text">המילים יופיעו כאן בזמן אמת...</div>
               <div class="stage-preview-next" id="stage-preview-next"></div>
+              <div class="stage-preview-bg-loading" id="stage-preview-bg-loading" hidden>
+                <span class="ai-spinner-inline" aria-hidden="true"></span>
+                <span>יוצר רקע...</span>
+              </div>
             </div>
           </div>
 
@@ -647,6 +717,16 @@
             <h1 class="page-title">עריכת הופעה</h1>
           </div>
           <div class="page-actions">
+            <div class="history-actions" role="group" aria-label="ביטול ושחזור פעולות">
+              <button type="button" class="history-btn" id="btn-perf-undo" disabled title="בטל (Ctrl+Z)">
+                <svg class="icon"><use href="#i-undo"/></svg>
+                <span>בטל</span>
+              </button>
+              <button type="button" class="history-btn" id="btn-perf-redo" disabled title="בצע שוב (Ctrl+Y)">
+                <svg class="icon"><use href="#i-redo"/></svg>
+                <span>בצע שוב</span>
+              </button>
+            </div>
             <button class="btn btn-danger" id="btn-delete-performance" title="מחק הופעה זו">
               <svg class="icon"><use href="#i-trash"/></svg>
               <span>מחק הופעה</span>
@@ -1127,6 +1207,69 @@
         <button type="button" class="btn btn-primary" id="la-approve">אשר ותזמן מחדש</button>
       </div>
       <audio id="la-singer-audio" preload="none"></audio>
+    </div>
+  </div>
+
+  <!-- Checking Forced Alignment quality word-by-word against Scribe -->
+  <div class="modal-overlay" id="fa-review-modal">
+    <div class="modal-content tr-modal">
+      <div class="modal-header">
+        <h3 class="modal-title">בדיקת התאמה אוטומטית</h3>
+        <span id="fa-review-summary" class="tr-summary"></span>
+        <label class="fa-filter-toggle">
+          <input type="checkbox" id="fa-filter-issues" />
+          <span>רק בתים עם בעיות</span>
+        </label>
+        <button type="button" class="btn btn-sm btn-secondary" id="fa-review-close" aria-label="סגור">✕</button>
+      </div>
+      <p class="tr-legend">
+        <span><i class="tr-dot tr-dot-ok"></i>הותאם היטב</span>
+        <span><i class="tr-dot tr-dot-warn"></i>פער מול התמלול או ביטחון נמוך</span>
+        <span><i class="tr-dot tr-dot-fix"></i>נדחס / לא זוהה בשירה</span>
+        <span>לחיצה על מילה פותחת השמעה, רמת ביטחון והשוואה מול התמלול.</span>
+      </p>
+      <div id="fa-review-body" class="tr-body"></div>
+      <div class="modal-footer">
+        <span id="fa-review-footer-note" class="fa-footer-note"></span>
+        <button type="button" class="btn btn-primary" id="fa-review-done">סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Focused Recording Overlay / Teleprompter (full song or time-slice punch-in) -->
+  <div class="modal-overlay" id="record-modal" role="dialog" aria-modal="true" aria-labelledby="rec-modal-title">
+    <div class="modal-content rec-modal">
+      <div class="rec-cue-banner phase-preparing" id="rec-modal-banner">
+        <div class="rec-cue-main">
+          <div class="rec-cue-badge" id="rec-modal-badge">
+            <span class="rec-cue-dot" id="rec-modal-dot"></span>
+            <span class="rec-cue-countdown" id="rec-modal-countdown" hidden></span>
+          </div>
+          <div class="rec-cue-copy">
+            <h3 class="rec-cue-title" id="rec-modal-title">מכין הקלטה…</h3>
+            <div class="rec-cue-sub" id="rec-modal-sub"></div>
+          </div>
+        </div>
+        <div class="rec-cue-actions">
+          <div class="rec-modal-meter" title="עוצמת מיקרופון">
+            <svg class="icon"><use href="#i-mic"/></svg>
+            <div class="progress rec-modal-level"><div class="progress-bar" id="rec-modal-level-bar"></div></div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-rec-modal-cancel">ביטול</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-rec-modal-stop">
+            <svg class="icon"><use href="#i-square"/></svg>
+            <span id="rec-modal-stop-label">עצור ושמור</span>
+          </button>
+        </div>
+        <div class="rec-cue-progress" aria-hidden="true">
+          <div class="rec-cue-progress-bar" id="rec-modal-progress-bar"></div>
+        </div>
+      </div>
+      <div class="rec-teleprompter" id="rec-modal-lyrics"></div>
+      <div class="rec-modal-footer">
+        <span class="rec-modal-info" id="rec-modal-info"></span>
+        <span class="rec-modal-hint">לחץ על שורה (או ↓ / רווח) לסימון המיקום שלך — לא חובה</span>
+      </div>
     </div>
   </div>
 

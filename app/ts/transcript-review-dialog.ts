@@ -3,7 +3,9 @@ import { formatTime } from "./format.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
 import { hasActionableAudit } from "./lyrics-audit.ts";
 import { openLyricsAuditModal } from "./lyrics-audit-dialog.ts";
+import { playReviewClip, preloadSingerAudio, releaseSingerAudio, stopClipPlayback } from "./singer-clip-player.ts";
 import { studio } from "./state.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -50,7 +52,7 @@ let bulkNewLine = true;
 let bulkModeManual = false;
 /** the transcript of the saved song, fetched once */
 let fetched: { songId: string; data: unknown } | null = null;
-let playTimer: ReturnType<typeof setTimeout> | undefined;
+let reviewOffsetSeconds = 0;
 
 function exitPickMode(): void {
   pickMode = false;
@@ -87,7 +89,10 @@ async function currentTranscript(): Promise<unknown> {
 
 /** Shows the button (and reuses the single banner slot for either a pending AI lyrics audit or Scribe diffs) */
 export async function refreshTranscriptReview(forgetStored = false): Promise<void> {
-  if (forgetStored) fetched = null;
+  if (forgetStored) {
+    fetched = null;
+    releaseSingerAudio();
+  }
   const transcript = await currentTranscript();
   const button = $("btn-review-transcript");
   const banner = $("transcript-banner");
@@ -173,16 +178,21 @@ async function openTranscriptReview(): Promise<void> {
     showToast("אין תמלול לשיר הזה. הרץ קודם תזמון מילים אוטומטי.", "error");
     return;
   }
+  const rawOffset = (transcript as { offset_seconds?: unknown } | null)?.offset_seconds;
+  reviewOffsetSeconds = typeof rawOffset === "number" && Number.isFinite(rawOffset) ? rawOffset : 0;
   review = next;
   open = null;
   exitPickMode();
   $("transcript-modal").classList.add("active");
+  preloadSingerAudio();
   render();
 }
 
 function closeDialog(): void {
+  stopClipPlayback();
   $("transcript-modal").classList.remove("active");
   review = null;
+  reviewOffsetSeconds = 0;
   open = null;
   exitPickMode();
 }
@@ -208,6 +218,7 @@ function applyAndClose(): void {
   }
   studio.transcriptFresh = false;
   closeDialog();
+  recordStudioChange();
   scheduleSongSave(true);
   showToast("המילים תוקנו לפי התמלול, והזמנים נשארו.", "success");
   void refreshTranscriptReview();
@@ -475,14 +486,13 @@ function playHeardRange(fromIndex: number, toIndex = fromIndex): void {
   if (!review) return;
   const first = review.heard[fromIndex];
   const last = review.heard[toIndex];
-  const audio = $("studio-audio");
-  if (!first || !last || !audio.src) return;
-  clearTimeout(playTimer);
-  const start = Math.max(0, first.start);
-  const end = Math.max(first.end, last.end);
-  audio.currentTime = start;
-  void audio.play().catch(() => undefined);
-  playTimer = setTimeout(() => audio.pause(), Math.max(900, (end - start + 0.5) * 1000));
+  if (!first || !last) return;
+  playReviewClip(Math.max(0, first.start), Math.max(first.end, last.end), {
+    offsetSeconds: reviewOffsetSeconds,
+    preRollSeconds: 0,
+    minDurationMs: 900,
+    postRollSeconds: 0.5,
+  });
 }
 
 /** What was typed in the open box goes into the lyrics' words; the group counts as checked */

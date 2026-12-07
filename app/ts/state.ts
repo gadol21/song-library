@@ -1,5 +1,5 @@
 import { DEFAULT_PERF_COLORS, defaultSongColors } from "./colors.ts";
-import type { TimingSource, TimingVersions } from "./timing-results.ts";
+import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
 import type { AudioMode, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
@@ -73,6 +73,8 @@ export const studio = {
   recommendedTimingSource: null as TimingSource | null,
   /** AI lyrics mismatch audit from the latest timing run, kept so the user can review/reopen without re-calling Gemini */
   pendingLyricsAudit: null as { sentTexts: string[]; audit: LyricsAudit } | null,
+  /** fit quality diagnostics from the last Forced Alignment run (per-verse and per-line issues) */
+  forcedAlignmentQuality: null as ForcedAlignmentQuality | null,
   background: null as StudioBackground | null,
   /** set when the song's audio came from a YouTube link (enables AI timing) */
   youtubeUrl: null as string | null,

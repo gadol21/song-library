@@ -30,10 +30,14 @@ const MODEL_URL: &str = "https://huggingface.co/adowu/htdemucs-onnx/resolve/e6b6
 const MODEL_SHA256: &str = "68d0bf16428ef66e692cdff8a9ccf28f1ef3f69440d57e58605a4cc55fcc5e74";
 const MODEL_BYTES: u64 = 316_446_953;
 
-/// One ONNX Runtime build: the release archive and the library inside it
+/// Official Microsoft ONNX Runtime package on Maven Central (a ZIP carrying the native libraries
+/// for all supported desktop platforms; GitHub releases return 404 while microsoft/onnxruntime is private).
+const RUNTIME_URL: &str = "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.28.0/onnxruntime-1.28.0.jar";
+const RUNTIME_SHA256: &str = "3a9dc00bed7ee467ded8a257f99fc216570d385f8b06053570d33e9b5d7c7a37";
+const RUNTIME_BYTES: u64 = 43_019_975;
+
+/// One ONNX Runtime build inside the archive
 struct Runtime {
-    archive_url: &'static str,
-    archive_sha256: &'static str,
     /// Path of the library inside the archive
     member: &'static str,
     /// Its name in bin/
@@ -42,31 +46,23 @@ struct Runtime {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 const RUNTIME: Option<Runtime> = Some(Runtime {
-    archive_url: "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-win-x64-1.28.3.zip",
-    archive_sha256: "1d6fab48e85f948436af7c8c971d2c145cf224e2c444755dec894f8b0de11a83",
-    member: "onnxruntime-win-x64-1.28.3/lib/onnxruntime.dll",
+    member: "ai/onnxruntime/native/win-x64/onnxruntime.dll",
     file: "onnxruntime.dll",
 });
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const RUNTIME: Option<Runtime> = Some(Runtime {
-    archive_url: "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-linux-x64-1.28.3.tgz",
-    archive_sha256: "db14e4863bd37893fc59729d986ab2a0d043d10b7d44da1913c4982b7e3d009c",
-    member: "onnxruntime-linux-x64-1.28.3/lib/libonnxruntime.so.1.28.3",
-    file: "libonnxruntime.so.1.28.3",
+    member: "ai/onnxruntime/native/linux-x64/libonnxruntime.so",
+    file: "libonnxruntime.so.1.28.0",
 });
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const RUNTIME: Option<Runtime> = Some(Runtime {
-    archive_url: "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-linux-aarch64-1.28.3.tgz",
-    archive_sha256: "6c6b1ae96d7b0be9f555092857c6a4f2b0b5587a5298d732d9e52e8253038ce7",
-    member: "onnxruntime-linux-aarch64-1.28.3/lib/libonnxruntime.so.1.28.3",
-    file: "libonnxruntime.so.1.28.3",
+    member: "ai/onnxruntime/native/linux-aarch64/libonnxruntime.so",
+    file: "libonnxruntime.so.1.28.0",
 });
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const RUNTIME: Option<Runtime> = Some(Runtime {
-    archive_url: "https://github.com/microsoft/onnxruntime/releases/download/v1.28.3/onnxruntime-osx-arm64-1.28.3.tgz",
-    archive_sha256: "c436bd9f47dbce6f6311ccc21de97f829b3c862c09d24aa321958cb72f0a1d32",
-    member: "onnxruntime-osx-arm64-1.28.3/lib/libonnxruntime.1.28.3.dylib",
-    file: "libonnxruntime.1.28.3.dylib",
+    member: "ai/onnxruntime/native/osx-aarch64/libonnxruntime.dylib",
+    file: "libonnxruntime.1.28.0.dylib",
 });
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
@@ -144,34 +140,29 @@ async fn download(
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
-/// Take one file out of a .zip or .tgz archive.
+/// Take one file out of a ZIP/JAR archive.
 fn extract_member(archive: &Path, member: &str, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let part = dest.with_extension("part");
-    if archive.extension().and_then(|e| e.to_str()) == Some("zip") {
-        let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-        let mut entry = zip.by_name(member).map_err(|e| e.to_string())?;
-        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
-        std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-    } else {
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
-        let mut found = false;
-        for entry in tar.entries().map_err(|e| e.to_string())? {
-            let mut entry = entry.map_err(|e| e.to_string())?;
-            if entry.path().map_err(|e| e.to_string())?.to_string_lossy() == member {
-                entry.unpack(&part).map_err(|e| e.to_string())?;
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            return Err(format!("{} is not in the archive", member));
-        }
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut entry = zip.by_name(member).map_err(|e| e.to_string())?;
+    let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    if let Err(e) = std::io::copy(&mut entry, &mut out) {
+        drop(out);
+        let _ = std::fs::remove_file(&part);
+        return Err(e.to_string());
+    }
+    drop(out);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
     }
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
-/// The ONNX Runtime library and the model, downloading whichever is missing (about 330 MB the first time).
+/// The ONNX Runtime library and the model, downloading whichever is missing (about 360 MB the first time).
 pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     let runtime = RUNTIME
         .as_ref()
@@ -182,19 +173,14 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
     let http = http_client();
     let library = bin.join(runtime.file);
     if !library.is_file() {
-        let archive = bin.join("onnxruntime-download.tmp");
-        let archive = if runtime.archive_url.ends_with(".zip") {
-            archive.with_extension("zip")
-        } else {
-            archive.with_extension("tgz")
-        };
+        let archive = bin.join("onnxruntime-download.jar");
         download(
             &http,
-            runtime.archive_url,
+            RUNTIME_URL,
             &archive,
-            runtime.archive_sha256,
+            RUNTIME_SHA256,
             "רכיב ההרצה (ONNX Runtime)",
-            80 << 20,
+            RUNTIME_BYTES,
             report,
         )
         .await
@@ -410,6 +396,28 @@ mod tests {
             (2, 100, 0.25)
         );
     }
+
+    #[test]
+    fn extracts_member_from_jar() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("runtime.jar");
+        {
+            let f = std::fs::File::create(&jar).unwrap();
+            let mut zip = zip::ZipWriter::new(f);
+            zip.start_file(
+                "ai/onnxruntime/native/win-x64/onnxruntime.dll",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(b"fake-onnxruntime-binary").unwrap();
+            zip.finish().unwrap();
+        }
+        let dest = dir.path().join("onnxruntime.dll");
+        extract_member(&jar, "ai/onnxruntime/native/win-x64/onnxruntime.dll", &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"fake-onnxruntime-binary");
+        assert!(extract_member(&jar, "missing/member", &dest).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -439,5 +447,29 @@ mod real_model {
             out.frames(),
             out.rate
         );
+    }
+
+    /// Downloads the pinned ONNX Runtime JAR, verifies its SHA-256, extracts the library, and loads it via `ort`.
+    #[test]
+    #[ignore]
+    fn downloads_and_loads_runtime() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RUNTIME.as_ref().unwrap();
+        let archive = dir.path().join("onnxruntime-download.jar");
+        let library = dir.path().join(runtime.file);
+        rt.block_on(download(
+            &http_client(),
+            RUNTIME_URL,
+            &archive,
+            RUNTIME_SHA256,
+            "ONNX Runtime",
+            RUNTIME_BYTES,
+            &|_, _| {},
+        ))
+        .unwrap();
+        extract_member(&archive, runtime.member, &library).unwrap();
+        init_runtime(&library).unwrap();
+        ort::session::Session::builder().unwrap();
     }
 }

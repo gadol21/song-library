@@ -3,6 +3,7 @@ import { $ } from "./dom.ts";
 import { formatClock } from "./format.ts";
 import { studio } from "./state.ts";
 import { studioHasKaraoke } from "./studio-audio.ts";
+import { recordStudioChange } from "./studio-history.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 
@@ -63,6 +64,7 @@ function setEdge(edge: "from" | "to"): void {
   }
   studio.cut = next;
   updateCutUi();
+  recordStudioChange();
 }
 
 export function setupAudioCut(): void {
@@ -73,7 +75,10 @@ export function setupAudioCut(): void {
     if (!cutToSave()) return;
     void saveCurrentSong(false, { applyCut: true, validate: false });
   });
-  $("btn-cut-clear").addEventListener("click", clearCut);
+  $("btn-cut-clear").addEventListener("click", () => {
+    clearCut();
+    recordStudioChange();
+  });
   $("record-trim").addEventListener("change", () => {
     updateCutUi();
     scheduleSongSave(true);
