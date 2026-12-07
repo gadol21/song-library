@@ -9,6 +9,7 @@ import { perfState } from "./state.ts";
 import { renderWordFill } from "./studio-preview.ts";
 import type { WordFillCache } from "./studio-preview.ts";
 import { showToast } from "./toast.ts";
+import { sendTelemetryEvent } from "./telemetry.ts";
 import type { Song } from "./types.ts";
 import { playingVerseIndex } from "./verses.ts";
 import { verseHasWords } from "./words.ts";
@@ -19,6 +20,36 @@ let fsCurrentSongIndex = 0;
 let fsCurrentVerseIndex = -1;
 let fsAutoSync = true;
 let fsAutohideTimer: ReturnType<typeof setTimeout> | undefined;
+let fsSessionStartMs: number | null = null;
+const fsPlayedSongIds = new Set<string>();
+const fsPlayedVideoIds = new Set<string>();
+let fsAutoSyncToggles = 0;
+
+function flushStageSessionTelemetry(useBeacon: boolean): void {
+  if (fsSessionStartMs === null) return;
+  const durationSec = Math.max(0, Math.round(((Date.now() - fsSessionStartMs) / 1000) * 10) / 10);
+  const songsPlayed = fsPlayedSongIds.size;
+  const videoSongsPlayed = fsPlayedVideoIds.size;
+  const autoSyncToggles = fsAutoSyncToggles;
+  const setlistSize = fsSongs.length;
+  fsSessionStartMs = null;
+  fsPlayedSongIds.clear();
+  fsPlayedVideoIds.clear();
+  fsAutoSyncToggles = 0;
+  sendTelemetryEvent(
+    {
+      event_type: "stage_session",
+      song_count: setlistSize,
+      changed_count: songsPlayed,
+      duration_sec: durationSec,
+      detail: {
+        video_songs_played: videoSongsPlayed,
+        auto_sync_toggles: autoSyncToggles,
+      },
+    },
+    useBeacon,
+  );
+}
 // Font sizes (px) for the current song on the live stage, fitted to its longest title/verse
 let fsSongSizes = { header: 22, title: 60, verse: 51 };
 // The word elements of the verse on the stage, whose fill follows the audio, and the animation frame that redraws them
@@ -74,6 +105,7 @@ export function setupFullscreenStage(): void {
   const dock = $("fs-player-dock");
 
   $("fs-close-btn").addEventListener("click", () => closeFullscreenStage());
+  window.addEventListener("pagehide", () => flushStageSessionTelemetry(true));
 
   // Audio Playback Events
   playBtn.addEventListener("click", () => {
@@ -118,6 +150,7 @@ export function setupFullscreenStage(): void {
 
   autoSyncBtn.addEventListener("click", () => {
     fsAutoSync = !fsAutoSync;
+    fsAutoSyncToggles++;
     $("fs-autosync-dot").classList.toggle("on", fsAutoSync);
     $("fs-autosync-label").innerText = fsAutoSync ? "סנכרון מוזיקה: פועל" : "סנכרון מוזיקה: כבוי";
     showToast(fsAutoSync ? "סנכרון שקופיות אוטומטי הופעל" : "סנכרון מוזיקה כבוי (מעבר ידני)", "info");
@@ -210,6 +243,11 @@ export function launchFullscreenFromSetlist(): void {
     return;
   }
 
+  fsSessionStartMs = Date.now();
+  fsPlayedSongIds.clear();
+  fsPlayedVideoIds.clear();
+  fsAutoSyncToggles = 0;
+
   const stage = $("fullscreen-stage");
   stage.classList.add("active");
   if (document.documentElement.requestFullscreen) {
@@ -223,6 +261,7 @@ function loadLiveStageSong(index: number): void {
   if (index < 0 || index >= fsSongs.length) return;
   fsCurrentSongIndex = index;
   const song = fsSongs[index]!;
+  fsPlayedSongIds.add(song.id || String(index));
   applyStageColors(song);
 
   const audio = $("fs-audio");
@@ -231,6 +270,7 @@ function loadLiveStageSong(index: number): void {
 
   // An imported karaoke video fills the stage as it is; our songs show their title slide and then the lyrics
   const videoSong = isVideoSong(song);
+  if (videoSong) fsPlayedVideoIds.add(song.id || String(index));
   $("fullscreen-stage").classList.toggle("fs-video", videoSong);
   audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${song.id}/audio`;
   audio.load();
@@ -352,6 +392,7 @@ function advanceLiveStageVerse(direction: number): void {
 }
 
 function closeFullscreenStage(): void {
+  flushStageSessionTelemetry(false);
   const stage = $("fullscreen-stage");
   stage.classList.remove("active", "fs-video");
   const audio = $("fs-audio");

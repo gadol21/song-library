@@ -11,6 +11,7 @@ import { setupAiLyrics, setupAutoTiming } from "./studio-ai.ts";
 import { setupSongTheme } from "./studio-theme.ts";
 import { setupStudio } from "./studio.ts";
 import { setupForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
+import { setupGlobalErrorTelemetry } from "./telemetry.ts";
 import { setupTranscriptReview } from "./transcript-review-dialog.ts";
 import { setupThemeSelector } from "./theme-selector.ts";
 import { loadUiSettings } from "./ui-settings.ts";
@@ -34,6 +35,7 @@ function setupSingleAudioPlayback(): void {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  setupGlobalErrorTelemetry();
   setupSingleAudioPlayback();
   loadUiSettings();
   setupThemeSelector();

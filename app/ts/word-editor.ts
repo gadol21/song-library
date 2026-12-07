@@ -6,6 +6,7 @@ import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { noteManualWordEdit, noteVerseCleared } from "./telemetry.ts";
 import type { Verse, WordRef } from "./types.ts";
 import { showToast } from "./toast.ts";
 import { WORD_STEP, clearWordsFrom, setWordStart, verseHasWords, verseWords } from "./words.ts";
@@ -46,6 +47,7 @@ export function nudgeSelectedWord(delta: number): void {
   const ctx = selectedWordContext();
   if (!ctx) return;
   setWordStart(studio.verses, ctx.verse, ctx.ref, ctx.ref.word.start_time + delta);
+  noteManualWordEdit(Math.abs(delta) * 1000);
   afterWordEdit(true);
   recordStudioChange();
   scheduleSongSave();
@@ -56,7 +58,9 @@ export function stampSelectedWord(): void {
   const ctx = selectedWordContext();
   if (!ctx) return;
   const audio = $("studio-audio");
+  const prevStart = ctx.ref.word.start_time;
   setWordStart(studio.verses, ctx.verse, ctx.ref, audio.currentTime);
+  noteManualWordEdit(Math.abs(audio.currentTime - prevStart) * 1000);
   const all = verseWords(ctx.verse);
   const i = all.findIndex((r) => r.li === ctx.ref.li && r.wi === ctx.ref.wi);
   const next = all[i + 1];
@@ -75,6 +79,7 @@ export function clearVerseTiming(verse: Verse): void {
   studio.selectedWord = null;
   studio.nextUntimedIndex = studio.verses.indexOf(verse);
   studio.tapProgress = null;
+  noteVerseCleared(1);
   afterWordEdit(false);
   recordStudioChange();
   scheduleSongSave();
@@ -95,6 +100,7 @@ export function retimeFromSelectedWord(): void {
   studio.selectedWord = null;
   studio.nextUntimedIndex = studio.verses.indexOf(ctx.verse);
   studio.tapProgress = { verseId: ctx.verse.id, next: i };
+  noteVerseCleared(1);
   afterWordEdit(false);
   recordStudioChange();
   scheduleSongSave();

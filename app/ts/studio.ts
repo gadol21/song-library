@@ -9,6 +9,7 @@ import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { recordStudioChange, setupStudioHistory, syncStudioHistoryPresent } from "./studio-history.ts";
 import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
+import { flushStudioSessionTelemetry, noteManualVerseEdit, noteManualWordEdit, noteVerseCleared } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import { scheduleVerseSync } from "./verse-sync.ts";
 import { handleWordKey } from "./word-editor.ts";
@@ -132,6 +133,7 @@ export function setupStudio(): void {
   });
 
   $("btn-clear-timings").addEventListener("click", () => {
+    const timedCount = studio.verses.filter(isVerseTimed).length;
     studio.verses.forEach((v) => {
       v.start_time = null;
       v.end_time = null;
@@ -139,6 +141,7 @@ export function setupStudio(): void {
     });
     studio.nextUntimedIndex = 0;
     studio.tapProgress = null;
+    if (timedCount > 0) noteVerseCleared(timedCount);
     renderVersesList();
     updateLivePreview(audio.currentTime);
     recordStudioChange();
@@ -162,10 +165,14 @@ export function setupStudio(): void {
 
   // Leaving or hiding the page must not lose a change made in the last moment
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flushSongSave();
+    if (document.visibilityState === "hidden") {
+      void flushSongSave();
+      flushStudioSessionTelemetry(true);
+    }
   });
   window.addEventListener("pagehide", () => {
     void flushSongSave();
+    flushStudioSessionTelemetry(true);
   });
   setSongSaveStatus("new");
 }
@@ -230,16 +237,19 @@ function recordTapTimestamp(): void {
   const progress = studio.tapProgress;
   if (progress && progress.verseId === verse.id && verseHasWords(verse) && progress.next < wordCount(verse)) {
     const last = tapWord(verse, progress.next, curTime);
+    noteManualWordEdit();
     studio.tapProgress = last ? null : { verseId: verse.id, next: progress.next + 1 };
     if (last) finishTappedVerse(verse);
   } else if (startVerseWords(verse, curTime) && verseHasWords(verse)) {
     endPreviousVerse(curTime);
     const last = tapWord(verse, 0, curTime);
+    noteManualWordEdit();
     studio.tapProgress = last ? null : { verseId: verse.id, next: 1 };
     if (last) finishTappedVerse(verse);
   } else {
     // No words to tap: the tap just starts the verse
     moveVerseStart(verse, curTime);
+    noteManualVerseEdit();
     endPreviousVerse(curTime);
     studio.tapProgress = null;
     finishTappedVerse(verse);

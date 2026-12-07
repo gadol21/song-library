@@ -24,6 +24,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 
 use crate::{config, log};
@@ -42,6 +43,7 @@ const MAX_ERROR_BODY_CHARS: usize = 4_000;
 
 static RUN_MODE: OnceLock<&'static str> = OnceLock::new();
 static INSTALL_ID: OnceLock<String> = OnceLock::new();
+static SESSION_ID: OnceLock<String> = OnceLock::new();
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
 static WORKER_STARTED: AtomicBool = AtomicBool::new(false);
@@ -55,6 +57,15 @@ pub const ALLOWED_FEEDBACK_KINDS: &[&str] = &[
     "transcript_review_applied",
     "suggested_repeats_applied",
     "manual_timing_edit",
+];
+
+/// Allowed structured frontend lifecycle/diagnostic event types for `POST /api/telemetry/event`.
+pub const ALLOWED_FRONTEND_EVENT_TYPES: &[&str] = &[
+    "studio_session",
+    "singer_recording",
+    "stage_session",
+    "frontend_error",
+    "app_update",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,6 +239,37 @@ pub fn install_id() -> String {
         .clone()
 }
 
+/// Ephemeral per-process UUID generated once per app launch so dashboards can group events within one session.
+pub fn session_id() -> String {
+    SESSION_ID.get_or_init(new_uuid).clone()
+}
+
+/// Stable 16-hex-char song correlation key (SHA-256 of song id, or normalized title+artist when unsaved).
+/// Lets dashboards stitch lyrics search -> timing -> studio session -> export without exposing filesystem paths.
+pub fn song_key(
+    song_id: Option<&str>,
+    title: Option<&str>,
+    artist: Option<&str>,
+) -> Option<String> {
+    let raw = if let Some(id) = song_id.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("id:{}", id.to_lowercase())
+    } else {
+        let t = title.map(str::trim).unwrap_or("");
+        if t.is_empty() {
+            return None;
+        }
+        let a = artist.map(str::trim).unwrap_or("");
+        format!("ta:{}|{}", t.to_lowercase(), a.to_lowercase())
+    };
+    let hash = Sha256::digest(raw.as_bytes());
+    let mut hex = String::with_capacity(16);
+    for b in &hash[..8] {
+        use std::fmt::Write;
+        let _ = write!(hex, "{:02x}", b);
+    }
+    Some(hex)
+}
+
 /// Remove known API keys/tokens from error messages before shipping telemetry.
 pub fn scrub_secrets(text: &str) -> String {
     let mut out = text.to_string();
@@ -357,6 +399,7 @@ fn base_event(event_type: &str, attempt_id: &str) -> Map<String, Value> {
     map.insert("schema_version".into(), json!(SCHEMA_VERSION));
     map.insert("event_type".into(), json!(event_type));
     map.insert("attempt_id".into(), json!(attempt_id));
+    map.insert("session_id".into(), json!(session_id()));
     map.insert("install_id".into(), json!(install_id()));
     map.insert("app_version".into(), json!(env!("CARGO_PKG_VERSION")));
     map.insert("git_sha".into(), json!(git_sha()));
@@ -370,6 +413,7 @@ fn base_event(event_type: &str, attempt_id: &str) -> Map<String, Value> {
 pub struct TimingRequestContext {
     pub attempt_id: String,
     pub parent_attempt_id: Option<String>,
+    pub song_id: Option<String>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub verses: Vec<String>,
@@ -454,6 +498,13 @@ pub fn build_timing_attempt_event(
     ev.insert("provider".into(), json!("elevenlabs"));
     if let Some(parent) = ctx.parent_attempt_id.as_deref().filter(|s| !s.is_empty()) {
         ev.insert("parent_attempt_id".into(), json!(parent));
+    }
+    if let Some(sk) = song_key(
+        ctx.song_id.as_deref(),
+        ctx.title.as_deref(),
+        ctx.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
     }
     if let Some(t) = ctx.title.as_deref().filter(|s| !s.is_empty()) {
         ev.insert("title".into(), json!(t));
@@ -753,6 +804,9 @@ pub fn build_lyrics_audit_event(
 ) -> Map<String, Value> {
     let mut ev = base_event("lyrics_audit", attempt_id);
     ev.insert("provider".into(), json!("gemini"));
+    if let Some(sk) = song_key(None, title, artist) {
+        ev.insert("song_key".into(), json!(sk));
+    }
     if let Some(t) = title.filter(|s| !s.is_empty()) {
         ev.insert("title".into(), json!(t));
     }
@@ -842,6 +896,9 @@ pub fn build_lyrics_search_event(
 ) -> Map<String, Value> {
     let mut ev = base_event("lyrics_search", attempt_id);
     ev.insert("provider".into(), json!("gemini"));
+    if let Some(sk) = song_key(None, Some(title), Some(artist)) {
+        ev.insert("song_key".into(), json!(sk));
+    }
     if !title.trim().is_empty() {
         ev.insert("title".into(), json!(title.trim()));
     }
@@ -917,6 +974,9 @@ pub fn build_background_generation_event(
 ) -> Map<String, Value> {
     let mut ev = base_event("background_generation", attempt_id);
     ev.insert("provider".into(), json!("gemini"));
+    if let Some(sk) = song_key(None, Some(title), Some(artist)) {
+        ev.insert("song_key".into(), json!(sk));
+    }
     if !title.trim().is_empty() {
         ev.insert("title".into(), json!(title.trim()));
     }
@@ -972,19 +1032,25 @@ pub fn record_background_generation(
     ));
 }
 
-/// Record a seamless post-timing UI signal (FA↔Scribe switch, review swap, audit approval/dismissal, etc.).
+/// Build the flat Axiom event for a post-timing UI signal (FA↔Scribe switch, review swap, audit decision, etc.),
+/// promoting common dashboard dimensions (`action`, `from_value`, `to_value`, `changed_count`) out of `detail`.
 #[allow(clippy::too_many_arguments)]
-pub fn record_timing_feedback(
+pub fn build_timing_feedback_event(
     attempt_id: &str,
     feedback_kind: &str,
+    song_id: Option<&str>,
     title: Option<&str>,
     artist: Option<&str>,
     karaoke_youtube_url: Option<&str>,
     singer_youtube_url: Option<&str>,
     detail: Option<&Value>,
-) {
+) -> Map<String, Value> {
     let mut ev = base_event("timing_feedback", attempt_id);
     ev.insert("feedback_kind".into(), json!(feedback_kind));
+    ev.insert("action".into(), json!(feedback_kind));
+    if let Some(sk) = song_key(song_id, title, artist) {
+        ev.insert("song_key".into(), json!(sk));
+    }
     if let Some(t) = title.filter(|s| !s.is_empty()) {
         ev.insert("title".into(), json!(t));
     }
@@ -998,9 +1064,706 @@ pub fn record_timing_feedback(
         ev.insert("singer_youtube_url".into(), json!(url));
     }
     if let Some(d) = detail {
+        if let Some(obj) = d.as_object() {
+            let from_val = obj
+                .get("from_source")
+                .or_else(|| obj.get("scope"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            if let Some(v) = from_val {
+                ev.insert("from_value".into(), json!(v));
+            }
+            let to_val = obj
+                .get("to_source")
+                .or_else(|| obj.get("decision"))
+                .or_else(|| obj.get("target"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            if let Some(v) = to_val {
+                ev.insert("to_value".into(), json!(v));
+            }
+            let count_val = obj
+                .get("changed_verses")
+                .or_else(|| obj.get("count"))
+                .or_else(|| obj.get("applied_changes"))
+                .or_else(|| obj.get("edited_words"))
+                .and_then(Value::as_u64);
+            if let Some(n) = count_val {
+                ev.insert("changed_count".into(), json!(n));
+            }
+        }
         insert_payload_field(&mut ev, "feedback_detail_json", "feedback_detail_gz_b64", d);
     }
-    emit(ev);
+    ev
+}
+
+/// Record a seamless post-timing UI signal (FA↔Scribe switch, review swap, audit approval/dismissal, etc.).
+#[allow(clippy::too_many_arguments)]
+pub fn record_timing_feedback(
+    attempt_id: &str,
+    feedback_kind: &str,
+    song_id: Option<&str>,
+    title: Option<&str>,
+    artist: Option<&str>,
+    karaoke_youtube_url: Option<&str>,
+    singer_youtube_url: Option<&str>,
+    detail: Option<&Value>,
+) {
+    emit(build_timing_feedback_event(
+        attempt_id,
+        feedback_kind,
+        song_id,
+        title,
+        artist,
+        karaoke_youtube_url,
+        singer_youtube_url,
+        detail,
+    ));
+}
+
+// ---------------------------------------------------------------- app lifecycle, ops & product events
+
+/// Summary snapshot emitted once per app launch (`app_session_start`).
+#[derive(Debug, Default, Clone)]
+pub struct AppSessionStartReport {
+    pub song_count: usize,
+    pub video_song_count: usize,
+    pub timed_song_count: usize,
+    pub performance_count: usize,
+    pub has_elevenlabs_key: bool,
+    pub has_gemini_key: bool,
+    pub has_youtube_key: bool,
+    pub has_cookies_txt: bool,
+    pub updated_from_sha: Option<String>,
+    pub detail: Option<Value>,
+}
+
+pub fn build_app_session_start_event(report: &AppSessionStartReport) -> Map<String, Value> {
+    let mut ev = base_event("app_session_start", &session_id());
+    ev.insert("status".into(), json!("ok"));
+    ev.insert("song_count".into(), json!(report.song_count));
+    ev.insert("video_song_count".into(), json!(report.video_song_count));
+    ev.insert("timed_song_count".into(), json!(report.timed_song_count));
+    ev.insert("performance_count".into(), json!(report.performance_count));
+    ev.insert(
+        "has_elevenlabs_key".into(),
+        json!(report.has_elevenlabs_key),
+    );
+    ev.insert("has_gemini_key".into(), json!(report.has_gemini_key));
+    ev.insert("has_youtube_key".into(), json!(report.has_youtube_key));
+    ev.insert("has_cookies_txt".into(), json!(report.has_cookies_txt));
+    if let Some(from_sha) = report.updated_from_sha.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("from_value".into(), json!(from_sha));
+    }
+    if let Some(d) = report.detail.as_ref() {
+        insert_payload_field(&mut ev, "detail_json", "detail_gz_b64", d);
+    }
+    ev
+}
+
+pub fn record_app_session_start(report: &AppSessionStartReport) {
+    emit(build_app_session_start_event(report));
+}
+
+/// Build an `app_crash` event for a Rust panic (written synchronously to disk spool before process abort).
+pub fn build_app_crash_event(location: &str, message: &str) -> Map<String, Value> {
+    let mut ev = base_event("app_crash", &new_attempt_id());
+    ev.insert("status".into(), json!("error"));
+    ev.insert("error_stage".into(), json!("panic"));
+    if !location.trim().is_empty() {
+        ev.insert("action".into(), json!(location.trim()));
+    }
+    ev.insert("error_message".into(), json!(sanitize_error_body(message)));
+    ev
+}
+
+/// Synchronously spool an `app_crash` event without touching Tokio (safe inside `std::panic::set_hook`).
+/// The next app launch will drain and upload the spooled file automatically.
+pub fn record_app_crash(location: &str, message: &str) {
+    let ev = build_app_crash_event(location, message);
+    spool_only(ev);
+}
+
+/// Telemetry for `youtube::download_audio_mp3` and `youtube::download_video`.
+#[derive(Debug, Default, Clone)]
+pub struct YoutubeDownloadReport {
+    pub action: &'static str,
+    pub url: Option<String>,
+    pub latency_ms: u64,
+    pub bot_check_hit: bool,
+    pub cookie_source: Option<String>,
+    pub retries: u32,
+    pub ytdlp_updated: bool,
+    pub duration_sec: Option<f64>,
+    pub output_bytes: Option<u64>,
+    pub error_stage: Option<String>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_youtube_download_event(report: &YoutubeDownloadReport) -> Map<String, Value> {
+    let mut ev = base_event("youtube_download", &new_attempt_id());
+    ev.insert("provider".into(), json!("yt-dlp"));
+    ev.insert("action".into(), json!(report.action));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    ev.insert("bot_check_hit".into(), json!(report.bot_check_hit));
+    ev.insert("retries".into(), json!(report.retries));
+    ev.insert("ytdlp_updated".into(), json!(report.ytdlp_updated));
+    if let Some(src) = report.cookie_source.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("cookie_source".into(), json!(src));
+    }
+    if let Some(url) = sanitize_url(report.url.as_deref()) {
+        ev.insert("karaoke_youtube_url".into(), json!(url));
+    }
+    if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(b) = report.output_bytes {
+        ev.insert("output_bytes".into(), json!(b));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        if let Some(stage) = report.error_stage.as_deref() {
+            ev.insert("error_stage".into(), json!(stage));
+        }
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_youtube_download(report: &YoutubeDownloadReport) {
+    emit(build_youtube_download_event(report));
+}
+
+/// Telemetry for `karaoke_search::find_karaoke` and `find_singer`.
+#[derive(Debug, Default, Clone)]
+pub struct YoutubeSearchReport {
+    pub action: &'static str,
+    pub title: String,
+    pub artist: String,
+    pub used_ytdlp_fallback: bool,
+    pub quota_fallback: bool,
+    pub candidate_count: usize,
+    pub latency_ms: u64,
+    pub error_message: Option<String>,
+}
+
+pub fn build_youtube_search_event(report: &YoutubeSearchReport) -> Map<String, Value> {
+    let mut ev = base_event("youtube_search", &new_attempt_id());
+    ev.insert("action".into(), json!(report.action));
+    ev.insert(
+        "provider".into(),
+        json!(if report.used_ytdlp_fallback {
+            "yt_dlp_fallback"
+        } else {
+            "yt_api"
+        }),
+    );
+    ev.insert("quota_fallback".into(), json!(report.quota_fallback));
+    ev.insert("changed_count".into(), json!(report.candidate_count));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    if let Some(sk) = song_key(None, Some(&report.title), Some(&report.artist)) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if !report.title.trim().is_empty() {
+        ev.insert("title".into(), json!(report.title.trim()));
+    }
+    if !report.artist.trim().is_empty() {
+        ev.insert("artist".into(), json!(report.artist.trim()));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        ev.insert("error_stage".into(), json!("youtube_search"));
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_youtube_search(report: &YoutubeSearchReport) {
+    emit(build_youtube_search_event(report));
+}
+
+/// Telemetry for first-run binary/model downloads (`yt-dlp`, `quickjs`, `onnxruntime`, `htdemucs`).
+#[derive(Debug, Default, Clone)]
+pub struct ToolBootstrapReport {
+    pub tool: String,
+    pub latency_ms: u64,
+    pub output_bytes: Option<u64>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_tool_bootstrap_event(report: &ToolBootstrapReport) -> Map<String, Value> {
+    let mut ev = base_event("tool_bootstrap", &new_attempt_id());
+    ev.insert("action".into(), json!(report.tool));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    if let Some(b) = report.output_bytes {
+        ev.insert("output_bytes".into(), json!(b));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        ev.insert("error_stage".into(), json!("tool_bootstrap"));
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_tool_bootstrap(report: &ToolBootstrapReport) {
+    emit(build_tool_bootstrap_event(report));
+}
+
+/// Telemetry for desktop self-update checks, installs, and post-relaunch completion.
+#[derive(Debug, Default, Clone)]
+pub struct AppUpdateReport {
+    pub action: &'static str,
+    pub status: &'static str,
+    pub from_sha: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub output_bytes: Option<u64>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_app_update_event(report: &AppUpdateReport) -> Map<String, Value> {
+    let mut ev = base_event("app_update", &new_attempt_id());
+    ev.insert("action".into(), json!(report.action));
+    ev.insert("status".into(), json!(report.status));
+    if let Some(from) = report.from_sha.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("from_value".into(), json!(from));
+    }
+    if let Some(ms) = report.latency_ms {
+        ev.insert("latency_ms_total".into(), json!(ms));
+    }
+    if let Some(b) = report.output_bytes {
+        ev.insert("output_bytes".into(), json!(b));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("error_stage".into(), json!(report.action));
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    }
+    ev
+}
+
+pub fn record_app_update(report: &AppUpdateReport) {
+    emit(build_app_update_event(report));
+}
+
+/// Telemetry for `/api/export/pptx` and `/api/export/video`.
+#[derive(Debug, Default, Clone)]
+pub struct ExportJobReport {
+    pub export_format: &'static str,
+    pub export_target: &'static str,
+    pub song_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub theme: Option<String>,
+    pub audio_mode: Option<String>,
+    pub has_word_timing: Option<bool>,
+    pub song_count: usize,
+    pub video_song_count: usize,
+    pub duration_sec: Option<f64>,
+    pub frame_rate: Option<f64>,
+    pub word_animation: Option<bool>,
+    pub wait_for_click: Option<bool>,
+    pub font_fallback: bool,
+    pub output_bytes: Option<u64>,
+    pub latency_ms: u64,
+    pub error_stage: Option<String>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_export_job_event(report: &ExportJobReport) -> Map<String, Value> {
+    let mut ev = base_event("export_job", &new_attempt_id());
+    ev.insert("export_format".into(), json!(report.export_format));
+    ev.insert("export_target".into(), json!(report.export_target));
+    if let Some(sk) = song_key(
+        report.song_id.as_deref(),
+        report.title.as_deref(),
+        report.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = report.title.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("title".into(), json!(t));
+    }
+    if let Some(a) = report.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    if let Some(th) = report.theme.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("theme".into(), json!(th));
+    }
+    if let Some(am) = report.audio_mode.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("audio_mode".into(), json!(am));
+    }
+    if let Some(hw) = report.has_word_timing {
+        ev.insert("has_word_timing".into(), json!(hw));
+    }
+    ev.insert("song_count".into(), json!(report.song_count));
+    ev.insert("video_song_count".into(), json!(report.video_song_count));
+    ev.insert("font_fallback".into(), json!(report.font_fallback));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(fr) = report.frame_rate.filter(|v| v.is_finite()) {
+        ev.insert("frame_rate".into(), json!(fr));
+    }
+    if let Some(wa) = report.word_animation {
+        ev.insert("word_animation".into(), json!(wa));
+    }
+    if let Some(wc) = report.wait_for_click {
+        ev.insert("wait_for_click".into(), json!(wc));
+    }
+    if let Some(b) = report.output_bytes {
+        ev.insert("output_bytes".into(), json!(b));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        if let Some(stage) = report.error_stage.as_deref() {
+            ev.insert("error_stage".into(), json!(stage));
+        }
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_export_job(report: &ExportJobReport) {
+    emit(build_export_job_event(report));
+}
+
+/// Telemetry for `/api/audio/remove-vocals` background jobs.
+#[derive(Debug, Default, Clone)]
+pub struct VocalRemovalReport {
+    pub cold_start: bool,
+    pub duration_sec: Option<f64>,
+    pub output_bytes: Option<u64>,
+    pub latency_ms: u64,
+    pub error_stage: Option<String>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_vocal_removal_event(report: &VocalRemovalReport) -> Map<String, Value> {
+    let mut ev = base_event("vocal_removal", &new_attempt_id());
+    ev.insert("provider".into(), json!("htdemucs_onnx"));
+    ev.insert("cold_start".into(), json!(report.cold_start));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(b) = report.output_bytes {
+        ev.insert("output_bytes".into(), json!(b));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        if let Some(stage) = report.error_stage.as_deref() {
+            ev.insert("error_stage".into(), json!(stage));
+        }
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_vocal_removal(report: &VocalRemovalReport) {
+    emit(build_vocal_removal_event(report));
+}
+
+/// Telemetry for `/api/songs/import-video` and `/api/songs/import-csv` background jobs.
+#[derive(Debug, Default, Clone)]
+pub struct MediaImportReport {
+    pub action: &'static str,
+    pub mode: &'static str,
+    pub song_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub song_count: usize,
+    pub imported_count: usize,
+    pub skipped_count: usize,
+    pub failed_count: usize,
+    pub canceled: bool,
+    pub duration_sec: Option<f64>,
+    pub latency_ms: u64,
+    pub error_stage: Option<String>,
+    pub error_message: Option<String>,
+}
+
+pub fn build_media_import_event(report: &MediaImportReport) -> Map<String, Value> {
+    let mut ev = base_event("media_import", &new_attempt_id());
+    ev.insert("action".into(), json!(report.action));
+    ev.insert("mode".into(), json!(report.mode));
+    if let Some(sk) = song_key(
+        report.song_id.as_deref(),
+        report.title.as_deref(),
+        report.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = report.title.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("title".into(), json!(t));
+    }
+    if let Some(a) = report.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    ev.insert("song_count".into(), json!(report.song_count));
+    ev.insert("imported_count".into(), json!(report.imported_count));
+    ev.insert("skipped_count".into(), json!(report.skipped_count));
+    ev.insert("failed_count".into(), json!(report.failed_count));
+    ev.insert("canceled".into(), json!(report.canceled));
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms));
+    if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        if let Some(stage) = report.error_stage.as_deref() {
+            ev.insert("error_stage".into(), json!(stage));
+        }
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else if report.canceled {
+        ev.insert("status".into(), json!("canceled"));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_media_import(report: &MediaImportReport) {
+    emit(build_media_import_event(report));
+}
+
+/// One-shot server-side song milestones (`song_created`, `song_converted`, `audio_cut`, `song_save_error`).
+/// Never emitted on routine autosaves.
+#[derive(Debug, Default, Clone)]
+pub struct SongMilestoneReport {
+    pub action: &'static str,
+    pub song_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub audio_mode: Option<String>,
+    pub theme: Option<String>,
+    pub has_word_timing: Option<bool>,
+    pub singer_recorded: Option<bool>,
+    pub duration_sec: Option<f64>,
+    pub error_message: Option<String>,
+    pub detail: Option<Value>,
+}
+
+pub fn build_song_milestone_event(report: &SongMilestoneReport) -> Map<String, Value> {
+    let mut ev = base_event("song_milestone", &new_attempt_id());
+    ev.insert("action".into(), json!(report.action));
+    if let Some(sk) = song_key(
+        report.song_id.as_deref(),
+        report.title.as_deref(),
+        report.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = report.title.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("title".into(), json!(t));
+    }
+    if let Some(a) = report.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    if let Some(am) = report.audio_mode.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("audio_mode".into(), json!(am));
+    }
+    if let Some(th) = report.theme.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("theme".into(), json!(th));
+    }
+    if let Some(hw) = report.has_word_timing {
+        ev.insert("has_word_timing".into(), json!(hw));
+    }
+    if let Some(sr) = report.singer_recorded {
+        ev.insert("singer_recorded".into(), json!(sr));
+    }
+    if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(d) = report.detail.as_ref() {
+        insert_payload_field(&mut ev, "detail_json", "detail_gz_b64", d);
+    }
+    if let Some(err) = report.error_message.as_deref() {
+        ev.insert("status".into(), json!("error"));
+        ev.insert("error_stage".into(), json!(report.action));
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    } else {
+        ev.insert("status".into(), json!("ok"));
+    }
+    ev
+}
+
+pub fn record_song_milestone(report: &SongMilestoneReport) {
+    emit(build_song_milestone_event(report));
+}
+
+/// Telemetry for manual BPM overrides (`PUT /api/songs/{id}/bpm`).
+pub fn build_bpm_override_event(
+    song_id: &str,
+    detected_bpm: Option<f64>,
+    user_bpm: Option<f64>,
+) -> Map<String, Value> {
+    let mut ev = base_event("bpm_override", &new_attempt_id());
+    ev.insert("status".into(), json!("ok"));
+    if let Some(sk) = song_key(Some(song_id), None, None) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(d) = detected_bpm.filter(|v| v.is_finite()) {
+        ev.insert("detected_bpm".into(), json!(d));
+    }
+    if let Some(u) = user_bpm.filter(|v| v.is_finite()) {
+        ev.insert("user_bpm".into(), json!(u));
+    }
+    ev
+}
+
+pub fn record_bpm_override(song_id: &str, detected_bpm: Option<f64>, user_bpm: Option<f64>) {
+    emit(build_bpm_override_event(song_id, detected_bpm, user_bpm));
+}
+
+/// Telemetry for setlist saves (`POST /api/performances`).
+pub fn build_performance_saved_event(
+    song_count: usize,
+    video_song_count: usize,
+) -> Map<String, Value> {
+    let mut ev = base_event("performance_saved", &new_attempt_id());
+    ev.insert("status".into(), json!("ok"));
+    ev.insert("song_count".into(), json!(song_count));
+    ev.insert("video_song_count".into(), json!(video_song_count));
+    ev
+}
+
+pub fn record_performance_saved(song_count: usize, video_song_count: usize) {
+    emit(build_performance_saved_event(song_count, video_song_count));
+}
+
+/// Structured frontend lifecycle/diagnostic event accepted by `POST /api/telemetry/event`.
+#[derive(Debug, Default, Clone)]
+pub struct FrontendEventInput {
+    pub event_type: String,
+    pub attempt_id: Option<String>,
+    pub action: Option<String>,
+    pub status: Option<String>,
+    pub song_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub audio_mode: Option<String>,
+    pub theme: Option<String>,
+    pub has_word_timing: Option<bool>,
+    pub singer_recorded: Option<bool>,
+    pub duration_sec: Option<f64>,
+    pub song_count: Option<usize>,
+    pub changed_count: Option<usize>,
+    pub manual_word_edits: Option<usize>,
+    pub manual_verse_edits: Option<usize>,
+    pub cleared_verses: Option<usize>,
+    pub median_edit_delta_ms: Option<f64>,
+    pub autosave_errors: Option<usize>,
+    pub error_stage: Option<String>,
+    pub error_message: Option<String>,
+    pub detail: Option<Value>,
+}
+
+pub fn build_frontend_event(input: &FrontendEventInput) -> Option<Map<String, Value>> {
+    if !ALLOWED_FRONTEND_EVENT_TYPES.contains(&input.event_type.as_str()) {
+        return None;
+    }
+    let attempt_id = input
+        .attempt_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(new_attempt_id);
+    let mut ev = base_event(&input.event_type, &attempt_id);
+    if let Some(action) = input.action.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("action".into(), json!(action));
+    }
+    let status = input
+        .status
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if input.error_message.is_some() {
+                "error"
+            } else {
+                "ok"
+            }
+        });
+    ev.insert("status".into(), json!(status));
+    if let Some(sk) = song_key(
+        input.song_id.as_deref(),
+        input.title.as_deref(),
+        input.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = input.title.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("title".into(), json!(t));
+    }
+    if let Some(a) = input.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    if let Some(am) = input.audio_mode.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("audio_mode".into(), json!(am));
+    }
+    if let Some(th) = input.theme.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("theme".into(), json!(th));
+    }
+    if let Some(hw) = input.has_word_timing {
+        ev.insert("has_word_timing".into(), json!(hw));
+    }
+    if let Some(sr) = input.singer_recorded {
+        ev.insert("singer_recorded".into(), json!(sr));
+    }
+    if let Some(d) = input.duration_sec.filter(|v| v.is_finite() && *v >= 0.0) {
+        ev.insert("duration_sec".into(), json!(d));
+    }
+    if let Some(n) = input.song_count {
+        ev.insert("song_count".into(), json!(n));
+    }
+    if let Some(n) = input.changed_count {
+        ev.insert("changed_count".into(), json!(n));
+    }
+    if let Some(n) = input.manual_word_edits {
+        ev.insert("manual_word_edits".into(), json!(n));
+    }
+    if let Some(n) = input.manual_verse_edits {
+        ev.insert("manual_verse_edits".into(), json!(n));
+    }
+    if let Some(n) = input.cleared_verses {
+        ev.insert("cleared_verses".into(), json!(n));
+    }
+    if let Some(ms) = input
+        .median_edit_delta_ms
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        ev.insert("median_edit_delta_ms".into(), json!(ms));
+    }
+    if let Some(n) = input.autosave_errors {
+        ev.insert("autosave_errors".into(), json!(n));
+    }
+    if let Some(stage) = input.error_stage.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("error_stage".into(), json!(stage));
+    }
+    if let Some(err) = input.error_message.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    }
+    if let Some(d) = input.detail.as_ref() {
+        insert_payload_field(&mut ev, "detail_json", "detail_gz_b64", d);
+    }
+    Some(ev)
+}
+
+pub fn record_frontend_event(input: &FrontendEventInput) {
+    if let Some(ev) = build_frontend_event(input) {
+        emit(ev);
+    }
 }
 
 fn notifier() -> Arc<Notify> {
@@ -1033,28 +1796,35 @@ pub fn start_background_uploader() {
     });
 }
 
-/// Serialize, gzip, spool to `<home>/telemetry/pending/`, and wake the background uploader. Never blocks on network.
-pub fn emit(event: Map<String, Value>) {
+/// Serialize, gzip, and spool an event synchronously to `<home>/telemetry/pending/` without touching Tokio.
+fn spool_only(event: Map<String, Value>) -> bool {
     if resolve_config().is_none() {
-        return;
+        return false;
     }
     let Some(dir) = pending_dir() else {
-        return;
+        return false;
     };
     let payload = Value::Array(vec![Value::Object(event)]);
     let Ok(bytes) = serde_json::to_vec(&payload) else {
-        return;
+        return false;
     };
     let Ok(gz) = gzip_bytes(&bytes) else {
-        return;
+        return false;
     };
     if let Err(e) = write_spool_file(&dir, &gz) {
         log::warn(&format!("Telemetry spool write failed: {}", e));
-        return;
+        return false;
     }
     prune_spool(&dir, MAX_SPOOL_BYTES, MAX_SPOOL_AGE);
-    start_background_uploader();
-    notifier().notify_one();
+    true
+}
+
+/// Serialize, gzip, spool to `<home>/telemetry/pending/`, and wake the background uploader. Never blocks on network.
+pub fn emit(event: Map<String, Value>) {
+    if spool_only(event) {
+        start_background_uploader();
+        notifier().notify_one();
+    }
 }
 
 fn write_spool_file(dir: &Path, gz: &[u8]) -> std::io::Result<PathBuf> {
@@ -1634,5 +2404,217 @@ mod tests {
         assert_flat(&ev_bg_err);
         assert_eq!(ev_bg_err["status"], json!("error"));
         assert_eq!(ev_bg_err["cost_usd"], json!(0.09015));
+    }
+
+    #[test]
+    fn observability_and_dashboard_events_stay_flat_and_within_axiom_column_budget() {
+        let mut all_keys = std::collections::HashSet::<String>::new();
+        let mut check = |ev: Map<String, Value>| {
+            assert_flat(&ev);
+            assert!(ev.get("session_id").and_then(Value::as_str).is_some());
+            assert_eq!(ev["session_id"], json!(session_id()));
+            for k in ev.keys() {
+                all_keys.insert(k.clone());
+            }
+            ev
+        };
+
+        let sess = check(build_app_session_start_event(&AppSessionStartReport {
+            song_count: 12,
+            video_song_count: 3,
+            timed_song_count: 8,
+            performance_count: 2,
+            has_elevenlabs_key: true,
+            has_gemini_key: true,
+            has_youtube_key: false,
+            has_cookies_txt: true,
+            updated_from_sha: Some("abc1234".into()),
+            detail: Some(json!({"themes": {"aurora": 5}})),
+        }));
+        assert_eq!(sess["event_type"], json!("app_session_start"));
+        assert_eq!(sess["from_value"], json!("abc1234"));
+        assert!(sess.contains_key("detail_json"));
+
+        let crash = check(build_app_crash_event(
+            "src/video.rs:42",
+            "index out of bounds",
+        ));
+        assert_eq!(crash["event_type"], json!("app_crash"));
+        assert_eq!(crash["status"], json!("error"));
+        assert_eq!(crash["action"], json!("src/video.rs:42"));
+
+        let ytdl = check(build_youtube_download_event(&YoutubeDownloadReport {
+            action: "download_audio",
+            url: Some("https://youtu.be/abc123?si=stripme".into()),
+            latency_ms: 4200,
+            bot_check_hit: true,
+            cookie_source: Some("firefox".into()),
+            retries: 1,
+            ytdlp_updated: true,
+            duration_sec: Some(210.5),
+            output_bytes: Some(5_000_000),
+            ..Default::default()
+        }));
+        assert_eq!(
+            ytdl["karaoke_youtube_url"],
+            json!("https://youtu.be/abc123")
+        );
+        assert_eq!(ytdl["cookie_source"], json!("firefox"));
+
+        let yts = check(build_youtube_search_event(&YoutubeSearchReport {
+            action: "search_karaoke",
+            title: "שיר".into(),
+            artist: "זמר".into(),
+            used_ytdlp_fallback: true,
+            quota_fallback: true,
+            candidate_count: 7,
+            latency_ms: 1500,
+            error_message: None,
+        }));
+        assert_eq!(yts["provider"], json!("yt_dlp_fallback"));
+        assert_eq!(yts["quota_fallback"], json!(true));
+        assert!(yts.contains_key("song_key"));
+
+        let boot = check(build_tool_bootstrap_event(&ToolBootstrapReport {
+            tool: "htdemucs".into(),
+            latency_ms: 12_000,
+            output_bytes: Some(330_000_000),
+            error_message: None,
+        }));
+        assert_eq!(boot["action"], json!("htdemucs"));
+
+        let upd = check(build_app_update_event(&AppUpdateReport {
+            action: "relaunch_complete",
+            status: "ok",
+            from_sha: Some("deadbee".into()),
+            latency_ms: Some(1500),
+            output_bytes: Some(18_000_000),
+            error_message: None,
+        }));
+        assert_eq!(upd["from_value"], json!("deadbee"));
+
+        let exp = check(build_export_job_event(&ExportJobReport {
+            export_format: "pptx",
+            export_target: "song",
+            song_id: Some("my-song".into()),
+            title: Some("My Song".into()),
+            artist: Some("Artist".into()),
+            theme: Some("spotlight".into()),
+            audio_mode: Some("singer_only".into()),
+            has_word_timing: Some(true),
+            song_count: 1,
+            video_song_count: 0,
+            duration_sec: Some(185.0),
+            frame_rate: Some(25.0),
+            word_animation: Some(true),
+            wait_for_click: Some(true),
+            font_fallback: false,
+            output_bytes: Some(4_500_000),
+            latency_ms: 2100,
+            ..Default::default()
+        }));
+        assert_eq!(exp["export_format"], json!("pptx"));
+        assert_eq!(
+            exp["song_key"],
+            json!(song_key(Some("my-song"), None, None).unwrap())
+        );
+
+        let voc = check(build_vocal_removal_event(&VocalRemovalReport {
+            cold_start: true,
+            duration_sec: Some(152.0),
+            output_bytes: Some(3_600_000),
+            latency_ms: 140_000,
+            ..Default::default()
+        }));
+        assert_eq!(voc["cold_start"], json!(true));
+
+        let imp = check(build_media_import_event(&MediaImportReport {
+            action: "csv_import",
+            mode: "csv",
+            song_count: 10,
+            imported_count: 7,
+            skipped_count: 2,
+            failed_count: 1,
+            canceled: false,
+            latency_ms: 95_000,
+            ..Default::default()
+        }));
+        assert_eq!(imp["imported_count"], json!(7));
+
+        let ms = check(build_song_milestone_event(&SongMilestoneReport {
+            action: "song_created",
+            song_id: Some("my-song".into()),
+            title: Some("My Song".into()),
+            artist: Some("Artist".into()),
+            audio_mode: Some("two_versions".into()),
+            theme: Some("aurora".into()),
+            has_word_timing: Some(false),
+            singer_recorded: Some(true),
+            duration_sec: Some(180.0),
+            ..Default::default()
+        }));
+        assert_eq!(ms["action"], json!("song_created"));
+
+        let bpm = check(build_bpm_override_event("my-song", Some(64.0), Some(128.0)));
+        assert_eq!(bpm["detected_bpm"], json!(64.0));
+        assert_eq!(bpm["user_bpm"], json!(128.0));
+
+        let perf = check(build_performance_saved_event(6, 2));
+        assert_eq!(perf["song_count"], json!(6));
+        assert_eq!(perf["video_song_count"], json!(2));
+
+        let fb = check(build_timing_feedback_event(
+            "att-9",
+            "source_switched",
+            Some("my-song"),
+            Some("My Song"),
+            Some("Artist"),
+            None,
+            None,
+            Some(&json!({"from_source": "forced_alignment", "to_source": "scribe", "count": 2})),
+        ));
+        assert_eq!(fb["action"], json!("source_switched"));
+        assert_eq!(fb["from_value"], json!("forced_alignment"));
+        assert_eq!(fb["to_value"], json!("scribe"));
+        assert_eq!(fb["changed_count"], json!(2));
+
+        let fe = check(
+            build_frontend_event(&FrontendEventInput {
+                event_type: "studio_session".into(),
+                attempt_id: Some("att-9".into()),
+                song_id: Some("my-song".into()),
+                title: Some("My Song".into()),
+                artist: Some("Artist".into()),
+                audio_mode: Some("singer_only".into()),
+                theme: Some("aurora".into()),
+                has_word_timing: Some(true),
+                singer_recorded: Some(false),
+                duration_sec: Some(42.5),
+                manual_word_edits: Some(4),
+                manual_verse_edits: Some(1),
+                cleared_verses: Some(0),
+                median_edit_delta_ms: Some(120.0),
+                autosave_errors: Some(0),
+                ..Default::default()
+            })
+            .expect("allowed frontend event"),
+        );
+        assert_eq!(fe["event_type"], json!("studio_session"));
+        assert_eq!(fe["manual_word_edits"], json!(4));
+        assert_eq!(fe["median_edit_delta_ms"], json!(120.0));
+
+        // Disallowed frontend event types are dropped
+        assert!(build_frontend_event(&FrontendEventInput {
+            event_type: "arbitrary_spam".into(),
+            ..Default::default()
+        })
+        .is_none());
+
+        // Stay comfortably below Axiom's 256-field dataset cap
+        assert!(
+            all_keys.len() < 120,
+            "new event column union unexpectedly large: {} keys",
+            all_keys.len()
+        );
     }
 }

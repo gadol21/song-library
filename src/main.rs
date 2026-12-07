@@ -73,16 +73,19 @@ fn main() {
             .payload()
             .downcast_ref::<&str>()
             .map(|s| s.to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned());
-        let place = info
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic".into());
+        let location = info
             .location()
-            .map(|l| format!(" at {}:{}", l.file(), l.line()))
+            .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_default();
-        singalong::log::error(&format!(
-            "The app crashed: {}{}",
-            message.unwrap_or_else(|| "panic".into()),
-            place
-        ));
+        let place = if location.is_empty() {
+            String::new()
+        } else {
+            format!(" at {}", location)
+        };
+        singalong::log::error(&format!("The app crashed: {}{}", message, place));
+        singalong::telemetry::record_app_crash(&location, &message);
     }));
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--server") {

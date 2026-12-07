@@ -411,9 +411,10 @@ async fn search_candidates_ytdlp(queries: &[String]) -> Result<Vec<Candidate>, G
 }
 
 /// The search results for the queries: from the YouTube Data API, or through yt-dlp when the API's daily quota is used up.
-/// Returns them with whether yt-dlp was used.
-async fn gather(queries: &[String]) -> Result<(Vec<Candidate>, bool), GeminiError> {
-    if !quota_recently_out() {
+/// Returns them with `(candidates, used_ytdlp, quota_fallback)`.
+async fn gather(queries: &[String]) -> Result<(Vec<Candidate>, bool, bool), GeminiError> {
+    let mut quota_fallback = quota_recently_out();
+    if !quota_fallback {
         let youtube = YouTube::new(api_key()?);
         match search_candidates(&youtube, queries).await {
             Err(e) if e.0 == QUOTA_MESSAGE => {
@@ -421,11 +422,14 @@ async fn gather(queries: &[String]) -> Result<(Vec<Candidate>, bool), GeminiErro
                     "karaoke search: the YouTube API quota is used up, searching through yt-dlp",
                 );
                 QUOTA_OUT_AT.store(unix_now(), std::sync::atomic::Ordering::Relaxed);
+                quota_fallback = true;
             }
-            other => return other.map(|c| (c, false)),
+            other => return other.map(|c| (c, false, false)),
         }
     }
-    search_candidates_ytdlp(queries).await.map(|c| (c, true))
+    search_candidates_ytdlp(queries)
+        .await
+        .map(|c| (c, true, quota_fallback))
 }
 
 // ---------------------------------------------------------------- step 3: the rules
@@ -600,7 +604,27 @@ async fn find(
             Kind::Singer => format!("{} {} {}", artist, title, request),
         });
     }
-    let (candidates, by_ytdlp) = gather(&queries).await?;
+    let started = std::time::Instant::now();
+    let action = match kind {
+        Kind::Karaoke => "search_karaoke",
+        Kind::Singer => "search_singer",
+    };
+    let (candidates, by_ytdlp, quota_fallback) = match gather(&queries).await {
+        Ok(v) => v,
+        Err(e) => {
+            crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+                action,
+                title: title.to_string(),
+                artist: artist.to_string(),
+                used_ytdlp_fallback: quota_recently_out(),
+                quota_fallback: quota_recently_out(),
+                candidate_count: 0,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_message: Some(e.0.clone()),
+            });
+            return Err(e);
+        }
+    };
     log::info(&format!(
         "find {:?}: {:?} by {:?}: {} results for {:?}",
         kind,
@@ -610,19 +634,49 @@ async fn find(
         queries
     ));
     if candidates.is_empty() {
-        return Err(GeminiError(
-            "החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".into(),
-        ));
+        let msg = "החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".to_string();
+        crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+            action,
+            title: title.to_string(),
+            artist: artist.to_string(),
+            used_ytdlp_fallback: by_ytdlp,
+            quota_fallback,
+            candidate_count: 0,
+            latency_ms: started.elapsed().as_millis() as u64,
+            error_message: Some(msg.clone()),
+        });
+        return Err(GeminiError(msg));
     }
 
     let ranked = rank(kind, title, artist, request, &candidates);
     let Some(chosen) = ranked.first() else {
-        return Err(GeminiError(format!(
+        let msg = format!(
             "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.",
             what,
             candidates.len()
-        )));
+        );
+        crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+            action,
+            title: title.to_string(),
+            artist: artist.to_string(),
+            used_ytdlp_fallback: by_ytdlp,
+            quota_fallback,
+            candidate_count: candidates.len(),
+            latency_ms: started.elapsed().as_millis() as u64,
+            error_message: Some(msg.clone()),
+        });
+        return Err(GeminiError(msg));
     };
+    crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+        action,
+        title: title.to_string(),
+        artist: artist.to_string(),
+        used_ytdlp_fallback: by_ytdlp,
+        quota_fallback,
+        candidate_count: ranked.len(),
+        latency_ms: started.elapsed().as_millis() as u64,
+        error_message: None,
+    });
     log::info(&format!(
         "find {:?}: picked {} {:?} ({} fitting)",
         kind,
