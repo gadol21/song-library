@@ -15,10 +15,12 @@ import {
   giveToken,
   heardWordsOf,
   isAddedGroup,
+  isGoodForcedAlignmentChosen,
   linkWithNext,
   pendingCount,
   placed,
   removeAddedGroup,
+  shouldShowTranscriptDiffBanner,
   startReview,
   takeToken,
   tokenStarts,
@@ -667,4 +669,62 @@ test("removeAddedGroup cleanly undoes an added word (including merging a mid-lin
   const changed = applyReview(vs, review);
   assert.deepEqual(changed, []);
   assert.equal(vs[0]!.text, "אחד שתיים");
+});
+
+test("isGoodForcedAlignmentChosen distinguishes accepted Forced Alignment from poor or Scribe selections", () => {
+  assert.equal(isGoodForcedAlignmentChosen("forced_alignment", "forced_alignment", { accepted: true, level: "good" }), true);
+  assert.equal(isGoodForcedAlignmentChosen("forced_alignment", "forced_alignment", { accepted: true, level: "partial" }), true);
+  // Quality object missing (e.g. legacy payload): falls back to recommendedTimingSource
+  assert.equal(isGoodForcedAlignmentChosen("forced_alignment", "forced_alignment", null), true);
+  // Poor / rejected Forced Alignment manually chosen by the user is not considered good
+  assert.equal(isGoodForcedAlignmentChosen("forced_alignment", "scribe", { accepted: false, level: "poor" }), false);
+  // Scribe is active even though FA was good
+  assert.equal(isGoodForcedAlignmentChosen("scribe", "forced_alignment", { accepted: true, level: "good" }), false);
+  assert.equal(isGoodForcedAlignmentChosen(null, null, null), false);
+});
+
+test("shouldShowTranscriptDiffBanner hides Scribe word-diff warning when good Forced Alignment is chosen", () => {
+  const base = {
+    available: true,
+    differingWords: 5,
+    transcriptFresh: true,
+    activeTimingSource: "scribe" as const,
+    recommendedTimingSource: "scribe" as const,
+    forcedAlignmentQuality: { accepted: false, level: "poor" as const },
+  };
+  // Shown when Scribe is chosen and transcript is fresh with differing words
+  assert.equal(shouldShowTranscriptDiffBanner(base), true);
+  // Hidden when good or accepted Forced Alignment is chosen
+  assert.equal(
+    shouldShowTranscriptDiffBanner({
+      ...base,
+      activeTimingSource: "forced_alignment",
+      recommendedTimingSource: "forced_alignment",
+      forcedAlignmentQuality: { accepted: true, level: "good" },
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowTranscriptDiffBanner({
+      ...base,
+      activeTimingSource: "forced_alignment",
+      recommendedTimingSource: "forced_alignment",
+      forcedAlignmentQuality: { accepted: true, level: "partial" },
+    }),
+    false,
+  );
+  // Still shown if user manually picked a rejected/poor Forced Alignment
+  assert.equal(
+    shouldShowTranscriptDiffBanner({
+      ...base,
+      activeTimingSource: "forced_alignment",
+      recommendedTimingSource: "scribe",
+      forcedAlignmentQuality: { accepted: false, level: "poor" },
+    }),
+    true,
+  );
+  // Hidden when transcriptFresh is false (e.g. after good FA was chosen and lyrics are later edited)
+  assert.equal(shouldShowTranscriptDiffBanner({ ...base, transcriptFresh: false }), false);
+  assert.equal(shouldShowTranscriptDiffBanner({ ...base, differingWords: 0 }), false);
+  assert.equal(shouldShowTranscriptDiffBanner({ ...base, available: false }), false);
 });

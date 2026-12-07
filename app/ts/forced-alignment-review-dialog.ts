@@ -30,6 +30,7 @@ import type {
 } from "./timing-results.ts";
 import { sendTimingFeedback } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
+import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import { firstUntimedVerseIndex } from "./verses.ts";
 import { clearVerseTiming } from "./word-editor.ts";
 import { verseHasWords } from "./words.ts";
@@ -109,6 +110,7 @@ export async function refreshForcedAlignmentReview(forgetStored = false): Promis
     updateTimingSourceUi();
     renderVersesList();
   }
+  void refreshTranscriptReview();
   button.hidden = false;
 }
 
