@@ -177,20 +177,38 @@ pub async fn generate_background(
     extra: &str,
     text_color: &str,
 ) -> Result<Map<String, Value>, GeminiError> {
+    generate_background_with_cost(title, artist, lyrics, extra, text_color, &mut None).await
+}
+
+/// Like [`generate_background`], also recording the Gemini token cost into `incurred_cost` as soon
+/// as the model responds so refusals or invalid images still report their spend.
+pub async fn generate_background_with_cost(
+    title: &str,
+    artist: &str,
+    lyrics: &str,
+    extra: &str,
+    text_color: &str,
+    incurred_cost: &mut Option<Map<String, Value>>,
+) -> Result<Map<String, Value>, GeminiError> {
     let client = Client::new(gemini::api_key()?);
     let body = build_request(&build_prompt(title, artist, lyrics, extra, text_color));
     let response = client.generate_content_with(IMAGE_MODEL, &body).await?;
+    let usage = response
+        .get("usageMetadata")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
+    // Thinking tokens, if the model used any, are billed as output
+    let output_tokens = count("candidatesTokenCount") + count("thoughtsTokenCount");
+    let cost = compute_cost(count("promptTokenCount"), output_tokens);
+    *incurred_cost = Some(cost.clone());
+
     let (_mime, b64) = find_image(&response).ok_or_else(|| GeminiError(why_no_image(&response)))?;
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
         .map_err(|_| GeminiError("Gemini החזיר תמונה לא תקינה. נסה שוב.".into()))?;
     let png = background::normalize_to_png(&bytes)
         .map_err(|e| GeminiError(format!("לא ניתן לקרוא את התמונה ש-Gemini יצר: {}", e)))?;
 
-    let usage = response
-        .get("usageMetadata")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
     let mut out = Map::new();
     out.insert(
         "png_base64".into(),
@@ -199,12 +217,7 @@ pub async fn generate_background(
             &png
         )),
     );
-    // Thinking tokens, if the model used any, are billed as output
-    let output_tokens = count("candidatesTokenCount") + count("thoughtsTokenCount");
-    out.insert(
-        "cost".into(),
-        Value::Object(compute_cost(count("promptTokenCount"), output_tokens)),
-    );
+    out.insert("cost".into(), Value::Object(cost));
     Ok(out)
 }
 

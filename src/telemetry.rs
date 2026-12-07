@@ -437,6 +437,10 @@ pub struct TimingPipelineReport {
     pub fa_quality: Option<Value>,
     pub fa_health: Option<Value>,
     pub result_snapshot: Option<Value>,
+    pub billed_audio_seconds: Option<f64>,
+    pub scribe_cost_usd: Option<f64>,
+    pub fa_cost_usd: Option<f64>,
+    pub cost_usd: Option<f64>,
     pub error_stage: Option<String>,
     pub error_message: Option<String>,
 }
@@ -447,6 +451,7 @@ pub fn build_timing_attempt_event(
     report: &TimingPipelineReport,
 ) -> Map<String, Value> {
     let mut ev = base_event("timing_attempt", &ctx.attempt_id);
+    ev.insert("provider".into(), json!("elevenlabs"));
     if let Some(parent) = ctx.parent_attempt_id.as_deref().filter(|s| !s.is_empty()) {
         ev.insert("parent_attempt_id".into(), json!(parent));
     }
@@ -665,7 +670,67 @@ pub fn build_timing_attempt_event(
         );
     }
 
+    let billed_scribe = report.scribe_cost_usd.is_some_and(|c| c > 0.0);
+    let billed_fa = report.fa_cost_usd.is_some_and(|c| c > 0.0);
+    let model = match (billed_scribe, billed_fa) {
+        (true, true) => Some("scribe_v2+forced_alignment"),
+        (true, false) => Some("scribe_v2"),
+        (false, true) => Some("forced_alignment"),
+        (false, false) if report.reused_scribe => Some("cached"),
+        (false, false) => None,
+    };
+    if let Some(m) = model {
+        ev.insert("model".into(), json!(m));
+    }
+    if let Some(s) = report.billed_audio_seconds.filter(|v| v.is_finite()) {
+        ev.insert("billed_audio_seconds".into(), json!(s));
+    }
+    if let Some(c) = report.scribe_cost_usd.filter(|v| v.is_finite()) {
+        ev.insert("scribe_cost_usd".into(), json!(c));
+    }
+    if let Some(c) = report.fa_cost_usd.filter(|v| v.is_finite()) {
+        ev.insert("fa_cost_usd".into(), json!(c));
+    }
+    if let Some(c) = report.cost_usd.filter(|v| v.is_finite()) {
+        ev.insert("cost_usd".into(), json!(c));
+    }
+
     ev
+}
+
+/// Extract standardized flat cost/token columns from a Gemini `cost` / `audit_cost` map.
+fn insert_gemini_cost_map(ev: &mut Map<String, Value>, c: &Map<String, Value>) {
+    if let Some(m) = c.get("model").and_then(Value::as_str) {
+        ev.insert("model".into(), json!(m));
+    }
+    for key in [
+        "input_tokens",
+        "output_tokens",
+        "thinking_tokens",
+        "search_query_count",
+    ] {
+        if let Some(n) = c.get(key).and_then(Value::as_i64) {
+            ev.insert(key.into(), json!(n));
+        }
+    }
+    for key in ["input_cost_usd", "output_cost_usd", "search_cost_usd"] {
+        if let Some(v) = c.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()) {
+            ev.insert(key.into(), json!(v));
+        }
+    }
+    if let Some(total) = c
+        .get("total_cost_usd")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+    {
+        ev.insert("cost_usd".into(), json!(total));
+    }
+}
+
+fn insert_gemini_cost(ev: &mut Map<String, Value>, cost: Option<&Value>) {
+    if let Some(c) = cost.and_then(Value::as_object) {
+        insert_gemini_cost_map(ev, c);
+    }
 }
 
 /// Record a `/api/ai/time-words` attempt (success or failure) asynchronously.
@@ -674,9 +739,9 @@ pub fn record_timing_attempt(ctx: &TimingRequestContext, report: &TimingPipeline
     emit(ev);
 }
 
-/// Record a Layer 2 `/api/ai/audit-lyrics` run linked to `attempt_id`.
+/// Build the flat Axiom event for a Layer 2 `/api/ai/audit-lyrics` run linked to `attempt_id`.
 #[allow(clippy::too_many_arguments)]
-pub fn record_lyrics_audit(
+pub fn build_lyrics_audit_event(
     attempt_id: &str,
     title: Option<&str>,
     artist: Option<&str>,
@@ -685,8 +750,9 @@ pub fn record_lyrics_audit(
     flagged_verses: &[usize],
     latency_ms: u64,
     result: Result<&Map<String, Value>, &str>,
-) {
+) -> Map<String, Value> {
     let mut ev = base_event("lyrics_audit", attempt_id);
+    ev.insert("provider".into(), json!("gemini"));
     if let Some(t) = title.filter(|s| !s.is_empty()) {
         ev.insert("title".into(), json!(t));
     }
@@ -709,13 +775,16 @@ pub fn record_lyrics_audit(
     match result {
         Ok(out) => {
             ev.insert("status".into(), json!("ok"));
-            ev.insert(
-                "reused_audit".into(),
-                json!(out
-                    .get("reused_audit")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)),
-            );
+            let reused = out
+                .get("reused_audit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            ev.insert("reused_audit".into(), json!(reused));
+            if let Some(cost) = out.get("audit_cost") {
+                insert_gemini_cost(&mut ev, Some(cost));
+            } else {
+                ev.insert("cost_usd".into(), json!(0.0));
+            }
             if let Some(audit) = out.get("lyrics_audit") {
                 if let Some(m) = audit.get("overall_match").and_then(Value::as_str) {
                     ev.insert("audit_overall_match".into(), json!(m));
@@ -735,7 +804,172 @@ pub fn record_lyrics_audit(
             ev.insert("error_message".into(), json!(scrub_secrets(err)));
         }
     }
-    emit(ev);
+    ev
+}
+
+/// Record a Layer 2 `/api/ai/audit-lyrics` run linked to `attempt_id`.
+#[allow(clippy::too_many_arguments)]
+pub fn record_lyrics_audit(
+    attempt_id: &str,
+    title: Option<&str>,
+    artist: Option<&str>,
+    karaoke_youtube_url: Option<&str>,
+    singer_youtube_url: Option<&str>,
+    flagged_verses: &[usize],
+    latency_ms: u64,
+    result: Result<&Map<String, Value>, &str>,
+) {
+    emit(build_lyrics_audit_event(
+        attempt_id,
+        title,
+        artist,
+        karaoke_youtube_url,
+        singer_youtube_url,
+        flagged_verses,
+        latency_ms,
+        result,
+    ));
+}
+
+/// Build the flat Axiom event for `/api/ai/find-lyrics` (Gemini + Google Search grounding).
+pub fn build_lyrics_search_event(
+    attempt_id: &str,
+    title: &str,
+    artist: &str,
+    latency_ms: u64,
+    incurred_cost: Option<&Map<String, Value>>,
+    result: Result<&Map<String, Value>, &str>,
+) -> Map<String, Value> {
+    let mut ev = base_event("lyrics_search", attempt_id);
+    ev.insert("provider".into(), json!("gemini"));
+    if !title.trim().is_empty() {
+        ev.insert("title".into(), json!(title.trim()));
+    }
+    if !artist.trim().is_empty() {
+        ev.insert("artist".into(), json!(artist.trim()));
+    }
+    ev.insert("latency_ms_total".into(), json!(latency_ms));
+    match result {
+        Ok(out) => {
+            ev.insert("status".into(), json!("ok"));
+            if let Some(cost) = out.get("cost") {
+                insert_gemini_cost(&mut ev, Some(cost));
+            } else if let Some(c) = incurred_cost {
+                insert_gemini_cost_map(&mut ev, c);
+            }
+            if let Some(url) = sanitize_url(out.get("source_url").and_then(Value::as_str)) {
+                ev.insert("source_url".into(), json!(url));
+            }
+            if let Some(lyrics) = out.get("lyrics").and_then(Value::as_str) {
+                let verses: Vec<&str> = lyrics
+                    .split("\n\n")
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect();
+                let words: usize = verses.iter().map(|v| v.split_whitespace().count()).sum();
+                ev.insert("verse_count".into(), json!(verses.len()));
+                ev.insert("word_count".into(), json!(words));
+                insert_string_or_gz(&mut ev, "lyrics_text", "lyrics_text_gz_b64", lyrics);
+            }
+        }
+        Err(err) => {
+            ev.insert("status".into(), json!("error"));
+            ev.insert("error_stage".into(), json!("lyrics_search"));
+            ev.insert("error_message".into(), json!(scrub_secrets(err)));
+            if let Some(c) = incurred_cost {
+                insert_gemini_cost_map(&mut ev, c);
+            }
+        }
+    }
+    ev
+}
+
+/// Record a `/api/ai/find-lyrics` call (success or failure) with token usage and USD cost.
+pub fn record_lyrics_search(
+    title: &str,
+    artist: &str,
+    latency_ms: u64,
+    incurred_cost: Option<&Map<String, Value>>,
+    result: Result<&Map<String, Value>, &str>,
+) {
+    let attempt_id = new_attempt_id();
+    emit(build_lyrics_search_event(
+        &attempt_id,
+        title,
+        artist,
+        latency_ms,
+        incurred_cost,
+        result,
+    ));
+}
+
+/// Build the flat Axiom event for `/api/ai/generate-background` (Gemini image generation).
+#[allow(clippy::too_many_arguments)]
+pub fn build_background_generation_event(
+    attempt_id: &str,
+    title: &str,
+    artist: &str,
+    has_custom_prompt: bool,
+    text_color: &str,
+    latency_ms: u64,
+    incurred_cost: Option<&Map<String, Value>>,
+    result: Result<&Map<String, Value>, &str>,
+) -> Map<String, Value> {
+    let mut ev = base_event("background_generation", attempt_id);
+    ev.insert("provider".into(), json!("gemini"));
+    if !title.trim().is_empty() {
+        ev.insert("title".into(), json!(title.trim()));
+    }
+    if !artist.trim().is_empty() {
+        ev.insert("artist".into(), json!(artist.trim()));
+    }
+    ev.insert("has_custom_prompt".into(), json!(has_custom_prompt));
+    if !text_color.trim().is_empty() {
+        ev.insert("text_color".into(), json!(text_color.trim()));
+    }
+    ev.insert("latency_ms_total".into(), json!(latency_ms));
+    match result {
+        Ok(out) => {
+            ev.insert("status".into(), json!("ok"));
+            if let Some(cost) = out.get("cost") {
+                insert_gemini_cost(&mut ev, Some(cost));
+            } else if let Some(c) = incurred_cost {
+                insert_gemini_cost_map(&mut ev, c);
+            }
+        }
+        Err(err) => {
+            ev.insert("status".into(), json!("error"));
+            ev.insert("error_stage".into(), json!("background_generation"));
+            ev.insert("error_message".into(), json!(scrub_secrets(err)));
+            if let Some(c) = incurred_cost {
+                insert_gemini_cost_map(&mut ev, c);
+            }
+        }
+    }
+    ev
+}
+
+/// Record a `/api/ai/generate-background` call (success or failure) with token usage and USD cost.
+pub fn record_background_generation(
+    title: &str,
+    artist: &str,
+    has_custom_prompt: bool,
+    text_color: &str,
+    latency_ms: u64,
+    incurred_cost: Option<&Map<String, Value>>,
+    result: Result<&Map<String, Value>, &str>,
+) {
+    let attempt_id = new_attempt_id();
+    emit(build_background_generation_event(
+        &attempt_id,
+        title,
+        artist,
+        has_custom_prompt,
+        text_color,
+        latency_ms,
+        incurred_cost,
+        result,
+    ));
 }
 
 /// Record a seamless post-timing UI signal (FA↔Scribe switch, review swap, audit approval/dismissal, etc.).
@@ -1203,5 +1437,202 @@ mod tests {
             legacy.ingest_url(),
             "https://api.axiom.co/v1/datasets/singalong-timing/ingest"
         );
+    }
+
+    fn assert_flat(ev: &Map<String, Value>) {
+        for (k, v) in ev {
+            assert!(
+                !v.is_object() && !v.is_array(),
+                "field {} must stay flat for Axiom, got {:?}",
+                k,
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn timing_attempt_emits_provider_model_and_cost_fields() {
+        let ctx = TimingRequestContext {
+            attempt_id: "att-cost".into(),
+            verses: vec!["one two".into()],
+            ..Default::default()
+        };
+        let paid = TimingPipelineReport {
+            billed_audio_seconds: Some(180.0),
+            scribe_cost_usd: Some(0.024),
+            fa_cost_usd: Some(0.01),
+            cost_usd: Some(0.034),
+            ..Default::default()
+        };
+        let ev = build_timing_attempt_event(&ctx, &paid);
+        assert_flat(&ev);
+        assert_eq!(ev["provider"], json!("elevenlabs"));
+        assert_eq!(ev["model"], json!("scribe_v2+forced_alignment"));
+        assert_eq!(ev["billed_audio_seconds"], json!(180.0));
+        assert_eq!(ev["scribe_cost_usd"], json!(0.024));
+        assert_eq!(ev["fa_cost_usd"], json!(0.01));
+        assert_eq!(ev["cost_usd"], json!(0.034));
+
+        let cached = TimingPipelineReport {
+            reused_scribe: true,
+            reused_forced: true,
+            billed_audio_seconds: Some(0.0),
+            scribe_cost_usd: Some(0.0),
+            fa_cost_usd: Some(0.0),
+            cost_usd: Some(0.0),
+            ..Default::default()
+        };
+        let ev_cached = build_timing_attempt_event(&ctx, &cached);
+        assert_eq!(ev_cached["model"], json!("cached"));
+        assert_eq!(ev_cached["cost_usd"], json!(0.0));
+
+        let failed_before_api = TimingPipelineReport {
+            error_stage: Some("sync".into()),
+            error_message: Some("too short".into()),
+            ..Default::default()
+        };
+        let ev_err = build_timing_attempt_event(&ctx, &failed_before_api);
+        assert_eq!(ev_err["status"], json!("error"));
+        assert!(!ev_err.contains_key("model"));
+        assert!(!ev_err.contains_key("cost_usd"));
+    }
+
+    #[test]
+    fn gemini_paid_operation_events_emit_flat_cost_and_handle_errors_and_cache() {
+        // 1. lyrics_audit (fresh + cached)
+        let mut audit_out = Map::new();
+        audit_out.insert("reused_audit".into(), json!(false));
+        audit_out.insert(
+            "audit_cost".into(),
+            json!({
+                "model": "gemini-3-flash-preview",
+                "input_tokens": 4000,
+                "output_tokens": 300,
+                "thinking_tokens": 200,
+                "input_cost_usd": 0.002,
+                "output_cost_usd": 0.0015,
+                "total_cost_usd": 0.0035,
+            }),
+        );
+        audit_out.insert(
+            "lyrics_audit".into(),
+            json!({"overall_match": "major_mismatch", "summary_he": "ok", "changes": []}),
+        );
+        let ev_audit = build_lyrics_audit_event(
+            "att-1",
+            Some("Song"),
+            Some("Artist"),
+            None,
+            None,
+            &[1],
+            1200,
+            Ok(&audit_out),
+        );
+        assert_flat(&ev_audit);
+        assert_eq!(ev_audit["event_type"], json!("lyrics_audit"));
+        assert_eq!(ev_audit["provider"], json!("gemini"));
+        assert_eq!(ev_audit["model"], json!("gemini-3-flash-preview"));
+        assert_eq!(ev_audit["input_tokens"], json!(4000));
+        assert_eq!(ev_audit["output_tokens"], json!(300));
+        assert_eq!(ev_audit["thinking_tokens"], json!(200));
+        assert_eq!(ev_audit["cost_usd"], json!(0.0035));
+
+        let mut cached_audit = Map::new();
+        cached_audit.insert("reused_audit".into(), json!(true));
+        let ev_audit_cached =
+            build_lyrics_audit_event("att-1", None, None, None, None, &[1], 5, Ok(&cached_audit));
+        assert_eq!(ev_audit_cached["reused_audit"], json!(true));
+        assert_eq!(ev_audit_cached["cost_usd"], json!(0.0));
+
+        // 2. lyrics_search (success + error with partial incurred cost)
+        let mut search_cost = Map::new();
+        search_cost.insert("model".into(), json!("gemini-3-flash-preview"));
+        search_cost.insert("input_tokens".into(), json!(1500));
+        search_cost.insert("output_tokens".into(), json!(250));
+        search_cost.insert("search_query_count".into(), json!(2));
+        search_cost.insert("input_cost_usd".into(), json!(0.00075));
+        search_cost.insert("output_cost_usd".into(), json!(0.00075));
+        search_cost.insert("search_cost_usd".into(), json!(0.07));
+        search_cost.insert("total_cost_usd".into(), json!(0.0015));
+
+        let mut search_out = Map::new();
+        search_out.insert("lyrics".into(), json!("line one\n\nline two"));
+        search_out.insert(
+            "source_url".into(),
+            json!("https://shironet.mako.co.il/song?si=drop"),
+        );
+        search_out.insert("cost".into(), Value::Object(search_cost.clone()));
+        let ev_search = build_lyrics_search_event(
+            "att-2",
+            "הללויה",
+            "גלי עטרי",
+            2400,
+            Some(&search_cost),
+            Ok(&search_out),
+        );
+        assert_flat(&ev_search);
+        assert_eq!(ev_search["event_type"], json!("lyrics_search"));
+        assert_eq!(ev_search["provider"], json!("gemini"));
+        assert_eq!(ev_search["cost_usd"], json!(0.0015));
+        assert_eq!(ev_search["search_query_count"], json!(2));
+        assert_eq!(ev_search["search_cost_usd"], json!(0.07));
+        assert_eq!(ev_search["verse_count"], json!(2));
+        assert_eq!(ev_search["word_count"], json!(4));
+
+        let ev_search_err = build_lyrics_search_event(
+            "att-3",
+            "Unknown",
+            "Artist",
+            900,
+            Some(&search_cost),
+            Err("no pages found"),
+        );
+        assert_flat(&ev_search_err);
+        assert_eq!(ev_search_err["status"], json!("error"));
+        assert_eq!(ev_search_err["cost_usd"], json!(0.0015));
+
+        // 3. background_generation (success without PNG bytes + error with refusal cost)
+        let mut bg_cost = Map::new();
+        bg_cost.insert("model".into(), json!("gemini-3.1-flash-image"));
+        bg_cost.insert("input_tokens".into(), json!(300));
+        bg_cost.insert("output_tokens".into(), json!(1500));
+        bg_cost.insert("input_cost_usd".into(), json!(0.00015));
+        bg_cost.insert("output_cost_usd".into(), json!(0.09));
+        bg_cost.insert("total_cost_usd".into(), json!(0.09015));
+
+        let mut bg_out = Map::new();
+        bg_out.insert("png_base64".into(), json!("iVBORw0KGgoAAAANSUhEUg=="));
+        bg_out.insert("cost".into(), Value::Object(bg_cost.clone()));
+        let ev_bg = build_background_generation_event(
+            "att-4",
+            "Song",
+            "Artist",
+            true,
+            "#ffffff",
+            4100,
+            Some(&bg_cost),
+            Ok(&bg_out),
+        );
+        assert_flat(&ev_bg);
+        assert_eq!(ev_bg["event_type"], json!("background_generation"));
+        assert_eq!(ev_bg["provider"], json!("gemini"));
+        assert_eq!(ev_bg["model"], json!("gemini-3.1-flash-image"));
+        assert_eq!(ev_bg["cost_usd"], json!(0.09015));
+        assert_eq!(ev_bg["has_custom_prompt"], json!(true));
+        assert!(!ev_bg.contains_key("png_base64"));
+
+        let ev_bg_err = build_background_generation_event(
+            "att-5",
+            "Song",
+            "Artist",
+            false,
+            "#ffffff",
+            1800,
+            Some(&bg_cost),
+            Err("blocked by safety"),
+        );
+        assert_flat(&ev_bg_err);
+        assert_eq!(ev_bg_err["status"], json!("error"));
+        assert_eq!(ev_bg_err["cost_usd"], json!(0.09015));
     }
 }

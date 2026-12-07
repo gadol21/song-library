@@ -559,6 +559,13 @@ async fn time_song_at_report(
                     report.scribe_http_status = e.http_status;
                     report.scribe_error = Some(e.message.clone());
                     report.scribe_error_body = e.raw_body;
+                    if let Some(fa) = forced.as_ref() {
+                        let fa_cost = scribe::forced_alignment_cost_usd(fa.audio_seconds);
+                        report.billed_audio_seconds = Some(fa.audio_seconds);
+                        report.scribe_cost_usd = Some(0.0);
+                        report.fa_cost_usd = Some(fa_cost);
+                        report.cost_usd = Some(fa_cost);
+                    }
                     return Err(e.message);
                 }
             };
@@ -641,6 +648,13 @@ async fn time_song_at_report(
                     report.scribe_http_status = e.http_status;
                     report.scribe_error = Some(e.message.clone());
                     report.scribe_error_body = e.raw_body;
+                    if let Some(fa) = forced.as_ref() {
+                        let fa_cost = scribe::forced_alignment_cost_usd(fa.audio_seconds);
+                        report.billed_audio_seconds = Some(fa.audio_seconds);
+                        report.scribe_cost_usd = Some(0.0);
+                        report.fa_cost_usd = Some(fa_cost);
+                        report.cost_usd = Some(fa_cost);
+                    }
                     return Err(e.message);
                 }
             };
@@ -650,6 +664,33 @@ async fn time_song_at_report(
             }
             (t, forced, ran_fa)
         }
+    };
+
+    let (scribe_cost, fa_cost) = if reused_scribe && !ran_forced {
+        report.billed_audio_seconds = Some(0.0);
+        report.scribe_cost_usd = Some(0.0);
+        report.fa_cost_usd = Some(0.0);
+        report.cost_usd = Some(0.0);
+        (0.0, 0.0)
+    } else if reused_scribe && ran_forced {
+        let fa_cost = scribe::forced_alignment_cost_usd(transcript.audio_seconds);
+        report.billed_audio_seconds = Some(transcript.audio_seconds);
+        report.scribe_cost_usd = Some(0.0);
+        report.fa_cost_usd = Some(fa_cost);
+        report.cost_usd = Some(fa_cost);
+        (0.0, fa_cost)
+    } else {
+        let scribe_cost = scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len());
+        let fa_cost = if ran_forced && !reused_forced_hit {
+            scribe::forced_alignment_cost_usd(transcript.audio_seconds)
+        } else {
+            0.0
+        };
+        report.billed_audio_seconds = Some(transcript.audio_seconds);
+        report.scribe_cost_usd = Some(scribe_cost);
+        report.fa_cost_usd = Some(fa_cost);
+        report.cost_usd = Some(scribe_cost + fa_cost);
+        (scribe_cost, fa_cost)
     };
 
     report.scribe_raw = Some(transcript.raw.clone());
@@ -800,7 +841,6 @@ async fn time_song_at_report(
     if reused_scribe && !ran_forced {
         extra.insert("reused_transcript".into(), json!(true));
     } else if reused_scribe && ran_forced {
-        let fa_cost = scribe::forced_alignment_cost_usd(transcript.audio_seconds);
         extra.insert("reused_scribe".into(), json!(true));
         extra.insert(
             "usage".into(),
@@ -814,7 +854,6 @@ async fn time_song_at_report(
             }),
         );
     } else {
-        let scribe_cost = scribe::cost_usd_with_keyterms(transcript.audio_seconds, keyterms.len());
         let mut usage = json!({
             "provider": "elevenlabs",
             "audio_seconds": transcript.audio_seconds,
@@ -822,7 +861,6 @@ async fn time_song_at_report(
             "cost_usd": scribe_cost
         });
         if ran_forced && !reused_forced_hit {
-            let fa_cost = scribe::forced_alignment_cost_usd(transcript.audio_seconds);
             if let Some(obj) = usage.as_object_mut() {
                 obj.insert(
                     "forced_alignment_price_per_hour".into(),
@@ -1960,6 +1998,38 @@ mod tests {
         assert!(ok_report.fa_quality.is_some());
         assert!(ok_report.fa_health.is_some());
         assert!(ok_report.result_snapshot.is_some());
+        let expected_scribe = scribe::cost_usd_with_keyterms(10.0, ok_report.keyterms_count);
+        let expected_fa = scribe::forced_alignment_cost_usd(10.0);
+        assert_eq!(ok_report.billed_audio_seconds, Some(10.0));
+        assert_eq!(ok_report.scribe_cost_usd, Some(expected_scribe));
+        assert_eq!(ok_report.fa_cost_usd, Some(expected_fa));
+        assert_eq!(ok_report.cost_usd, Some(expected_scribe + expected_fa));
+
+        // 1b. Cached reuse: both Scribe and FA reused at $0 cost
+        let cached = CachedTranscript {
+            value: ok_out["transcript"].clone(),
+            allow_legacy_match: false,
+        };
+        let mut cached_report = telemetry::TimingPipelineReport::default();
+        let _ = time_song_at_report(
+            &singer,
+            None,
+            &verses,
+            None,
+            Some(&cached),
+            SongMeta::default(),
+            Some((&ok_url, "test-key")),
+            None,
+            &mut cached_report,
+        )
+        .await
+        .unwrap();
+        assert!(cached_report.reused_scribe);
+        assert!(cached_report.reused_forced);
+        assert_eq!(cached_report.billed_audio_seconds, Some(0.0));
+        assert_eq!(cached_report.scribe_cost_usd, Some(0.0));
+        assert_eq!(cached_report.fa_cost_usd, Some(0.0));
+        assert_eq!(cached_report.cost_usd, Some(0.0));
 
         // 2. FA fails with HTTP 403 while Scribe succeeds: fallback recorded with raw FA HTTP error
         let fallback_url = start_mock_elevenlabs(
@@ -1992,5 +2062,9 @@ mod tests {
             .is_some_and(|b| b.contains("missing_permissions")));
         assert!(fb_report.scribe_raw.is_some());
         assert!(fb_report.fa_raw.is_none());
+        assert_eq!(fb_report.billed_audio_seconds, Some(10.0));
+        assert_eq!(fb_report.scribe_cost_usd, Some(expected_scribe));
+        assert_eq!(fb_report.fa_cost_usd, Some(0.0));
+        assert_eq!(fb_report.cost_usd, Some(expected_scribe));
     }
 }
