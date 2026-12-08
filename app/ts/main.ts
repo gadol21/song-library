@@ -2,6 +2,7 @@
 // performances are loaded.
 import { setupArtistPickers } from "./artist-picker.ts";
 import { setupCsvImport } from "./csv-import.ts";
+import { loadCustomSlides } from "./custom-slides.ts";
 import { loadSongs, setupLibrary } from "./library.ts";
 import { setupNavigation } from "./navigation.ts";
 import { setupPreviewModal } from "./preview-modal.ts";
@@ -56,5 +57,5 @@ document.addEventListener("DOMContentLoaded", () => {
   setupUpdateCheck();
   setupWindowChrome();
   loadSongs();
-  loadPerformances();
+  void loadCustomSlides().then(() => loadPerformances());
 });

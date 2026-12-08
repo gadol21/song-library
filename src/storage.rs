@@ -142,6 +142,56 @@ pub fn background_path(song_id: &str) -> PathBuf {
     paths().songs.join(song_id).join(BACKGROUND_FILE)
 }
 
+/// Safe path to a hida image inside a song's folder. Only `hida-*` filenames without path separators are accepted.
+pub fn hida_image_path(song_id: &str, filename: &str) -> Option<PathBuf> {
+    if !filename.starts_with("hida-")
+        || filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+    {
+        return None;
+    }
+    Some(paths().songs.join(song_id).join(filename))
+}
+
+/// Store one hida image inside `songs/<song_id>/`.
+pub fn save_hida_image(song_id: &str, filename: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let Some(target) = hida_image_path(song_id, filename) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid hida image filename",
+        ));
+    };
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    write_atomic(&target, bytes)
+}
+
+/// Remove any `hida-*` image files in `songs/<song_id>/` that are no longer referenced by `song.hidot`.
+pub fn cleanup_unused_hida_images(song_id: &str, hidot: &[crate::song::Hida]) {
+    let folder = paths().songs.join(song_id);
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return;
+    };
+    let mut keep = std::collections::HashSet::<&str>::new();
+    for h in hidot {
+        if let Some(q) = h.question_image.as_deref() {
+            keep.insert(q);
+        }
+        if let Some(a) = h.answer_image.as_deref() {
+            keep.insert(a);
+        }
+    }
+    for entry in entries.flatten() {
+        let name = file_name(&entry.path());
+        if name.starts_with("hida-") && !keep.contains(name.as_str()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The song folder's audio.* files, in directory order (the first one is the song's audio).
 fn audio_files(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else {
@@ -613,6 +663,7 @@ pub fn save_song(
     song.has_full_audio = Some(!full_audio_files(&folder).is_empty());
 
     song.updated_at = Some(py::time_now());
+    cleanup_unused_hida_images(&song_id, &song.hidot);
     write_text(
         &folder.join("song.json"),
         &py::json_pretty(&song.to_value()),
@@ -733,7 +784,19 @@ pub fn get_performance(perf_id: &str) -> Option<Dict> {
     };
     let mut songs = Vec::new();
     let mut total = 0.0;
-    if let Some(Value::Array(ids)) = data.get("song_ids") {
+    if let Some(Value::Array(items)) = data.get("items") {
+        for item in items {
+            if item.get("type").and_then(Value::as_str) == Some("song") {
+                let Some(id) = item.get("song_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(song) = get_song(id) {
+                    total += song.duration.unwrap_or(0.0);
+                    songs.push(song.to_value());
+                }
+            }
+        }
+    } else if let Some(Value::Array(ids)) = data.get("song_ids") {
         for id in ids {
             let Some(id) = id.as_str() else { continue };
             if let Some(song) = get_song(id) {
@@ -770,6 +833,16 @@ pub fn save_performance(mut perf: Dict) -> std::io::Result<Dict> {
         _ => unused_performance_id(&slugify(py::get_str(&perf, "title", "performance"))),
     };
     perf.insert("id".into(), json!(perf_id));
+    // Keep `song_ids` synchronized with `items` when `items` is provided (backward compatibility)
+    if let Some(Value::Array(items)) = perf.get("items") {
+        let ids: Vec<Value> = items
+            .iter()
+            .filter(|it| it.get("type").and_then(Value::as_str) == Some("song"))
+            .filter_map(|it| it.get("song_id").and_then(Value::as_str))
+            .map(|id| json!(id))
+            .collect();
+        perf.insert("song_ids".into(), Value::Array(ids));
+    }
     if !py::truthy(perf.get("created_at")) {
         perf.insert("created_at".into(), json!(py::time_now()));
     }

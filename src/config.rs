@@ -10,6 +10,7 @@ pub struct Paths {
     pub home: PathBuf,
     pub songs: PathBuf,
     pub performances: PathBuf,
+    pub slides: PathBuf,
     pub presentations: PathBuf,
     pub videos: PathBuf,
     /// Helper programs downloaded on first use (yt-dlp and its JavaScript runtime)
@@ -159,6 +160,7 @@ pub fn init(home: PathBuf) -> &'static Paths {
         bin: home.join("bin"),
         songs: data.join("songs"),
         performances: data.join("performances"),
+        slides: data.join("slides"),
         presentations: exports.join("presentations"),
         videos: exports.join("videos"),
         home,
@@ -190,7 +192,13 @@ pub fn api_key(vars: &[&str]) -> Option<String> {
 /// Make sure the data and export folders exist (Python: init_db).
 pub fn ensure_dirs() {
     let p = paths();
-    for dir in [&p.songs, &p.performances, &p.presentations, &p.videos] {
+    for dir in [
+        &p.songs,
+        &p.performances,
+        &p.slides,
+        &p.presentations,
+        &p.videos,
+    ] {
         let _ = std::fs::create_dir_all(dir);
     }
 }

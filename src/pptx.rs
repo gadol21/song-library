@@ -15,8 +15,9 @@ use crate::background;
 use crate::config::paths;
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
-use crate::song::{Song, Verse};
-use crate::storage::detect_language;
+use crate::slides::{self, CustomSlide, RectPx, ResolvedItem};
+use crate::song::{Hida, Song, Verse};
+use crate::storage::{self, detect_language};
 use crate::text_fit::{bold_arial_candidates, fit_font_size, line_height_em};
 use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
@@ -304,8 +305,8 @@ struct SlideXml {
     shapes: String,
     next_id: u32,
     transition: Option<String>,
-    audio: Option<(u32, usize)>, // (shape id of the audio object, number of slides it plays across)
-    video: Option<(u32, f64)>, // (shape id of the video object, its length in seconds): plays by itself when the slide appears
+    audio: Option<(u32, usize, bool)>, // (shape id of the audio object, number of slides it plays across, loop)
+    video: Option<(u32, f64, bool)>, // (shape id of the video object, its length in seconds, loop): plays by itself when the slide appears
     song_timeline: Option<SongTimeline>, // single-slide bookmark-driven audio + verse/line animations
     background: Option<String>,          // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>,         // (type, target); rId1 is the layout
@@ -441,7 +442,9 @@ impl SlideXml {
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
             tm = match (&self.video, &self.song_timeline) {
-                (Some((shape, seconds)), _) => video_timing(*shape, *seconds),
+                (Some((shape, seconds, loop_media)), _) => {
+                    video_timing(*shape, *seconds, *loop_media)
+                }
                 (None, Some(tl)) => song_timing_xml(tl),
                 (None, None) => slide_timing(self.audio).unwrap_or_default(),
             }
@@ -1721,13 +1724,18 @@ fn song_timing_xml(tl: &SongTimeline) -> String {
 }
 
 /// Timing tree of a classic multi-slide audio slide: starts playing from 0 and spans `across_slides` slides.
-fn slide_timing(audio: Option<(u32, usize)>) -> Option<String> {
-    let (shape, n) = audio?;
+fn slide_timing(audio: Option<(u32, usize, bool)>) -> Option<String> {
+    let (shape, n, loop_media) = audio?;
+    let repeat = if loop_media {
+        r#" repeatCount="indefinite""#
+    } else {
+        ""
+    };
     let effects = format!(
         r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
     );
     let media = format!(
-        r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
+        r#"<p:audio><p:cMediaNode vol="100000" numSld="{n}" showWhenStopped="0"><p:cTn id="7"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:audio>"#,
     );
     Some(timing_xml(&effects, &media, ""))
 }
@@ -1740,14 +1748,19 @@ fn timing_xml(effects: &str, media: &str, builds: &str) -> String {
 }
 
 /// Timing of a slide holding a video that plays from its start as soon as the slide appears.
-fn video_timing(shape: u32, seconds: f64) -> String {
+fn video_timing(shape: u32, seconds: f64, loop_media: bool) -> String {
+    let repeat = if loop_media {
+        r#" repeatCount="indefinite""#
+    } else {
+        ""
+    };
     let effects = format!(
         r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="{ms}" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
         ms = py::round_int(seconds * 1000.0).max(1),
         shape = shape
     );
     let media = format!(
-        r#"<p:video><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="7" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:video>"#,
+        r#"<p:video><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="7"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:video>"#,
         shape = shape
     );
     timing_xml(&effects, &media, "")
@@ -1792,8 +1805,17 @@ fn embed_audio_with_bookmarks(
 
 /// Embed the audio in the slide, set to start automatically and keep playing across the next slides.
 fn embed_audio(slide: &mut SlideXml, audio_name: &str, across_slides: usize) {
+    embed_audio_opts(slide, audio_name, across_slides, false);
+}
+
+fn embed_audio_opts(
+    slide: &mut SlideXml,
+    audio_name: &str,
+    across_slides: usize,
+    loop_media: bool,
+) {
     let id = embed_audio_with_bookmarks(slide, audio_name, &[]);
-    slide.audio = Some((id, across_slides));
+    slide.audio = Some((id, across_slides, loop_media));
 }
 
 /// Put the video on the slide, as large as fits, set to play by itself when the slide appears.
@@ -1803,6 +1825,7 @@ fn embed_video(
     poster_name: &str,
     (width, height): (u32, u32),
     seconds: f64,
+    loop_media: bool,
 ) {
     let video_rid = slide.rel(RT_VIDEO, &format!("../media/{}", video_name));
     let media_rid = slide.rel(RT_MEDIA, &format!("../media/{}", video_name));
@@ -1828,7 +1851,7 @@ fn embed_video(
         cx = cx,
         cy = cy
     ));
-    slide.video = Some((id, seconds));
+    slide.video = Some((id, seconds, loop_media));
 }
 
 /// An imported karaoke video as it is: its title slide, then a slide with the video, which starts by itself and moves on to
@@ -1876,6 +1899,7 @@ fn video_song_slides(
         &poster_name,
         (info.width, info.height),
         info.duration,
+        false,
     );
     // The next song follows by itself a moment after the video ends
     show.transition = Some(auto_advance(info.duration + 1.0));
@@ -1945,6 +1969,363 @@ fn song_background(
     Ok(Some(name))
 }
 
+fn next_media_name(prefix: &str, ext: &str, media: &[Media]) -> String {
+    (1..)
+        .map(|n| format!("{}{}{}", prefix, n, ext))
+        .find(|c| !media.iter().any(|m| &m.name == c))
+        .unwrap_or_default()
+}
+
+/// Embed the shared light-blue vertical gradient card background once per deck.
+fn ensure_card_background(
+    card_bg: &mut Option<String>,
+    media: &mut Vec<Media>,
+) -> Result<String, String> {
+    if let Some(name) = card_bg.as_ref() {
+        return Ok(name.clone());
+    }
+    let rgb = slides::card_gradient_rgb();
+    let png = background::to_png(&rgb)?;
+    let name = next_media_name("card_bg", ".png", media);
+    media.push(Media {
+        name: name.clone(),
+        content_type: Some("image/png"),
+        data: png,
+    });
+    *card_bg = Some(name.clone());
+    Ok(name)
+}
+
+/// Add an image file from disk to the PPTX media list (reusing it if already added), returning `(media_name, (w, h))`.
+fn embed_disk_image(
+    path: &Path,
+    cache: &mut HashMap<PathBuf, (String, (usize, usize))>,
+    media: &mut Vec<Media>,
+) -> Option<(String, (usize, usize))> {
+    if let Some(hit) = cache.get(path) {
+        return Some(hit.clone());
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let dims = background::image_dimensions(&bytes).ok()?;
+    let (ext, ct) = if bytes.starts_with(&[0xFF, 0xD8]) {
+        (".jpg", "image/jpeg")
+    } else {
+        (".png", "image/png")
+    };
+    let name = next_media_name("card_img", ext, media);
+    media.push(Media {
+        name: name.clone(),
+        content_type: Some(ct),
+        data: bytes,
+    });
+    let entry = (name, dims);
+    cache.insert(path.to_path_buf(), entry.clone());
+    Some(entry)
+}
+
+fn rect_px_to_emu(r: RectPx) -> (i64, i64, i64, i64) {
+    let sx = SLIDE_WIDTH as f64 / background::WIDTH as f64;
+    let sy = SLIDE_HEIGHT as f64 / background::HEIGHT as f64;
+    (
+        (r.x * sx).round() as i64,
+        (r.y * sy).round() as i64,
+        (r.w * sx).round() as i64,
+        (r.h * sy).round() as i64,
+    )
+}
+
+fn rect_px_to_inches(r: RectPx) -> (f64, f64, f64, f64) {
+    let w_in = SLIDE_WIDTH as f64 / 914400.0;
+    let h_in = SLIDE_HEIGHT as f64 / 914400.0;
+    (
+        r.x / background::WIDTH as f64 * w_in,
+        r.y / background::HEIGHT as f64 * h_in,
+        r.w / background::WIDTH as f64 * w_in,
+        r.h / background::HEIGHT as f64 * h_in,
+    )
+}
+
+/// Build one paragraph with an optional bold colored prefix (e.g. "חידה: ") and body text.
+fn card_paragraph(
+    prefix: Option<(&str, &str)>,
+    text: &str,
+    size_pt: f64,
+    body_color: &str,
+    body_bold: bool,
+    align: &str,
+    is_rtl: bool,
+) -> Result<String, String> {
+    let sz = font_sz(size_pt)?;
+    let rtl_attr = if is_rtl { r#" rtl="1""# } else { "" };
+    let body_b = if body_bold { r#" b="1""# } else { "" };
+    let mut runs = String::new();
+    if let Some((label, color)) = prefix {
+        runs.push_str(&format!(
+            r#"<a:r><a:rPr lang="he-IL" sz="{sz}" b="1"><a:solidFill><a:srgbClr val="{c}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>{t}</a:t></a:r>"#,
+            c = hex(color),
+            t = xml_text(&format!("{} ", label)),
+        ));
+    }
+    if !text.is_empty() {
+        runs.push_str(&format!(
+            r#"<a:r><a:rPr lang="he-IL" sz="{sz}"{body_b}><a:solidFill><a:srgbClr val="{c}"/></a:solidFill><a:latin typeface="Arial"/><a:cs typeface="Arial"/></a:rPr><a:t>{t}</a:t></a:r>"#,
+            c = hex(body_color),
+            t = xml_text(text),
+        ));
+    }
+    Ok(format!(
+        r#"<a:p><a:pPr algn="{align}"{rtl_attr}><a:lnSpc><a:spcPct val="125000"/></a:lnSpc></a:pPr>{runs}</a:p>"#
+    ))
+}
+
+/// Build one hida slide (question or answer) in the clean light-blue gradient card style.
+fn hida_card_slide(
+    label: &str,
+    label_color: &str,
+    body: &str,
+    img: Option<&(String, (usize, usize))>,
+    card_bg_name: &str,
+) -> Result<SlideXml, String> {
+    let mut s = SlideXml::new();
+    s.set_background(card_bg_name);
+    let is_rtl = detect_language(body) == "he" || detect_language(label) == "he";
+    let img_dims = img.map(|(_, d)| *d);
+    let (text_rect, img_rect) = slides::card_layout(true, img_dims, is_rtl, false);
+
+    if let (Some((img_name, _)), Some(ir)) = (img, img_rect) {
+        let (x, y, cx, cy) = rect_px_to_emu(ir);
+        // Subtle white photo border behind the image
+        let pad = 38100; // ~3pt
+        s.rect(x - pad, y - pad, cx + 2 * pad, cy + 2 * pad, "#FFFFFF");
+        s.pic(img_name, x, y, cx, cy);
+    }
+
+    if let Some(tr) = text_rect {
+        let box_in = rect_px_to_inches(tr);
+        let raw_lines: Vec<String> = body.split('\n').map(|l| l.trim().to_string()).collect();
+        let non_empty: Vec<String> = if raw_lines.iter().all(|l| l.is_empty()) {
+            vec![label.to_string()]
+        } else {
+            let mut out = raw_lines;
+            if let Some(first) = out.first_mut() {
+                *first = format!("{} {}", label, first);
+            }
+            out
+        };
+        let mut size_pt = fit_pt(&[non_empty], box_in.2, box_in.3, 1.25, 40.0).clamp(20.0, 40.0);
+        // Estimate wrapped line count for long single-paragraph Hebrew questions so they never clip vertically
+        let chars_per_line = ((box_in.2 * 72.0) / (size_pt * 0.56)).max(10.0);
+        let wrapped_lines: f64 = body
+            .split('\n')
+            .map(|l| {
+                ((l.chars().count() as f64 + 8.0) / chars_per_line)
+                    .ceil()
+                    .max(1.0)
+            })
+            .sum();
+        let avail_h = (box_in.3 - 0.1) * 72.0;
+        let needed_h = wrapped_lines * size_pt * 1.35;
+        if needed_h > avail_h && needed_h > 0.0 {
+            size_pt = (size_pt * (avail_h / needed_h).sqrt()).clamp(18.0, size_pt);
+        }
+
+        let side_by_side = img_rect.is_some() && tr.w < 1400.0;
+        let align = if side_by_side {
+            if is_rtl {
+                "r"
+            } else {
+                "l"
+            }
+        } else {
+            "ctr"
+        };
+        let mut paras = Vec::new();
+        for (idx, line) in body.split('\n').enumerate() {
+            let line = line.trim();
+            if idx == 0 {
+                paras.push(card_paragraph(
+                    Some((label, label_color)),
+                    line,
+                    size_pt,
+                    "#1E293B",
+                    false,
+                    align,
+                    is_rtl,
+                )?);
+            } else if !line.is_empty() {
+                paras.push(card_paragraph(
+                    None, line, size_pt, "#1E293B", false, align, is_rtl,
+                )?);
+            }
+        }
+        if paras.is_empty() {
+            paras.push(card_paragraph(
+                Some((label, label_color)),
+                "",
+                size_pt,
+                "#1E293B",
+                false,
+                align,
+                is_rtl,
+            )?);
+        }
+        s.textbox(box_in, &paras);
+    }
+    Ok(s)
+}
+
+fn hida_slides(
+    song: &Song,
+    hida: &Hida,
+    card_bg: &mut Option<String>,
+    img_cache: &mut HashMap<PathBuf, (String, (usize, usize))>,
+    media: &mut Vec<Media>,
+) -> Result<Vec<SlideXml>, String> {
+    let bg_name = ensure_card_background(card_bg, media)?;
+    let q_img = hida
+        .question_image
+        .as_deref()
+        .and_then(|f| storage::hida_image_path(&song.id, f))
+        .and_then(|p| embed_disk_image(&p, img_cache, media));
+    let a_img = hida
+        .effective_answer_image()
+        .and_then(|f| storage::hida_image_path(&song.id, f))
+        .and_then(|p| embed_disk_image(&p, img_cache, media));
+    let (q_label, q_body) = slides::hida_label_and_body(hida.question_text(), false);
+    let (a_label, a_body) = slides::hida_label_and_body(hida.answer_text(), true);
+    Ok(vec![
+        hida_card_slide(q_label, "#1E3A8A", &q_body, q_img.as_ref(), &bg_name)?,
+        hida_card_slide(a_label, "#065F46", &a_body, a_img.as_ref(), &bg_name)?,
+    ])
+}
+
+/// Build one reusable custom slide (full-bleed image, captioned image, text card, optional audio, or video).
+fn custom_slide_xml(
+    slide: &CustomSlide,
+    card_bg: &mut Option<String>,
+    img_cache: &mut HashMap<PathBuf, (String, (usize, usize))>,
+    media: &mut Vec<Media>,
+    icon_used: &mut bool,
+) -> Result<SlideXml, String> {
+    let loop_media = slide.loops_media();
+    if slide.kind == "video" {
+        let Some(video_path) = slide.video_file() else {
+            // Fallback blank card if video file missing
+            let bg_name = ensure_card_background(card_bg, media)?;
+            let mut s = SlideXml::new();
+            s.set_background(&bg_name);
+            return Ok(s);
+        };
+        let info =
+            crate::h264::probe(&video_path).map_err(|e| format!("{}: {}", slide.title, e))?;
+        let data = std::fs::read(&video_path).map_err(|e| e.to_string())?;
+        let poster = crate::h264::poster_png(&video_path, (info.duration * 0.1).min(10.0))?;
+        let video_name = next_media_name("video", ".mp4", media);
+        media.push(Media {
+            name: video_name.clone(),
+            content_type: Some("video/mp4"),
+            data,
+        });
+        let poster_name = next_media_name("poster", ".png", media);
+        media.push(Media {
+            name: poster_name.clone(),
+            content_type: Some("image/png"),
+            data: poster,
+        });
+        let mut s = SlideXml::new();
+        s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, "#000000");
+        embed_video(
+            &mut s,
+            &video_name,
+            &poster_name,
+            (info.width, info.height),
+            info.duration,
+            loop_media,
+        );
+        if !loop_media {
+            s.transition = Some(auto_advance(info.duration + 0.5));
+        }
+        return Ok(s);
+    }
+
+    let text = slide.text.trim();
+    let has_text = !text.is_empty();
+    let img = slide
+        .image_file()
+        .and_then(|p| embed_disk_image(&p, img_cache, media));
+    let mut s = SlideXml::new();
+
+    if !has_text {
+        // Full-screen image slide (like Slides 1, 2, 113, 114)
+        s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, "#000000");
+        if let Some((img_name, dims)) = img {
+            let (_, img_rect) = slides::card_layout(false, Some(dims), true, false);
+            if let Some(ir) = img_rect {
+                let (x, y, cx, cy) = rect_px_to_emu(ir);
+                s.pic(&img_name, x, y, cx, cy);
+            }
+        }
+    } else {
+        // Light-blue gradient card with bold heading/caption text + optional image (like Slides 119/129/132)
+        let bg_name = ensure_card_background(card_bg, media)?;
+        s.set_background(&bg_name);
+        let is_rtl = detect_language(text) == "he";
+        let short_caption = text.chars().count() <= 80 && !text.contains('\n');
+        let (text_rect, img_rect) =
+            slides::card_layout(true, img.as_ref().map(|(_, d)| *d), is_rtl, short_caption);
+        if let (Some((img_name, _)), Some(ir)) = (img, img_rect) {
+            let (x, y, cx, cy) = rect_px_to_emu(ir);
+            let pad = 38100;
+            s.rect(x - pad, y - pad, cx + 2 * pad, cy + 2 * pad, "#FFFFFF");
+            s.pic(&img_name, x, y, cx, cy);
+        }
+        if let Some(tr) = text_rect {
+            let box_in = rect_px_to_inches(tr);
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            let max_pt = if short_caption { 54.0 } else { 42.0 };
+            let size_pt = fit_pt(
+                std::slice::from_ref(&lines),
+                box_in.2,
+                box_in.3,
+                1.25,
+                max_pt,
+            )
+            .clamp(22.0, max_pt);
+            let mut paras = Vec::new();
+            for line in lines {
+                paras.push(card_paragraph(
+                    None, &line, size_pt, "#1E3A5F", true, "ctr", is_rtl,
+                )?);
+            }
+            s.textbox(box_in, &paras);
+        }
+    }
+
+    // Optional background audio on image/text custom slide (e.g. Slide 1 before the show starts)
+    if let Some(audio_path) = slide.audio_file() {
+        if let Some((ext, data)) = powerpoint_audio(&audio_path) {
+            let audio_name = next_media_name("audio", &ext, media);
+            let dur = audio::probe_duration(&audio_path);
+            embed_audio_opts(&mut s, &audio_name, 1, loop_media);
+            if !loop_media && dur > 0.0 {
+                s.transition = Some(auto_advance(dur + 0.5));
+            }
+            media.push(Media {
+                name: audio_name,
+                content_type: content_type_for(&ext),
+                data,
+            });
+            *icon_used = true;
+        }
+    }
+
+    Ok(s)
+}
+
 /// Generate a 16:9 widescreen deck for a setlist or song; returns its path.
 /// With `wait_for_click`, each song with audio stays on its title slide until the presenter clicks; the audio and the
 /// timed slides then start from that click.
@@ -1952,6 +2333,28 @@ fn song_background(
 /// word timing, like the video).
 pub fn generate_presentation(
     songs: &[Song],
+    filename_prefix: &str,
+    theme: Option<&Dict>,
+    wait_for_click: bool,
+    word_animation: bool,
+) -> Result<PathBuf, String> {
+    let items: Vec<ResolvedItem> = songs
+        .iter()
+        .cloned()
+        .map(|song| ResolvedItem::Song { song, hida: None })
+        .collect();
+    generate_presentation_items(
+        &items,
+        filename_prefix,
+        theme,
+        wait_for_click,
+        word_animation,
+    )
+}
+
+/// Generate a 16:9 widescreen deck for a full resolved performance (interleaved songs, hidot, and custom slides).
+pub fn generate_presentation_items(
+    items: &[ResolvedItem],
     filename_prefix: &str,
     theme: Option<&Dict>,
     wait_for_click: bool,
@@ -1966,8 +2369,34 @@ pub fn generate_presentation(
     let mut icon_used = false;
     let mut img_seq = 0usize;
     let mut backgrounds: Vec<(String, String)> = Vec::new(); // (picture key, media part name), one entry per distinct picture
+    let mut card_bg: Option<String> = None;
+    let mut img_cache: HashMap<PathBuf, (String, (usize, usize))> = HashMap::new();
 
-    for song in songs {
+    for item in items {
+        let song = match item {
+            ResolvedItem::CustomSlide(custom) => {
+                slides.push(custom_slide_xml(
+                    custom,
+                    &mut card_bg,
+                    &mut img_cache,
+                    &mut media,
+                    &mut icon_used,
+                )?);
+                continue;
+            }
+            ResolvedItem::Song { song, hida } => {
+                if let Some(h) = hida {
+                    slides.extend(hida_slides(
+                        song,
+                        h,
+                        &mut card_bg,
+                        &mut img_cache,
+                        &mut media,
+                    )?);
+                }
+                song
+            }
+        };
         let theme = base_theme.for_song(song);
         if let Some(video) = song.imported_video_path() {
             slides.extend(video_song_slides(
@@ -2181,7 +2610,9 @@ fn write_package(
         let compressed = !(name.ends_with(".mp4")
             || name.ends_with(".mp3")
             || name.ends_with(".m4a")
-            || name.ends_with(".png"));
+            || name.ends_with(".png")
+            || name.ends_with(".jpg")
+            || name.ends_with(".jpeg"));
         zip.start_file(name, if compressed { options } else { stored })
             .map_err(|e| e.to_string())?;
         zip.write_all(data).map_err(|e| e.to_string())
@@ -2525,14 +2956,53 @@ mod tests {
 
     #[test]
     fn classic_slide_timing_is_audio_only() {
-        let audio = slide_timing(Some((5, 4))).unwrap();
+        let audio = slide_timing(Some((5, 4, false))).unwrap();
         assert!(audio.contains(r#"cmd="playFrom(0.0)""#) && audio.contains(r#"numSld="4""#));
         assert!(
             audio.contains(r#"<p:cTn id="7" fill="hold" display="0">"#)
                 && !audio.contains("entr")
                 && !audio.contains("bldLst")
         );
+        let looped = slide_timing(Some((5, 1, true))).unwrap();
+        assert!(looped.contains(r#"repeatCount="indefinite""#));
+        let v_loop = video_timing(5, 10.0, true);
+        assert!(v_loop.contains(r#"repeatCount="indefinite""#));
         assert!(slide_timing(None).is_none());
+    }
+
+    #[test]
+    fn hida_slides_produce_question_and_answer_without_auto_advance() {
+        let song = Song::from_value(serde_json::json!({
+            "id": "s1",
+            "title": "שיר",
+            "verses": [],
+            "hidot": [{
+                "id": "h1",
+                "difficulty": "easy",
+                "question": "חידה: מי כתב את השיר?",
+                "answer": "תשובה: נעמי שמר"
+            }]
+        }));
+        let mut card_bg = None;
+        let mut img_cache = HashMap::new();
+        let mut media = Vec::new();
+        let pair = hida_slides(
+            &song,
+            &song.hidot[0],
+            &mut card_bg,
+            &mut img_cache,
+            &mut media,
+        )
+        .unwrap();
+        assert_eq!(pair.len(), 2);
+        assert!(pair[0].transition.is_none());
+        assert!(pair[1].transition.is_none());
+        let q_xml = pair[0].xml();
+        let a_xml = pair[1].xml();
+        assert!(q_xml.contains("חידה:") && q_xml.contains("מי כתב את השיר?"));
+        assert!(!q_xml.contains("חידה: חידה:"));
+        assert!(a_xml.contains("תשובה:") && a_xml.contains("נעמי שמר"));
+        assert!(card_bg.is_some());
     }
 
     #[test]

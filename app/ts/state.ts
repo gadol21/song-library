@@ -1,6 +1,6 @@
 import { DEFAULT_PERF_COLORS, defaultSongColors } from "./colors.ts";
 import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
-import type { AudioMode, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
+import type { AudioMode, CustomSlide, Hida, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
 
@@ -8,6 +8,7 @@ export type TabId = "library" | "studio" | "setlist";
 
 export const app = {
   songs: [] as Song[],
+  slides: [] as CustomSlide[],
   activeTab: "library" as TabId,
   uiSettings: {} as UiSettings,
 };
@@ -82,6 +83,12 @@ export const studio = {
   youtubeUrl: null as string | null,
   /** the studio is turning an imported karaoke video into a song of this app */
   convertingVideoSong: false,
+  /** the studio is editing an imported karaoke video in simplified mode (title, artist, hidot) */
+  videoSongMode: false,
+  /** audience questions ("hidot") attached to the song in the studio */
+  hidot: [] as Hida[],
+  /** newly chosen/pasted hida images awaiting upload on next save; keyed by `${hidaId}_q` or `${hidaId}_a` */
+  pendingHidaImages: new Map<string, { file: File; previewUrl: string }>(),
   /** the verse whose words are open for editing (one at a time) */
   expandedVerseId: null as number | null,
   /** the word being edited: { verseId, li, wi } */
@@ -99,6 +106,8 @@ export const perfState = {
     title: "ערב שירה בציבור",
     date: new Date().toISOString().split("T")[0]!,
     song_ids: [],
+    hida_level: "easy",
+    items: [],
     ...DEFAULT_PERF_COLORS,
   } as Performance,
 };

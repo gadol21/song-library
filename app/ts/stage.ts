@@ -1,24 +1,33 @@
 import { setTextBackground, songHighlightColor, validHex } from "./colors.ts";
+import { slideAudioUrl, slideImageUrl, slideVideoUrl } from "./custom-slides.ts";
 import { $, $one, setIcon } from "./dom.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
 import { formatTime, textDirection } from "./format.ts";
+import { effectiveAnswerImage, hidaImageUrl, hidaLabelAndBody, resolveHida } from "./hidot.ts";
+import { html, setHtml } from "./html.ts";
 import { setupPlaybackSpeed } from "./playback-speed.ts";
 import type { SpeedController } from "./playback-speed.ts";
 import { performanceColors } from "./performances.ts";
-import { currentSetlistSongs } from "./setlist.ts";
+import { currentSetlistPlan } from "./setlist.ts";
 import { isVideoSong } from "./songs.ts";
-import { perfState } from "./state.ts";
+import { app, perfState } from "./state.ts";
 import { renderWordFill } from "./studio-preview.ts";
 import type { WordFillCache } from "./studio-preview.ts";
-import { showToast } from "./toast.ts";
 import { sendTelemetryEvent } from "./telemetry.ts";
-import type { Song } from "./types.ts";
+import { showToast } from "./toast.ts";
+import type { CustomSlide, Hida, Song } from "./types.ts";
 import { playingVerseIndex } from "./verses.ts";
 import { verseHasWords } from "./words.ts";
 
-// The fullscreen live stage and music player: the performance's songs one after another, a verse at a time.
-let fsSongs: Song[] = [];
-let fsCurrentSongIndex = 0;
+// The fullscreen live stage and music player: interleaved custom slides, hidot (question -> answer), and songs.
+type StageStep =
+  | { kind: "custom-slide"; slide: CustomSlide }
+  | { kind: "hida-question"; song: Song; hida: Hida }
+  | { kind: "hida-answer"; song: Song; hida: Hida }
+  | { kind: "song"; song: Song; songNumber: number; songTotal: number };
+
+let fsSteps: StageStep[] = [];
+let fsStepIndex = 0;
 let fsCurrentVerseIndex = -1;
 let fsAutoSync = true;
 let fsSpeed: SpeedController | null = null;
@@ -28,13 +37,17 @@ const fsPlayedSongIds = new Set<string>();
 const fsPlayedVideoIds = new Set<string>();
 let fsAutoSyncToggles = 0;
 
+function currentStep(): StageStep | undefined {
+  return fsSteps[fsStepIndex];
+}
+
 function flushStageSessionTelemetry(useBeacon: boolean): void {
   if (fsSessionStartMs === null) return;
   const durationSec = Math.max(0, Math.round(((Date.now() - fsSessionStartMs) / 1000) * 10) / 10);
   const songsPlayed = fsPlayedSongIds.size;
   const videoSongsPlayed = fsPlayedVideoIds.size;
   const autoSyncToggles = fsAutoSyncToggles;
-  const setlistSize = fsSongs.length;
+  const setlistSize = fsSteps.filter((s) => s.kind === "song").length;
   fsSessionStartMs = null;
   fsPlayedSongIds.clear();
   fsPlayedVideoIds.clear();
@@ -53,9 +66,8 @@ function flushStageSessionTelemetry(useBeacon: boolean): void {
     useBeacon,
   );
 }
-// Font sizes (px) for the current song on the live stage, fitted to its longest title/verse
+
 let fsSongSizes = { header: 22, title: 60, verse: 51 };
-// The word elements of the verse on the stage, whose fill follows the audio, and the animation frame that redraws them
 const fsWordCache: WordFillCache = { key: null, els: [] };
 let fsWordFrame: number | null = null;
 
@@ -67,11 +79,9 @@ function computeStageSizes(song: Song): void {
   const h = stage.clientHeight || window.innerHeight;
   const verses = song.verses || [];
 
-  // Header: song title + progress label on one line, up to 7% of the screen height
   const progress = `בית ${verses.length} מתוך ${verses.length}`;
   const header = fitFontPx(headerEl, [[`${song.title}      ${progress}`]], w * 0.8, h * 0.07, 1.2, h * 0.07);
 
-  // Lyrics are centered, so keep them clear of the header on top and the footer + player dock below
   const topReserved = 32 + header * 1.2 + 24;
   const bottomReserved = 170;
   const boxW = (w - 96) * 0.9;
@@ -84,7 +94,6 @@ function computeStageSizes(song: Song): void {
   headerEl.style.fontSize = `${header}px`;
 }
 
-// A song's colors on the live stage: its own, else the (older) performance's, else the defaults
 function applyStageColors(song: Song): void {
   const stage = $("fullscreen-stage");
   const fallback = performanceColors(perfState.current);
@@ -94,6 +103,15 @@ function applyStageColors(song: Song): void {
   stage.style.setProperty("--stage-title-color", pick("title_color"));
   stage.style.setProperty("--prev-highlight", songHighlightColor(song, pick("text_color")));
   setTextBackground(stage, song.text_bg_color);
+}
+
+function stepHasActiveMedia(step: StageStep | undefined): boolean {
+  if (!step) return false;
+  if (step.kind === "song") return true;
+  if (step.kind === "custom-slide") {
+    return (step.slide.kind === "video" && !!step.slide.has_video) || !!step.slide.has_audio;
+  }
+  return false;
 }
 
 export function setupFullscreenStage(): void {
@@ -106,13 +124,29 @@ export function setupFullscreenStage(): void {
   const scrubber = $("fs-timeline-scrubber");
   const autoSyncBtn = $("fs-toggle-autosync");
   const dock = $("fs-player-dock");
+  const cardStage = $("fs-card-stage");
   fsSpeed = setupPlaybackSpeed($("fs-speed"), () => [audio], { blurOnClick: true });
 
   $("fs-close-btn").addEventListener("click", () => closeFullscreenStage());
   window.addEventListener("pagehide", () => flushStageSessionTelemetry(true));
 
-  // Audio Playback Events
+  // Clicking on a hida or silent custom slide advances directly to the next step
+  cardStage.addEventListener("click", () => {
+    const step = currentStep();
+    if (!step) return;
+    if (step.kind === "hida-question" || step.kind === "hida-answer" || step.kind === "custom-slide") {
+      if (fsStepIndex + 1 < fsSteps.length) {
+        loadStageStep(fsStepIndex + 1);
+      }
+    }
+  });
+
   playBtn.addEventListener("click", () => {
+    const step = currentStep();
+    if (!stepHasActiveMedia(step)) {
+      if (fsStepIndex + 1 < fsSteps.length) loadStageStep(fsStepIndex + 1);
+      return;
+    }
     if (audio.paused) {
       audio.play().catch((e) => console.warn(e));
     } else {
@@ -120,7 +154,6 @@ export function setupFullscreenStage(): void {
     }
   });
 
-  // timeupdate fires only ~4 times a second, so a word's fill is driven by animation frames while playing
   const wordTick = () => {
     renderStageWords();
     fsWordFrame = audio.paused ? null : requestAnimationFrame(wordTick);
@@ -130,24 +163,20 @@ export function setupFullscreenStage(): void {
     if (fsWordFrame === null) fsWordFrame = requestAnimationFrame(wordTick);
   });
   audio.addEventListener("seeked", renderStageWords);
-
   audio.addEventListener("pause", () => {
     setIcon(playBtn, "play");
   });
 
   prevBtn.addEventListener("click", () => {
-    if (fsCurrentSongIndex > 0) {
-      loadLiveStageSong(fsCurrentSongIndex - 1);
-    }
+    if (fsStepIndex > 0) loadStageStep(fsStepIndex - 1);
   });
 
   nextBtn.addEventListener("click", () => {
-    if (fsCurrentSongIndex + 1 < fsSongs.length) {
-      loadLiveStageSong(fsCurrentSongIndex + 1);
-    }
+    if (fsStepIndex + 1 < fsSteps.length) loadStageStep(fsStepIndex + 1);
   });
 
   restartBtn.addEventListener("click", () => {
+    if (!stepHasActiveMedia(currentStep())) return;
     audio.currentTime = 0;
     audio.play().catch(() => {});
   });
@@ -175,26 +204,45 @@ export function setupFullscreenStage(): void {
       scrubber.value = String((cur / dur) * 100);
     }
 
-    if (fsAutoSync) {
+    if (fsAutoSync && currentStep()?.kind === "song") {
       syncStageSlideToAudio(cur);
     }
   });
 
   audio.addEventListener("ended", () => {
-    if (fsCurrentSongIndex + 1 < fsSongs.length) {
-      showToast("השיר הסתיים. עובר לשיר הבא בהופעה...", "info");
-      setTimeout(() => {
-        loadLiveStageSong(fsCurrentSongIndex + 1);
-      }, 1000);
-    } else {
-      stage.classList.remove("fs-video");
-      $("fs-lyrics-text").innerText = "סיום ההופעה!\nתודה רבה לכולם!";
-      $("fs-lyrics-text").style.color = "var(--stage-title-color)";
-      $("fs-next-preview").innerText = "";
+    const step = currentStep();
+    if (!step) return;
+    if (step.kind === "custom-slide") {
+      // Only fires when media_end === "advance" (loop=true repeats automatically)
+      if (step.slide.media_end === "advance" && fsStepIndex + 1 < fsSteps.length) {
+        loadStageStep(fsStepIndex + 1);
+      }
+      return;
+    }
+    if (step.kind === "song") {
+      if (fsStepIndex + 1 < fsSteps.length) {
+        const next = fsSteps[fsStepIndex + 1]!;
+        if (next.kind === "song") {
+          showToast("השיר הסתיים. עובר לשיר הבא בהופעה...", "info");
+          setTimeout(() => {
+            if (stage.classList.contains("active") && fsStepIndex + 1 < fsSteps.length) {
+              loadStageStep(fsStepIndex + 1);
+            }
+          }, 1000);
+        } else {
+          // Immediately reveal the next hida or custom slide (and wait for presenter / auto-play its media)
+          loadStageStep(fsStepIndex + 1);
+        }
+      } else {
+        stage.classList.remove("fs-video", "fs-card-active");
+        $("fs-card-stage").hidden = true;
+        $("fs-lyrics-text").innerText = "סיום ההופעה!\nתודה רבה לכולם!";
+        $("fs-lyrics-text").style.color = "var(--stage-title-color)";
+        $("fs-next-preview").innerText = "";
+      }
     }
   });
 
-  // Autohide dock on mouse inactivity
   stage.addEventListener("mousemove", () => {
     dock.classList.remove("autohide");
     clearTimeout(fsAutohideTimer);
@@ -204,46 +252,83 @@ export function setupFullscreenStage(): void {
   });
 
   window.addEventListener("resize", () => {
-    const song = fsSongs[fsCurrentSongIndex];
-    if (!stage.classList.contains("active") || !song) return;
-    computeStageSizes(song);
+    const step = currentStep();
+    if (!stage.classList.contains("active") || !step || step.kind !== "song") return;
+    computeStageSizes(step.song);
     const lyricsEl = $("fs-lyrics-text");
     lyricsEl.style.fontSize = `${fsCurrentVerseIndex === -1 ? fsSongSizes.title : fsSongSizes.verse}px`;
   });
 
-  // Keyboard navigation
   window.addEventListener("keydown", (e) => {
     if (!stage.classList.contains("active")) return;
+    const step = currentStep();
 
     if (e.key === "Escape") {
       closeFullscreenStage();
     } else if (e.code === "Space") {
       e.preventDefault();
-      if (audio.paused) {
+      if (!stepHasActiveMedia(step)) {
+        if (fsStepIndex + 1 < fsSteps.length) loadStageStep(fsStepIndex + 1);
+      } else if (audio.paused) {
         audio.play().catch(() => {});
       } else {
         audio.pause();
       }
     } else if (e.key === "ArrowRight" || e.key === "PageDown") {
       e.preventDefault();
-      advanceLiveStageVerse(1);
+      if (step?.kind === "song" && !isVideoSong(step.song)) {
+        advanceLiveStageVerse(1);
+      } else if (fsStepIndex + 1 < fsSteps.length) {
+        loadStageStep(fsStepIndex + 1);
+      }
     } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
       e.preventDefault();
-      advanceLiveStageVerse(-1);
+      if (step?.kind === "song" && !isVideoSong(step.song) && fsCurrentVerseIndex > -1) {
+        advanceLiveStageVerse(-1);
+      } else if (fsStepIndex > 0) {
+        loadStageStep(fsStepIndex - 1);
+      }
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (fsCurrentSongIndex + 1 < fsSongs.length) loadLiveStageSong(fsCurrentSongIndex + 1);
+      if (fsStepIndex + 1 < fsSteps.length) loadStageStep(fsStepIndex + 1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (fsCurrentSongIndex > 0) loadLiveStageSong(fsCurrentSongIndex - 1);
+      if (fsStepIndex > 0) loadStageStep(fsStepIndex - 1);
     }
   });
 }
 
+function buildStageSteps(): StageStep[] {
+  const { items, hidaLevel } = currentSetlistPlan();
+  const songsMap = new Map(app.songs.map((s) => [s.id, s]));
+  const slidesMap = new Map(app.slides.map((s) => [s.id, s]));
+  const totalSongs = items.filter((it) => it.type === "song" && songsMap.has(it.song_id)).length;
+  const steps: StageStep[] = [];
+  let songNum = 0;
+
+  for (const it of items) {
+    if (it.type === "slide") {
+      const slide = slidesMap.get(it.slide_id);
+      if (slide) steps.push({ kind: "custom-slide", slide });
+    } else {
+      const song = songsMap.get(it.song_id);
+      if (!song) continue;
+      songNum++;
+      const hida = resolveHida(song, hidaLevel, it.hida_mode, it.hida_id);
+      if (hida) {
+        steps.push({ kind: "hida-question", song, hida });
+        steps.push({ kind: "hida-answer", song, hida });
+      }
+      steps.push({ kind: "song", song, songNumber: songNum, songTotal: totalSongs });
+    }
+  }
+  return steps;
+}
+
 export function launchFullscreenFromSetlist(): void {
-  fsSongs = currentSetlistSongs();
-  if (fsSongs.length === 0) {
-    showToast("נא להוסיף לפחות שיר אחד להופעה", "error");
+  fsSteps = buildStageSteps();
+  if (fsSteps.length === 0) {
+    showToast("נא להוסיף לפחות שיר או שקופית להופעה", "error");
     return;
   }
 
@@ -258,40 +343,179 @@ export function launchFullscreenFromSetlist(): void {
     document.documentElement.requestFullscreen().catch(() => {});
   }
 
-  loadLiveStageSong(0);
+  loadStageStep(0);
 }
 
-function loadLiveStageSong(index: number): void {
-  if (index < 0 || index >= fsSongs.length) return;
-  fsCurrentSongIndex = index;
-  const song = fsSongs[index]!;
+function stopStageMedia(): void {
+  const audio = $("fs-audio");
+  audio.pause();
+  audio.loop = false;
+  audio.removeAttribute("src");
+  audio.load();
+  $("fs-cur-time").innerText = "00:00";
+  $("fs-dur-time").innerText = "00:00";
+  $("fs-timeline-scrubber").value = "0";
+}
+
+function renderCardStageHida(song: Song, hida: Hida, isAnswer: boolean): void {
+  const stage = $("fullscreen-stage");
+  const card = $("fs-card-stage");
+  stopStageMedia();
+  stage.classList.remove("fs-video");
+  stage.classList.add("fs-card-active");
+  card.hidden = false;
+
+  const rawText = isAnswer ? hida.answer : hida.question;
+  const { label, body } = hidaLabelAndBody(rawText, isAnswer);
+  const imgFile = isAnswer ? effectiveAnswerImage(hida) : hida.question_image || null;
+  const imgUrl = imgFile ? hidaImageUrl(song.id, imgFile) : null;
+  const dir = textDirection(body || label);
+
+  $("fs-dock-title").innerText = `${isAnswer ? "תשובה" : "חידה"} · ${song.title}`;
+  $("fs-dock-artist").innerText = hida.difficulty === "hard" ? "רמה: קשה" : "רמה: קל";
+
+  setHtml(
+    card,
+    html`
+    <div class="fs-card-surface fs-card-hida${imgUrl ? " has-image" : ""}" dir="${dir}">
+      <div class="fs-card-text-col">
+        <span class="fs-card-badge ${isAnswer ? "is-answer" : "is-question"}">${label}</span>
+        <div class="fs-card-body">${body || "—"}</div>
+      </div>
+      ${imgUrl ? html`<div class="fs-card-img-col"><img class="fs-card-img" src="${imgUrl}" alt=""></div>` : ""}
+      <div class="fs-card-hint">${isAnswer ? "לחץ או הקש רווח / → להתחלת השיר" : "לחץ או הקש רווח / → להצגת התשובה"}</div>
+    </div>
+  `,
+  );
+  // Adapt layout to stacked if the photo is wide landscape (matching PPTX & MP4!)
+  const imgEl = card.querySelector<HTMLImageElement>(".fs-card-img");
+  if (imgEl) {
+    imgEl.addEventListener("load", () => {
+      const surface = card.querySelector(".fs-card-surface");
+      if (surface && imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight) >= 1.35) {
+        surface.classList.add("is-stacked");
+      }
+    });
+  }
+}
+
+function renderCardStageCustomSlide(slide: CustomSlide): void {
+  const stage = $("fullscreen-stage");
+  const card = $("fs-card-stage");
+  const audio = $("fs-audio");
+
+  $("fs-dock-title").innerText = slide.title;
+  $("fs-dock-artist").innerText =
+    slide.kind === "video"
+      ? slide.media_end === "loop"
+        ? "סרטון · לולאה"
+        : "סרטון · מעבר אוטומטי"
+      : slide.has_audio
+        ? slide.media_end === "loop"
+          ? "שקופית עם שמע · לולאה"
+          : "שקופית עם שמע · מעבר אוטומטי"
+        : "שקופית מותאמת";
+
+  if (slide.kind === "video" && slide.has_video) {
+    stage.classList.remove("fs-card-active");
+    stage.classList.add("fs-video");
+    card.hidden = true;
+    audio.loop = slide.media_end === "loop";
+    audio.src = slideVideoUrl(slide);
+    audio.load();
+    audio.play().catch(() => {});
+    return;
+  }
+
+  stage.classList.remove("fs-video");
+  stage.classList.add("fs-card-active");
+  card.hidden = false;
+
+  const text = (slide.text || "").trim();
+  const imgUrl = slide.has_image && slide.kind === "image" ? slideImageUrl(slide) : null;
+  if (!text && imgUrl) {
+    setHtml(
+      card,
+      html`
+      <div class="fs-card-fullscreen-img">
+        <img src="${imgUrl}" alt="${slide.title}">
+        <div class="fs-card-hint fs-card-hint-dark">לחץ או הקש → להמשך</div>
+      </div>
+    `,
+    );
+  } else {
+    const dir = textDirection(text || slide.title);
+    setHtml(
+      card,
+      html`
+      <div class="fs-card-surface fs-card-caption${imgUrl ? " is-stacked has-image" : ""}" dir="${dir}">
+        <div class="fs-card-caption-text">${text || slide.title}</div>
+        ${imgUrl ? html`<div class="fs-card-img-col"><img class="fs-card-img" src="${imgUrl}" alt=""></div>` : ""}
+        <div class="fs-card-hint">לחץ או הקש → להמשך</div>
+      </div>
+    `,
+    );
+  }
+
+  if (slide.has_audio) {
+    audio.loop = slide.media_end === "loop";
+    audio.src = slideAudioUrl(slide);
+    audio.load();
+    audio.play().catch(() => {});
+  } else {
+    stopStageMedia();
+  }
+}
+
+function loadStageStep(index: number): void {
+  if (index < 0 || index >= fsSteps.length) return;
+  fsStepIndex = index;
+  const step = fsSteps[index]!;
+
+  if (step.kind === "hida-question") {
+    renderCardStageHida(step.song, step.hida, false);
+    return;
+  }
+  if (step.kind === "hida-answer") {
+    renderCardStageHida(step.song, step.hida, true);
+    return;
+  }
+  if (step.kind === "custom-slide") {
+    renderCardStageCustomSlide(step.slide);
+    return;
+  }
+
+  // Regular or imported video song
+  const song = step.song;
   fsPlayedSongIds.add(song.id || String(index));
+  const stage = $("fullscreen-stage");
+  stage.classList.remove("fs-card-active");
+  $("fs-card-stage").hidden = true;
   applyStageColors(song);
 
   const audio = $("fs-audio");
-  $("fs-dock-title").innerText = `${index + 1}. ${song.title}`;
+  audio.loop = false;
+  $("fs-dock-title").innerText = `${step.songNumber}. ${song.title}`;
   $("fs-dock-artist").innerText = song.artist || "";
 
-  // An imported karaoke video fills the stage as it is; our songs show their title slide and then the lyrics
   const videoSong = isVideoSong(song);
   if (videoSong) fsPlayedVideoIds.add(song.id || String(index));
-  $("fullscreen-stage").classList.toggle("fs-video", videoSong);
+  stage.classList.toggle("fs-video", videoSong);
   audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${song.id}/audio`;
   audio.load();
   if (videoSong) {
     fsCurrentVerseIndex = -1;
   } else {
     computeStageSizes(song);
-    showStageTitleSlide(song);
+    showStageTitleSlide(song, step.songNumber, step.songTotal);
   }
 
-  // Auto-play audio
   audio.play().catch((e) => {
     console.log("Audio autoplay waiting for user interaction:", e);
   });
 }
 
-function showStageTitleSlide(song: Song): void {
+function showStageTitleSlide(song: Song, songNumber: number, songTotal: number): void {
   fsCurrentVerseIndex = -1;
   const titleEl = $("fs-song-title");
   const indexEl = $("fs-verse-index");
@@ -299,7 +523,7 @@ function showStageTitleSlide(song: Song): void {
   const nextEl = $("fs-next-preview");
 
   titleEl.innerText = song.title;
-  indexEl.innerText = `שיר ${fsCurrentSongIndex + 1} מתוך ${fsSongs.length}`;
+  indexEl.innerText = `שיר ${songNumber} מתוך ${songTotal}`;
   lyricsEl.innerText = song.title + (song.artist ? `\n\n${song.artist}` : "");
   lyricsEl.style.fontSize = `${fsSongSizes.title}px`;
   lyricsEl.style.color = "var(--stage-title-color)";
@@ -315,24 +539,27 @@ function showStageTitleSlide(song: Song): void {
 }
 
 function syncStageSlideToAudio(curTime: number): void {
-  const song = fsSongs[fsCurrentSongIndex];
-  if (!song || !song.verses || song.verses.length === 0) return;
+  const step = currentStep();
+  if (!step || step.kind !== "song") return;
+  const song = step.song;
+  if (!song.verses || song.verses.length === 0) return;
 
-  // Find matching verse
   const verseIdx = playingVerseIndex(song.verses, curTime, (v) => v.start_time! + 6.0);
 
   if (verseIdx !== -1 && verseIdx !== fsCurrentVerseIndex) {
     displayStageVerse(verseIdx);
   } else if (verseIdx === -1 && curTime < (song.verses[0]?.start_time || 0)) {
     if (fsCurrentVerseIndex !== -1) {
-      showStageTitleSlide(song);
+      showStageTitleSlide(song, step.songNumber, step.songTotal);
     }
   }
 }
 
 function displayStageVerse(verseIdx: number): void {
-  const song = fsSongs[fsCurrentSongIndex];
-  if (!song || !song.verses || !song.verses[verseIdx]) return;
+  const step = currentStep();
+  if (!step || step.kind !== "song") return;
+  const song = step.song;
+  if (!song.verses || !song.verses[verseIdx]) return;
 
   fsCurrentVerseIndex = verseIdx;
   const verse = song.verses[verseIdx]!;
@@ -358,39 +585,49 @@ function displayStageVerse(verseIdx: number): void {
     const nextV = song.verses[verseIdx + 1]!;
     const firstLine = nextV.text.split("\n")[0];
     nextEl.innerText = `(הבא): ${firstLine}`;
+  } else if (fsStepIndex + 1 < fsSteps.length) {
+    const nextStep = fsSteps[fsStepIndex + 1]!;
+    const label = nextStep.kind === "song" ? nextStep.song.title : nextStep.kind === "custom-slide" ? nextStep.slide.title : `חידה: ${nextStep.song.title}`;
+    nextEl.innerText = `(הבא): ${label}`;
   } else {
-    if (fsCurrentSongIndex + 1 < fsSongs.length) {
-      nextEl.innerText = `(השיר הבא): ${fsSongs[fsCurrentSongIndex + 1]!.title}`;
-    } else {
-      nextEl.innerText = "סוף השיר";
-    }
+    nextEl.innerText = "סוף השיר";
   }
 }
 
-// A verse with word timing: the words fill in as they are sung, like the exported video
 function renderStageWords(): void {
-  const verse = fsSongs[fsCurrentSongIndex]?.verses?.[fsCurrentVerseIndex];
+  const step = currentStep();
+  if (!step || step.kind !== "song") return;
+  const verse = step.song.verses?.[fsCurrentVerseIndex];
   if (!verse || !verseHasWords(verse)) return;
   renderWordFill($("fs-lyrics-text"), verse, $("fs-audio").currentTime, fsWordCache);
 }
 
 function advanceLiveStageVerse(direction: number): void {
-  const song = fsSongs[fsCurrentSongIndex];
-  if (!song || !song.verses || song.verses.length === 0) return;
+  const step = currentStep();
+  if (!step || step.kind !== "song") return;
+  const song = step.song;
+  if (!song.verses || song.verses.length === 0) {
+    if (direction > 0 && fsStepIndex + 1 < fsSteps.length) loadStageStep(fsStepIndex + 1);
+    else if (direction < 0 && fsStepIndex > 0) loadStageStep(fsStepIndex - 1);
+    return;
+  }
 
   const nextIdx = fsCurrentVerseIndex + direction;
   const audio = $("fs-audio");
 
   if (nextIdx >= 0 && nextIdx < song.verses.length) {
-    // Jump audio to verse start time and display verse
     audio.currentTime = song.verses[nextIdx]!.start_time!;
     displayStageVerse(nextIdx);
   } else if (nextIdx < 0) {
-    audio.currentTime = 0;
-    showStageTitleSlide(song);
+    if (fsCurrentVerseIndex === -1 && fsStepIndex > 0) {
+      loadStageStep(fsStepIndex - 1);
+    } else {
+      audio.currentTime = 0;
+      showStageTitleSlide(song, step.songNumber, step.songTotal);
+    }
   } else if (nextIdx >= song.verses.length && direction > 0) {
-    if (fsCurrentSongIndex + 1 < fsSongs.length) {
-      loadLiveStageSong(fsCurrentSongIndex + 1);
+    if (fsStepIndex + 1 < fsSteps.length) {
+      loadStageStep(fsStepIndex + 1);
     }
   }
 }
@@ -398,9 +635,11 @@ function advanceLiveStageVerse(direction: number): void {
 function closeFullscreenStage(): void {
   flushStageSessionTelemetry(false);
   const stage = $("fullscreen-stage");
-  stage.classList.remove("active", "fs-video");
+  stage.classList.remove("active", "fs-video", "fs-card-active");
+  $("fs-card-stage").hidden = true;
   const audio = $("fs-audio");
   audio.pause();
+  audio.loop = false;
   audio.src = "";
   fsSpeed?.setSpeed(1);
   if (document.exitFullscreen) {

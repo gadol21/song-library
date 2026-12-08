@@ -10,12 +10,13 @@ import type { StudioBackground } from "./state.ts";
 import { updateAiLyricsButton, updateTimingSourceUi } from "./studio-ai.ts";
 import { syncStudioAudioForMode, updateAudioUi } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { renderStudioHidot } from "./studio-hidot.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import type { TimingSource } from "./timing-results.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import type { AudioMode, ColorKey, SongTheme, Verse } from "./types.ts";
+import type { AudioMode, ColorKey, Hida, SongTheme, Verse } from "./types.ts";
 import { cancelPendingVerseSync, flushPendingVerseSync, forgetRemovedVerses } from "./verse-sync.ts";
 import { verseHasWords, verseWords } from "./words.ts";
 
@@ -28,6 +29,7 @@ export interface StudioSnapshot {
   rawLyrics: string;
   themePrompt: string;
   verses: Verse[];
+  hidot: Hida[];
   nextUntimedIndex: number;
   tapProgress: { verseId: number; next: number } | null;
   timingNeeded: boolean;
@@ -56,6 +58,7 @@ function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
     rawLyrics: s.rawLyrics,
     themePrompt: s.themePrompt,
     verses: structuredClone(s.verses),
+    hidot: structuredClone(s.hidot),
     nextUntimedIndex: s.nextUntimedIndex,
     tapProgress: s.tapProgress ? { ...s.tapProgress } : null,
     timingNeeded: s.timingNeeded,
@@ -97,7 +100,7 @@ function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
   if (backgroundKey(a.background) !== backgroundKey(b.background) || (a.background?.textColor ?? null) !== (b.background?.textColor ?? null)) {
     return false;
   }
-  return JSON.stringify(a.verses) === JSON.stringify(b.verses);
+  return JSON.stringify(a.verses) === JSON.stringify(b.verses) && JSON.stringify(a.hidot) === JSON.stringify(b.hidot);
 }
 
 const studioHistory = new UndoHistory<StudioSnapshot>({
@@ -114,6 +117,7 @@ function captureStudioSnapshot(): StudioSnapshot {
     rawLyrics: $("song-raw-lyrics").value,
     themePrompt: $("theme-prompt").value,
     verses: studio.verses,
+    hidot: studio.hidot,
     nextUntimedIndex: studio.nextUntimedIndex,
     tapProgress: studio.tapProgress,
     timingNeeded: studio.timingNeeded,
@@ -187,6 +191,8 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   $("theme-prompt").value = snap.themePrompt;
 
   studio.verses = structuredClone(snap.verses);
+  studio.hidot = structuredClone(snap.hidot);
+  renderStudioHidot();
   studio.nextUntimedIndex = snap.nextUntimedIndex;
   studio.tapProgress = snap.tapProgress ? { ...snap.tapProgress } : null;
   studio.timingNeeded = snap.timingNeeded;

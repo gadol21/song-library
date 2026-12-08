@@ -26,6 +26,58 @@ export interface Verse {
 export type SongTheme = "blank" | "aurora" | "spotlight" | "ai";
 export type AudioMode = "singer_only" | "two_versions";
 export type ColorKey = "bg_color" | "text_color" | "title_color" | "glow_color" | "light_color";
+export type HidaDifficulty = "easy" | "hard";
+export type HidaAnswerImageMode = "reuse" | "custom" | "none";
+export type HidaLevel = "none" | "easy" | "hard";
+export type SongHidaMode = "inherit" | "none" | "specific";
+export type CustomSlideKind = "image" | "text" | "video";
+export type SlideMediaEnd = "loop" | "advance";
+
+/** One audience question ("hida") owned by a song */
+export interface Hida {
+  id: string;
+  difficulty: HidaDifficulty;
+  question: string;
+  answer: string;
+  question_image?: string;
+  answer_image?: string;
+  answer_image_mode?: HidaAnswerImageMode;
+}
+
+/** One reusable non-song slide in the Custom Slides library */
+export interface CustomSlide {
+  id: string;
+  title: string;
+  kind: CustomSlideKind;
+  text: string;
+  media_end: SlideMediaEnd;
+  auto_include: boolean;
+  auto_order: number;
+  mp4_duration?: number | null;
+  duration?: number | null;
+  has_image?: boolean;
+  image_filename?: string;
+  has_audio?: boolean;
+  audio_filename?: string;
+  has_video?: boolean;
+  video_filename?: string;
+  updated_at?: number;
+}
+
+/** One entry in a performance queue: either a song (with optional hida override) or a custom slide */
+export type PerformanceItem =
+  | {
+      type: "song";
+      song_id: string;
+      hida_mode?: SongHidaMode;
+      hida_id?: string;
+      link_next?: boolean;
+    }
+  | {
+      type: "slide";
+      slide_id: string;
+      link_next?: boolean;
+    };
 
 /** The song's own colors (#rrggbb); null = the default */
 export type SongColors = Record<ColorKey, string | null>;
@@ -36,6 +88,7 @@ export interface Song {
   artist?: string;
   duration?: number;
   verses: Verse[];
+  hidot?: Hida[];
   /** a number, null (none found) or missing (not detected yet) */
   bpm?: number | null;
   /** "video": a karaoke video imported as it is */
@@ -75,6 +128,8 @@ export interface Performance {
   title: string;
   date: string;
   song_ids: string[];
+  hida_level?: HidaLevel;
+  items?: PerformanceItem[];
   // Older performances carry the show's colors (see performanceColors)
   bg_color?: string;
   text_color?: string;
@@ -83,7 +138,12 @@ export interface Performance {
 
 export interface UiSettings {
   theme?: string;
-  video_export?: { fps: number };
+  video_export?: {
+    fps: number;
+    hida_question_sec?: number;
+    hida_answer_sec?: number;
+    custom_slide_sec?: number;
+  };
 }
 
 /** The progress of a background job on the server (/api/jobs/<id>) */

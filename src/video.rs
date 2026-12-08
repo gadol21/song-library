@@ -20,8 +20,9 @@ use crate::h264;
 use crate::mp4::{self, OutSample, OutTrack};
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
+use crate::slides::{self, CustomSlide, ResolvedItem, VideoSlideDurations};
 use crate::song::{Song, Verse};
-use crate::storage::detect_language;
+use crate::storage::{self, detect_language};
 use crate::text_fit::{fit_font_size, line_height_em};
 use crate::theme::{hex_to_rgb, resolve_theme, Theme};
 
@@ -1561,6 +1562,8 @@ enum Segment {
     /// A karaoke video imported as it is: its pictures are decoded and fitted while the movie is encoded, so that a
     /// whole song of different pictures never has to be held in memory at once. `frames` pictures at the movie's rate.
     Imported { path: PathBuf, frames: usize },
+    /// One static 1920x1080 frame held for `frames` frames (hida question/answer slide or custom image/text slide)
+    Still { frame: Frame, frames: usize },
 }
 
 /// What a group of pictures is made of
@@ -1573,6 +1576,8 @@ enum Work<'a> {
     },
     /// Pictures of an imported video, still to be fitted onto the canvas
     Video(Vec<std::sync::Arc<h264::SourceFrame>>),
+    /// A static frame repeated `frames` times
+    Still { frame: &'a Frame, frames: usize },
 }
 
 /// Pictures encoded together: they start with a keyframe and need nothing from other groups
@@ -1659,6 +1664,12 @@ fn encode_group(
                 }
             }
         }
+        Work::Still { frame, frames } => {
+            let yuv = to_yuv420(frame);
+            for _ in 0..*frames {
+                encode_frame(&mut encoder, &yuv)?;
+            }
+        }
     }
     Ok((samples, encoder.sps, encoder.pps))
 }
@@ -1714,6 +1725,7 @@ impl Movie {
             .map(|s| match s {
                 Segment::Lyrics(song) => song.frames,
                 Segment::Imported { frames, .. } => *frames,
+                Segment::Still { frames, .. } => *frames,
             })
             .sum::<usize>()
             .max(1);
@@ -1850,6 +1862,21 @@ impl Movie {
                         return Ok(());
                     }
                 }
+                Segment::Still { frame, frames } => {
+                    for start in (0..*frames).step_by(keyint) {
+                        let count = (start + keyint).min(*frames) - start;
+                        if !send(Group {
+                            work: Work::Still {
+                                frame,
+                                frames: count,
+                            },
+                            keyframe_interval: keyint as u32,
+                            imported: false,
+                        }) {
+                            return Ok(());
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -1919,6 +1946,21 @@ impl Movie {
             path: path.to_path_buf(),
             frames,
         });
+        self.video_time += frames as u64 * FRAME_TICKS;
+        self.add_audio(segment_start, pcm);
+        Ok(())
+    }
+
+    /// Add one static 1920x1080 slide held for `length` seconds, with optional background audio (or silence).
+    fn add_still(
+        &mut self,
+        frame: Frame,
+        length: f64,
+        pcm: Option<&audio::Pcm>,
+    ) -> Result<(), String> {
+        let segment_start = self.video_time;
+        let frames = ((length * self.fps) - 1e-9).ceil().max(1.0) as usize;
+        self.segments.push(Segment::Still { frame, frames });
         self.video_time += frames as u64 * FRAME_TICKS;
         self.add_audio(segment_start, pcm);
         Ok(())
@@ -2154,6 +2196,448 @@ pub fn generate_karaoke_video(
         &out,
         progress,
     )?;
+    Ok(out)
+}
+
+/// Blit an RGB image `(iw, ih)` onto `frame` at `(dst_x, dst_y)`, optionally with a white border.
+fn blit_rgb(
+    frame: &mut Frame,
+    img: &[u8],
+    iw: usize,
+    ih: usize,
+    dst_x: i64,
+    dst_y: i64,
+    white_border: i64,
+) {
+    if white_border > 0 {
+        let bx0 = (dst_x - white_border).max(0) as usize;
+        let by0 = (dst_y - white_border).max(0) as usize;
+        let bx1 = (dst_x + iw as i64 + white_border).min(OUTPUT_W as i64) as usize;
+        let by1 = (dst_y + ih as i64 + white_border).min(OUTPUT_H as i64) as usize;
+        for y in by0..by1 {
+            for x in bx0..bx1 {
+                let off = (y * OUTPUT_W + x) * 3;
+                frame.rgb[off] = 255;
+                frame.rgb[off + 1] = 255;
+                frame.rgb[off + 2] = 255;
+            }
+        }
+    }
+    for y in 0..ih {
+        let dy = dst_y + y as i64;
+        if dy < 0 || dy >= OUTPUT_H as i64 {
+            continue;
+        }
+        for x in 0..iw {
+            let dx = dst_x + x as i64;
+            if dx < 0 || dx >= OUTPUT_W as i64 {
+                continue;
+            }
+            let src = (y * iw + x) * 3;
+            let dst = (dy as usize * OUTPUT_W + dx as usize) * 3;
+            frame.rgb[dst..dst + 3].copy_from_slice(&img[src..src + 3]);
+        }
+    }
+}
+
+/// Split an RTL line into alternating RTL and embedded ASCII-alphanumeric LTR runs so Hebrew + numbers/English
+/// render cleanly in visual order on MP4 hida & custom slides.
+fn split_card_rtl_runs(text: &str) -> Vec<(usize, usize, bool)> {
+    let mut runs = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut i = 0;
+    let mut rtl_start = 0;
+    while i < chars.len() {
+        if chars[i].1.is_ascii_alphanumeric() {
+            let ltr_start = chars[i].0;
+            let mut j = i + 1;
+            let mut last_alnum = i;
+            while j < chars.len() {
+                let c = chars[j].1;
+                if c.is_ascii_alphanumeric() {
+                    last_alnum = j;
+                    j += 1;
+                } else if matches!(c, ' ' | '-' | '.' | ':' | '/' | ',' | '\'' | '–') {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            let ltr_end = chars.get(last_alnum + 1).map_or(text.len(), |&(b, _)| b);
+            if ltr_start > rtl_start {
+                runs.push((rtl_start, ltr_start, true));
+            }
+            runs.push((ltr_start, ltr_end, false));
+            i = last_alnum + 1;
+            rtl_start = ltr_end;
+        } else {
+            i += 1;
+        }
+    }
+    if rtl_start < text.len() {
+        runs.push((rtl_start, text.len(), true));
+    }
+    runs
+}
+
+/// Shape one line visually (handling RTL Hebrew + embedded LTR numbers/English).
+fn shape_card_line(font: &Font, text: &str, is_rtl: bool) -> ShapedLine {
+    let face = font.face();
+    let mut glyphs = Vec::new();
+    let mut pen = 0.0;
+    let mut push_run = |slice: &str, rtl: bool| {
+        if slice.is_empty() {
+            return;
+        }
+        let mut buf = rustybuzz::UnicodeBuffer::new();
+        buf.push_str(slice);
+        buf.set_direction(if rtl {
+            rustybuzz::Direction::RightToLeft
+        } else {
+            rustybuzz::Direction::LeftToRight
+        });
+        let out = rustybuzz::shape(&face, &[], buf);
+        for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+            glyphs.push(Placed {
+                glyph: info.glyph_id as u16,
+                x: pen,
+                dx: pos.x_offset as f64,
+                dy: pos.y_offset as f64,
+                cluster: info.cluster as usize,
+            });
+            pen += pos.x_advance as f64;
+        }
+    };
+    if is_rtl {
+        for (s, e, rtl) in split_card_rtl_runs(text).into_iter().rev() {
+            push_run(&text[s..e], rtl);
+        }
+    } else {
+        push_run(text, false);
+    }
+    ShapedLine { glyphs, width: pen }
+}
+
+/// Wrap text into visual lines fitting `max_width_px` using the given font & scale.
+fn wrap_card_lines(
+    font: &Font,
+    text: &str,
+    units_to_px: f64,
+    max_width_px: f64,
+    is_rtl: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in text.split('\n') {
+        let para = para.trim();
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let words: Vec<&str> = para.split_whitespace().collect();
+        let mut cur = String::new();
+        for word in words {
+            let candidate = if cur.is_empty() {
+                word.to_string()
+            } else {
+                format!("{} {}", cur, word)
+            };
+            if !cur.is_empty()
+                && shape_card_line(font, &candidate, is_rtl).width * units_to_px > max_width_px
+            {
+                out.push(cur);
+                cur = word.to_string();
+            } else {
+                cur = candidate;
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+    }
+    out
+}
+
+/// Render a 1920x1080 frame for a hida (question/answer) or custom image/text slide.
+fn render_card_frame(
+    label: Option<(&str, (u8, u8, u8))>,
+    body: &str,
+    image_path: Option<&Path>,
+    short_caption: bool,
+    bold_body: bool,
+) -> Result<Frame, String> {
+    let full_text = match label {
+        Some((lbl, _)) if !body.trim().is_empty() => format!("{} {}", lbl, body.trim()),
+        Some((lbl, _)) => lbl.to_string(),
+        None => body.trim().to_string(),
+    };
+    let has_text = !full_text.is_empty();
+    let decoded = image_path
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| background::decode(&b).ok());
+    let img_dims = decoded.as_ref().map(|(w, h, _)| (*w, *h));
+
+    let mut frame = if !has_text {
+        Frame::new((0, 0, 0))
+    } else {
+        Frame {
+            rgb: slides::card_gradient_rgb(),
+        }
+    };
+
+    let is_rtl = detect_language(&full_text) == "he";
+    let (text_rect, img_rect) = slides::card_layout(has_text, img_dims, is_rtl, short_caption);
+
+    if let (Some((iw, ih, rgb)), Some(ir)) = (decoded, img_rect) {
+        let dw = (ir.w.round() as usize).max(1);
+        let dh = (ir.h.round() as usize).max(1);
+        let resized = background::resize_rgb(iw, ih, &rgb, dw, dh);
+        let border = if has_text { 6 } else { 0 };
+        blit_rgb(
+            &mut frame,
+            &resized,
+            dw,
+            dh,
+            ir.x.round() as i64,
+            ir.y.round() as i64,
+            border,
+        );
+    }
+
+    if let Some(tr) = text_rect {
+        let f = font(bold_body || short_caption)?;
+        let face = ttf_parser::Face::parse(f.data, 0).map_err(|e| e.to_string())?;
+        let max_px = if short_caption { 86.0 } else { 62.0 };
+        let min_px = 28.0;
+        let mut font_px = max_px;
+        let mut lines = Vec::new();
+        while font_px >= min_px {
+            let u2px = font_px / (f.win_ascent + f.win_descent);
+            let candidate = wrap_card_lines(f, &full_text, u2px, tr.w, is_rtl);
+            let total_h = candidate.len() as f64 * font_px * 1.28;
+            if total_h <= tr.h || font_px <= min_px + 2.0 {
+                lines = candidate;
+                break;
+            }
+            font_px -= 3.0;
+        }
+        let u2px = font_px / (f.win_ascent + f.win_descent);
+        let asc = f.win_ascent * u2px;
+        let line_h = font_px * 1.28;
+        let total_h = lines.len() as f64 * line_h;
+        let start_y = tr.y + ((tr.h - total_h) / 2.0).max(0.0) + asc;
+        let side_by_side = img_rect.is_some() && tr.w < 1400.0;
+        let text_color = if short_caption {
+            (30u8, 58u8, 95u8, 0u8)
+        } else {
+            (30u8, 41u8, 59u8, 0u8)
+        };
+        let label_color = label.map(|(_, c)| (c.0, c.1, c.2, 0u8));
+
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let shaped = shape_card_line(f, line, is_rtl);
+            let width_px = shaped.width * u2px;
+            let x0 = if side_by_side {
+                if is_rtl {
+                    tr.x + tr.w - width_px
+                } else {
+                    tr.x
+                }
+            } else {
+                tr.x + (tr.w - width_px) / 2.0
+            };
+            let baseline = start_y + i as f64 * line_h;
+            let mut pb = tiny_skia::PathBuilder::new();
+            for g in &shaped.glyphs {
+                let mut sink = PathSink {
+                    pb: &mut pb,
+                    x: (x0 + (g.x + g.dx) * u2px) as f32,
+                    y: (baseline - g.dy * u2px) as f32,
+                    scale: u2px as f32,
+                };
+                face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+            }
+            if let Some(path) = pb.finish() {
+                let b = path.bounds();
+                let left = (b.left() as f64 - 2.0).floor() as i64;
+                let top = (b.top() as f64 - 2.0).floor() as i64;
+                let w = ((b.right() as f64 + 2.0).ceil() as i64 - left).max(1) as usize;
+                let h = ((b.bottom() as f64 + 2.0).ceil() as i64 - top).max(1) as usize;
+                let mask = coverage(&path, None, w, h, -left as f32, -top as f32);
+                let col = match label_color {
+                    Some(lc) if i == 0 && lines.len() == 1 => lc,
+                    _ => text_color,
+                };
+                frame.blend(&mask, w, h, left, top, col);
+            }
+        }
+    }
+
+    Ok(frame)
+}
+
+fn custom_slide_audio(slide: &CustomSlide, default_sec: f64) -> (Option<audio::Pcm>, f64) {
+    let media_path = if slide.kind == "video" {
+        slide.video_file()
+    } else {
+        slide.audio_file()
+    };
+    let mut pcm = None;
+    let mut probed = slide.duration.unwrap_or(0.0);
+    if let Some(path) = &media_path {
+        let d = audio::probe_duration(path);
+        if d > 0.0 {
+            probed = d;
+        }
+        if let Ok(p) = audio::decode(path) {
+            pcm = Some(audio::to_stereo_or_mono(p));
+        }
+    }
+    let fallback = if probed > 0.0 { probed } else { default_sec };
+    let dur = slide.mp4_duration.filter(|d| *d > 0.0).unwrap_or(fallback);
+    (pcm, dur)
+}
+
+/// Render a full performance (songs, hidot, and custom slides) into one continuous MP4.
+pub fn generate_performance_video_items(
+    items: &[ResolvedItem],
+    filename_prefix: &str,
+    theme: Option<&Dict>,
+    frame_rate: f64,
+    slide_durations: VideoSlideDurations,
+    progress: Option<Progress>,
+) -> Result<PathBuf, String> {
+    let frame_rate = check_frame_rate(frame_rate)?;
+    if items.is_empty() {
+        return Err("No songs or slides provided for performance video".into());
+    }
+    // Single song with no hida: preserve legacy filename convention
+    if items.len() == 1 {
+        if let ResolvedItem::Song { song, hida: None } = &items[0] {
+            return generate_karaoke_video(song, filename_prefix, theme, frame_rate, progress);
+        }
+    }
+    let theme = resolve_theme(theme);
+    let out = output_path(filename_prefix)?;
+
+    let mut frame_rate = frame_rate;
+    for item in items {
+        match item {
+            ResolvedItem::Song { song, .. } => {
+                if has_word_timing(song) {
+                    frame_rate = frame_rate.max(KARAOKE_FRAME_RATE);
+                }
+                if song.is_video() && imported_video(song).is_none() {
+                    return Err(format!("קובץ הסרטון של השיר \"{}\" חסר", song.title()));
+                }
+                if let Some(path) = imported_video(song) {
+                    let info =
+                        h264::probe(&path).map_err(|e| format!("{}: {}", song.title(), e))?;
+                    frame_rate = frame_rate.max(info.fps.round().min(MAX_FRAME_RATE));
+                }
+            }
+            ResolvedItem::CustomSlide(slide) => {
+                if slide.kind == "video" {
+                    if let Some(vp) = slide.video_file() {
+                        let info =
+                            h264::probe(&vp).map_err(|e| format!("{}: {}", slide.title, e))?;
+                        frame_rate = frame_rate.max(info.fps.round().min(MAX_FRAME_RATE));
+                    }
+                }
+            }
+        }
+    }
+
+    // Decode all audio upfront to choose one consistent audio format for the whole movie
+    enum PreparedItem {
+        Song(Option<audio::Pcm>, f64),
+        Slide(Option<audio::Pcm>, f64),
+    }
+    let prepared: Vec<PreparedItem> = items
+        .iter()
+        .map(|item| match item {
+            ResolvedItem::Song { song, .. } => {
+                let (pcm, dur) = song_audio(song);
+                PreparedItem::Song(pcm, dur)
+            }
+            ResolvedItem::CustomSlide(slide) => {
+                let (pcm, dur) = custom_slide_audio(slide, slide_durations.custom_slide_sec);
+                PreparedItem::Slide(pcm, dur)
+            }
+        })
+        .collect();
+
+    let first_pcm = prepared.iter().find_map(|p| match p {
+        PreparedItem::Song(pcm, _) | PreparedItem::Slide(pcm, _) => pcm.as_ref(),
+    });
+    let (rate, channels, bitrate) = match first_pcm {
+        Some(p) => (p.rate, p.channels, 192_000),
+        None => (44_100, 2, 128_000),
+    };
+
+    let mut movie = Movie::new(frame_rate, rate, channels, progress)?;
+    for (item, prep) in items.iter().zip(&prepared) {
+        match (item, prep) {
+            (ResolvedItem::CustomSlide(slide), PreparedItem::Slide(pcm, dur)) => {
+                if slide.kind == "video" {
+                    if let Some(vp) = slide.video_file() {
+                        movie.add_imported(&vp, *dur, pcm.as_ref())?;
+                        continue;
+                    }
+                }
+                let text = slide.text.trim();
+                let short_caption =
+                    !text.is_empty() && text.chars().count() <= 80 && !text.contains('\n');
+                let img_path = slide.image_file();
+                let frame =
+                    render_card_frame(None, text, img_path.as_deref(), short_caption, true)?;
+                movie.add_still(frame, *dur, pcm.as_ref())?;
+            }
+            (ResolvedItem::Song { song, hida }, PreparedItem::Song(pcm, dur)) => {
+                if let Some(h) = hida {
+                    let (q_label, q_body) = slides::hida_label_and_body(h.question_text(), false);
+                    let q_img = h
+                        .question_image
+                        .as_deref()
+                        .and_then(|f| storage::hida_image_path(&song.id, f));
+                    let q_frame = render_card_frame(
+                        Some((q_label, (30, 58, 138))),
+                        &q_body,
+                        q_img.as_deref(),
+                        false,
+                        false,
+                    )?;
+                    movie.add_still(q_frame, slide_durations.hida_question_sec, None)?;
+
+                    let (a_label, a_body) = slides::hida_label_and_body(h.answer_text(), true);
+                    let a_img = h
+                        .effective_answer_image()
+                        .and_then(|f| storage::hida_image_path(&song.id, f));
+                    let a_frame = render_card_frame(
+                        Some((a_label, (6, 95, 70))),
+                        &a_body,
+                        a_img.as_deref(),
+                        false,
+                        false,
+                    )?;
+                    movie.add_still(a_frame, slide_durations.hida_answer_sec, None)?;
+                }
+                if let Some(path) = imported_video(song) {
+                    movie.add_imported(&path, *dur, pcm.as_ref())?;
+                    continue;
+                }
+                let song_theme = theme.for_song(song);
+                let bd = backdrop(&song_theme, background::render(song, &song_theme));
+                let script = generate_ass_subtitles(song, *dur, &song_theme);
+                let plan = ScreenPlan::new(&script);
+                movie.add_song(plan, bd, *dur, pcm.as_ref())?;
+            }
+            _ => {}
+        }
+    }
+    movie.finish(&out, bitrate)?;
     Ok(out)
 }
 

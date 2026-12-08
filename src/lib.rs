@@ -27,6 +27,7 @@ mod py_tables;
 pub mod sample;
 pub mod scribe;
 pub mod server;
+pub mod slides;
 pub mod song;
 pub mod storage;
 pub mod sync;

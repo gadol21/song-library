@@ -5,8 +5,9 @@ import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
-import { songTheme } from "./songs.ts";
+import { isVideoSong, songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
+import { clearPendingHidaImages, renderStudioHidot } from "./studio-hidot.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import {
   loadStudioAudioForSong,
@@ -32,7 +33,7 @@ import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
 import type { ColorKey, Song } from "./types.ts";
 import { cancelPendingVerseSync, forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
 import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
-import { updateConvertBanner } from "./video-import.ts";
+import { convertVideoSong, updateConvertBanner } from "./video-import.ts";
 
 const COLOR_KEYS: ColorKey[] = ["bg_color", "text_color", "title_color", "glow_color", "light_color"];
 
@@ -74,7 +75,36 @@ export function cancelPendingSongSave(): void {
   songDirty = false;
 }
 
+/** Updates the Studio layout for simplified imported-video editing vs. full timed-song editing. */
+export function updateVideoSongStudioMode(): void {
+  const vm = studio.videoSongMode;
+  $("studio-regular-sections").hidden = vm;
+  $("studio-right-panel").hidden = vm;
+  $("studio-video-panel").hidden = !vm;
+  $("hidot-step-num").textContent = vm ? "2" : "5";
+  const preview = $("studio-video-preview");
+  if (vm && studio.song?.id) {
+    const src = `/api/songs/${encodeURIComponent(studio.song.id)}/video`;
+    if (!preview.src.endsWith(src)) {
+      preview.src = src;
+    }
+  } else {
+    preview.pause();
+    preview.removeAttribute("src");
+    preview.load();
+  }
+}
+
+export function setupVideoSongStudioConvert(): void {
+  $("btn-video-to-convert").addEventListener("click", () => {
+    if (studio.song && studio.videoSongMode) {
+      void convertVideoSong(studio.song);
+    }
+  });
+}
+
 function isSongSaveable(): boolean {
+  if (studio.videoSongMode) return !!studio.song;
   return canAutosaveSong({
     convertingVideoSong: studio.convertingVideoSong,
     hasExistingSong: !!studio.song,
@@ -139,6 +169,7 @@ function songIsReadyToSave(title: string): boolean {
     showToast("נא להזין שם שיר", "error");
     return false;
   }
+  if (studio.videoSongMode) return true;
   if (studio.verses.length === 0) {
     showToast("נא לפצל את המילים לבתים", "error");
     return false;
@@ -160,6 +191,18 @@ function songIsReadyToSave(title: string): boolean {
 
 /** The song as the studio sends it (what is left undefined is not sent) */
 function songToSave(title: string, artist: string, newDuration: number | null): Record<string, unknown> {
+  if (studio.videoSongMode && studio.song) {
+    return {
+      id: studio.song.id,
+      title,
+      artist,
+      source: "video",
+      duration: studio.song.duration,
+      youtube_url: studio.song.youtube_url || undefined,
+      verses: [],
+      hidot: studio.hidot,
+    };
+  }
   return {
     id: studio.song ? studio.song.id : undefined,
     title,
@@ -182,6 +225,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     convert_from_video: studio.convertingVideoSong || undefined,
     duration: songDurationForSave(newDuration, $("studio-audio").duration, studio.verses, studio.song?.duration),
     verses: studio.verses,
+    hidot: studio.hidot,
   };
 }
 
@@ -233,6 +277,10 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   const sentTranscript = studio.transcript;
   const sentBackground = studio.background;
   const sentBackgroundBase64 = sentBackground?.base64 ?? null;
+  const sentHidaImages = new Map<string, File>();
+  for (const [key, entry] of studio.pendingHidaImages.entries()) {
+    sentHidaImages.set(key, entry.file);
+  }
 
   const formData = new FormData();
   const duration = $("studio-audio").duration;
@@ -258,6 +306,9 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   if (sentTranscript) {
     formData.append("transcript_json", JSON.stringify(sentTranscript));
   }
+  for (const [key, file] of sentHidaImages.entries()) {
+    formData.append(`hida_img_${key}`, file);
+  }
 
   setSongSaveStatus("pending");
   if (options.interactive) {
@@ -279,6 +330,27 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
     if (sessionId !== studioSessionId) return saved;
 
     studio.song = saved;
+    if (sentHidaImages.size > 0) {
+      let updatedHidot = false;
+      for (const [key, file] of sentHidaImages.entries()) {
+        const cur = studio.pendingHidaImages.get(key);
+        if (cur && cur.file === file) {
+          URL.revokeObjectURL(cur.previewUrl);
+          studio.pendingHidaImages.delete(key);
+          updatedHidot = true;
+        }
+      }
+      if (updatedHidot && Array.isArray(saved.hidot)) {
+        for (const sh of saved.hidot) {
+          const local = studio.hidot.find((h) => h.id === sh.id);
+          if (local) {
+            if (sh.question_image) local.question_image = sh.question_image;
+            if (sh.answer_image) local.answer_image = sh.answer_image;
+          }
+        }
+        renderStudioHidot();
+      }
+    }
     if (sentKaraokeFile && studio.karaokeFile === sentKaraokeFile && saved.has_audio) {
       studio.karaokeFile = null; // stored on the server now
     }
@@ -377,6 +449,21 @@ export async function saveCurrentSong(redirect = true, options?: { applyCut?: bo
 export function loadSongIntoStudio(song: Song & { background_text_color?: string }): void {
   resetStudio();
   studio.song = song;
+  studio.videoSongMode = isVideoSong(song);
+  studio.hidot = JSON.parse(JSON.stringify(song.hidot || []));
+  $("song-title").value = song.title || "";
+  $("song-artist").value = song.artist || "";
+  updateVideoSongStudioMode();
+  renderStudioHidot();
+
+  if (studio.videoSongMode) {
+    setSongSaveStatus("saved");
+    resetStudioHistory();
+    switchTab("studio");
+    showToast(`נטען סרטון הקריוקי: ${song.title}`, "info");
+    return;
+  }
+
   studio.youtubeUrl = song.youtube_url || null;
   studio.singerUrl = song.singer_youtube_url || null;
   studio.audioMode = song.audio_mode === "singer_only" ? "singer_only" : "two_versions";
@@ -384,8 +471,6 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   studio.singerRecorded = !!song.singer_recorded && !!song.has_singer;
   $("karaoke-url").value = studio.youtubeUrl || "";
   $("singer-url").value = studio.singerUrl || "";
-  $("song-title").value = song.title || "";
-  $("song-artist").value = song.artist || "";
   studio.theme = songTheme(song.theme);
   studio.brightness = validBrightness(song.stage_brightness);
   studio.textBg = validHex(song.text_bg_color);
@@ -430,6 +515,11 @@ export function resetStudio(): void {
   cancelAutoBackground();
   studio.song = null;
   studio.convertingVideoSong = false;
+  studio.videoSongMode = false;
+  studio.hidot = [];
+  clearPendingHidaImages();
+  updateVideoSongStudioMode();
+  renderStudioHidot();
   updateConvertBanner();
   studio.karaokeFile = null;
   studio.singerFile = null;

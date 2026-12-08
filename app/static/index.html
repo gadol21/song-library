@@ -62,6 +62,9 @@
       <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></symbol>
       <symbol id="i-undo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></symbol>
       <symbol id="i-redo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
     </defs>
   </svg>
 
@@ -224,6 +227,7 @@
           </div>
           <div id="song-artist-suggestions" class="artist-suggestions" hidden></div>
 
+          <div id="studio-regular-sections">
           <div class="divider"></div>
 
           <!-- The song's audio: a karaoke version and a version with the singer, or the singer version alone -->
@@ -548,16 +552,52 @@
             <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
             <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
           </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Audience questions ("hidot") attached to this song -->
+          <div class="studio-hidot-section" id="studio-hidot-section">
+            <div class="panel-header">
+              <div class="panel-heading">
+                <span class="step" id="hidot-step-num">5</span>
+                <h2 class="panel-title">חידות לקהל</h2>
+                <span class="chip" id="hidot-count-badge">0 חידות</span>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-add-hida">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span>הוסף חידה</span>
+              </button>
+            </div>
+            <small class="audio-option-help">כל חידה מוצגת כשתי שקופיות (שאלה ואז תשובה) לפני השיר בהופעה. אפשר להוסיף מספר חידות קלות וקשות ולצרף תמונה בהעלאה, גרירה או הדבקה (Ctrl+V).</small>
+            <div id="studio-hidot-list" class="hidot-editor-list"></div>
+          </div>
 
           <!-- Hidden audio element for timing -->
           <audio id="studio-audio" preload="auto"></audio>
         </div>
 
-        <!-- Timing & live preview -->
-        <div class="panel studio-right">
+        <!-- Simplified right panel when editing an imported karaoke video song -->
+        <div class="panel studio-video-panel" id="studio-video-panel" hidden>
           <div class="panel-header">
             <div class="panel-heading">
-              <span class="step">5</span>
+              <span class="step"><svg class="icon"><use href="#i-video"/></svg></span>
+              <h2 class="panel-title">סרטון קריוקי מיובא</h2>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-video-to-convert" title="הפוך לגרסה של האפליקציה עם מילים ותזמון">
+              <svg class="icon"><use href="#i-sync"/></svg>
+              <span>המר לגרסה עם מילים</span>
+            </button>
+          </div>
+          <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך כאן את שם השיר, האמן והחידות לקהל.</p>
+          <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
+        </div>
+
+        <!-- Timing & live preview -->
+        <div class="panel studio-right" id="studio-right-panel">
+          <div class="panel-header">
+            <div class="panel-heading">
+              <span class="step">6</span>
               <h2 class="panel-title">תזמון ותצוגה מקדימה</h2>
             </div>
 
@@ -753,6 +793,22 @@
               </div>
             </div>
 
+            <div class="perf-hida-bar" id="perf-hida-bar">
+              <div class="perf-hida-bar-main">
+                <span class="perf-hida-label"><svg class="icon"><use href="#i-help"/></svg> רמת חידות בהופעה:</span>
+                <div class="segmented-control" id="perf-hida-level" role="group" aria-label="רמת חידות בהופעה">
+                  <button type="button" class="seg-btn" data-hida-level="none" aria-pressed="false">ללא</button>
+                  <button type="button" class="seg-btn active" data-hida-level="easy" aria-pressed="true">קל</button>
+                  <button type="button" class="seg-btn" data-hida-level="hard" aria-pressed="false">קשה</button>
+                </div>
+                <span class="perf-hida-hint">אם אין ברמה שנבחרה — תוצג הרמה השנייה</span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-hida-overrides" hidden title="אפס את כל הבחירות האישיות לרמת ההופעה">
+                <svg class="icon"><use href="#i-restart"/></svg>
+                <span>אפס בחירות אישיות</span>
+              </button>
+            </div>
+
             <div class="list-header">
               <div class="stats">
                 <span class="stat"><strong id="perf-count">0</strong> שירים</span>
@@ -798,16 +854,32 @@
             </div>
           </div>
 
-          <!-- Available songs from the library -->
+          <!-- Available songs & custom slides from the library -->
           <div class="panel panel-fill">
             <div class="panel-header">
-              <h2 class="panel-title">הוספה מהספרייה</h2>
+              <div class="segmented-control" role="tablist" aria-label="בחירת מקור להוספה">
+                <button type="button" class="seg-btn active" id="picker-tab-songs" role="tab" aria-selected="true">
+                  <svg class="icon"><use href="#i-music"/></svg>
+                  <span>שירים</span>
+                </button>
+                <button type="button" class="seg-btn" id="picker-tab-slides" role="tab" aria-selected="false">
+                  <svg class="icon"><use href="#i-image"/></svg>
+                  <span>שקופיות</span>
+                </button>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-new-slide" hidden>
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span>שקופית חדשה</span>
+              </button>
             </div>
-            <label class="search-field search-field-block">
+            <label class="search-field search-field-block" id="setlist-search-wrap">
               <svg class="icon"><use href="#i-search"/></svg>
               <input type="search" id="setlist-search" class="search-input" placeholder="סינון שירים">
             </label>
             <div id="setlist-available-songs" class="list list-scroll fill-list">
+              <!-- Rendered dynamically -->
+            </div>
+            <div id="setlist-available-slides" class="list list-scroll fill-list" hidden>
               <!-- Rendered dynamically -->
             </div>
           </div>
@@ -831,6 +903,8 @@
     <div class="fs-lyrics" id="fs-lyrics-text">
       מילות השיר יופיעו כאן בגופן ענק וברור
     </div>
+    <!-- Fullscreen card view for hidot (question/answer) and custom image/text slides -->
+    <div class="fs-card-stage" id="fs-card-stage" hidden></div>
     <div class="fs-footer">
       <span><kbd>רווח</kbd> נגן / השהה · <kbd>→</kbd> <kbd>←</kbd> בית · <kbd>↑</kbd> <kbd>↓</kbd> שיר</span>
       <span id="fs-next-preview" class="fs-next"></span>
@@ -939,6 +1013,27 @@
           <small>יותר פריימים לשנייה: החלפת בתים מדויקת יותר, אבל יצירה איטית יותר (מומלץ 20). הסרטון מתנגן בכל הנגנים.</small>
           <small>שירים עם תזמון מילים (הדגשת מילה אחר מילה) מיוצאים ב-25 פריימים לשנייה לפחות.</small>
           <small>סרטוני קריוקי שיובאו כמו שהם מיוצאים בקצב הפריימים שלהם (עד 30), אם הוא גבוה מהנבחר.</small>
+        </div>
+      </div>
+
+      <div class="option-card option-card-static" id="video-slide-durations" hidden>
+        <div>
+          <strong>משך הצגת שקופיות וחידות בווידאו (שניות)</strong>
+          <div class="video-durations-grid">
+            <label class="video-dur-field">
+              <span>שאלת חידה</span>
+              <input type="number" id="video-hida-q-sec" class="form-input" min="1" max="300" step="1" value="10" inputmode="numeric">
+            </label>
+            <label class="video-dur-field">
+              <span>תשובת חידה</span>
+              <input type="number" id="video-hida-a-sec" class="form-input" min="1" max="300" step="1" value="6" inputmode="numeric">
+            </label>
+            <label class="video-dur-field">
+              <span>שקופית מותאמת (ללא שמע)</span>
+              <input type="number" id="video-custom-slide-sec" class="form-input" min="1" max="300" step="1" value="5" inputmode="numeric">
+            </label>
+          </div>
+          <small>שקופית מותאמת עם שמע או סרטון מתנגנת לכל אורכה (אלא אם הוגדר עליה משך מותאם).</small>
         </div>
       </div>
 
@@ -1286,6 +1381,135 @@
       <div class="rec-modal-footer">
         <span class="rec-modal-info" id="rec-modal-info"></span>
         <span class="rec-modal-hint">לחץ על שורה (או ↓ / רווח) לסימון המיקום שלך — לא חובה</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable Custom Slide Editor Modal -->
+  <div class="modal-overlay" id="custom-slide-modal" role="dialog" aria-modal="true" aria-labelledby="cs-modal-title">
+    <div class="modal-content cs-modal">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="cs-modal-title">שקופית מותאמת חדשה</h3>
+          <div class="modal-subtitle">שקופית לשימוש חוזר בהופעות (פתיחה, תמונות, שאלות קהל, שמע רקע או סרטון)</div>
+        </div>
+        <button type="button" class="icon-btn icon-btn-ghost" id="cs-close-x" title="סגור">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="cs-title">שם השקופית</label>
+        <input type="text" id="cs-title" class="form-input" placeholder="למשל: פתיחה לפני ההופעה / מי ישיר סולו?">
+      </div>
+
+      <div class="form-group">
+        <span class="form-label">סוג השקופית</span>
+        <div class="cs-kind-options" id="cs-kind-options" role="radiogroup">
+          <label class="cs-kind-card">
+            <input type="radio" name="cs-kind" value="image" checked>
+            <svg class="icon"><use href="#i-image"/></svg>
+            <span>תמונה (+ טקסט/שמע)</span>
+          </label>
+          <label class="cs-kind-card">
+            <input type="radio" name="cs-kind" value="text">
+            <svg class="icon"><use href="#i-text"/></svg>
+            <span>טקסט בלבד</span>
+          </label>
+          <label class="cs-kind-card">
+            <input type="radio" name="cs-kind" value="video">
+            <svg class="icon"><use href="#i-video"/></svg>
+            <span>סרטון MP4</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-group" id="cs-text-group">
+        <label class="form-label" for="cs-text">טקסט על השקופית <small id="cs-text-hint">(אופציונלי — השאר ריק לתמונה על מסך מלא)</small></label>
+        <textarea id="cs-text" class="form-textarea cs-textarea" dir="auto" rows="2" placeholder="למשל: מי ישיר לנו סולו?"></textarea>
+      </div>
+
+      <div class="form-group" id="cs-image-group">
+        <span class="form-label">תמונה</span>
+        <div class="image-dropzone" id="cs-image-drop" tabindex="0">
+          <input type="file" id="cs-image-file" accept="image/*" hidden>
+          <div class="image-dropzone-empty" id="cs-image-empty">
+            <svg class="icon"><use href="#i-image"/></svg>
+            <span>לחץ לבחירת תמונה, גרור לכאן או הדבק (Ctrl+V)</span>
+          </div>
+          <div class="image-dropzone-preview" id="cs-image-preview-wrap" hidden>
+            <img id="cs-image-preview" alt="">
+            <div class="image-dropzone-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="cs-image-change">החלף</button>
+              <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="cs-image-remove">הסר</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group" id="cs-audio-group">
+        <span class="form-label">מוזיקת רקע (אופציונלי)</span>
+        <div class="input-group">
+          <label class="file-picker file-picker-grow">
+            <input type="file" id="cs-audio-file" accept="audio/*">
+            <svg class="icon"><use href="#i-music"/></svg>
+            <span class="file-picker-name" id="cs-audio-name" data-placeholder="בחר קובץ שמע (MP3 / WAV / M4A)…">בחר קובץ שמע (MP3 / WAV / M4A)…</span>
+          </label>
+          <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="cs-audio-remove" hidden>הסר שמע</button>
+        </div>
+        <small class="audio-option-help" id="cs-audio-status"></small>
+      </div>
+
+      <div class="form-group" id="cs-video-group" hidden>
+        <span class="form-label">קובץ סרטון (MP4 H.264)</span>
+        <label class="file-picker">
+          <input type="file" id="cs-video-file" accept="video/mp4,.mp4,.m4v,.mov">
+          <svg class="icon"><use href="#i-video"/></svg>
+          <span class="file-picker-name" id="cs-video-name" data-placeholder="בחר קובץ MP4…">בחר קובץ MP4…</span>
+        </label>
+        <small class="audio-option-help" id="cs-video-status"></small>
+      </div>
+
+      <div class="form-group" id="cs-media-end-group" hidden>
+        <span class="form-label">בסיום השמע / הסרטון (מתנגן אוטומטית בכניסה לשקופית)</span>
+        <div class="cs-radio-row">
+          <label class="cs-radio-pill">
+            <input type="radio" name="cs-media-end" value="loop" checked>
+            <svg class="icon"><use href="#i-repeat"/></svg>
+            <span>נגן בלולאה עד ללחיצה</span>
+          </label>
+          <label class="cs-radio-pill">
+            <input type="radio" name="cs-media-end" value="advance">
+            <svg class="icon"><use href="#i-next"/></svg>
+            <span>עבור אוטומטית לשקופית הבאה</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="cs-settings-row">
+        <label class="cs-checkbox-label">
+          <input type="checkbox" id="cs-auto-include">
+          <span>הוסף אוטומטית בתחילת כל הופעה חדשה</span>
+        </label>
+        <label class="cs-inline-num" id="cs-auto-order-wrap" hidden>
+          <span>סדר:</span>
+          <input type="number" id="cs-auto-order" class="form-input" min="0" max="99" step="1" value="1">
+        </label>
+      </div>
+
+      <div class="form-group form-group-last">
+        <label class="form-label" for="cs-mp4-duration">משך הצגה בייצוא MP4 בשניות <small>(אופציונלי — ריק = אורך השמע/וידאו או ברירת המחדל)</small></label>
+        <input type="number" id="cs-mp4-duration" class="form-input cs-short-num" min="1" max="3600" step="1" placeholder="אוטומטי" inputmode="numeric">
+      </div>
+
+      <p id="cs-error" class="import-error" hidden></p>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="cs-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="cs-save">
+          <svg class="icon"><use href="#i-save"/></svg>
+          <span>שמור שקופית</span>
+        </button>
       </div>
     </div>
   </div>

@@ -11,7 +11,7 @@ import { app } from "./state.ts";
 import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
-import { convertVideoSong, editVideoSongDetails } from "./video-import.ts";
+import { convertVideoSong } from "./video-import.ts";
 
 /** The whole library is loaded once and searched here, so typing never waits for the server */
 export async function loadSongs(): Promise<void> {
@@ -71,6 +71,7 @@ export function renderSongCards(songs: Song[]): void {
     const card = document.createElement("div");
     card.className = "card";
     const verseCount = song.verses ? song.verses.length : 0;
+    const hidaCount = song.hidot ? song.hidot.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
     const videoSong = isVideoSong(song);
 
@@ -95,17 +96,18 @@ export function renderSongCards(songs: Song[]): void {
             ? html`<span class="chip">${icon("video")} מוצג כמו שהוא</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>`
             : html`<span class="chip">${icon("text")} ${verseCount} בתים</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>${song.has_audio ? "" : html`<span class="chip chip-muted">${icon("mute")} ללא שמע</span>`}`
         }
+        ${hidaCount > 0 ? html`<span class="chip chip-hida" title="חידות לקהל">${icon("help")} ${hidaCount === 1 ? "חידה 1" : `${hidaCount} חידות`}</span>` : ""}
         ${bpmBadgeHtml(song)}
       </div>
 
       <div class="card-actions">
         ${
           videoSong
-            ? html`<button class="btn btn-secondary btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
-              ${icon("sync")} המר
+            ? html`<button class="btn btn-secondary btn-sm btn-edit" title="ערוך פרטים וחידות באולפן">
+              ${icon("edit")} ערוך
             </button>
-            <button class="icon-btn icon-btn-sm btn-rename" title="ערוך שם שיר ואמן">
-              ${icon("edit")}
+            <button class="btn btn-ghost btn-sm btn-convert" title="הפוך לגרסה של האפליקציה: מילים, תזמון ורקע משלנו">
+              ${icon("sync")} המר
             </button>`
             : html`<button class="btn btn-secondary btn-sm btn-edit" title="ערוך באולפן">
               ${icon("edit")} ערוך
@@ -130,14 +132,12 @@ export function renderSongCards(songs: Song[]): void {
     $one(".btn-preview", card).addEventListener("click", () => openPreviewModal(song));
     $one(".btn-pptx", card).addEventListener("click", () => exportSongPptx(song.id));
     $one(".btn-video", card).addEventListener("click", () => exportSongVideo(song.id));
+    $one(".btn-edit", card).addEventListener("click", async () => {
+      await flushSongSave();
+      loadSongIntoStudio(song);
+    });
     if (videoSong) {
       $one(".btn-convert", card).addEventListener("click", () => convertVideoSong(song));
-      $one(".btn-rename", card).addEventListener("click", () => editVideoSongDetails(song));
-    } else {
-      $one(".btn-edit", card).addEventListener("click", async () => {
-        await flushSongSave();
-        loadSongIntoStudio(song);
-      });
     }
     $one(".btn-delete", card).addEventListener("click", () => deleteSong(song.id, song.title));
 

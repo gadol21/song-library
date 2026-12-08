@@ -1,39 +1,76 @@
 import { sendJson } from "./api.ts";
 import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
+import { DEFAULT_PERF_COLORS } from "./colors.ts";
+import { openCustomSlideModal, renderAvailableSlides, setupCustomSlides, slideImageUrl } from "./custom-slides.ts";
 import { $, $one, icon } from "./dom.ts";
 import { setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
+import { hidaSummaryText, resolveHida } from "./hidot.ts";
 import { UndoHistory, matchHistoryShortcut } from "./history.ts";
 import { html, setHtml } from "./html.ts";
-import { DEFAULT_PERF_COLORS } from "./colors.ts";
-import { orderByBpm, performanceColors, reorderItem, searchPerformances, searchSongs, sortPerformances, totalMinutes } from "./performances.ts";
+import {
+  canLinkNext,
+  defaultAutoIncludeItems,
+  normalizePerformanceItems,
+  orderItemsByBpm,
+  performanceColors,
+  performanceGroups,
+  performanceSongIds,
+  removePerformanceItem,
+  reorderGroup,
+  searchPerformances,
+  searchSongs,
+  sortPerformances,
+  toggleLinkNext,
+  totalMinutes,
+} from "./performances.ts";
 import { isVideoSong } from "./songs.ts";
 import { launchFullscreenFromSetlist } from "./stage.ts";
 import { app, perfState } from "./state.ts";
 import { showToast } from "./toast.ts";
-import type { Performance, Song } from "./types.ts";
+import type { CustomSlide, HidaLevel, Performance, PerformanceItem, Song } from "./types.ts";
 
-// The setlist tab: saved performances, and the editor where songs are put in order. A performance saves itself.
+// The setlist tab: saved performances, reusable custom slides, interleaved queue with linked groups and per-song hida overrides.
 let isDraggingQueue = false;
 let pendingQueueRender = false;
-let currentQueueEntries: { song: Song; songIdIndex: number }[] = [];
+let activePickerTab: "songs" | "slides" = "songs";
 
 interface PerformanceSnapshot {
   title: string;
   date: string;
-  song_ids: string[];
+  hida_level: HidaLevel;
+  items: PerformanceItem[];
 }
 
 const PERF_TRACKED_INPUT_IDS = new Set(["perf-title", "perf-date"]);
-const perfHistory = new UndoHistory<PerformanceSnapshot>();
+const perfHistory = new UndoHistory<PerformanceSnapshot>({
+  clone: (s) => structuredClone(s),
+});
+
+function currentItems(): PerformanceItem[] {
+  if (!Array.isArray(perfState.current.items)) {
+    perfState.current.items = normalizePerformanceItems(perfState.current);
+  }
+  return perfState.current.items;
+}
+
+function syncSongIdsFromItems(): void {
+  perfState.current.song_ids = performanceSongIds(currentItems());
+}
+
+function currentHidaLevel(): HidaLevel {
+  const lvl = perfState.current.hida_level;
+  return lvl === "none" || lvl === "easy" || lvl === "hard" ? lvl : "easy";
+}
 
 function capturePerformanceSnapshot(): PerformanceSnapshot {
   return {
     title: perfState.current.title,
     date: perfState.current.date,
-    song_ids: [...(perfState.current.song_ids || [])],
+    hida_level: currentHidaLevel(),
+    items: structuredClone(currentItems()),
   };
 }
 
@@ -57,11 +94,14 @@ function recordPerformanceChange(coalesceKey?: string): void {
 function applyPerformanceSnapshot(snap: PerformanceSnapshot): void {
   perfState.current.title = snap.title;
   perfState.current.date = snap.date;
-  perfState.current.song_ids = [...snap.song_ids];
+  perfState.current.hida_level = snap.hida_level;
+  perfState.current.items = structuredClone(snap.items);
+  syncSongIdsFromItems();
   $("perf-title").value = perfState.current.title;
   $("perf-date").value = isoToDmy(perfState.current.date);
+  renderHidaLevelBar();
   renderSetlistQueue();
-  renderSetlistAvailableSongs();
+  renderPickerPanel();
   schedulePerformanceSave();
   updatePerfHistoryButtons();
 }
@@ -79,15 +119,99 @@ function redoPerformance(): void {
 function canHandlePerfShortcut(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return true;
   if (target.isContentEditable) return false;
-  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") {
+  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") {
     return PERF_TRACKED_INPUT_IDS.has(target.id);
   }
   return true;
 }
 
+function setPickerTab(tab: "songs" | "slides"): void {
+  activePickerTab = tab;
+  const isSongs = tab === "songs";
+  $("picker-tab-songs").classList.toggle("active", isSongs);
+  $("picker-tab-songs").setAttribute("aria-selected", String(isSongs));
+  $("picker-tab-slides").classList.toggle("active", !isSongs);
+  $("picker-tab-slides").setAttribute("aria-selected", String(!isSongs));
+  $("setlist-available-songs").hidden = !isSongs;
+  $("setlist-available-slides").hidden = isSongs;
+  $("btn-new-slide").hidden = isSongs;
+  $("setlist-search").placeholder = isSongs ? "סינון שירים" : "סינון שקופיות";
+  renderPickerPanel();
+}
+
+export function renderPickerPanel(): void {
+  if (activePickerTab === "songs") {
+    renderSetlistAvailableSongs();
+  } else {
+    const addedSlideIds = new Set(
+      currentItems()
+        .filter((it): it is Extract<PerformanceItem, { type: "slide" }> => it.type === "slide")
+        .map((it) => it.slide_id),
+    );
+    renderAvailableSlides($("setlist-search").value || "", addedSlideIds, (slide) => {
+      currentItems().push({ type: "slide", slide_id: slide.id });
+      syncSongIdsFromItems();
+      renderSetlistQueue();
+      renderPickerPanel();
+      recordPerformanceChange();
+      schedulePerformanceSave();
+      showToast(`נוספה שקופית להופעה: ${slide.title}`, "info");
+    });
+  }
+}
+
+function renderHidaLevelBar(): void {
+  const level = currentHidaLevel();
+  $("perf-hida-level")
+    .querySelectorAll<HTMLButtonElement>(".seg-btn")
+    .forEach((btn) => {
+      const active = btn.dataset.hidaLevel === level;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  const hasOverrides = currentItems().some((it) => it.type === "song" && (it.hida_mode === "none" || it.hida_mode === "specific"));
+  $("btn-reset-hida-overrides").hidden = !hasOverrides;
+}
+
 export function setupSetlist(): void {
-  $("setlist-search").addEventListener("input", () => renderSetlistAvailableSongs());
+  $("setlist-search").addEventListener("input", () => renderPickerPanel());
   $("perf-search").addEventListener("input", () => renderPerformanceList());
+  $("picker-tab-songs").addEventListener("click", () => setPickerTab("songs"));
+  $("picker-tab-slides").addEventListener("click", () => setPickerTab("slides"));
+
+  setupCustomSlides(() => {
+    renderPickerPanel();
+    renderSetlistQueue();
+  });
+
+  $("perf-hida-level")
+    .querySelectorAll<HTMLButtonElement>(".seg-btn")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.hidaLevel as HidaLevel | undefined;
+        if (!next || next === perfState.current.hida_level) return;
+        perfState.current.hida_level = next;
+        renderHidaLevelBar();
+        renderSetlistQueue();
+        recordPerformanceChange();
+        schedulePerformanceSave();
+      });
+    });
+
+  $("btn-reset-hida-overrides").addEventListener("click", () => {
+    for (const it of currentItems()) {
+      if (it.type === "song") {
+        delete it.hida_mode;
+        delete it.hida_id;
+      }
+    }
+    renderHidaLevelBar();
+    renderSetlistQueue();
+    recordPerformanceChange();
+    schedulePerformanceSave();
+    showToast("כל הבחירות האישיות אופסו לרמת ההופעה", "info");
+  });
+
   $("perf-title").addEventListener("input", (e) => {
     perfState.current.title = (e.target as HTMLInputElement).value;
     recordPerformanceChange("perf-title");
@@ -95,7 +219,7 @@ export function setupSetlist(): void {
   });
   $("perf-date").addEventListener("input", (e) => {
     const iso = dmyToIso((e.target as HTMLInputElement).value);
-    if (!iso) return; // still typing, or not a date: keep the last good one
+    if (!iso) return;
     perfState.current.date = iso;
     recordPerformanceChange("perf-date");
     schedulePerformanceSave();
@@ -128,49 +252,58 @@ export function setupSetlist(): void {
     await flushPerformanceSave();
     resetPerformance();
     showPerformanceEditor();
-    showToast("נפתחה הופעה חדשה ונקייה. כעת הוסף שירים מהמאגר.", "info");
+    const autoCount = currentItems().length;
+    showToast(
+      autoCount > 0 ? `נפתחה הופעה חדשה עם ${autoCount} שקופיות פתיחה אוטומטיות. כעת הוסף שירים מהמאגר.` : "נפתחה הופעה חדשה ונקייה. כעת הוסף שירים מהמאגר.",
+      "info",
+    );
   });
   $("btn-back-performances").addEventListener("click", async () => {
     await flushPerformanceSave();
     showPerformanceList();
   });
-  // Leaving the page must not lose a change made in the last moment
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushPerformanceSave();
+    if (document.visibilityState === "hidden") void flushPerformanceSave();
   });
+
   $("btn-order-by-bpm").addEventListener("click", async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
-    const ids = perfState.current.song_ids || [];
-    if (ids.length < 2) return;
+    const items = currentItems();
+    const songIds = performanceSongIds(items);
+    if (songIds.length < 2) return;
     btn.disabled = true;
     try {
-      // The tempos are kept in the songs (detected in the background, or corrected by the user): read the current ones
       const bpms: Record<string, number | null | undefined> = {};
       try {
         for (const s of (await (await fetch("/api/songs")).json()) as Song[]) bpms[s.id] = s.bpm;
-      } catch (err) {
+      } catch {
         for (const s of app.songs) bpms[s.id] = s.bpm;
       }
-      perfState.current.song_ids = orderByBpm(ids, bpms);
+      perfState.current.items = orderItemsByBpm(items, bpms);
+      syncSongIdsFromItems();
       renderSetlistQueue();
-      renderSetlistAvailableSongs();
+      renderPickerPanel();
       recordPerformanceChange();
       schedulePerformanceSave();
-      const missing = ids.filter((id) => typeof bpms[id] !== "number").length;
+      const missing = songIds.filter((id) => typeof bpms[id] !== "number").length;
       showToast(missing ? `הרשימה סודרה לפי BPM (${missing} שירים ללא קצב הועברו לסוף)` : "הרשימה סודרה לפי BPM, מהאיטי למהיר", "success");
     } finally {
       btn.disabled = false;
     }
   });
+
   $("btn-clear-setlist-queue").addEventListener("click", () => {
-    if (!perfState.current.song_ids || perfState.current.song_ids.length === 0) return;
-    perfState.current.song_ids = [];
+    if (currentItems().length === 0) return;
+    perfState.current.items = [];
+    syncSongIdsFromItems();
+    renderHidaLevelBar();
     renderSetlistQueue();
-    renderSetlistAvailableSongs();
+    renderPickerPanel();
     recordPerformanceChange();
     schedulePerformanceSave();
-    showToast("רשימת השירים בהופעה רוקנה", "info");
+    showToast("רשימת ההופעה רוקנה", "info");
   });
+
   $("btn-delete-performance").addEventListener("click", async () => {
     await flushPerformanceSave();
     if (!perfState.current.id) {
@@ -185,33 +318,25 @@ export function setupSetlist(): void {
       showToast("ההופעה נמחקה בהצלחה", "success");
       await loadPerformances();
       showPerformanceList();
-    } catch (err) {
+    } catch {
       showToast("שגיאה במחיקת ההופעה", "error");
     }
   });
 
-  $("btn-export-perf-pptx").addEventListener("click", () => exportPerformancePptx());
-  $("btn-export-perf-video").addEventListener("click", () => exportPerformanceVideo());
+  $("btn-export-perf-pptx").addEventListener("click", () => void exportPerformancePptx());
+  $("btn-export-perf-video").addEventListener("click", () => void exportPerformanceVideo());
   $("btn-launch-fullscreen").addEventListener("click", () => launchFullscreenFromSetlist());
 
+  // Drag-and-drop reorders whole linked groups (.queue-group) as single units
   setupDragReorder($("perf-songs-list"), {
-    itemSelector: ".row-item",
-    handleSelector: ".drag-handle",
-    onLiveOrderChange: (rows, ghost, targetIndex) => {
-      rows.forEach((r, i) => {
-        const num = r.querySelector(".row-num");
-        if (num) num.textContent = String(i + 1);
-      });
-      const ghostNum = ghost.querySelector(".row-num");
-      if (ghostNum) ghostNum.textContent = String(targetIndex + 1);
-    },
-    onReorder: (fromIdx, toIdx) => {
-      const fromEntry = currentQueueEntries[fromIdx];
-      const toEntry = currentQueueEntries[toIdx];
-      if (!fromEntry || !toEntry) return;
-      if (reorderItem(perfState.current.song_ids, fromEntry.songIdIndex, toEntry.songIdIndex)) {
+    itemSelector: ".queue-group",
+    handleSelector: ".group-drag-handle",
+    onReorder: (fromGroupIdx, toGroupIdx) => {
+      if (reorderGroup(currentItems(), fromGroupIdx, toGroupIdx)) {
+        syncSongIdsFromItems();
         renderSetlistQueue();
-        renderSetlistAvailableSongs();
+        renderPickerPanel();
+        recordPerformanceChange();
         schedulePerformanceSave();
       }
     },
@@ -235,7 +360,6 @@ export async function loadPerformances(selectedId: string | null = null): Promis
     if (perf) {
       loadPerformanceIntoState(perf);
     } else {
-      // Default to a clean new empty performance!
       resetPerformance();
     }
   } catch (err) {
@@ -251,7 +375,6 @@ async function selectPerformance(id: string | null): Promise<void> {
   showPerformanceEditor();
 }
 
-// The setlist page has two views: the list of performances, and the chosen one's editor
 function showPerformanceEditor(): void {
   $("perf-list-view").hidden = true;
   $("perf-editor-view").hidden = false;
@@ -277,7 +400,9 @@ function renderPerformanceList(): void {
     return;
   }
   found.forEach((p) => {
-    const count = Array.isArray(p.song_ids) ? p.song_ids.length : 0;
+    const items = normalizePerformanceItems(p);
+    const songCount = performanceSongIds(items).length;
+    const slideCount = items.length - songCount;
     const item = document.createElement("button");
     item.type = "button";
     item.className = "perf-item" + (p.id === perfState.current.id ? " selected" : "");
@@ -285,52 +410,61 @@ function renderPerformanceList(): void {
       item,
       html`
       <span class="perf-item-title">${p.title || "הופעה"}</span>
-      <span class="perf-item-meta">${isoToDmy(p.date || "")} · ${count} שירים</span>
+      <span class="perf-item-meta">${isoToDmy(p.date || "")} · ${songCount} שירים${slideCount > 0 ? ` · ${slideCount} שקופיות` : ""}</span>
     `,
     );
-    item.onclick = () => selectPerformance(p.id);
+    item.onclick = () => void selectPerformance(p.id);
     container.appendChild(item);
   });
   container.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
 function loadPerformanceIntoState(perf: Performance): void {
+  const items = normalizePerformanceItems(perf);
+  // Existing legacy performances without `hida_level` default to "none" so they keep their original behavior
+  const level: HidaLevel = perf.hida_level === "none" || perf.hida_level === "easy" || perf.hida_level === "hard" ? perf.hida_level : "none";
   perfState.current = {
     id: perf.id,
     title: perf.title || "הופעה",
     date: perf.date || new Date().toISOString().split("T")[0]!,
-    song_ids: Array.isArray(perf.song_ids) ? [...perf.song_ids] : [],
+    hida_level: level,
+    items,
+    song_ids: performanceSongIds(items),
     ...performanceColors(perf),
   };
   $("perf-title").value = perfState.current.title;
   $("perf-date").value = isoToDmy(perfState.current.date);
   $("perf-songs-list").scrollTop = 0;
+  renderHidaLevelBar();
   renderSetlistQueue();
-  renderSetlistAvailableSongs();
+  renderPickerPanel();
   renderPerformanceList();
   setPerformanceSaveStatus("saved");
   resetPerformanceHistory();
 }
 
 function resetPerformance(): void {
+  const autoItems = defaultAutoIncludeItems(app.slides);
   perfState.current = {
     id: null,
     title: "הופעה חדשה",
     date: new Date().toISOString().split("T")[0]!,
+    hida_level: "easy",
+    items: autoItems,
     song_ids: [],
     ...DEFAULT_PERF_COLORS,
   };
   $("perf-title").value = perfState.current.title;
   $("perf-date").value = isoToDmy(perfState.current.date);
   $("perf-songs-list").scrollTop = 0;
+  renderHidaLevelBar();
   renderSetlistQueue();
-  renderSetlistAvailableSongs();
+  renderPickerPanel();
   renderPerformanceList();
   setPerformanceSaveStatus("new");
   resetPerformanceHistory();
 }
 
-/** A video song's mark next to its title in the lists */
 const videoBadge = html`<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון</span>`;
 
 export function renderSetlistAvailableSongs(): void {
@@ -338,11 +472,13 @@ export function renderSetlistAvailableSongs(): void {
   if (!container) return;
   const prevScrollTop = container.scrollTop;
   const filtered = searchSongs(app.songs, (document.getElementById("setlist-search") as HTMLInputElement | null)?.value || "");
+  const idsInSet = performanceSongIds(currentItems());
 
   container.innerHTML = "";
   filtered.forEach((song) => {
-    const isAdded = perfState.current.song_ids && perfState.current.song_ids.includes(song.id);
-    const addedCount = perfState.current.song_ids ? perfState.current.song_ids.filter((id) => id === song.id).length : 0;
+    const addedCount = idsInSet.filter((id) => id === song.id).length;
+    const isAdded = addedCount > 0;
+    const hidaCount = song.hidot?.length || 0;
 
     const item = document.createElement("div");
     item.className = isAdded ? "row-item is-added" : "row-item";
@@ -351,7 +487,7 @@ export function renderSetlistAvailableSongs(): void {
       item,
       html`
       <div class="row-main">
-        <div class="row-title" title="${song.title}">${song.title}${isVideoSong(song) ? videoBadge : ""}</div>
+        <div class="row-title" title="${song.title}">${song.title}${isVideoSong(song) ? videoBadge : ""}${hidaCount > 0 ? html`<span class="mini-badge mini-badge-hida" title="${hidaCount} חידות">${icon("help")} ${hidaCount}</span>` : ""}</div>
         ${song.artist ? html`<div class="row-sub" title="${song.artist}">${song.artist}</div>` : ""}
       </div>
       <div class="row-actions">
@@ -366,9 +502,10 @@ export function renderSetlistAvailableSongs(): void {
 
     setupBpmBadge(item, song);
     $one(".btn-add-to-set", item).onclick = () => {
-      perfState.current.song_ids.push(song.id);
+      currentItems().push({ type: "song", song_id: song.id });
+      syncSongIdsFromItems();
       renderSetlistQueue();
-      renderSetlistAvailableSongs();
+      renderPickerPanel();
       recordPerformanceChange();
       schedulePerformanceSave();
       showToast(`נוסף להופעה: ${song.title}`, "info");
@@ -379,9 +516,57 @@ export function renderSetlistAvailableSongs(): void {
   container.scrollTop = prevScrollTop;
 }
 
-/** The songs of the performance being edited, in order (a song missing from the library is left out) */
+/** The songs of the performance being edited, in order */
 export function currentSetlistSongs(): Song[] {
-  return perfState.current.song_ids.map((id) => app.songs.find((s) => s.id === id)).filter((s): s is Song => !!s);
+  return performanceSongIds(currentItems())
+    .map((id) => app.songs.find((s) => s.id === id))
+    .filter((s): s is Song => !!s);
+}
+
+/** Full interleaved items and global hida level for Live Stage */
+export function currentSetlistPlan(): { items: PerformanceItem[]; hidaLevel: HidaLevel } {
+  return { items: structuredClone(currentItems()), hidaLevel: currentHidaLevel() };
+}
+
+function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: "song" }>, perfLevel: HidaLevel) {
+  const hidot = song.hidot || [];
+  if (hidot.length === 0) {
+    return html`<span class="row-hida-empty" title="אפשר להוסיף חידות לשיר באולפן">אין חידות</span>`;
+  }
+  const mode = item.hida_mode || "inherit";
+  const currentVal = mode === "none" ? "none" : mode === "specific" && item.hida_id ? `id:${item.hida_id}` : "inherit";
+  const resolvedDefault = resolveHida(song, perfLevel, "inherit");
+  let inheritLabel = "לפי ההופעה: ללא";
+  if (resolvedDefault) {
+    const resolvedDiff = resolvedDefault.difficulty === "hard" ? "קשה" : "קל";
+    const isFallback = (perfLevel === "easy" && resolvedDefault.difficulty === "hard") || (perfLevel === "hard" && resolvedDefault.difficulty !== "hard");
+    inheritLabel = isFallback ? `ברירת מחדל (${resolvedDiff} · חלופי)` : `ברירת מחדל (${resolvedDiff})`;
+  }
+  const isOverride = mode === "none" || mode === "specific";
+  const resolvedNow = resolveHida(song, perfLevel, item.hida_mode, item.hida_id);
+  const titleAttr = resolvedNow ? `חידה מוצגת: ${hidaSummaryText(resolvedNow, 80)}` : "לא תוצג חידה לפני שיר זה";
+
+  return html`<select class="row-hida-select${isOverride ? " is-override" : ""}${resolvedNow ? " has-active-hida" : ""}" title="${titleAttr}" aria-label="בחירת חידה לשיר ${song.title}">
+    <option value="inherit"${currentVal === "inherit" ? " selected" : ""}>${inheritLabel}</option>
+    <option value="none"${currentVal === "none" ? " selected" : ""}>ללא חידה</option>
+    ${hidot.map((h) => html`<option value="id:${h.id}"${currentVal === `id:${h.id}` ? " selected" : ""}>${hidaSummaryText(h, 34)}</option>`)}
+  </select>`;
+}
+
+function createLinkConnector(linked: boolean, onToggle: () => void): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = linked ? "queue-link-seam is-linked" : "queue-link-seam";
+  setHtml(
+    wrap,
+    html`<button type="button" class="queue-link-btn${linked ? " active" : ""}" aria-label="${linked ? "נתק חיבור" : "חבר לשורה הבאה"}" title="${
+      linked ? "נתק חיבור (השקופית לא תזוז יותר יחד בסידור וגרירה)" : "חבר לשורה הבאה (יזוזו יחד בגרירה ובסידור לפי BPM)"
+    }">${icon("link")}${linked ? "" : html`<span>חבר</span>`}</button>`,
+  );
+  $one(".queue-link-btn", wrap).addEventListener("click", (e) => {
+    e.stopPropagation();
+    onToggle();
+  });
+  return wrap;
 }
 
 export function renderSetlistQueue(): void {
@@ -394,90 +579,190 @@ export function renderSetlistQueue(): void {
   const prevScrollTop = container.scrollTop;
   container.innerHTML = "";
 
-  if (!perfState.current.song_ids) {
-    perfState.current.song_ids = [];
+  const items = currentItems();
+  const perfLevel = currentHidaLevel();
+  const songsMap = new Map(app.songs.map((s) => [s.id, s]));
+  const slidesMap = new Map(app.slides.map((s) => [s.id, s]));
+
+  // Only show items that exist in songs/slides libraries
+  const selectedSongs: Song[] = [];
+  let slideCount = 0;
+  for (const it of items) {
+    if (it.type === "song") {
+      const s = songsMap.get(it.song_id);
+      if (s) selectedSongs.push(s);
+    } else if (slidesMap.has(it.slide_id)) {
+      slideCount++;
+    }
   }
 
-  const entries: { song: Song; songIdIndex: number }[] = [];
-  perfState.current.song_ids.forEach((id, songIdIndex) => {
-    const song = app.songs.find((s) => s.id === id);
-    if (song) entries.push({ song, songIdIndex });
-  });
-  currentQueueEntries = entries;
-
-  const selectedSongs = entries.map((e) => e.song);
-
-  $("perf-count").innerText = String(selectedSongs.length);
+  $("perf-count").innerText = slideCount > 0 ? `${selectedSongs.length} (+${slideCount} שקופיות)` : String(selectedSongs.length);
   $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
 
-  if (entries.length === 0) {
-    setHtml(
-      container,
-      html`
-      <div class="list-empty">
-        הרשימה ריקה. הוסף שירים מהספרייה.
-      </div>
-    `,
-    );
+  if (items.length === 0) {
+    setHtml(container, html`<div class="list-empty">הרשימה ריקה. הוסף שירים או שקופיות מותאמות מהפאנל משמאל.</div>`);
     return;
   }
 
   const changed = () => {
+    syncSongIdsFromItems();
+    renderHidaLevelBar();
     renderSetlistQueue();
-    renderSetlistAvailableSongs();
+    renderPickerPanel();
     recordPerformanceChange();
     schedulePerformanceSave();
   };
-  const canDrag = entries.length > 1;
-  entries.forEach(({ song, songIdIndex }, idx) => {
-    const row = document.createElement("div");
-    row.className = canDrag ? "row-item is-draggable" : "row-item";
 
-    setHtml(
-      row,
-      html`
-      <button type="button" class="drag-handle" ${canDrag ? "" : "disabled"} aria-label="גרור לשינוי סדר השיר או השתמש בחצים למעלה ולמטה" title="גרור לשינוי סדר (או חצים למעלה/למטה)">${icon("grip")}</button>
-      <span class="row-num">${idx + 1}</span>
-      <div class="row-main">
-        <span class="row-title" title="${song.title}">${song.title}</span>
-        ${song.artist ? html`<span class="row-artist-sep" aria-hidden="true">·</span><span class="row-sub" title="${song.artist}">${song.artist}</span>` : ""}
-        ${isVideoSong(song) ? videoBadge : ""}
-      </div>
-      <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
-      <div class="row-actions">
-        ${bpmBadgeHtml(song)}
-        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
-      </div>
-    `,
-    );
+  const groups = performanceGroups(items);
+  const canDrag = groups.length > 1;
+  let displayNum = 0;
 
-    setupBpmBadge(row, song);
-    const handle = $one<HTMLButtonElement>(".drag-handle", row);
-    handle.addEventListener("keydown", (e) => {
+  groups.forEach((group, groupIdx) => {
+    const groupEl = document.createElement("div");
+    const isLinkedGroup = group.items.length > 1;
+    groupEl.className = `queue-group${isLinkedGroup ? " is-linked-group" : ""}${canDrag ? " is-draggable" : ""}`;
+
+    const handleCol = document.createElement("button");
+    handleCol.type = "button";
+    handleCol.className = "drag-handle group-drag-handle";
+    if (!canDrag) handleCol.disabled = true;
+    handleCol.setAttribute("aria-label", isLinkedGroup ? "גרור לשינוי סדר הקבוצה המחוברת או השתמש בחצים" : "גרור לשינוי סדר או השתמש בחצים");
+    handleCol.title = isLinkedGroup ? "גרור את כל הקבוצה המחוברת יחד (או חצים למעלה/למטה)" : "גרור לשינוי סדר (או חצים למעלה/למטה)";
+    setHtml(handleCol, icon("grip"));
+    handleCol.addEventListener("keydown", (e) => {
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      const targetIdx = idx + (e.key === "ArrowUp" ? -1 : 1);
-      const targetEntry = entries[targetIdx];
-      if (!targetEntry) return;
+      const targetIdx = groupIdx + (e.key === "ArrowUp" ? -1 : 1);
+      if (targetIdx < 0 || targetIdx >= groups.length) return;
       e.preventDefault();
-      if (reorderItem(perfState.current.song_ids, songIdIndex, targetEntry.songIdIndex)) {
+      if (reorderGroup(items, groupIdx, targetIdx)) {
         changed();
-        const nextHandle = container.querySelectorAll<HTMLButtonElement>(".drag-handle")[targetIdx];
+        const nextHandle = container.querySelectorAll<HTMLButtonElement>(".group-drag-handle")[targetIdx];
         nextHandle?.focus();
-        nextHandle?.closest(".row-item")?.scrollIntoView({ block: "nearest" });
+        nextHandle?.closest(".queue-group")?.scrollIntoView({ block: "nearest" });
       }
     });
-    $one(".btn-remove", row).onclick = () => {
-      perfState.current.song_ids.splice(songIdIndex, 1);
-      changed();
-    };
 
-    container.appendChild(row);
+    const rowsCol = document.createElement("div");
+    rowsCol.className = "queue-group-rows";
+
+    group.items.forEach((it, offset) => {
+      const itemIdx = group.start + offset;
+      displayNum++;
+
+      if (it.type === "song") {
+        const song = songsMap.get(it.song_id);
+        if (!song) return;
+        const row = document.createElement("div");
+        row.className = "row-item queue-song-row";
+        setHtml(
+          row,
+          html`
+          <span class="row-num">${displayNum}</span>
+          <div class="row-main">
+            <span class="row-title" title="${song.title}">${song.title}</span>
+            ${song.artist ? html`<span class="row-artist-sep" aria-hidden="true">·</span><span class="row-sub" title="${song.artist}">${song.artist}</span>` : ""}
+            ${isVideoSong(song) ? videoBadge : ""}
+          </div>
+          <div class="row-hida-cell">${buildHidaSelectHtml(song, it, perfLevel)}</div>
+          <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
+          <div class="row-actions">
+            ${bpmBadgeHtml(song)}
+            <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
+          </div>
+        `,
+        );
+        setupBpmBadge(row, song);
+        const hidaSelect = row.querySelector<HTMLSelectElement>(".row-hida-select");
+        if (hidaSelect) {
+          hidaSelect.addEventListener("change", () => {
+            const val = hidaSelect.value;
+            if (val === "inherit") {
+              delete it.hida_mode;
+              delete it.hida_id;
+            } else if (val === "none") {
+              it.hida_mode = "none";
+              delete it.hida_id;
+            } else if (val.startsWith("id:")) {
+              it.hida_mode = "specific";
+              it.hida_id = val.slice(3);
+            }
+            changed();
+          });
+        }
+        $one(".btn-remove", row).onclick = () => {
+          if (removePerformanceItem(items, itemIdx)) changed();
+        };
+        rowsCol.appendChild(row);
+      } else {
+        const slide: CustomSlide | undefined = slidesMap.get(it.slide_id);
+        const row = document.createElement("div");
+        row.className = "row-item queue-slide-row";
+        setHtml(
+          row,
+          html`
+          <span class="row-num">${displayNum}</span>
+          <div class="slide-thumb slide-thumb-sm">
+            ${
+              slide?.has_image && slide.kind === "image"
+                ? html`<img src="${slideImageUrl(slide)}" alt="">`
+                : icon(slide?.kind === "video" ? "video" : slide?.kind === "text" ? "text" : "image")
+            }
+          </div>
+          <div class="row-main">
+            <span class="row-title" title="${slide ? slide.title : "שקופית חסרה"}">${slide ? slide.title : "שקופית שנמחקה"}</span>
+            <span class="mini-badge mini-badge-slide">שקופית</span>
+            ${slide?.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : ""}
+            ${slide?.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : ""}
+            ${
+              slide && (slide.has_audio || slide.kind === "video")
+                ? html`<span class="mini-badge">${icon(slide.media_end === "loop" ? "repeat" : "next")} ${slide.media_end === "loop" ? "לולאה" : "אוטומטי"}</span>`
+                : ""
+            }
+          </div>
+          <div class="row-actions">
+            ${slide ? html`<button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-slide" title="ערוך שקופית">${icon("edit")}</button>` : ""}
+            <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
+          </div>
+        `,
+        );
+        if (slide) {
+          row.querySelector(".btn-edit-slide")?.addEventListener("click", () => openCustomSlideModal(slide));
+        }
+        $one(".btn-remove", row).onclick = () => {
+          if (removePerformanceItem(items, itemIdx)) changed();
+        };
+        rowsCol.appendChild(row);
+      }
+
+      // Internal linked seam inside a group
+      if (offset < group.items.length - 1) {
+        rowsCol.appendChild(
+          createLinkConnector(true, () => {
+            if (toggleLinkNext(items, itemIdx)) changed();
+          }),
+        );
+      }
+    });
+
+    groupEl.appendChild(handleCol);
+    groupEl.appendChild(rowsCol);
+    container.appendChild(groupEl);
+
+    // Optional unlinked seam between this group and the next group (only when linking is valid!)
+    if (groupIdx < groups.length - 1 && canLinkNext(items, group.end)) {
+      const boundaryIdx = group.end;
+      container.appendChild(
+        createLinkConnector(false, () => {
+          if (toggleLinkNext(items, boundaryIdx)) changed();
+        }),
+      );
+    }
   });
+
   container.scrollTop = prevScrollTop;
 }
 
-// A performance saves itself: every change schedules a save a moment later, saves run one after another (so a new
-// performance gets one id, not two), and a performance that is new and empty is not stored at all
+// Autosave machinery
 let perfSaveTimer: ReturnType<typeof setTimeout> | undefined;
 let perfDirty = false;
 let perfSaveChain: Promise<unknown> = Promise.resolve();
@@ -501,10 +786,9 @@ function schedulePerformanceSave(): void {
   perfDirty = true;
   setPerformanceSaveStatus("pending");
   clearTimeout(perfSaveTimer);
-  perfSaveTimer = setTimeout(() => flushPerformanceSave(), 600);
+  perfSaveTimer = setTimeout(() => void flushPerformanceSave(), 600);
 }
 
-// Saves any pending change now; resolves when everything asked for so far is stored
 function flushPerformanceSave(): Promise<unknown> {
   clearTimeout(perfSaveTimer);
   if (perfDirty) {
@@ -516,8 +800,9 @@ function flushPerformanceSave(): Promise<unknown> {
 }
 
 async function persistPerformance(perf: Performance): Promise<Performance | null> {
-  const songIds = perf.song_ids || [];
-  if (!perf.id && songIds.length === 0) {
+  const items = normalizePerformanceItems(perf);
+  const songIds = performanceSongIds(items);
+  if (!perf.id && items.length === 0) {
     if (perf === perfState.current) setPerformanceSaveStatus("new");
     return null;
   }
@@ -525,6 +810,8 @@ async function persistPerformance(perf: Performance): Promise<Performance | null
     id: perf.id || undefined,
     title: (perf.title || "").trim() || "ערב שירה",
     date: perf.date,
+    hida_level: perf.hida_level || "easy",
+    items,
     song_ids: songIds,
   };
   try {
@@ -532,8 +819,14 @@ async function persistPerformance(perf: Performance): Promise<Performance | null
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const saved: Performance = await res.json();
     perf.id = saved.id;
-    // The stored copy replaces the one in the list (a new performance is added to it)
-    const entry = { id: saved.id, title: saved.title, date: saved.date, song_ids: saved.song_ids };
+    const entry: Performance = {
+      id: saved.id,
+      title: saved.title,
+      date: saved.date,
+      hida_level: saved.hida_level,
+      items: saved.items,
+      song_ids: saved.song_ids,
+    };
     const at = perfState.all.findIndex((p) => p.id === saved.id);
     if (at >= 0) perfState.all[at] = { ...perfState.all[at]!, ...entry };
     else perfState.all.push(entry);
@@ -549,11 +842,14 @@ async function persistPerformance(perf: Performance): Promise<Performance | null
   }
 }
 
-// The exports read the performance from disk, so the last change has to be stored first
 async function performanceSavedForExport(): Promise<boolean> {
+  if (!perfState.current.id && currentItems().length > 0) {
+    // Ensure a brand-new performance that has auto-included slides gets saved too
+    perfDirty = true;
+  }
   await flushPerformanceSave();
   if (!perfState.current.id) {
-    showToast("הוסף שירים להופעה לפני הייצוא", "error");
+    showToast("הוסף שירים או שקופיות להופעה לפני הייצוא", "error");
     return false;
   }
   return true;
@@ -563,24 +859,33 @@ async function exportPerformancePptx(): Promise<void> {
   const options = await askPptxOptions();
   if (!options) return;
   if (!(await performanceSavedForExport())) return;
-  showToast("מייצר מצגת PowerPoint לכל השירים בהופעה...", "info");
+  showToast("מייצר מצגת PowerPoint להופעה...", "info");
   try {
     const res = await sendJson("/api/export/pptx", "POST", { performance_id: perfState.current.id, ...options });
     const data: ExportResult = await res.json();
     if (data.download_url) {
       await deliverDownload(data, `המצגת נוצרה בהצלחה (${data.song_count} שירים)!`);
     }
-  } catch (err) {
+  } catch {
     showToast("שגיאה ביצירת המצגת להופעה", "error");
   }
 }
 
 async function exportPerformanceVideo(): Promise<void> {
-  const options = await askVideoOptions();
+  const options = await askVideoOptions(true);
   if (!options) return;
   if (!(await performanceSavedForExport())) return;
   try {
-    const data = await postVideoExport({ performance_id: perfState.current.id, frame_rate: options.frame_rate }, "מרנדר סרטון לכל שירי ההופעה");
+    const data = await postVideoExport(
+      {
+        performance_id: perfState.current.id,
+        frame_rate: options.frame_rate,
+        hida_question_sec: options.hida_question_sec,
+        hida_answer_sec: options.hida_answer_sec,
+        custom_slide_sec: options.custom_slide_sec,
+      },
+      "מרנדר סרטון לכל ההופעה",
+    );
     if (data.download_url) {
       await deliverDownload(data, `סרטון הווידאו של ההופעה נוצר בהצלחה! (${data.song_count} שירים)`);
     } else {
