@@ -3171,6 +3171,7 @@ main {
 }
 
 .list-queue {
+  position: relative;
   overflow-anchor: none;
   padding-inline-end: 2px;
 }
@@ -3269,31 +3270,36 @@ main {
 
 /* Performance queue: single-line compact rows with drag-to-reorder */
 .list-queue .row-item,
-.row-item.is-drag-ghost {
+.row-item.is-drag-ghost,
+.queue-group.is-drag-ghost .row-item {
   padding: 0.22rem 0.45rem;
   min-height: 32px;
   user-select: none;
 }
 
-.list-queue .row-item.is-draggable {
+.list-queue .row-item.is-draggable,
+.list-queue .queue-group.is-draggable {
   cursor: grab;
 }
 
 .list-queue .row-main,
-.row-item.is-drag-ghost .row-main {
+.row-item.is-drag-ghost .row-main,
+.queue-group.is-drag-ghost .row-main {
   display: flex;
   align-items: baseline;
   gap: 0.35rem;
 }
 
 .list-queue .row-title,
-.row-item.is-drag-ghost .row-title {
+.row-item.is-drag-ghost .row-title,
+.queue-group.is-drag-ghost .row-title {
   flex: 0 1 auto;
   min-width: 0;
 }
 
 .list-queue .row-sub,
-.row-item.is-drag-ghost .row-sub {
+.row-item.is-drag-ghost .row-sub,
+.queue-group.is-drag-ghost .row-sub {
   flex: 0 2 auto;
   min-width: 0;
   font-size: 0.78rem;
@@ -3306,7 +3312,8 @@ main {
 }
 
 .list-queue .card-badge.small,
-.row-item.is-drag-ghost .card-badge.small {
+.row-item.is-drag-ghost .card-badge.small,
+.queue-group.is-drag-ghost .card-badge.small {
   flex: none;
   margin-inline-start: 0.15rem;
   align-self: center;
@@ -3333,7 +3340,8 @@ main {
   height: 0.95rem;
 }
 
-.row-item:hover .drag-handle:not(:disabled) {
+.row-item:hover .drag-handle:not(:disabled),
+.queue-group:hover .drag-handle:not(:disabled) {
   color: var(--text-secondary);
 }
 
@@ -5197,8 +5205,10 @@ body.is-dragging-setlist * {
   background: rgba(56, 189, 248, 0.1);
 }
 
-[data-theme="original"] .row-item.is-drag-placeholder {
+[data-theme="original"] .row-item.is-drag-placeholder,
+[data-theme="original"] .queue-group.is-drag-placeholder {
   border-color: var(--primary);
+  outline-color: var(--primary);
   background: rgba(56, 189, 248, 0.08);
 }
 
@@ -6811,6 +6821,47 @@ body.picking-color * {
   border: 1.5px solid var(--focus);
   background: var(--surface-raised);
   padding: 4px;
+}
+
+.queue-group.is-drag-placeholder {
+  background: var(--surface-muted);
+  outline: 1.5px dashed var(--border-hover);
+  outline-offset: -1.5px;
+}
+
+.queue-group.is-linked-group.is-drag-placeholder {
+  outline: none;
+  border: 1.5px dashed var(--border-hover);
+  background: var(--surface-muted);
+}
+
+.queue-group.is-drag-placeholder > * {
+  visibility: hidden;
+}
+
+.queue-group.is-drag-ghost {
+  background: var(--surface-hover);
+  box-shadow: 0 0 0 1px var(--primary), var(--shadow-md);
+  opacity: 1;
+  cursor: grabbing;
+  transition: none;
+}
+
+.queue-group:not(.is-linked-group).is-drag-ghost .row-item {
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+
+.queue-group.is-linked-group.is-drag-ghost {
+  background: var(--surface-raised);
+  border: 1.5px solid var(--focus);
+  box-shadow: var(--shadow-lg);
+  opacity: 1;
+}
+
+body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .queue-group-rows {

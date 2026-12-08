@@ -338,6 +338,19 @@ export function setupSetlist(): void {
   setupDragReorder($("perf-songs-list"), {
     itemSelector: ".queue-group",
     handleSelector: ".group-drag-handle",
+    onLiveOrderChange: (groups, ghost, targetIndex) => {
+      let n = 0;
+      groups.forEach((groupEl, idx) => {
+        const nums = groupEl.querySelectorAll<HTMLElement>(".row-num");
+        const ghostNums = idx === targetIndex ? ghost.querySelectorAll<HTMLElement>(".row-num") : null;
+        nums.forEach((numEl, i) => {
+          n++;
+          const label = String(n);
+          numEl.textContent = label;
+          if (ghostNums?.[i]) ghostNums[i]!.textContent = label;
+        });
+      });
+    },
     onReorder: (fromGroupIdx, toGroupIdx) => {
       if (reorderGroup(currentItems(), fromGroupIdx, toGroupIdx)) {
         syncSongIdsFromItems();
