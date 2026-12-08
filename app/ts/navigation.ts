@@ -1,6 +1,6 @@
 import { $ } from "./dom.ts";
 import { loadSongs } from "./library.ts";
-import { renderSetlistAvailableSongs } from "./setlist.ts";
+import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
 import { flushSongSave, resetStudio } from "./studio-song.ts";
@@ -36,6 +36,9 @@ export function switchTab(tabId: TabId): void {
   if (tabId === "library") {
     void flushSongSave().then(() => loadSongs());
   } else if (tabId === "setlist") {
-    void flushSongSave().then(() => renderSetlistAvailableSongs());
+    void flushSongSave().then(() => {
+      renderSetlistAvailableSongs();
+      renderSetlistQueue();
+    });
   }
 }

@@ -5,7 +5,7 @@ import { formatTime } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { searchSongs } from "./performances.ts";
 import { openPreviewModal } from "./preview-modal.ts";
-import { renderSetlistAvailableSongs } from "./setlist.ts";
+import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
 import { app } from "./state.ts";
@@ -21,6 +21,7 @@ export async function loadSongs(): Promise<void> {
     app.songs = await res.json();
     renderSongCards(app.songs);
     renderSetlistAvailableSongs();
+    renderSetlistQueue();
     scheduleBpmPoll();
   } catch (err) {
     showToast("שגיאה בטעינת ספריית השירים", "error");

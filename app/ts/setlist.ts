@@ -555,7 +555,8 @@ function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: 
     return html`<span class="row-hida-empty" title="אפשר להוסיף חידות לשיר באולפן">אין חידות</span>`;
   }
   const mode = item.hida_mode || "inherit";
-  const currentVal = mode === "none" ? "none" : mode === "specific" && item.hida_id ? `id:${item.hida_id}` : "inherit";
+  const hasSpecific = mode === "specific" && !!item.hida_id && hidot.some((h) => h.id === item.hida_id);
+  const currentVal = mode === "none" ? "none" : hasSpecific ? `id:${item.hida_id}` : "inherit";
   const resolvedDefault = resolveHida(song, perfLevel, "inherit");
   let inheritLabel = "לפי ההופעה: ללא";
   if (resolvedDefault) {
@@ -563,7 +564,7 @@ function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: 
     const isFallback = (perfLevel === "easy" && resolvedDefault.difficulty === "hard") || (perfLevel === "hard" && resolvedDefault.difficulty !== "hard");
     inheritLabel = isFallback ? `ברירת מחדל (${resolvedDiff} · חלופי)` : `ברירת מחדל (${resolvedDiff})`;
   }
-  const isOverride = mode === "none" || mode === "specific";
+  const isOverride = mode === "none" || hasSpecific;
   const resolvedNow = resolveHida(song, perfLevel, item.hida_mode, item.hida_id);
   const titleAttr = resolvedNow ? `חידה מוצגת: ${hidaSummaryText(resolvedNow, 80)}` : "לא תוצג חידה לפני שיר זה";
 
