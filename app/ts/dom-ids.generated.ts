@@ -232,6 +232,7 @@ export interface DomIds {
   "picker-tab-songs": HTMLButtonElement;
   "play-icon": SVGSVGElement;
   "play-text": HTMLSpanElement;
+  "pptx-export-warning": HTMLDivElement;
   "pptx-options-cancel": HTMLButtonElement;
   "pptx-options-confirm": HTMLButtonElement;
   "pptx-options-modal": HTMLDivElement;
@@ -312,6 +313,7 @@ export interface DomIds {
   "studio-right-panel": HTMLDivElement;
   "studio-save-status": HTMLSpanElement;
   "studio-speed": HTMLDivElement;
+  "studio-timing-error": HTMLDivElement;
   "studio-video-panel": HTMLDivElement;
   "studio-video-preview": HTMLVideoElement;
   "tab-library": HTMLElement;

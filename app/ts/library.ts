@@ -6,6 +6,7 @@ import { html, setHtml } from "./html.ts";
 import { searchSongs } from "./performances.ts";
 import { openPreviewModal } from "./preview-modal.ts";
 import { renderSetlistAvailableSongs } from "./setlist.ts";
+import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
 import { app } from "./state.ts";
 import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
@@ -69,7 +70,8 @@ export function renderSongCards(songs: Song[]): void {
 
   songs.forEach((song) => {
     const card = document.createElement("div");
-    card.className = "card";
+    const timing = analyzeSongTiming(song);
+    card.className = timing.hasBlockingError ? "card card-has-error" : "card";
     const verseCount = song.verses ? song.verses.length : 0;
     const hidaCount = song.hidot ? song.hidot.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
@@ -89,6 +91,8 @@ export function renderSongCards(songs: Song[]): void {
         </div>
         ${videoSong ? html`<span class="card-badge" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון קריוקי</span>` : ""}
       </div>
+
+      ${timing.cardErrorText ? html`<div class="card-error-banner" role="alert">${icon("alert")}<span>${timing.cardErrorText}</span></div>` : ""}
 
       <div class="card-meta">
         ${

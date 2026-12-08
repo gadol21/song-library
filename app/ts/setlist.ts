@@ -26,6 +26,7 @@ import {
   toggleLinkNext,
   totalMinutes,
 } from "./performances.ts";
+import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
 import { launchFullscreenFromSetlist } from "./stage.ts";
 import { app, perfState } from "./state.ts";
@@ -36,6 +37,12 @@ import type { CustomSlide, HidaLevel, Performance, PerformanceItem, Song } from 
 let isDraggingQueue = false;
 let pendingQueueRender = false;
 let activePickerTab: "songs" | "slides" = "songs";
+
+function songTimingErrorChip(song: Song) {
+  const timing = analyzeSongTiming(song);
+  if (!timing.hasBlockingError || !timing.cardErrorText) return "";
+  return html`<span class="chip chip-danger" title="${timing.cardErrorText}">${icon("alert")} לא מוכן</span>`;
+}
 
 interface PerformanceSnapshot {
   title: string;
@@ -491,6 +498,7 @@ export function renderSetlistAvailableSongs(): void {
         ${song.artist ? html`<div class="row-sub" title="${song.artist}">${song.artist}</div>` : ""}
       </div>
       <div class="row-actions">
+        ${songTimingErrorChip(song)}
         ${bpmBadgeHtml(song)}
         ${isAdded ? html`<span class="row-status">${icon("check")} ${addedCount > 1 ? `${addedCount} פעמים` : "ברשימה"}</span>` : ""}
         <button class="btn btn-secondary btn-sm btn-add-to-set" title="${isAdded ? "הוסף שוב להופעה" : "הוסף להופעה"}">
@@ -666,6 +674,7 @@ export function renderSetlistQueue(): void {
           <div class="row-hida-cell">${buildHidaSelectHtml(song, it, perfLevel)}</div>
           <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
           <div class="row-actions">
+            ${songTimingErrorChip(song)}
             ${bpmBadgeHtml(song)}
             <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
           </div>
@@ -856,7 +865,7 @@ async function performanceSavedForExport(): Promise<boolean> {
 }
 
 async function exportPerformancePptx(): Promise<void> {
-  const options = await askPptxOptions();
+  const options = await askPptxOptions(currentSetlistSongs());
   if (!options) return;
   if (!(await performanceSavedForExport())) return;
   showToast("מייצר מצגת PowerPoint להופעה...", "info");

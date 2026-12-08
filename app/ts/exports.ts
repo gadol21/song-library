@@ -1,8 +1,10 @@
 import { sendJson, sleep } from "./api.ts";
-import { $ } from "./dom.ts";
+import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
+import { collectPptxWarnings } from "./song-readiness.ts";
 import { app } from "./state.ts";
 import { showToast } from "./toast.ts";
+import type { Song } from "./types.ts";
 import { saveUiSettings } from "./ui-settings.ts";
 
 // Exporting songs and performances: the PowerPoint and video dialogs, the requests, and handing the finished file over.
@@ -81,22 +83,64 @@ function askInDialog<T>(
   });
 }
 
+function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
+  const box = $("pptx-export-warning");
+  const warnings = collectPptxWarnings(songs, wordAnimation);
+  if (warnings.length === 0) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const hasError = warnings.some((w) => w.severity === "error");
+  box.className = `pptx-warning-box ${hasError ? "is-error" : "is-warning"}`;
+  if (songs.length === 1 && warnings.length === 1) {
+    const w = warnings[0]!;
+    setHtml(
+      box,
+      html`
+        <div class="pptx-warning-head">${icon("alert")}<strong>שימו לב לפני הייצוא</strong></div>
+        <p class="pptx-warning-body">${w.reason}</p>
+      `,
+    );
+  } else {
+    const heading = warnings.length === 1 ? "בשיר אחד בהופעה המילים לא ייצבעו כרגיל:" : `ב-${warnings.length} שירים בהופעה המילים לא ייצבעו כרגיל:`;
+    setHtml(
+      box,
+      html`
+        <div class="pptx-warning-head">${icon("alert")}<strong>${heading}</strong></div>
+        <ul class="pptx-warning-list">
+          ${warnings.map((w) => html`<li><strong>${w.title}:</strong> ${w.reason}</li>`)}
+        </ul>
+      `,
+    );
+  }
+  box.hidden = false;
+}
+
 // Ask how the PowerPoint should behave. Resolves to the options, or to null if the user cancels.
 // Both options are selected every time the dialog opens.
-export function askPptxOptions(): Promise<PptxOptions | null> {
+export async function askPptxOptions(songs: Song[] = []): Promise<PptxOptions | null> {
   const waitBox = $("pptx-wait-click");
   const wordBox = $("pptx-word-anim");
   waitBox.checked = true;
   wordBox.checked = true;
+  const updateWarnings = () => renderPptxWarnings(songs, wordBox.checked);
+  updateWarnings();
+  wordBox.addEventListener("change", updateWarnings);
   const confirmButton = $("pptx-options-confirm");
-  return askInDialog($("pptx-options-modal"), confirmButton, $("pptx-options-cancel"), confirmButton, () => ({
-    wait_for_click: waitBox.checked,
-    word_animation: wordBox.checked,
-  }));
+  try {
+    return await askInDialog($("pptx-options-modal"), confirmButton, $("pptx-options-cancel"), confirmButton, () => ({
+      wait_for_click: waitBox.checked,
+      word_animation: wordBox.checked,
+    }));
+  } finally {
+    wordBox.removeEventListener("change", updateWarnings);
+  }
 }
 
 export async function exportSongPptx(songId: string): Promise<void> {
-  const options = await askPptxOptions();
+  const song = app.songs.find((s) => s.id === songId);
+  const options = await askPptxOptions(song ? [song] : []);
   if (!options) return;
   showToast("מייצר מצגת PowerPoint...", "info");
   try {

@@ -1,6 +1,7 @@
 import { $, $one, icon } from "./dom.ts";
 import { formatTime, textDirection } from "./format.ts";
 import { NO_HTML, html, setHtml } from "./html.ts";
+import { analyzeSongTiming } from "./song-readiness.ts";
 import { studio } from "./state.ts";
 import { retimeVerseWithAi } from "./studio-ai.ts";
 import { recordStudioChange } from "./studio-history.ts";
@@ -27,6 +28,16 @@ export function renderVersesList(): void {
   const scrollTop = container.scrollTop; // rebuilding the list must not throw the reader back to the top
   container.innerHTML = "";
 
+  const timing = analyzeSongTiming({ verses: studio.verses, has_audio: true });
+  const errorBanner = $("studio-timing-error");
+  if (timing.isPartiallyBrokenInStudio && timing.studioErrorText) {
+    setHtml(errorBanner, html`${icon("alert")}<span>${timing.studioErrorText}</span>`);
+    errorBanner.hidden = false;
+  } else {
+    errorBanner.hidden = true;
+    errorBanner.innerHTML = "";
+  }
+
   if (studio.verses.length === 0) {
     setHtml(
       container,
@@ -41,13 +52,15 @@ export function renderVersesList(): void {
 
   const audio = $("studio-audio");
   const faVerses = studio.activeTimingSource === "forced_alignment" ? studio.forcedAlignmentQuality?.verses : undefined;
+  const brokenVerseNums = timing.isPartiallyBrokenInStudio ? new Set([...timing.untimedVerses, ...timing.outOfOrderVerses]) : null;
 
   studio.verses.forEach((verse, idx) => {
     const badge = faVerses ? verseQualityBadge(faVerses[idx]) : null;
+    const isBroken = brokenVerseNums?.has(idx + 1) ?? false;
     const row = document.createElement("div");
     row.id = `verse-row-${verse.id}`;
     row.className =
-      `verse-item ${idx < studio.nextUntimedIndex ? "passed" : ""} ${idx === studio.nextUntimedIndex ? "active" : ""} ${badge ? `fa-${badge.kind}` : ""}`.trim();
+      `verse-item ${idx < studio.nextUntimedIndex ? "passed" : ""} ${idx === studio.nextUntimedIndex ? "active" : ""} ${badge ? `fa-${badge.kind}` : ""} ${isBroken ? "verse-item-error" : ""}`.trim();
 
     const isTimed = isVerseTimed(verse);
     const timeStr = isTimed ? formatTime(verse.start_time!) : "--:--.-";
