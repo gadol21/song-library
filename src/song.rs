@@ -115,6 +115,103 @@ mod lenient {
     pub fn verses<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Verse>, D::Error> {
         Ok(list(d)?.unwrap_or_default())
     }
+
+    pub fn hidot<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Hida>, D::Error> {
+        Ok(list(d)?.unwrap_or_default())
+    }
+}
+
+/// An audience question ("hida") attached to a song: a question slide and an answer slide, with a difficulty level
+/// ("easy" or "hard") and optional images stored inside the song's folder.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hida {
+    #[serde(
+        default,
+        deserialize_with = "lenient::id",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub id: String,
+    /// "easy" (default) or "hard"
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub difficulty: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub question: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub answer: Option<String>,
+    /// Filename inside the song's folder (e.g. "hida-1-q.png")
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub question_image: Option<String>,
+    /// Separate filename for the answer slide (e.g. "hida-1-a.png")
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub answer_image: Option<String>,
+    /// "reuse" (default: reuse question_image on answer), "custom" (use answer_image), or "none" (no image on answer)
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub answer_image_mode: Option<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Hida {
+    pub fn is_hard(&self) -> bool {
+        self.difficulty.as_deref() == Some("hard")
+    }
+
+    pub fn difficulty_str(&self) -> &'static str {
+        if self.is_hard() {
+            "hard"
+        } else {
+            "easy"
+        }
+    }
+
+    pub fn question_text(&self) -> &str {
+        self.question.as_deref().unwrap_or("").trim()
+    }
+
+    pub fn answer_text(&self) -> &str {
+        self.answer.as_deref().unwrap_or("").trim()
+    }
+
+    /// Image filename to show on the answer slide: respects `answer_image_mode` ("none", "custom", or default "reuse").
+    pub fn effective_answer_image(&self) -> Option<&str> {
+        match self.answer_image_mode.as_deref() {
+            Some("none") => None,
+            Some("custom") => self
+                .answer_image
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.question_image.as_deref().filter(|s| !s.is_empty())),
+            _ => self
+                .answer_image
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.question_image.as_deref().filter(|s| !s.is_empty())),
+        }
+    }
 }
 
 /// One word of a verse with word timing: when it starts and when it ends being sung.
@@ -303,6 +400,12 @@ pub struct Song {
     pub duration: Option<f64>,
     #[serde(default, deserialize_with = "lenient::verses")]
     pub verses: Vec<Verse>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::hidot",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub hidot: Vec<Hida>,
     #[serde(default, skip_serializing_if = "Bpm::is_not_detected")]
     pub bpm: Bpm,
     /// "video" for a karaoke video imported as it is
@@ -511,6 +614,40 @@ impl Song {
             .as_deref()
             .map(PathBuf::from)
             .filter(|p| p.exists())
+    }
+
+    /// Pick which hida (if any) to show before this song given the performance's global level
+    /// (`"none" | "easy" | "hard"`) and this item's override (`"inherit" | "none" | "specific"` + optional `hida_id`).
+    /// Symmetric fallback: if `easy` is chosen and only `hard` exists, pick `hard` (and vice versa).
+    pub fn resolve_hida(
+        &self,
+        perf_level: &str,
+        item_mode: Option<&str>,
+        item_hida_id: Option<&str>,
+    ) -> Option<&Hida> {
+        if self.hidot.is_empty() {
+            return None;
+        }
+        match item_mode.unwrap_or("inherit") {
+            "none" => None,
+            "specific" => {
+                let id = item_hida_id?;
+                self.hidot.iter().find(|h| h.id == id)
+            }
+            _ => match perf_level {
+                "easy" => self
+                    .hidot
+                    .iter()
+                    .find(|h| !h.is_hard())
+                    .or_else(|| self.hidot.first()),
+                "hard" => self
+                    .hidot
+                    .iter()
+                    .find(|h| h.is_hard())
+                    .or_else(|| self.hidot.first()),
+                _ => None,
+            },
+        }
     }
 }
 

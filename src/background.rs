@@ -463,6 +463,45 @@ pub fn normalize_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     to_png(&fit_to_slide(w, h, &rgb))
 }
 
+/// Bilinear resize of an RGB buffer to `(dst_w, dst_h)`.
+pub fn resize_rgb(w: usize, h: usize, rgb: &[u8], dst_w: usize, dst_h: usize) -> Vec<u8> {
+    if w == 0 || h == 0 || dst_w == 0 || dst_h == 0 {
+        return vec![0u8; dst_w * dst_h * 3];
+    }
+    if w == dst_w && h == dst_h {
+        return rgb.to_vec();
+    }
+    let sx_scale = w as f32 / dst_w as f32;
+    let sy_scale = h as f32 / dst_h as f32;
+    let mut out = vec![0u8; dst_w * dst_h * 3];
+    for y in 0..dst_h {
+        let sy = ((y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (h - 1) as f32);
+        let (y0, fy) = (sy.floor() as usize, sy.fract());
+        let y1 = (y0 + 1).min(h - 1);
+        for x in 0..dst_w {
+            let sx = ((x as f32 + 0.5) * sx_scale - 0.5).clamp(0.0, (w - 1) as f32);
+            let (x0, fx) = (sx.floor() as usize, sx.fract());
+            let x1 = (x0 + 1).min(w - 1);
+            for c in 0..3 {
+                let p = |xx: usize, yy: usize| rgb[(yy * w + xx) * 3 + c] as f32;
+                let top = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
+                let bottom = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
+                out[(y * dst_w + x) * 3 + c] = (top * (1.0 - fy) + bottom * fy).round() as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Dimensions (width, height) of a PNG or JPEG without needing to keep the decoded pixels.
+pub fn image_dimensions(bytes: &[u8]) -> Result<(usize, usize), String> {
+    let (w, h, _) = decode(bytes)?;
+    if w == 0 || h == 0 {
+        return Err("the picture is empty".into());
+    }
+    Ok((w, h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

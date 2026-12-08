@@ -20,7 +20,8 @@ use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
     artist_search, audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics,
-    jobs, karaoke_search, pptx, sample, storage, telemetry, ui_settings, video, vocals, youtube,
+    jobs, karaoke_search, pptx, sample, slides, storage, telemetry, ui_settings, video, vocals,
+    youtube,
 };
 
 /// The page and its styles
@@ -136,7 +137,8 @@ async fn read_form(mut multipart: Multipart, file_fields: &[&str]) -> ApiResult<
         .map_err(|e| bad_request(e.to_string()))?
     {
         let name = field.name().unwrap_or("").to_string();
-        if file_fields.contains(&name.as_str()) {
+        let is_file = file_fields.contains(&name.as_str()) || name.starts_with("hida_img_");
+        if is_file {
             let filename = field.file_name().unwrap_or("").to_string();
             let data = field
                 .bytes()
@@ -223,6 +225,16 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     };
     let mut audio = form.audio("audio_file");
     let mut singer = form.audio("singer_file");
+    // Any newly uploaded hida images: field name is "hida_img_<hida_id>_q" or "hida_img_<hida_id>_a"
+    let mut hida_images: Vec<(String, Vec<u8>)> = Vec::new();
+    for (field_name, (_, bytes)) in form.files.drain() {
+        if field_name.starts_with("hida_img_") && !bytes.is_empty() {
+            background::image_dimensions(&bytes).map_err(|e| {
+                bad_request(format!("תמונת חידה לא תקינה (נדרש PNG או JPEG): {}", e))
+            })?;
+            hida_images.push((field_name, bytes));
+        }
+    }
     let uploaded_singer_hash = singer
         .as_ref()
         .filter(|(b, _)| !b.is_empty())
@@ -288,11 +300,57 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         };
         let plan = plan_audio(&mut song, &mut audio, &mut singer, &request)
             .map_err(std::io::Error::other)?;
+        // Attach filenames for any newly uploaded hida images before saving song.json
+        let mut hida_files_to_write: Vec<(String, Vec<u8>)> = Vec::new();
+        for (field_name, bytes) in hida_images {
+            let Some(rest) = field_name.strip_prefix("hida_img_") else {
+                continue;
+            };
+            let (hida_id, is_answer) = if let Some(id) = rest.strip_suffix("_q") {
+                (id, false)
+            } else if let Some(id) = rest.strip_suffix("_a") {
+                (id, true)
+            } else {
+                continue;
+            };
+            let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+                ".png"
+            } else {
+                ".jpg"
+            };
+            let safe_id: String = hida_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            if safe_id.is_empty() {
+                continue;
+            }
+            let stamp = (py::time_now() * 1000.0) as u64;
+            let filename = format!(
+                "hida-{}-{}-{}{}",
+                safe_id,
+                if is_answer { "a" } else { "q" },
+                stamp,
+                ext
+            );
+            if let Some(h) = song.hidot.iter_mut().find(|h| h.id == hida_id) {
+                if is_answer {
+                    h.answer_image = Some(filename.clone());
+                } else {
+                    h.question_image = Some(filename.clone());
+                }
+                hida_files_to_write.push((filename, bytes));
+            }
+        }
         let mut saved = storage::save_song(
             song,
             audio.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
             singer.as_ref().map(|(b, e)| (b.as_slice(), e.as_str())),
         )?;
+        for (filename, bytes) in hida_files_to_write {
+            storage::save_hida_image(&saved.id, &filename, &bytes)?;
+        }
+        storage::cleanup_unused_hida_images(&saved.id, &saved.hidot);
         let has_full = match &plan.full {
             FullAudio::Store(kept) => {
                 storage::set_full_audio(&saved.id, Some((kept.0.as_slice(), kept.1.as_str())))?;
@@ -859,6 +917,102 @@ async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
         _ => "image/png",
     };
     file_response(&path, media_type, None, &headers).await
+}
+
+async fn song_hida_image(
+    UrlPath((id, filename)): UrlPath<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let path = storage::hida_image_path(&id, &filename)
+        .filter(|p| p.exists())
+        .ok_or_else(|| not_found("Hida image not found"))?;
+    let mime = mime_for(&filename);
+    file_response(&path, mime, None, &headers).await
+}
+
+// ---------------------------------------------------------------- custom slides
+
+async fn list_slides() -> Json<Value> {
+    let list = tokio::task::spawn_blocking(slides::list_slides)
+        .await
+        .unwrap_or_default();
+    Json(Value::Array(
+        list.iter().map(slides::CustomSlide::to_value).collect(),
+    ))
+}
+
+async fn get_slide(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    slides::get_slide(&id)
+        .map(|s| Json(s.to_value()))
+        .ok_or_else(|| not_found("Slide not found"))
+}
+
+async fn save_slide(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["image_file", "audio_file", "video_file"]).await?;
+    let Some(Value::String(slide_json)) = form.fields.get("slide_json") else {
+        return Err(unprocessable("Field required: slide_json"));
+    };
+    let slide: slides::CustomSlide = serde_json::from_str(slide_json)
+        .map_err(|e| bad_request(format!("Invalid slide JSON: {}", e)))?;
+    let take_file = |files: &mut std::collections::HashMap<String, (String, Vec<u8>)>,
+                     key: &str| {
+        files
+            .remove(key)
+            .and_then(|(name, bytes)| (!bytes.is_empty()).then(|| (bytes, suffix(&name))))
+    };
+    let upload = slides::SlideMediaUpload {
+        image: take_file(&mut form.files, "image_file"),
+        audio: take_file(&mut form.files, "audio_file"),
+        video: take_file(&mut form.files, "video_file"),
+        remove_image: form.text("remove_image") == "1",
+        remove_audio: form.text("remove_audio") == "1",
+        remove_video: form.text("remove_video") == "1",
+    };
+    let saved = tokio::task::spawn_blocking(move || slides::save_slide(slide, upload))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(bad_request)?;
+    Ok(Json(saved.to_value()))
+}
+
+async fn delete_slide(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    if slides::delete_slide(&id) {
+        Ok(Json(json!({"status": "deleted", "id": id})))
+    } else {
+        Err(not_found("Slide not found"))
+    }
+}
+
+async fn slide_image(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let path = slides::get_slide(&id)
+        .and_then(|s| s.image_file())
+        .ok_or_else(|| not_found("Slide image not found"))?;
+    let mime = mime_for(&file_name_of(&path));
+    file_response(&path, mime, None, &headers).await
+}
+
+async fn slide_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let path = slides::get_slide(&id)
+        .and_then(|s| s.audio_file())
+        .ok_or_else(|| not_found("Slide audio not found"))?;
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "wav" => "audio/wav",
+        "m4a" | "mp4" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        _ => "audio/mpeg",
+    };
+    file_response(&path, mime, None, &headers).await
+}
+
+async fn slide_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let path = slides::get_slide(&id)
+        .and_then(|s| s.video_file())
+        .ok_or_else(|| not_found("Slide video not found"))?;
+    file_response(&path, "video/mp4", None, &headers).await
 }
 
 async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -2101,33 +2255,47 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         Some(v) => py_bool(v)
             .ok_or_else(|| unprocessable("Input should be a valid boolean: word_animation"))?,
     };
-    let (songs, prefix, theme, export_target): (Vec<Song>, String, Option<Dict>, &'static str);
+    let (items, prefix, theme, export_target): (
+        Vec<slides::ResolvedItem>,
+        String,
+        Option<Dict>,
+        &'static str,
+    );
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
-        songs = storage::performance_songs(&perf);
+        items = slides::resolve_performance_items(&perf);
         prefix = py::get_str(&perf, "id", "performance").to_string();
         theme = Some(perf);
         export_target = "performance";
     } else if let Some(sid) = opt_id(&body, "song_id") {
         let song = storage::get_song(&sid).ok_or_else(|| not_found("Song not found"))?;
         prefix = song_id_or(&song, "song").to_string();
-        songs = vec![song];
+        items = vec![slides::ResolvedItem::Song { song, hida: None }];
         theme = None;
         export_target = "song";
     } else {
         return Err(bad_request("Provide either performance_id or song_id"));
     }
-    if songs.is_empty() {
-        return Err(bad_request("No songs to export"));
+    if items.is_empty() {
+        return Err(bad_request("No songs or slides to export"));
     }
-    let count = songs.len();
-    let video_song_count = songs.iter().filter(|s| s.is_video()).count();
-    let total_duration: f64 = songs.iter().filter_map(|s| s.duration).sum();
-    let single = (export_target == "song").then(|| songs[0].clone());
+    let songs_only: Vec<&Song> = items
+        .iter()
+        .filter_map(|it| match it {
+            slides::ResolvedItem::Song { song, .. } => Some(song),
+            _ => None,
+        })
+        .collect();
+    let count = songs_only.len();
+    let video_song_count = songs_only.iter().filter(|s| s.is_video()).count();
+    let total_duration: f64 = songs_only.iter().filter_map(|s| s.duration).sum();
+    let single = (export_target == "song")
+        .then(|| songs_only.first().map(|s| (*s).clone()))
+        .flatten();
     let res = tokio::task::spawn_blocking(move || {
-        pptx::generate_presentation(
-            &songs,
+        pptx::generate_presentation_items(
+            &items,
             &prefix,
             theme.as_ref(),
             wait_for_click,
@@ -2235,23 +2403,62 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
             .ok_or_else(|| unprocessable("Input should be a valid number: frame_rate"))?,
     };
     let frame_rate = video::check_frame_rate(requested).map_err(bad_request)?;
+    let opt_dur = |key: &str, default: f64| -> ApiResult<f64> {
+        match body.get(key) {
+            None | Some(Value::Null) => Ok(default),
+            Some(v) => {
+                let sec = py::float(v).ok_or_else(|| {
+                    unprocessable(format!("Input should be a valid number: {}", key))
+                })?;
+                if (ui_settings::SLIDE_SEC_MIN..=ui_settings::SLIDE_SEC_MAX).contains(&sec) {
+                    Ok(sec)
+                } else {
+                    Err(bad_request(format!(
+                        "{} must be between {} and {} seconds",
+                        key,
+                        ui_settings::SLIDE_SEC_MIN,
+                        ui_settings::SLIDE_SEC_MAX
+                    )))
+                }
+            }
+        }
+    };
+    let slide_durations = slides::VideoSlideDurations {
+        hida_question_sec: opt_dur("hida_question_sec", slides::DEFAULT_HIDA_QUESTION_SEC)?,
+        hida_answer_sec: opt_dur("hida_answer_sec", slides::DEFAULT_HIDA_ANSWER_SEC)?,
+        custom_slide_sec: opt_dur("custom_slide_sec", slides::DEFAULT_CUSTOM_SLIDE_SEC)?,
+    };
 
     if let Some(pid) = opt_id(&body, "performance_id") {
         let perf =
             storage::get_performance(&pid).ok_or_else(|| not_found("Performance not found"))?;
-        let songs = storage::performance_songs(&perf);
-        if songs.is_empty() {
-            return Err(bad_request("Performance contains no songs"));
+        let items = slides::resolve_performance_items(&perf);
+        if items.is_empty() {
+            return Err(bad_request("Performance contains no songs or slides"));
         }
+        let songs_only: Vec<&Song> = items
+            .iter()
+            .filter_map(|it| match it {
+                slides::ResolvedItem::Song { song, .. } => Some(song),
+                _ => None,
+            })
+            .collect();
         let (prefix, perf_title, count) = (
             py::get_str(&perf, "id", "performance").to_string(),
             perf.get("title").cloned().unwrap_or(Value::Null),
-            songs.len(),
+            songs_only.len(),
         );
-        let video_song_count = songs.iter().filter(|s| s.is_video()).count();
-        let total_duration: f64 = songs.iter().filter_map(|s| s.duration).sum();
+        let video_song_count = songs_only.iter().filter(|s| s.is_video()).count();
+        let total_duration: f64 = songs_only.iter().filter_map(|s| s.duration).sum();
         let res = tokio::task::spawn_blocking(move || {
-            video::generate_performance_video(&songs, &prefix, Some(&perf), frame_rate, progress)
+            video::generate_performance_video_items(
+                &items,
+                &prefix,
+                Some(&perf),
+                frame_rate,
+                slide_durations,
+                progress,
+            )
         })
         .await
         .map_err(|e| e.to_string())
@@ -2497,6 +2704,15 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/bpm", put(set_song_bpm))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
+        .route(
+            "/api/songs/{id}/hida-image/{filename}",
+            get(song_hida_image),
+        )
+        .route("/api/slides", get(list_slides).post(save_slide))
+        .route("/api/slides/{id}", get(get_slide).delete(delete_slide))
+        .route("/api/slides/{id}/image", get(slide_image))
+        .route("/api/slides/{id}/audio", get(slide_audio))
+        .route("/api/slides/{id}/video", get(slide_video))
         .route("/api/songs/{id}/transcript", get(song_transcript))
         .route(
             "/api/songs/{id}/forced-alignment-review",

@@ -23,6 +23,9 @@ export interface PptxOptions {
 
 export interface VideoOptions {
   frame_rate: number;
+  hida_question_sec?: number;
+  hida_answer_sec?: number;
+  custom_slide_sec?: number;
 }
 
 // A finished export is a file on the server. In a browser it downloads; in the desktop app (window.pywebview)
@@ -155,13 +158,28 @@ export async function exportSongPptx(songId: string): Promise<void> {
 const VIDEO_FPS_DEFAULT = 20;
 export const VIDEO_FPS_MIN = 1;
 export const VIDEO_FPS_MAX = 30;
+const HIDA_Q_DEFAULT_SEC = 10;
+const HIDA_A_DEFAULT_SEC = 6;
+const CUSTOM_SLIDE_DEFAULT_SEC = 5;
+const SLIDE_SEC_MIN = 1;
+const SLIDE_SEC_MAX = 300;
 
-// Ask how the video should be built. Resolves to { frame_rate } (frames per second), or to null if the user
+// Ask how the video should be built. Resolves to { frame_rate, ... }, or to null if the user
 // cancels. The last choice is remembered.
-export function askVideoOptions(): Promise<VideoOptions | null> {
+export function askVideoOptions(includeSlideDurations = false): Promise<VideoOptions | null> {
   const fpsInput = $("video-fps");
-  const savedFps = app.uiSettings.video_export?.fps;
+  const saved = app.uiSettings.video_export;
+  const savedFps = saved?.fps;
   fpsInput.value = String(savedFps !== undefined && savedFps >= VIDEO_FPS_MIN && savedFps <= VIDEO_FPS_MAX ? savedFps : VIDEO_FPS_DEFAULT);
+
+  const durSection = $("video-slide-durations");
+  durSection.hidden = !includeSlideDurations;
+  const qInput = $("video-hida-q-sec");
+  const aInput = $("video-hida-a-sec");
+  const cInput = $("video-custom-slide-sec");
+  qInput.value = String(saved?.hida_question_sec ?? HIDA_Q_DEFAULT_SEC);
+  aInput.value = String(saved?.hida_answer_sec ?? HIDA_A_DEFAULT_SEC);
+  cInput.value = String(saved?.custom_slide_sec ?? CUSTOM_SLIDE_DEFAULT_SEC);
 
   return askInDialog($("video-options-modal"), $("video-options-confirm"), $("video-options-cancel"), fpsInput, () => {
     const fps = Number(fpsInput.value);
@@ -170,8 +188,27 @@ export function askVideoOptions(): Promise<VideoOptions | null> {
       fpsInput.focus();
       return undefined;
     }
-    saveUiSettings({ video_export: { fps } });
-    return { frame_rate: fps };
+    if (!includeSlideDurations) {
+      saveUiSettings({ video_export: { ...saved, fps } });
+      return { frame_rate: fps };
+    }
+    const readDur = (input: HTMLInputElement, label: string): number | undefined => {
+      const n = Number(input.value);
+      if (input.value === "" || !(n >= SLIDE_SEC_MIN && n <= SLIDE_SEC_MAX)) {
+        showToast(`${label} חייב להיות בין ${SLIDE_SEC_MIN} ל-${SLIDE_SEC_MAX} שניות`, "error");
+        input.focus();
+        return undefined;
+      }
+      return n;
+    };
+    const hida_question_sec = readDur(qInput, "משך שאלת חידה");
+    if (hida_question_sec === undefined) return undefined;
+    const hida_answer_sec = readDur(aInput, "משך תשובת חידה");
+    if (hida_answer_sec === undefined) return undefined;
+    const custom_slide_sec = readDur(cInput, "משך שקופית מותאמת");
+    if (custom_slide_sec === undefined) return undefined;
+    saveUiSettings({ video_export: { fps, hida_question_sec, hida_answer_sec, custom_slide_sec } });
+    return { frame_rate: fps, hida_question_sec, hida_answer_sec, custom_slide_sec };
   });
 }
 

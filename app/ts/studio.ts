@@ -7,8 +7,9 @@ import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
 import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
+import { setupStudioHidot } from "./studio-hidot.ts";
 import { recordStudioChange, setupStudioHistory, syncStudioHistoryPresent } from "./studio-history.ts";
-import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus } from "./studio-song.ts";
+import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus, setupVideoSongStudioConvert } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { flushStudioSessionTelemetry, noteManualVerseEdit, noteManualWordEdit, noteVerseCleared } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
@@ -44,6 +45,8 @@ export function setupStudio(): void {
   setupAudioSources();
   setupSingerRecording();
   setupAudioCut();
+  setupStudioHidot();
+  setupVideoSongStudioConvert();
   setupStudioHistory();
   setupPlaybackSpeed($("studio-speed"), () => [audio], { blurOnClick: true });
   document.querySelectorAll<HTMLInputElement>(".file-picker input[type=file]").forEach((input) => {

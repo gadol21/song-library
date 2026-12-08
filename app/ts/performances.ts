@@ -1,6 +1,6 @@
 // Ordering, searching and coloring of performances and the songs in them (the pure part of the setlist tab).
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
-import type { Performance, Song } from "./types.ts";
+import type { CustomSlide, Performance, PerformanceItem, Song } from "./types.ts";
 
 /** Most recent event first (the server's order, newest saved first, breaks ties) */
 export function sortPerformances(list: Performance[]): Performance[] {
@@ -86,4 +86,175 @@ export function autoScrollSpeed(pointerY: number, containerTop: number, containe
 /** The whole minutes the songs last together */
 export function totalMinutes(songs: readonly Pick<Song, "duration">[]): number {
   return Math.round(songs.reduce((sum, s) => sum + (s.duration || 0), 0) / 60);
+}
+
+// ---------------------------------------------------------------- interleaved performance items & linked groups
+
+/** Read `perf.items` if present, or synthesize items from legacy `perf.song_ids`. */
+export function normalizePerformanceItems(perf: Pick<Performance, "items" | "song_ids">): PerformanceItem[] {
+  if (Array.isArray(perf.items)) {
+    const cloned: PerformanceItem[] = perf.items.map((it) =>
+      it.type === "slide"
+        ? { type: "slide", slide_id: it.slide_id, ...(it.link_next ? { link_next: true } : {}) }
+        : {
+            type: "song",
+            song_id: it.song_id,
+            ...(it.hida_mode && it.hida_mode !== "inherit" ? { hida_mode: it.hida_mode } : {}),
+            ...(it.hida_mode === "specific" && it.hida_id ? { hida_id: it.hida_id } : {}),
+            ...(it.link_next ? { link_next: true } : {}),
+          },
+    );
+    sanitizeLinks(cloned);
+    return cloned;
+  }
+  return (perf.song_ids || []).map((song_id) => ({ type: "song" as const, song_id }));
+}
+
+export function performanceSongIds(items: readonly PerformanceItem[]): string[] {
+  return items.filter((it): it is Extract<PerformanceItem, { type: "song" }> => it.type === "song").map((it) => it.song_id);
+}
+
+/** Connected block of items linked via `link_next`. Contains at most one song. */
+export interface PerformanceGroup {
+  start: number;
+  end: number; // inclusive
+  items: PerformanceItem[];
+  /** Song id inside this group, or null for a custom-slides-only group */
+  songId: string | null;
+}
+
+/** Partition `items` into connected groups joined by `link_next`. */
+export function performanceGroups(items: readonly PerformanceItem[]): PerformanceGroup[] {
+  const groups: PerformanceGroup[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const start = i;
+    while (i + 1 < items.length && items[i]!.link_next) {
+      i++;
+    }
+    const end = i;
+    const slice = items.slice(start, end + 1);
+    const song = slice.find((it): it is Extract<PerformanceItem, { type: "song" }> => it.type === "song");
+    groups.push({ start, end, items: slice, songId: song ? song.song_id : null });
+    i = end + 1;
+  }
+  return groups;
+}
+
+/** Count how many songs are in the connected component containing `index`. */
+function groupSongCountAt(items: readonly PerformanceItem[], index: number): number {
+  let left = index;
+  while (left > 0 && items[left - 1]!.link_next) left--;
+  let right = index;
+  while (right + 1 < items.length && items[right]!.link_next) right++;
+  let songs = 0;
+  for (let i = left; i <= right; i++) {
+    if (items[i]!.type === "song") songs++;
+  }
+  return songs;
+}
+
+/**
+ * Whether `items[index]` can be linked to `items[index + 1]`.
+ * Linking is allowed whenever at least one neighbor is a custom slide AND merging their groups yields at most one song.
+ */
+export function canLinkNext(items: readonly PerformanceItem[], index: number): boolean {
+  if (index < 0 || index + 1 >= items.length) return false;
+  const a = items[index]!;
+  const b = items[index + 1]!;
+  if (a.type === "song" && b.type === "song") return false;
+  if (a.link_next) return true; // already linked, so unlinking is always allowed
+  return groupSongCountAt(items, index) + groupSongCountAt(items, index + 1) <= 1;
+}
+
+/** Toggle `link_next` on `items[index]`. Returns true if changed. */
+export function toggleLinkNext(items: PerformanceItem[], index: number): boolean {
+  if (index < 0 || index + 1 >= items.length) return false;
+  const cur = items[index]!;
+  if (cur.link_next) {
+    delete cur.link_next;
+    return true;
+  }
+  if (!canLinkNext(items, index)) return false;
+  cur.link_next = true;
+  return true;
+}
+
+/** Enforce link invariants in place (no trailing link, and no group may contain more than one song). */
+export function sanitizeLinks(items: PerformanceItem[]): void {
+  if (items.length === 0) return;
+  delete items[items.length - 1]!.link_next;
+  let songsInGroup = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i]!.type === "song") songsInGroup++;
+    if (i + 1 < items.length && items[i]!.link_next) {
+      const nextIsSong = items[i + 1]!.type === "song";
+      if (songsInGroup + (nextIsSong ? 1 : 0) > 1) {
+        delete items[i]!.link_next;
+        songsInGroup = 0;
+      }
+    } else {
+      songsInGroup = 0;
+    }
+  }
+}
+
+/** Move entire linked group `fromGroupIdx` to `toGroupIdx`. Returns true if changed. */
+export function reorderGroup(items: PerformanceItem[], fromGroupIdx: number, toGroupIdx: number): boolean {
+  const groups = performanceGroups(items);
+  if (fromGroupIdx === toGroupIdx || fromGroupIdx < 0 || fromGroupIdx >= groups.length || toGroupIdx < 0 || toGroupIdx >= groups.length) {
+    return false;
+  }
+  const [moved] = groups.splice(fromGroupIdx, 1);
+  groups.splice(toGroupIdx, 0, moved!);
+  const flattened = groups.flatMap((g) => g.items);
+  sanitizeLinks(flattened);
+  items.splice(0, items.length, ...flattened);
+  return true;
+}
+
+/** Remove `items[index]` safely without accidentally merging two neighboring songs into one linked group. */
+export function removePerformanceItem(items: PerformanceItem[], index: number): boolean {
+  if (index < 0 || index >= items.length) return false;
+  if (index > 0) {
+    delete items[index - 1]!.link_next;
+  }
+  items.splice(index, 1);
+  sanitizeLinks(items);
+  return true;
+}
+
+/**
+ * Order a performance's items by BPM:
+ * - Unlinked custom slides and custom-only linked groups stay pinned at their exact group slots.
+ * - Song groups (each carrying any custom slides linked before/after that song) are sorted slowest to fastest,
+ *   with songs lacking a BPM placed last.
+ */
+export function orderItemsByBpm(items: readonly PerformanceItem[], bpms: Readonly<Record<string, number | null | undefined>>): PerformanceItem[] {
+  const groups = performanceGroups(items);
+  const songSlots: number[] = [];
+  const songGroups: PerformanceGroup[] = [];
+  groups.forEach((g, idx) => {
+    if (g.songId !== null) {
+      songSlots.push(idx);
+      songGroups.push(g);
+    }
+  });
+  const key = (id: string) => (typeof bpms[id] === "number" ? (bpms[id] as number) : Infinity);
+  songGroups.sort((a, b) => key(a.songId!) - key(b.songId!));
+  const outGroups = [...groups];
+  songSlots.forEach((slotIdx, i) => {
+    outGroups[slotIdx] = songGroups[i]!;
+  });
+  const result: PerformanceItem[] = outGroups.flatMap((g) => g.items.map((it) => ({ ...it })));
+  sanitizeLinks(result);
+  return result;
+}
+
+/** Build the starting items of a brand-new performance from all `auto_include` custom slides in `auto_order`. */
+export function defaultAutoIncludeItems(slides: readonly CustomSlide[]): PerformanceItem[] {
+  return [...slides]
+    .filter((s) => s.auto_include)
+    .sort((a, b) => (a.auto_order || 0) - (b.auto_order || 0) || a.title.localeCompare(b.title))
+    .map((s) => ({ type: "slide" as const, slide_id: s.id }));
 }

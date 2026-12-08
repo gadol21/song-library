@@ -6,6 +6,7 @@ import { switchTab } from "./navigation.ts";
 import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
+import { renderStudioHidot } from "./studio-hidot.ts";
 import { resetStudioHistory } from "./studio-history.ts";
 import { flushSongSave, resetStudio, setSongSaveStatus } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -216,6 +217,8 @@ export async function convertVideoSong(song: Song): Promise<void> {
   resetStudio();
   studio.song = song; // the same name: the song saved from the studio takes the video's place
   studio.convertingVideoSong = true;
+  studio.hidot = JSON.parse(JSON.stringify(song.hidot || []));
+  renderStudioHidot();
   studio.audioMode = "two_versions";
   $("song-title").value = song.title || "";
   $("song-artist").value = song.artist || "";

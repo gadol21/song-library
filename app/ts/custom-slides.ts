@@ -1,0 +1,412 @@
+// Reusable Custom Slides library & editor modal (inside the Setlist tab).
+import { errorDetail } from "./api.ts";
+import { $, $one, icon } from "./dom.ts";
+import { formatTime } from "./format.ts";
+import { ensurePngOrJpeg } from "./hidot.ts";
+import { html, setHtml } from "./html.ts";
+import { app } from "./state.ts";
+import { showToast } from "./toast.ts";
+import type { CustomSlide, CustomSlideKind, SlideMediaEnd } from "./types.ts";
+
+let editingSlide: CustomSlide | null = null;
+let pendingImage: { file: File; previewUrl: string } | null = null;
+let pendingAudio: File | null = null;
+let pendingVideo: File | null = null;
+let removeImageFlag = false;
+let removeAudioFlag = false;
+let removeVideoFlag = false;
+let savingSlide = false;
+let onSlidesMutated: (() => void) | null = null;
+
+export function slideImageUrl(slide: Pick<CustomSlide, "id" | "updated_at">): string {
+  return `/api/slides/${encodeURIComponent(slide.id)}/image?v=${Math.floor(slide.updated_at || 0)}`;
+}
+
+export function slideAudioUrl(slide: Pick<CustomSlide, "id" | "updated_at">): string {
+  return `/api/slides/${encodeURIComponent(slide.id)}/audio?v=${Math.floor(slide.updated_at || 0)}`;
+}
+
+export function slideVideoUrl(slide: Pick<CustomSlide, "id" | "updated_at">): string {
+  return `/api/slides/${encodeURIComponent(slide.id)}/video?v=${Math.floor(slide.updated_at || 0)}`;
+}
+
+export async function loadCustomSlides(): Promise<void> {
+  try {
+    const res = await fetch("/api/slides");
+    if (!res.ok) return;
+    app.slides = await res.json();
+    onSlidesMutated?.();
+  } catch (err) {
+    console.error("Error loading custom slides", err);
+  }
+}
+
+function clearPendingMedia(): void {
+  if (pendingImage) {
+    URL.revokeObjectURL(pendingImage.previewUrl);
+    pendingImage = null;
+  }
+  pendingAudio = null;
+  pendingVideo = null;
+  removeImageFlag = false;
+  removeAudioFlag = false;
+  removeVideoFlag = false;
+}
+
+function selectedKind(): CustomSlideKind {
+  const checked = document.querySelector<HTMLInputElement>('input[name="cs-kind"]:checked');
+  const val = checked?.value;
+  return val === "text" || val === "video" ? val : "image";
+}
+
+function selectedMediaEnd(): SlideMediaEnd {
+  const checked = document.querySelector<HTMLInputElement>('input[name="cs-media-end"]:checked');
+  return checked?.value === "advance" ? "advance" : "loop";
+}
+
+function setRadio(name: string, value: string): void {
+  document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`).forEach((r) => {
+    r.checked = r.value === value;
+  });
+}
+
+function hasAudioNow(): boolean {
+  if (pendingAudio) return true;
+  if (removeAudioFlag) return false;
+  return !!editingSlide?.has_audio;
+}
+
+function hasVideoNow(): boolean {
+  if (pendingVideo) return true;
+  if (removeVideoFlag) return false;
+  return !!editingSlide?.has_video;
+}
+
+function syncModalVisibility(): void {
+  const kind = selectedKind();
+  $("cs-text-group").hidden = kind === "video";
+  $("cs-image-group").hidden = kind !== "image";
+  $("cs-audio-group").hidden = kind === "video";
+  $("cs-video-group").hidden = kind !== "video";
+  $("cs-text-hint").textContent = kind === "text" ? "(יוצג במרכז השקופית על רקע בהיר נקי)" : "(אופציונלי — השאר ריק לתמונה על מסך מלא)";
+
+  const showMediaEnd = (kind === "video" && hasVideoNow()) || (kind !== "video" && hasAudioNow());
+  $("cs-media-end-group").hidden = !showMediaEnd;
+
+  // Image preview
+  const imgUrl = pendingImage ? pendingImage.previewUrl : !removeImageFlag && editingSlide?.has_image ? slideImageUrl(editingSlide) : null;
+  $("cs-image-empty").hidden = !!imgUrl;
+  $("cs-image-preview-wrap").hidden = !imgUrl;
+  if (imgUrl) {
+    $("cs-image-preview").src = imgUrl;
+  }
+
+  // Audio status
+  const audioOn = hasAudioNow();
+  $("cs-audio-remove").hidden = !audioOn;
+  $("cs-audio-name").textContent = pendingAudio
+    ? pendingAudio.name
+    : audioOn && editingSlide?.audio_filename
+      ? editingSlide.audio_filename
+      : $("cs-audio-name").dataset.placeholder!;
+  $("cs-audio-status").textContent = audioOn && !pendingAudio && editingSlide?.duration ? `שמע שמור (${formatTime(editingSlide.duration).split(".")[0]})` : "";
+
+  // Video status
+  const videoOn = hasVideoNow();
+  $("cs-video-name").textContent = pendingVideo
+    ? pendingVideo.name
+    : videoOn && editingSlide?.video_filename
+      ? editingSlide.video_filename
+      : $("cs-video-name").dataset.placeholder!;
+  $("cs-video-status").textContent =
+    videoOn && !pendingVideo && editingSlide?.duration ? `סרטון שמור (${formatTime(editingSlide.duration).split(".")[0]})` : "";
+
+  $("cs-auto-order-wrap").hidden = !$("cs-auto-include").checked;
+}
+
+function showSlideError(msg: string): void {
+  const el = $("cs-error");
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+
+export function openCustomSlideModal(slide: CustomSlide | null = null): void {
+  clearPendingMedia();
+  editingSlide = slide;
+  showSlideError("");
+  $("cs-modal-title").textContent = slide ? `עריכת שקופית: ${slide.title}` : "שקופית מותאמת חדשה";
+  $("cs-title").value = slide?.title || "";
+  $("cs-text").value = slide?.text || "";
+  setRadio("cs-kind", slide?.kind || "image");
+  setRadio("cs-media-end", slide?.media_end || "loop");
+  $("cs-auto-include").checked = !!slide?.auto_include;
+  $("cs-auto-order").value = String(slide ? slide.auto_order || 0 : app.slides.filter((s) => s.auto_include).length + 1);
+  $("cs-mp4-duration").value = slide?.mp4_duration ? String(slide.mp4_duration) : "";
+  $("cs-image-file").value = "";
+  $("cs-audio-file").value = "";
+  $("cs-video-file").value = "";
+  syncModalVisibility();
+  $("custom-slide-modal").classList.add("active");
+  $("cs-title").focus();
+}
+
+function closeCustomSlideModal(): void {
+  if (savingSlide) return;
+  $("custom-slide-modal").classList.remove("active");
+  clearPendingMedia();
+}
+
+async function handleChosenImage(rawFile: File): Promise<void> {
+  try {
+    const file = await ensurePngOrJpeg(rawFile);
+    if (pendingImage) URL.revokeObjectURL(pendingImage.previewUrl);
+    pendingImage = { file, previewUrl: URL.createObjectURL(file) };
+    removeImageFlag = false;
+    syncModalVisibility();
+  } catch (err) {
+    showSlideError(err instanceof Error ? err.message : "שגיאה בקריאת התמונה");
+  }
+}
+
+async function saveCustomSlideFromModal(): Promise<void> {
+  if (savingSlide) return;
+  const title = $("cs-title").value.trim();
+  if (!title) {
+    showSlideError("נא להזין שם לשקופית");
+    $("cs-title").focus();
+    return;
+  }
+  const kind = selectedKind();
+  const text = $("cs-text").value.trim();
+  const hasImg = !!pendingImage || (!removeImageFlag && !!editingSlide?.has_image);
+  const hasVid = hasVideoNow();
+  if (kind === "image" && !hasImg && !text) {
+    showSlideError("נא לבחור תמונה או להזין טקסט לשקופית");
+    return;
+  }
+  if (kind === "text" && !text) {
+    showSlideError("נא להזין טקסט לשקופית");
+    $("cs-text").focus();
+    return;
+  }
+  if (kind === "video" && !hasVid) {
+    showSlideError("נא לבחור קובץ וידאו MP4");
+    return;
+  }
+
+  const rawMp4 = $("cs-mp4-duration").value.trim();
+  let mp4Duration: number | null = null;
+  if (rawMp4 !== "") {
+    const num = Number(rawMp4);
+    if (!Number.isFinite(num) || num < 1 || num > 3600) {
+      showSlideError("משך MP4 חייב להיות מספר בין 1 ל-3600 שניות");
+      return;
+    }
+    mp4Duration = num;
+  }
+
+  const payload = {
+    id: editingSlide?.id || "",
+    title,
+    kind,
+    text: kind === "video" ? "" : text,
+    media_end: selectedMediaEnd(),
+    auto_include: $("cs-auto-include").checked,
+    auto_order: Number($("cs-auto-order").value) || 0,
+    mp4_duration: mp4Duration,
+  };
+
+  const form = new FormData();
+  form.append("slide_json", JSON.stringify(payload));
+  if (pendingImage) form.append("image_file", pendingImage.file);
+  if (pendingAudio) form.append("audio_file", pendingAudio);
+  if (pendingVideo) form.append("video_file", pendingVideo);
+  if (removeImageFlag) form.append("remove_image", "1");
+  if (removeAudioFlag) form.append("remove_audio", "1");
+  if (removeVideoFlag) form.append("remove_video", "1");
+
+  savingSlide = true;
+  $("cs-save").disabled = true;
+  showSlideError("");
+  try {
+    const res = await fetch("/api/slides", { method: "POST", body: form });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בשמירת השקופית"));
+    const saved: CustomSlide = await res.json();
+    const at = app.slides.findIndex((s) => s.id === saved.id);
+    if (at >= 0) app.slides[at] = saved;
+    else app.slides.push(saved);
+    await loadCustomSlides();
+    savingSlide = false;
+    $("cs-save").disabled = false;
+    closeCustomSlideModal();
+    showToast(`השקופית "${saved.title}" נשמרה`, "success");
+  } catch (err) {
+    savingSlide = false;
+    $("cs-save").disabled = false;
+    showSlideError(err instanceof Error ? err.message : "שגיאה בשמירת השקופית");
+  }
+}
+
+export async function deleteCustomSlide(slide: CustomSlide): Promise<void> {
+  if (!confirm(`למחוק את השקופית "${slide.title}" מהמאגר?`)) return;
+  try {
+    const res = await fetch(`/api/slides/${encodeURIComponent(slide.id)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error();
+    app.slides = app.slides.filter((s) => s.id !== slide.id);
+    onSlidesMutated?.();
+    showToast("השקופית נמחקה", "success");
+  } catch {
+    showToast("שגיאה במחיקת השקופית", "error");
+  }
+}
+
+export function setupCustomSlides(onChanged: () => void): void {
+  onSlidesMutated = onChanged;
+  const modal = $("custom-slide-modal");
+  $("btn-new-slide").addEventListener("click", () => openCustomSlideModal(null));
+  $("cs-cancel").addEventListener("click", closeCustomSlideModal);
+  $("cs-close-x").addEventListener("click", closeCustomSlideModal);
+  $("cs-save").addEventListener("click", () => void saveCustomSlideFromModal());
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closeCustomSlideModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && modal.classList.contains("active")) closeCustomSlideModal();
+  });
+
+  document.querySelectorAll<HTMLInputElement>('input[name="cs-kind"]').forEach((r) => {
+    r.addEventListener("change", syncModalVisibility);
+  });
+  $("cs-auto-include").addEventListener("change", syncModalVisibility);
+
+  // Image dropzone + paste
+  const drop = $("cs-image-drop");
+  const imgInput = $("cs-image-file");
+  drop.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    imgInput.click();
+  });
+  $("cs-image-change").addEventListener("click", () => imgInput.click());
+  $("cs-image-remove").addEventListener("click", () => {
+    if (pendingImage) {
+      URL.revokeObjectURL(pendingImage.previewUrl);
+      pendingImage = null;
+    }
+    removeImageFlag = true;
+    imgInput.value = "";
+    syncModalVisibility();
+  });
+  imgInput.addEventListener("change", () => {
+    const f = imgInput.files?.[0];
+    if (f) void handleChosenImage(f);
+    imgInput.value = "";
+  });
+  drop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    drop.classList.add("is-dragover");
+  });
+  drop.addEventListener("dragleave", () => drop.classList.remove("is-dragover"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("is-dragover");
+    const f = e.dataTransfer?.files?.[0];
+    if (f && f.type.startsWith("image/")) void handleChosenImage(f);
+  });
+  modal.addEventListener("paste", (e) => {
+    if (!modal.classList.contains("active") || selectedKind() !== "image") return;
+    const item = Array.from(e.clipboardData?.items || []).find((it) => it.type.startsWith("image/"));
+    const f = item?.getAsFile();
+    if (f) {
+      e.preventDefault();
+      void handleChosenImage(f);
+    }
+  });
+
+  // Audio picker
+  $("cs-audio-file").addEventListener("change", () => {
+    const f = $("cs-audio-file").files?.[0];
+    if (f) {
+      pendingAudio = f;
+      removeAudioFlag = false;
+      syncModalVisibility();
+    }
+  });
+  $("cs-audio-remove").addEventListener("click", () => {
+    pendingAudio = null;
+    removeAudioFlag = true;
+    $("cs-audio-file").value = "";
+    syncModalVisibility();
+  });
+
+  // Video picker
+  $("cs-video-file").addEventListener("change", () => {
+    const f = $("cs-video-file").files?.[0];
+    if (f) {
+      pendingVideo = f;
+      removeVideoFlag = false;
+      syncModalVisibility();
+    }
+  });
+}
+
+export function renderAvailableSlides(search: string, addedIds: ReadonlySet<string>, onAdd: (slide: CustomSlide) => void): void {
+  const container = $("setlist-available-slides");
+  const needle = search.trim().toLowerCase();
+  const filtered = app.slides.filter((s) => !needle || s.title.toLowerCase().includes(needle) || (s.text || "").toLowerCase().includes(needle));
+  container.innerHTML = "";
+  if (filtered.length === 0) {
+    setHtml(
+      container,
+      html`<div class="list-empty">
+        ${app.slides.length === 0 ? 'עדיין אין שקופיות מותאמות. לחץ על "שקופית חדשה" כדי ליצור שקופית פתיחה, תמונה, שמע או סרטון.' : "לא נמצאו שקופיות שמתאימות לחיפוש."}
+      </div>`,
+    );
+    return;
+  }
+
+  for (const slide of filtered) {
+    const isAdded = addedIds.has(slide.id);
+    const item = document.createElement("div");
+    item.className = isAdded ? "row-item row-slide-avail is-added" : "row-item row-slide-avail";
+
+    const badges = [
+      slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
+      slide.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : "",
+      slide.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : "",
+      (slide.has_audio || slide.kind === "video") && slide.media_end === "loop"
+        ? html`<span class="mini-badge">${icon("repeat")} לולאה</span>`
+        : slide.has_audio || slide.kind === "video"
+          ? html`<span class="mini-badge">${icon("next")} מעבר אוטומטי</span>`
+          : "",
+    ];
+
+    setHtml(
+      item,
+      html`
+      <div class="slide-thumb">
+        ${
+          slide.has_image && slide.kind === "image"
+            ? html`<img src="${slideImageUrl(slide)}" alt="">`
+            : icon(slide.kind === "video" ? "video" : slide.kind === "text" ? "text" : "image")
+        }
+      </div>
+      <div class="row-main">
+        <div class="row-title" title="${slide.title}">${slide.title}</div>
+        <div class="slide-badges-row">${badges}</div>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-slide" title="ערוך שקופית">${icon("edit")}</button>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-del-slide" title="מחק שקופית">${icon("trash")}</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-add-slide" title="הוסף להופעה">
+          ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
+        </button>
+      </div>
+    `,
+    );
+
+    $one(".btn-edit-slide", item).addEventListener("click", () => openCustomSlideModal(slide));
+    $one(".btn-del-slide", item).addEventListener("click", () => void deleteCustomSlide(slide));
+    $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
+    container.appendChild(item);
+  }
+}

@@ -2,17 +2,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   autoScrollSpeed,
+  canLinkNext,
+  defaultAutoIncludeItems,
   dropIndexForY,
   moveItem,
+  normalizePerformanceItems,
   orderByBpm,
+  orderItemsByBpm,
   performanceColors,
+  performanceGroups,
+  removePerformanceItem,
+  reorderGroup,
   reorderItem,
   searchPerformances,
   searchSongs,
   sortPerformances,
+  toggleLinkNext,
   totalMinutes,
 } from "./performances.ts";
-import type { Performance, Song } from "./types.ts";
+import type { CustomSlide, Performance, PerformanceItem, Song } from "./types.ts";
 
 const perf = (id: string, title: string, date: string): Performance => ({ id, title, date, song_ids: [] });
 const song = (id: string, title: string, artist?: string, duration?: number): Song => ({ id, title, artist, duration, verses: [] });
@@ -148,4 +156,93 @@ test("the total length is in whole minutes", () => {
   assert.equal(totalMinutes([]), 0);
   assert.equal(totalMinutes([song("1", "a", "", 90), song("2", "b", "", 60)]), 3);
   assert.equal(totalMinutes([song("1", "a", "", 100), song("2", "b")]), 2);
+});
+
+test("linking allows custom+custom and custom+song, but prevents linking two songs into one group", () => {
+  const items: PerformanceItem[] = [
+    { type: "slide", slide_id: "s1" },
+    { type: "slide", slide_id: "s2" },
+    { type: "song", song_id: "a" },
+    { type: "slide", slide_id: "solo" },
+    { type: "song", song_id: "b" },
+  ];
+  assert.ok(canLinkNext(items, 0)); // slide + slide
+  assert.ok(toggleLinkNext(items, 0));
+  assert.ok(canLinkNext(items, 1)); // (slide+slide) + song a -> still only 1 song!
+  assert.ok(toggleLinkNext(items, 1));
+  assert.ok(canLinkNext(items, 2)); // (s1+s2+a) + slide solo -> still only 1 song!
+  assert.ok(toggleLinkNext(items, 2));
+  assert.ok(!canLinkNext(items, 3)); // would join song a and song b -> forbidden!
+  assert.ok(!toggleLinkNext(items, 3));
+
+  // Unlink song a from solo, then solo can link to song b!
+  assert.ok(toggleLinkNext(items, 2));
+  assert.ok(canLinkNext(items, 3));
+  assert.ok(toggleLinkNext(items, 3));
+  assert.equal(performanceGroups(items).length, 2);
+});
+
+test("reorderGroup moves an entire linked group together", () => {
+  const items: PerformanceItem[] = [
+    { type: "slide", slide_id: "intro1", link_next: true },
+    { type: "slide", slide_id: "intro2" },
+    { type: "song", song_id: "a" },
+    { type: "slide", slide_id: "solo", link_next: true },
+    { type: "song", song_id: "b" },
+  ];
+  // Move (solo + b) [group 2] before song a [group 1]
+  assert.ok(reorderGroup(items, 2, 1));
+  assert.deepEqual(
+    items.map((it) => (it.type === "song" ? it.song_id : it.slide_id)),
+    ["intro1", "intro2", "solo", "b", "a"],
+  );
+  assert.equal(items[2]!.link_next, true);
+  assert.equal(items[3]!.link_next, undefined);
+});
+
+test("orderItemsByBpm keeps unlinked custom slides in place and carries linked custom slides with their song", () => {
+  const items: PerformanceItem[] = [
+    { type: "slide", slide_id: "intro1", link_next: true },
+    { type: "slide", slide_id: "intro2" },
+    { type: "song", song_id: "fast" },
+    { type: "slide", slide_id: "mid-pic" },
+    { type: "slide", slide_id: "solo", link_next: true },
+    { type: "song", song_id: "slow" },
+  ];
+  const ordered = orderItemsByBpm(items, { fast: 140, slow: 80 });
+  assert.deepEqual(
+    ordered.map((it) => (it.type === "song" ? it.song_id : it.slide_id)),
+    ["intro1", "intro2", "solo", "slow", "mid-pic", "fast"],
+  );
+  // Link between solo and slow survived the BPM sort
+  assert.equal(ordered[2]!.link_next, true);
+  assert.equal(ordered[3]!.link_next, undefined);
+});
+
+test("removePerformanceItem safely unlinks neighbors so two songs never merge", () => {
+  const items: PerformanceItem[] = [
+    { type: "song", song_id: "a", link_next: true },
+    { type: "slide", slide_id: "s1" },
+    { type: "song", song_id: "b" },
+  ];
+  assert.ok(removePerformanceItem(items, 1));
+  assert.equal(items.length, 2);
+  assert.equal(items[0]!.link_next, undefined);
+});
+
+test("normalizePerformanceItems falls back to legacy song_ids and autoInclude sorts by auto_order", () => {
+  const legacy = normalizePerformanceItems({ song_ids: ["x", "y"] });
+  assert.deepEqual(legacy, [
+    { type: "song", song_id: "x" },
+    { type: "song", song_id: "y" },
+  ]);
+  const slides: CustomSlide[] = [
+    { id: "s2", title: "About", kind: "image", text: "", media_end: "loop", auto_include: true, auto_order: 2 },
+    { id: "s1", title: "Welcome", kind: "image", text: "", media_end: "loop", auto_include: true, auto_order: 1 },
+    { id: "opt", title: "Solo", kind: "image", text: "מי ישיר?", media_end: "loop", auto_include: false, auto_order: 0 },
+  ];
+  assert.deepEqual(defaultAutoIncludeItems(slides), [
+    { type: "slide", slide_id: "s1" },
+    { type: "slide", slide_id: "s2" },
+  ]);
 });

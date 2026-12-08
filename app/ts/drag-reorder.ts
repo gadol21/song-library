@@ -61,6 +61,10 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     drag.dragHeight = rect.height;
 
     const ghost = drag.row.cloneNode(true) as HTMLElement;
+    const srcSelects = drag.row.querySelectorAll("select");
+    ghost.querySelectorAll("select").forEach((sel, idx) => {
+      if (srcSelects[idx]) sel.selectedIndex = srcSelects[idx]!.selectedIndex;
+    });
     ghost.classList.add("is-drag-ghost");
     ghost.setAttribute("aria-hidden", "true");
     ghost.style.position = "fixed";
@@ -103,18 +107,48 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     const effectiveY = Math.max(listRect.top, Math.min(listRect.bottom, drag.pointerY));
     const otherRows = getRows().filter((r) => r !== drag.row);
     const otherCenters = otherRows.map((r) => {
+      // Use transform-invariant offsetTop when container is the offsetParent so FLIP transitions never skew hit-testing
+      if (r.offsetParent === container) {
+        const top = listRect.top + container.clientTop + r.offsetTop - container.scrollTop;
+        return top + r.offsetHeight / 2;
+      }
       const rRect = r.getBoundingClientRect();
       return rRect.top + rRect.height / 2;
     });
     const targetIndex = dropIndexForY(effectiveY, otherCenters);
 
     if (targetIndex !== drag.currentIndex) {
+      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      const beforeTop = reducedMotion ? null : new Map(otherRows.map((r) => [r, r.getBoundingClientRect().top]));
+
       const scrollTop = container.scrollTop;
       const refNode = otherRows[targetIndex] ?? null;
       container.insertBefore(drag.row, refNode);
       container.scrollTop = scrollTop;
       drag.currentIndex = targetIndex;
       if (drag.ghost) options.onLiveOrderChange?.(getRows(), drag.ghost, drag.currentIndex);
+
+      if (beforeTop) {
+        for (const r of otherRows) {
+          r.style.transition = "none";
+          r.style.transform = "";
+        }
+        const shifted: HTMLElement[] = [];
+        for (const r of otherRows) {
+          const dy = beforeTop.get(r)! - r.getBoundingClientRect().top;
+          if (Math.abs(dy) >= 1) {
+            r.style.transform = `translateY(${dy}px)`;
+            shifted.push(r);
+          }
+        }
+        if (shifted.length > 0) {
+          void container.offsetHeight;
+          for (const r of shifted) {
+            r.style.transition = "transform 150ms cubic-bezier(0.2, 0, 0, 1)";
+            r.style.transform = "";
+          }
+        }
+      }
     }
   };
 
@@ -170,6 +204,10 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     drag.ghost?.remove();
     drag.row.classList.remove("is-drag-placeholder");
     document.body.classList.remove("is-dragging-setlist");
+    for (const r of getRows()) {
+      r.style.transition = "";
+      r.style.transform = "";
+    }
     try {
       if (drag.row.hasPointerCapture(drag.pointerId)) drag.row.releasePointerCapture(drag.pointerId);
     } catch {

@@ -14,6 +14,8 @@ pub const THEMES: [&str; 3] = ["original", "dark", "light"];
 pub const DEFAULT_THEME: &str = "original";
 pub const FPS_MIN: f64 = 1.0;
 pub const FPS_MAX: f64 = 30.0;
+pub const SLIDE_SEC_MIN: f64 = 1.0;
+pub const SLIDE_SEC_MAX: f64 = 300.0;
 
 /// Serializes read-modify-write cycles (two tabs saving at once must not lose either change).
 static LOCK: Mutex<()> = Mutex::new(());
@@ -75,8 +77,29 @@ fn validate(key: &str, value: &Value) -> Result<(), String> {
                 None | Some(Value::String(_)) => {}
                 _ => return Err("video_export.mode must be a string".into()),
             }
-            if obj.keys().any(|k| k != "mode" && k != "fps") {
-                return Err("video_export takes only fps".into());
+            for dur_key in ["hida_question_sec", "hida_answer_sec", "custom_slide_sec"] {
+                if let Some(v) = obj.get(dur_key) {
+                    match v.as_f64() {
+                        Some(sec) if (SLIDE_SEC_MIN..=SLIDE_SEC_MAX).contains(&sec) => {}
+                        _ => {
+                            return Err(format!(
+                                "video_export.{} must be a number from {} to {}",
+                                dur_key, SLIDE_SEC_MIN, SLIDE_SEC_MAX
+                            ))
+                        }
+                    }
+                }
+            }
+            if obj.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "mode" | "fps" | "hida_question_sec" | "hida_answer_sec" | "custom_slide_sec"
+                )
+            }) {
+                return Err(
+                    "video_export takes only fps, hida_question_sec, hida_answer_sec, custom_slide_sec"
+                        .into(),
+                );
             }
             Ok(())
         }
@@ -115,6 +138,11 @@ mod tests {
         }
         assert!(validate("video_export", &json!({"fps": 20})).is_ok());
         assert!(validate("video_export", &json!({"fps": 2.5})).is_ok());
+        assert!(validate(
+            "video_export",
+            &json!({"fps": 20, "hida_question_sec": 10, "hida_answer_sec": 6, "custom_slide_sec": 5})
+        )
+        .is_ok());
         // saved before variable frame rate was removed
         assert!(validate("video_export", &json!({"mode": "variable", "fps": 5})).is_ok());
     }

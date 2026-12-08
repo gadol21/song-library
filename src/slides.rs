@@ -1,0 +1,725 @@
+//! Reusable custom slides (intro, about-me, picture/caption, audio, video) and performance item resolution.
+//!
+//! Stored on disk under `DATA_DIR/slides/<id>/`: `slide.json` plus optional `image.<ext>`, `audio.<ext>`, `video.mp4`.
+//! Performance JSON files store an ordered `items[]` array mixing songs (with optional hida overrides) and custom
+//! slides (with optional `link_next` grouping), while keeping `song_ids[]` in sync for backward compatibility.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::audio;
+use crate::background::{self, HEIGHT, WIDTH};
+use crate::config::{ensure_dirs, paths};
+use crate::py::{self, Dict};
+use crate::song::{Hida, Song};
+use crate::storage;
+
+/// Default durations (seconds) used in MP4 exports when not specified in the export request.
+pub const DEFAULT_HIDA_QUESTION_SEC: f64 = 10.0;
+pub const DEFAULT_HIDA_ANSWER_SEC: f64 = 6.0;
+pub const DEFAULT_CUSTOM_SLIDE_SEC: f64 = 5.0;
+
+#[derive(Clone, Copy, Debug)]
+pub struct VideoSlideDurations {
+    pub hida_question_sec: f64,
+    pub hida_answer_sec: f64,
+    pub custom_slide_sec: f64,
+}
+
+impl Default for VideoSlideDurations {
+    fn default() -> Self {
+        Self {
+            hida_question_sec: DEFAULT_HIDA_QUESTION_SEC,
+            hida_answer_sec: DEFAULT_HIDA_ANSWER_SEC,
+            custom_slide_sec: DEFAULT_CUSTOM_SLIDE_SEC,
+        }
+    }
+}
+
+/// One reusable custom slide in the library (`DATA_DIR/slides/<id>/slide.json`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomSlide {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// "image" (picture + optional text + optional audio), "text" (text card), or "video" (MP4 video)
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// Optional heading/caption text. When empty on an image slide, the image fills the entire slide.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// End behavior for audio-on-image or video slides in PPTX & Live Stage: "loop" or "advance"
+    #[serde(default = "default_media_end")]
+    pub media_end: String,
+    /// Automatically inserted at the start of every new performance
+    #[serde(default)]
+    pub auto_include: bool,
+    /// Ordering among auto-included slides (smaller appears first)
+    #[serde(default)]
+    pub auto_order: i64,
+    /// Optional MP4 duration override (seconds); when None, uses audio/video duration or the export default
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mp4_duration: Option<f64>,
+    /// Probed duration of the attached audio or video (seconds)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub has_image: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_filename: Option<String>,
+    #[serde(default)]
+    pub has_audio: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filename: Option<String>,
+    #[serde(default)]
+    pub has_video: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<f64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn default_kind() -> String {
+    "image".into()
+}
+
+fn default_media_end() -> String {
+    "loop".into()
+}
+
+impl CustomSlide {
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    pub fn loops_media(&self) -> bool {
+        self.media_end != "advance"
+    }
+
+    pub fn image_file(&self) -> Option<PathBuf> {
+        let name = self.image_filename.as_deref()?;
+        let p = paths().slides.join(&self.id).join(name);
+        p.exists().then_some(p)
+    }
+
+    pub fn audio_file(&self) -> Option<PathBuf> {
+        let name = self.audio_filename.as_deref()?;
+        let p = paths().slides.join(&self.id).join(name);
+        p.exists().then_some(p)
+    }
+
+    pub fn video_file(&self) -> Option<PathBuf> {
+        let name = self.video_filename.as_deref()?;
+        let p = paths().slides.join(&self.id).join(name);
+        p.exists().then_some(p)
+    }
+}
+
+/// One resolved item in a performance export pipeline (PPTX or MP4).
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug)]
+pub enum ResolvedItem {
+    Song { song: Song, hida: Option<Hida> },
+    CustomSlide(CustomSlide),
+}
+
+/// Resolve a performance dict (`items[]` or legacy `song_ids[]`) into exportable items with hidot resolved.
+pub fn resolve_performance_items(perf: &Dict) -> Vec<ResolvedItem> {
+    let hida_level = perf
+        .get("hida_level")
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    let mut out = Vec::new();
+    if let Some(Value::Array(items)) = perf.get("items") {
+        for item in items {
+            match item.get("type").and_then(Value::as_str) {
+                Some("slide") => {
+                    if let Some(id) = item.get("slide_id").and_then(Value::as_str) {
+                        if let Some(slide) = get_slide(id) {
+                            out.push(ResolvedItem::CustomSlide(slide));
+                        }
+                    }
+                }
+                Some("song") => {
+                    if let Some(id) = item.get("song_id").and_then(Value::as_str) {
+                        if let Some(song) = storage::get_song(id) {
+                            let mode = item.get("hida_mode").and_then(Value::as_str);
+                            let hida_id = item.get("hida_id").and_then(Value::as_str);
+                            let hida = song.resolve_hida(hida_level, mode, hida_id).cloned();
+                            out.push(ResolvedItem::Song { song, hida });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return out;
+    }
+    // Legacy performance with only song_ids
+    if let Some(Value::Array(ids)) = perf.get("song_ids") {
+        for id in ids {
+            if let Some(id) = id.as_str() {
+                if let Some(song) = storage::get_song(id) {
+                    let hida = song.resolve_hida(hida_level, None, None).cloned();
+                    out.push(ResolvedItem::Song { song, hida });
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- filesystem CRUD
+
+fn prefix_files(folder: &Path, prefix: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with(prefix)
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = format!(".{}.{}.tmp", file_name(path), std::process::id());
+    let temp = path.with_file_name(name);
+    if let Err(e) = std::fs::write(&temp, bytes) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn hydrate_slide(folder: &Path, mut slide: CustomSlide) -> CustomSlide {
+    let id = file_name(folder);
+    if slide.id.is_empty() {
+        slide.id = id;
+    }
+    let img = prefix_files(folder, "image.").into_iter().next();
+    slide.has_image = img.is_some();
+    slide.image_filename = img.map(|p| file_name(&p));
+    let aud = prefix_files(folder, "audio.").into_iter().next();
+    slide.has_audio = aud.is_some();
+    slide.audio_filename = aud.map(|p| file_name(&p));
+    let vid = prefix_files(folder, "video.").into_iter().next();
+    slide.has_video = vid.is_some();
+    slide.video_filename = vid.map(|p| file_name(&p));
+    slide
+}
+
+pub fn get_slide(id: &str) -> Option<CustomSlide> {
+    ensure_dirs();
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return None;
+    }
+    let folder = paths().slides.join(id);
+    let json_path = folder.join("slide.json");
+    let text = std::fs::read_to_string(&json_path).ok()?;
+    let slide: CustomSlide = serde_json::from_str(&text).ok()?;
+    Some(hydrate_slide(&folder, slide))
+}
+
+pub fn list_slides() -> Vec<CustomSlide> {
+    ensure_dirs();
+    let Ok(entries) = std::fs::read_dir(&paths().slides) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let folder = entry.path();
+        if !folder.is_dir() {
+            continue;
+        }
+        let json_path = folder.join("slide.json");
+        let Ok(text) = std::fs::read_to_string(&json_path) else {
+            continue;
+        };
+        if let Ok(slide) = serde_json::from_str::<CustomSlide>(&text) {
+            out.push(hydrate_slide(&folder, slide));
+        }
+    }
+    // Auto-included slides first (by auto_order), then alphabetical by title
+    out.sort_by(|a, b| {
+        b.auto_include
+            .cmp(&a.auto_include)
+            .then_with(|| a.auto_order.cmp(&b.auto_order))
+            .then_with(|| py::lower(&a.title).cmp(&py::lower(&b.title)))
+    });
+    out
+}
+
+fn unused_slide_id(title: &str) -> String {
+    let base = storage::slugify(title);
+    let base = if base.is_empty() {
+        format!("slide-{}", py::time_now() as i64)
+    } else {
+        base
+    };
+    let taken = |id: &str| paths().slides.join(id).join("slide.json").exists();
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{}-{}", base, n))
+        .find(|id| !taken(id))
+        .unwrap()
+}
+
+pub struct SlideMediaUpload {
+    pub image: Option<(Vec<u8>, String)>,
+    pub audio: Option<(Vec<u8>, String)>,
+    pub video: Option<(Vec<u8>, String)>,
+    pub remove_image: bool,
+    pub remove_audio: bool,
+    pub remove_video: bool,
+}
+
+pub fn save_slide(mut slide: CustomSlide, upload: SlideMediaUpload) -> Result<CustomSlide, String> {
+    ensure_dirs();
+    slide.title = slide.title.trim().to_string();
+    if slide.title.is_empty() {
+        return Err("נא להזין שם לשקופית".into());
+    }
+    if !matches!(slide.kind.as_str(), "image" | "text" | "video") {
+        slide.kind = "image".into();
+    }
+    if !matches!(slide.media_end.as_str(), "loop" | "advance") {
+        slide.media_end = "loop".into();
+    }
+    if slide.id.is_empty() {
+        slide.id = unused_slide_id(&slide.title);
+    } else if slide.id.contains('/') || slide.id.contains('\\') || slide.id.contains("..") {
+        return Err("מזהה שקופית לא תקין".into());
+    }
+
+    // Validate image bytes before creating/modifying files
+    if let Some((ref bytes, _)) = upload.image {
+        background::image_dimensions(bytes)
+            .map_err(|e| format!("קובץ התמונה אינו תקין (נדרש PNG או JPEG): {}", e))?;
+    }
+
+    let folder = paths().slides.join(&slide.id);
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+
+    // Validate video bytes with h264::probe before storing
+    let mut probed_video_dur: Option<f64> = None;
+    if let Some((ref bytes, _)) = upload.video {
+        let tmp = folder.join(format!(".probe-{}.mp4", std::process::id()));
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        let probe_res = crate::h264::probe(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let info = probe_res?;
+        probed_video_dur = Some(py::round_to(info.duration, 1));
+    }
+
+    if upload.remove_image || slide.kind == "video" {
+        for old in prefix_files(&folder, "image.") {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    if let Some((bytes, ext)) = upload.image {
+        let ext = normalize_img_ext(&ext, &bytes);
+        let target = folder.join(format!("image{}", ext));
+        write_atomic(&target, &bytes).map_err(|e| e.to_string())?;
+        for old in prefix_files(&folder, "image.") {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+
+    if upload.remove_audio || slide.kind == "video" {
+        for old in prefix_files(&folder, "audio.") {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    if let Some((bytes, ext)) = upload.audio {
+        let ext = if ext.is_empty() {
+            ".mp3".to_string()
+        } else {
+            ext.to_lowercase()
+        };
+        let target = folder.join(format!("audio{}", ext));
+        write_atomic(&target, &bytes).map_err(|e| e.to_string())?;
+        for old in prefix_files(&folder, "audio.") {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+
+    if upload.remove_video || slide.kind != "video" {
+        for old in prefix_files(&folder, "video.") {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    if let Some((bytes, _)) = upload.video {
+        let target = folder.join("video.mp4");
+        write_atomic(&target, &bytes).map_err(|e| e.to_string())?;
+        for old in prefix_files(&folder, "video.") {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+
+    // Recompute media flags and probed duration
+    let mut slide = hydrate_slide(&folder, slide);
+    slide.duration = if slide.kind == "video" {
+        if let Some(d) = probed_video_dur {
+            Some(d)
+        } else if let Some(vp) = slide.video_file() {
+            crate::h264::probe(&vp)
+                .ok()
+                .map(|i| py::round_to(i.duration, 1))
+        } else {
+            None
+        }
+    } else if let Some(ap) = slide.audio_file() {
+        let d = audio::probe_duration(&ap);
+        (d > 0.0).then(|| py::round_to(d, 1))
+    } else {
+        None
+    };
+
+    slide.updated_at = Some(py::time_now());
+    let json = py::json_pretty(&slide.to_value());
+    write_atomic(&folder.join("slide.json"), json.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(slide)
+}
+
+fn normalize_img_ext(ext: &str, bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        ".png".into()
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        ".jpg".into()
+    } else if !ext.is_empty() {
+        ext.to_lowercase()
+    } else {
+        ".png".into()
+    }
+}
+
+pub fn delete_slide(id: &str) -> bool {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return false;
+    }
+    let folder = paths().slides.join(id);
+    folder.is_dir() && std::fs::remove_dir_all(&folder).is_ok()
+}
+
+// ---------------------------------------------------------------- shared visual styling for hidot & cards
+
+/// Light-blue vertical gradient background matching the reference hida & prompt slides (1920x1080 RGB).
+/// Top: #F4F7FC (near-white ice blue) -> 75%: #D3E1F2 -> Bottom: #C0D3EC.
+pub fn card_gradient_rgb() -> Vec<u8> {
+    let mut rgb = vec![0u8; WIDTH * HEIGHT * 3];
+    for y in 0..HEIGHT {
+        let t = y as f32 / (HEIGHT - 1) as f32;
+        let (r, g, b) = if t < 0.75 {
+            let u = t / 0.75;
+            (
+                lerp(244.0, 211.0, u),
+                lerp(247.0, 225.0, u),
+                lerp(252.0, 242.0, u),
+            )
+        } else {
+            let u = (t - 0.75) / 0.25;
+            (
+                lerp(211.0, 192.0, u),
+                lerp(225.0, 211.0, u),
+                lerp(242.0, 236.0, u),
+            )
+        };
+        let row = y * WIDTH * 3;
+        for x in 0..WIDTH {
+            let off = row + x * 3;
+            rgb[off] = r;
+            rgb[off + 1] = g;
+            rgb[off + 2] = b;
+        }
+    }
+    rgb
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> u8 {
+    (a + (b - a) * t).round().clamp(0.0, 255.0) as u8
+}
+
+/// Strip an already-typed Hebrew/English prefix ("חידה:", "החידה:", "תשובה:", "התשובה:") so we can render
+/// one clean bold label without duplicating it.
+pub fn hida_label_and_body(text: &str, is_answer: bool) -> (&'static str, String) {
+    let trimmed = text.trim();
+    let (label, prefixes): (&'static str, &[&str]) = if is_answer {
+        ("תשובה:", &["תשובה:", "התשובה:", "תשובה :", "התשובה :"])
+    } else {
+        ("חידה:", &["חידה:", "החידה:", "חידה :", "החידה :"])
+    };
+    for p in prefixes {
+        if let Some(rest) = trimmed.strip_prefix(p) {
+            return (label, rest.trim_start().to_string());
+        }
+    }
+    (label, trimmed.to_string())
+}
+
+/// Geometry (in 1920x1080 pixels: x, y, w, h) for a hida or captioned custom slide.
+#[derive(Clone, Copy, Debug)]
+pub struct RectPx {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Decide text & image boxes for a hida or captioned slide (1920x1080 canvas).
+/// - Portrait/square image with body text: side-by-side (image on left for RTL, right for LTR; matching hida2/hida3/hida4/hida5).
+/// - Wide landscape image or short title-style caption (like Slide 119): text on top, image centered below.
+pub fn card_layout(
+    has_text: bool,
+    img_dims: Option<(usize, usize)>,
+    is_rtl: bool,
+    short_caption: bool,
+) -> (Option<RectPx>, Option<RectPx>) {
+    let w = WIDTH as f64;
+    let h = HEIGHT as f64;
+    match (has_text, img_dims) {
+        (false, None) => (None, None),
+        (false, Some((iw, ih))) => {
+            // Full-screen contain (exact 16:9 fills edge-to-edge)
+            let rect = fit_contain(
+                iw,
+                ih,
+                RectPx {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h,
+                },
+            );
+            (None, Some(rect))
+        }
+        (true, None) => (
+            Some(RectPx {
+                x: 140.0,
+                y: 120.0,
+                w: w - 280.0,
+                h: h - 240.0,
+            }),
+            None,
+        ),
+        (true, Some((iw, ih))) => {
+            let aspect = iw as f64 / ih.max(1) as f64;
+            let stacked = short_caption || aspect >= 1.35;
+            if stacked {
+                let text_h = if short_caption { 210.0 } else { 420.0 };
+                let text_box = RectPx {
+                    x: 110.0,
+                    y: 65.0,
+                    w: w - 220.0,
+                    h: text_h,
+                };
+                let img_area = RectPx {
+                    x: 160.0,
+                    y: text_box.y + text_box.h + 36.0,
+                    w: w - 320.0,
+                    h: h - (text_box.y + text_box.h + 36.0) - 64.0,
+                };
+                (Some(text_box), Some(fit_contain(iw, ih, img_area)))
+            } else {
+                // Side-by-side: for RTL text on right, image on left (matching hida2/hida3/hida4/hida5!)
+                let pad_x = 85.0;
+                let gap = 64.0;
+                let img_w = 690.0;
+                let text_w = w - 2.0 * pad_x - gap - img_w;
+                let (img_x, text_x) = if is_rtl {
+                    (pad_x, pad_x + img_w + gap)
+                } else {
+                    (pad_x + text_w + gap, pad_x)
+                };
+                let text_box = RectPx {
+                    x: text_x,
+                    y: 95.0,
+                    w: text_w,
+                    h: h - 190.0,
+                };
+                let img_area = RectPx {
+                    x: img_x,
+                    y: 95.0,
+                    w: img_w,
+                    h: h - 190.0,
+                };
+                (Some(text_box), Some(fit_contain(iw, ih, img_area)))
+            }
+        }
+    }
+}
+
+pub fn fit_contain(iw: usize, ih: usize, area: RectPx) -> RectPx {
+    let scale = (area.w / iw.max(1) as f64).min(area.h / ih.max(1) as f64);
+    let rw = iw as f64 * scale;
+    let rh = ih as f64 * scale;
+    RectPx {
+        x: area.x + (area.w - rw) / 2.0,
+        y: area.y + (area.h - rh) / 2.0,
+        w: rw,
+        h: rh,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hida_resolution_handles_symmetric_fallback_and_overrides() {
+        let h_easy = Hida {
+            id: "e1".into(),
+            difficulty: Some("easy".into()),
+            question: Some("Q easy".into()),
+            answer: Some("A easy".into()),
+            ..Default::default()
+        };
+        let h_hard = Hida {
+            id: "h1".into(),
+            difficulty: Some("hard".into()),
+            question: Some("Q hard".into()),
+            answer: Some("A hard".into()),
+            ..Default::default()
+        };
+
+        let only_hard = Song {
+            hidot: vec![h_hard.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            only_hard
+                .resolve_hida("easy", None, None)
+                .map(|h| h.id.as_str()),
+            Some("h1")
+        );
+        assert_eq!(only_hard.resolve_hida("none", None, None), None);
+        assert_eq!(only_hard.resolve_hida("easy", Some("none"), None), None);
+
+        let only_easy = Song {
+            hidot: vec![h_easy.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            only_easy
+                .resolve_hida("hard", None, None)
+                .map(|h| h.id.as_str()),
+            Some("e1")
+        );
+
+        let both = Song {
+            hidot: vec![h_easy.clone(), h_hard.clone()],
+            ..Default::default()
+        };
+        assert_eq!(
+            both.resolve_hida("easy", None, None).map(|h| h.id.as_str()),
+            Some("e1")
+        );
+        assert_eq!(
+            both.resolve_hida("hard", None, None).map(|h| h.id.as_str()),
+            Some("h1")
+        );
+        assert_eq!(
+            both.resolve_hida("easy", Some("specific"), Some("h1"))
+                .map(|h| h.id.as_str()),
+            Some("h1")
+        );
+        assert_eq!(
+            both.resolve_hida("none", Some("specific"), Some("e1"))
+                .map(|h| h.id.as_str()),
+            Some("e1")
+        );
+    }
+
+    #[test]
+    fn label_stripping_avoids_duplicate_prefix() {
+        assert_eq!(
+            hida_label_and_body("חידה: מי כתב?", false),
+            ("חידה:", "מי כתב?".into())
+        );
+        assert_eq!(
+            hida_label_and_body("החידה: כולנו מכירים", false),
+            ("חידה:", "כולנו מכירים".into())
+        );
+        assert_eq!(
+            hida_label_and_body("מי כתב?", false),
+            ("חידה:", "מי כתב?".into())
+        );
+        assert_eq!(
+            hida_label_and_body("תשובה: נעמי שמר", true),
+            ("תשובה:", "נעמי שמר".into())
+        );
+    }
+
+    #[test]
+    fn answer_image_reuses_question_image_by_default() {
+        let mut h = Hida {
+            question_image: Some("hida-1-q.png".into()),
+            ..Default::default()
+        };
+        assert_eq!(h.effective_answer_image(), Some("hida-1-q.png"));
+        h.answer_image = Some("hida-1-a.png".into());
+        assert_eq!(h.effective_answer_image(), Some("hida-1-a.png"));
+        h.answer_image_mode = Some("none".into());
+        assert_eq!(h.effective_answer_image(), None);
+    }
+
+    #[test]
+    fn card_gradient_has_full_hd_rgb_size() {
+        let rgb = card_gradient_rgb();
+        assert_eq!(rgb.len(), WIDTH * HEIGHT * 3);
+        // Top is lighter than bottom
+        assert!(rgb[0] > rgb[(HEIGHT - 1) * WIDTH * 3]);
+    }
+
+    #[test]
+    fn song_with_hidot_roundtrips_json() {
+        let val = json!({
+            "id": "s1",
+            "title": "Test",
+            "verses": [],
+            "hidot": [{
+                "id": "q1",
+                "difficulty": "hard",
+                "question": "Who?",
+                "answer": "Me",
+                "question_image": "hida-q1-q.png"
+            }]
+        });
+        let song = Song::from_value(val);
+        assert_eq!(song.hidot.len(), 1);
+        assert_eq!(song.hidot[0].difficulty_str(), "hard");
+        assert_eq!(
+            song.hidot[0].effective_answer_image(),
+            Some("hida-q1-q.png")
+        );
+    }
+}
