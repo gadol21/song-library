@@ -558,11 +558,10 @@ function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: 
   const hasSpecific = mode === "specific" && !!item.hida_id && hidot.some((h) => h.id === item.hida_id);
   const currentVal = mode === "none" ? "none" : hasSpecific ? `id:${item.hida_id}` : "inherit";
   const resolvedDefault = resolveHida(song, perfLevel, "inherit");
-  let inheritLabel = "לפי ההופעה: ללא";
+  let inheritLabel = "ללא חידה (ברירת מחדל)";
   if (resolvedDefault) {
-    const resolvedDiff = resolvedDefault.difficulty === "hard" ? "קשה" : "קל";
-    const isFallback = (perfLevel === "easy" && resolvedDefault.difficulty === "hard") || (perfLevel === "hard" && resolvedDefault.difficulty !== "hard");
-    inheritLabel = isFallback ? `ברירת מחדל (${resolvedDiff} · חלופי)` : `ברירת מחדל (${resolvedDiff})`;
+    const resolvedDiff = resolvedDefault.difficulty === "hard" ? "קשה" : "קלה";
+    inheritLabel = `חידה ${resolvedDiff} (ברירת מחדל)`;
   }
   const isOverride = mode === "none" || hasSpecific;
   const resolvedNow = resolveHida(song, perfLevel, item.hida_mode, item.hida_id);
