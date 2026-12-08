@@ -1,9 +1,10 @@
 //! Slide and video backgrounds chosen per song: blank (the performance's background color), Aurora Glow, Spotlight
 //! Stage, or an AI-generated picture.
 //!
-//! Aurora and Spotlight are drawn here from the show's colors (so they follow a custom palette); an AI picture is the
-//! song's `background.png`, already cropped to 16:9 and 1920x1080 when it was saved. Every kind comes out as one
-//! 1920x1080 RGB image that both the deck (as a PNG slide background) and the video (as the backdrop) use.
+//! Aurora and Spotlight are drawn here from the show's colors (so they follow a custom palette) at 1920x1080.
+//! An AI picture is stored at its native 16:9 resolution (`background.jpg` or `background.png`, e.g. 2720x1530 2K):
+//! PowerPoint embeds those bytes directly at full resolution (`ai_media`), while `render` decodes and downscales it
+//! to 1920x1080 RGB for the video pipeline.
 
 use std::path::PathBuf;
 
@@ -69,6 +70,14 @@ fn light_color(song: &Song, theme: &Theme) -> String {
 /// Where a song's AI background is stored.
 pub fn ai_file(song_id: &str) -> PathBuf {
     crate::storage::background_path(song_id)
+}
+
+/// The song's stored AI background as `(file_ext, mime_type, raw_bytes)` for direct embedding in PowerPoint
+/// at its native resolution (no downscaling or re-encoding).
+pub fn ai_media(song_id: &str) -> Option<(&'static str, &'static str, Vec<u8>)> {
+    let bytes = std::fs::read(ai_file(song_id)).ok()?;
+    let (ext, mime) = image_format(&bytes)?;
+    Some((ext, mime, bytes))
 }
 
 pub struct Image {
@@ -297,11 +306,22 @@ fn spotlight(theme: &Theme, light: &str, brightness: f32) -> Image {
 
 // ---------------------------------------------------------------- pictures
 
-/// PNG bytes of a WIDTH x HEIGHT RGB image.
-pub fn to_png(rgb: &[u8]) -> Result<Vec<u8>, String> {
+/// `(extension, mime_type)` of a PNG or JPEG picture from its magic bytes.
+pub fn image_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some(("png", "image/png"))
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        Some(("jpeg", "image/jpeg"))
+    } else {
+        None
+    }
+}
+
+/// PNG bytes of an RGB image of arbitrary dimensions.
+fn to_png_sized(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut out, WIDTH as u32, HEIGHT as u32);
+        let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_filter(png::Filter::Sub);
@@ -309,6 +329,11 @@ pub fn to_png(rgb: &[u8]) -> Result<Vec<u8>, String> {
         writer.write_image_data(rgb).map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+/// PNG bytes of a WIDTH x HEIGHT RGB image.
+pub fn to_png(rgb: &[u8]) -> Result<Vec<u8>, String> {
+    to_png_sized(WIDTH, HEIGHT, rgb)
 }
 
 /// Pixels (width, height, RGB) of a PNG or JPEG picture.
@@ -385,7 +410,51 @@ pub fn fit_to_slide(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A PNG or JPEG as the song's stored background: 16:9, 1920x1080, PNG.
+/// Center-crop an RGB image to exact 16:9 at its native resolution (no scaling).
+fn crop_to_16_9(w: usize, h: usize, rgb: &[u8]) -> (usize, usize, Vec<u8>) {
+    let target = WIDTH as f64 / HEIGHT as f64;
+    let actual = w as f64 / h as f64;
+    if (actual - target).abs() / target <= 0.01 {
+        return (w, h, rgb.to_vec());
+    }
+    if actual > target {
+        let cw = ((h as f64 * target).round() as usize).clamp(1, w);
+        let x0 = (w - cw) / 2;
+        let mut out = Vec::with_capacity(cw * h * 3);
+        for y in 0..h {
+            let row = (y * w + x0) * 3;
+            out.extend_from_slice(&rgb[row..row + cw * 3]);
+        }
+        (cw, h, out)
+    } else {
+        let ch = ((w as f64 / target).round() as usize).clamp(1, h);
+        let y0 = (h - ch) / 2;
+        let start = y0 * w * 3;
+        let end = (y0 + ch) * w * 3;
+        (w, ch, rgb[start..end].to_vec())
+    }
+}
+
+/// Validate a PNG or JPEG background and ensure it is 16:9, preserving its native resolution and format.
+/// Images already within 1% of 16:9 (such as 2720x1530 2K JPEGs from Nano Banana 3) are returned untouched
+/// with zero re-encoding or downscaling; non-16:9 images are center-cropped to 16:9 at native resolution.
+pub fn normalize_image(bytes: &[u8]) -> Result<(&'static str, Vec<u8>), String> {
+    let (w, h, rgb) = decode(bytes)?;
+    if w == 0 || h == 0 {
+        return Err("the picture is empty".into());
+    }
+    let target = WIDTH as f64 / HEIGHT as f64;
+    let actual = w as f64 / h as f64;
+    if (actual - target).abs() / target <= 0.01 {
+        if let Some((_, mime)) = image_format(bytes) {
+            return Ok((mime, bytes.to_vec()));
+        }
+    }
+    let (cw, ch, cropped) = crop_to_16_9(w, h, &rgb);
+    Ok(("image/png", to_png_sized(cw, ch, &cropped)?))
+}
+
+/// A PNG or JPEG as a 16:9, 1920x1080 PNG.
 pub fn normalize_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let (w, h, rgb) = decode(bytes)?;
     if w == 0 || h == 0 {
@@ -479,5 +548,23 @@ mod tests {
         // A square picture is cropped to the slide's shape
         let square = vec![90u8; 100 * 100 * 3];
         assert_eq!(fit_to_slide(100, 100, &square).len(), WIDTH * HEIGHT * 3);
+    }
+
+    #[test]
+    fn normalize_image_preserves_native_16_9_and_crops_other_ratios_without_downscaling() {
+        // 2720x1530 (2K 16:9) PNG stays at exact 2720x1530 untouched
+        let w2k = 2720usize;
+        let h2k = 1530usize;
+        let png_2k = to_png_sized(w2k, h2k, &vec![42u8; w2k * h2k * 3]).unwrap();
+        let (mime, kept) = normalize_image(&png_2k).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(kept, png_2k);
+
+        // Non-16:9 (1600x1600 square) is center-cropped to 1600x900, not resized to 1920x1080
+        let sq = to_png_sized(1600, 1600, &vec![80u8; 1600 * 1600 * 3]).unwrap();
+        let (mime, cropped) = normalize_image(&sq).unwrap();
+        assert_eq!(mime, "image/png");
+        let (cw, ch, _) = decode(&cropped).unwrap();
+        assert_eq!((cw, ch), (1600, 900));
     }
 }

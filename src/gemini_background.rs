@@ -2,7 +2,7 @@
 //!
 //! The lyrics are shown as large text in the middle of the slide, so the prompt tells the model the text's color and
 //! asks for a clear, sharp (never blurred) and uncluttered center with strong contrast against it (and no letters of its own). The picture is
-//! cropped to 16:9 at 1920x1080 and stored as the song's `background.png` by the caller.
+//! kept at its native 16:9 2K resolution (`background.jpg` or `background.png`) for crisp PowerPoint slides and downscaled to 1920x1080 only for MP4 video export.
 
 use serde_json::{json, Map, Value};
 
@@ -10,13 +10,17 @@ use crate::background;
 use crate::gemini::{self, Client, GeminiError};
 use crate::theme::hex_to_rgb;
 
-/// Gemini's image generation model ("Nano Banana")
-pub const IMAGE_MODEL: &str = "gemini-3.1-flash-image";
+/// Gemini's image generation model ("Nano Banana 3")
+pub const IMAGE_MODEL: &str = "gemini-nano-banana-3";
 
-/// Price of the image model in USD per 1M tokens: (input, output). Output is where the picture is billed.
-/// Given by the owner (October 2026); update here if Google changes it.
-const INPUT_PRICE_PER_MILLION: f64 = 0.5;
-const OUTPUT_PRICE_PER_MILLION: f64 = 60.0;
+/// Requested resolution tier (`"2K"` -> 2720x1530 at 16:9, avoiding upscaling to 1920x1080)
+const IMAGE_SIZE: &str = "2K";
+
+/// Paid-tier prices of `gemini-nano-banana-3` in USD per 1M tokens.
+/// Source: https://ai.google.dev/gemini-api/docs/pricing
+const INPUT_PRICE_PER_MILLION: f64 = 1.5;
+const THINKING_PRICE_PER_MILLION: f64 = 7.5;
+const OUTPUT_PRICE_PER_MILLION: f64 = 30.0;
 
 /// Lyrics are cut to this many characters in the prompt (it only needs the mood and imagery)
 const MAX_LYRICS_CHARS: usize = 2500;
@@ -81,11 +85,14 @@ Make it an artistic, atmospheric picture that captures the mood, theme and image
     prompt
 }
 
-/// The request body: image output only, in a 16:9 frame.
+/// The request body: 2K image output only, in a 16:9 frame.
 pub fn build_request(prompt: &str) -> Value {
     json!({
         "contents": [{"parts": [{"text": prompt}], "role": "user"}],
-        "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "16:9"}},
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": "16:9", "imageSize": IMAGE_SIZE},
+        },
     })
 }
 
@@ -147,14 +154,49 @@ fn why_no_image(response: &Value) -> String {
     }
 }
 
+/// Extract (input_tokens, image_output_tokens, thinking_and_text_tokens) from `usageMetadata`.
+/// Image tokens are billed at the image-output rate; thinking and any non-image candidate tokens
+/// are billed at the lower text/thinking rate.
+fn token_counts(usage: &Value) -> (i64, i64, i64) {
+    let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let input_tokens = count("promptTokenCount");
+    let candidates_tokens = count("candidatesTokenCount");
+    let thoughts_tokens = count("thoughtsTokenCount");
+    let image_from_details = usage
+        .get("candidatesTokensDetails")
+        .and_then(Value::as_array)
+        .map(|details| {
+            details
+                .iter()
+                .filter(|d| {
+                    d.get("modality")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.eq_ignore_ascii_case("IMAGE"))
+                })
+                .filter_map(|d| d.get("tokenCount").and_then(Value::as_i64))
+                .sum::<i64>()
+        })
+        .filter(|&n| n > 0);
+    let image_output_tokens = image_from_details.unwrap_or(candidates_tokens);
+    let thinking_tokens = thoughts_tokens + (candidates_tokens - image_output_tokens).max(0);
+    (input_tokens, image_output_tokens, thinking_tokens)
+}
+
 /// Cost of one request, with the same keys the other AI features report (so the page shows it the same way).
-pub fn compute_cost(input_tokens: i64, output_tokens: i64) -> Map<String, Value> {
+pub fn compute_cost(
+    input_tokens: i64,
+    image_output_tokens: i64,
+    thinking_tokens: i64,
+) -> Map<String, Value> {
     let input_cost = input_tokens as f64 / 1_000_000.0 * INPUT_PRICE_PER_MILLION;
-    let output_cost = output_tokens as f64 / 1_000_000.0 * OUTPUT_PRICE_PER_MILLION;
+    let image_cost = image_output_tokens as f64 / 1_000_000.0 * OUTPUT_PRICE_PER_MILLION;
+    let thinking_cost = thinking_tokens as f64 / 1_000_000.0 * THINKING_PRICE_PER_MILLION;
+    let output_cost = image_cost + thinking_cost;
     let mut cost = Map::new();
     cost.insert("model".into(), json!(IMAGE_MODEL));
     cost.insert("input_tokens".into(), json!(input_tokens));
-    cost.insert("output_tokens".into(), json!(output_tokens));
+    cost.insert("output_tokens".into(), json!(image_output_tokens));
+    cost.insert("thinking_tokens".into(), json!(thinking_tokens));
     cost.insert(
         "input_price_per_million".into(),
         json!(INPUT_PRICE_PER_MILLION),
@@ -163,7 +205,12 @@ pub fn compute_cost(input_tokens: i64, output_tokens: i64) -> Map<String, Value>
         "output_price_per_million".into(),
         json!(OUTPUT_PRICE_PER_MILLION),
     );
+    cost.insert(
+        "thinking_price_per_million".into(),
+        json!(THINKING_PRICE_PER_MILLION),
+    );
     cost.insert("input_cost_usd".into(), json!(input_cost));
+    cost.insert("thinking_cost_usd".into(), json!(thinking_cost));
     cost.insert("output_cost_usd".into(), json!(output_cost));
     cost.insert("total_cost_usd".into(), json!(input_cost + output_cost));
     cost
@@ -197,16 +244,14 @@ pub async fn generate_background_with_cost(
         .get("usageMetadata")
         .cloned()
         .unwrap_or(Value::Null);
-    let count = |k: &str| usage.get(k).and_then(Value::as_i64).unwrap_or(0);
-    // Thinking tokens, if the model used any, are billed as output
-    let output_tokens = count("candidatesTokenCount") + count("thoughtsTokenCount");
-    let cost = compute_cost(count("promptTokenCount"), output_tokens);
+    let (input_tokens, image_output_tokens, thinking_tokens) = token_counts(&usage);
+    let cost = compute_cost(input_tokens, image_output_tokens, thinking_tokens);
     *incurred_cost = Some(cost.clone());
 
     let (_mime, b64) = find_image(&response).ok_or_else(|| GeminiError(why_no_image(&response)))?;
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
         .map_err(|_| GeminiError("Gemini החזיר תמונה לא תקינה. נסה שוב.".into()))?;
-    let png = background::normalize_to_png(&bytes)
+    let (mime, image) = background::normalize_image(&bytes)
         .map_err(|e| GeminiError(format!("לא ניתן לקרוא את התמונה ש-Gemini יצר: {}", e)))?;
 
     let mut out = Map::new();
@@ -214,9 +259,10 @@ pub async fn generate_background_with_cost(
         "png_base64".into(),
         json!(base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            &png
+            &image
         )),
     );
+    out.insert("mime_type".into(), json!(mime));
     out.insert("cost".into(), Value::Object(cost));
     Ok(out)
 }
@@ -246,12 +292,33 @@ mod tests {
     }
 
     #[test]
+    fn request_asks_for_2k_16_9_image() {
+        let req = build_request("hello");
+        assert_eq!(
+            req["generationConfig"]["imageConfig"],
+            json!({"aspectRatio": "16:9", "imageSize": "2K"})
+        );
+    }
+
+    #[test]
     fn cost_matches_the_price_list() {
-        // The test call: 316 input and 1,461 output tokens
-        let c = compute_cost(316, 1461);
+        // Real 2K call on gemini-nano-banana-3: 749 input, 1,680 image output, 1,299 thinking
+        let usage = json!({
+            "promptTokenCount": 749,
+            "candidatesTokenCount": 1680,
+            "thoughtsTokenCount": 1299,
+            "candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 1680}]
+        });
+        let (input, image, thinking) = token_counts(&usage);
+        assert_eq!((input, image, thinking), (749, 1680, 1299));
+        let c = compute_cost(input, image, thinking);
         let total = c["total_cost_usd"].as_f64().unwrap();
-        assert!((total - 0.087_818).abs() < 1e-6, "{}", total);
-        assert_eq!(c["output_price_per_million"], json!(60.0));
+        // 749 * 1.5e-6 + 1680 * 30e-6 + 1299 * 7.5e-6 = 0.0011235 + 0.0504 + 0.0097425 = 0.061266
+        assert!((total - 0.061_266).abs() < 1e-6, "{}", total);
+        assert_eq!(c["model"], json!("gemini-nano-banana-3"));
+        assert_eq!(c["output_price_per_million"], json!(30.0));
+        assert_eq!(c["thinking_price_per_million"], json!(7.5));
+        assert!((c["thinking_cost_usd"].as_f64().unwrap() - 0.009_742_5).abs() < 1e-6);
     }
 
     #[test]

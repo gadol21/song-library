@@ -96,15 +96,36 @@ pub fn generate_lrc(verses: &[Verse], title: &str, artist: &str) -> String {
     lines.join("\n")
 }
 
-/// The song's AI-generated slide background (a 1920x1080 PNG), used when its theme is "ai".
+/// The song's AI-generated slide background (`background.jpg` or `background.png`), used when its theme is "ai".
 pub const BACKGROUND_FILE: &str = "background.png";
+pub const BACKGROUND_FILE_JPG: &str = "background.jpg";
 
-/// Store a song's AI background (already a normalized PNG).
-pub fn save_background(song_id: &str, png: &[u8]) -> std::io::Result<()> {
+fn existing_background_file(folder: &Path) -> Option<PathBuf> {
+    for name in [BACKGROUND_FILE_JPG, BACKGROUND_FILE] {
+        let path = folder.join(name);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Store a song's AI background (normalized JPEG or PNG), removing any previous copy with the other extension.
+pub fn save_background(song_id: &str, bytes: &[u8]) -> std::io::Result<()> {
     let folder = paths().songs.join(song_id);
     std::fs::create_dir_all(&folder)?;
     let _refresh = RefreshOnDrop(song_id.to_string());
-    write_atomic(&folder.join(BACKGROUND_FILE), png)
+    let (target, other) = if bytes.starts_with(&[0xFF, 0xD8]) {
+        (BACKGROUND_FILE_JPG, BACKGROUND_FILE)
+    } else {
+        (BACKGROUND_FILE, BACKGROUND_FILE_JPG)
+    };
+    write_atomic(&folder.join(target), bytes)?;
+    let stale = folder.join(other);
+    if stale.exists() {
+        let _ = std::fs::remove_file(stale);
+    }
+    Ok(())
 }
 
 /// The song's raw speech-to-text response (with the shift that was used to move it onto the karaoke timeline)
@@ -139,7 +160,8 @@ pub fn transcript_path(song_id: &str) -> PathBuf {
 }
 
 pub fn background_path(song_id: &str) -> PathBuf {
-    paths().songs.join(song_id).join(BACKGROUND_FILE)
+    let folder = paths().songs.join(song_id);
+    existing_background_file(&folder).unwrap_or_else(|| folder.join(BACKGROUND_FILE))
 }
 
 /// The song folder's audio.* files, in directory order (the first one is the song's audio).
@@ -342,7 +364,7 @@ fn listed_song(folder: &Path) -> Option<Song> {
     };
     let audio = audio_files(folder);
     data.has_audio = Some(!audio.is_empty());
-    data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
+    data.has_background = Some(existing_background_file(folder).is_some());
     data.has_singer = Some(!singer_files(folder).is_empty());
     data.has_full_audio = Some(!full_audio_files(folder).is_empty());
     data.has_transcript = Some(folder.join(TRANSCRIPT_FILE).exists());
@@ -431,7 +453,7 @@ pub fn get_song(song_id: &str) -> Option<Song> {
         Ok(mut data) => {
             let audio = audio_files(&folder);
             data.has_audio = Some(!audio.is_empty());
-            data.has_background = Some(folder.join(BACKGROUND_FILE).exists());
+            data.has_background = Some(existing_background_file(&folder).is_some());
             let singer = singer_files(&folder);
             data.has_singer = Some(!singer.is_empty());
             let full = full_audio_files(&folder);

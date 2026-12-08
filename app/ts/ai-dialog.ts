@@ -103,7 +103,18 @@ export function renderAiCost(cost: AiCost): SafeHtml {
   const modalities = Object.entries(cost.input_tokens_by_modality || {})
     .map(([name, n]) => `${AI_MODALITY_LABELS[name] || name} ${n.toLocaleString("en-US")}`)
     .join(" · ");
-  const thinking = cost.thinking_tokens ? ` + ${cost.thinking_tokens.toLocaleString("en-US")} חשיבה` : "";
+  const splitThinking = cost.thinking_price_per_million !== undefined && cost.thinking_cost_usd !== undefined;
+  const thinking = !splitThinking && cost.thinking_tokens ? ` + ${cost.thinking_tokens.toLocaleString("en-US")} חשיבה` : "";
+  const thinkingRow =
+    splitThinking && cost.thinking_tokens
+      ? html`
+      <tr>
+        <td>חשיבה: ${cost.thinking_tokens.toLocaleString("en-US")} טוקנים<br>
+            <small>$${cost.thinking_price_per_million} למיליון טוקנים</small></td>
+        <td>${formatUsd(cost.thinking_cost_usd!)}</td>
+      </tr>`
+      : "";
+  const outputCostUsd = splitThinking ? Math.max(0, cost.output_cost_usd - cost.thinking_cost_usd!) : cost.output_cost_usd;
   const promo = cost.price_valid_through ? ` מחיר המבצע בתוקף עד ${formatIsoDateHe(cost.price_valid_through)}, ואז התעריף מוכפל.` : "";
   // Only requests with Google Search grounding carry a search part
   const search =
@@ -122,11 +133,11 @@ export function renderAiCost(cost: AiCost): SafeHtml {
         <td>קלט: ${cost.input_tokens.toLocaleString("en-US")} טוקנים${modalities ? ` (${modalities})` : ""}<br>
             <small>$${cost.input_price_per_million} למיליון טוקנים</small></td>
         <td>${formatUsd(cost.input_cost_usd)}</td>
-      </tr>
+      </tr>${thinkingRow}
       <tr>
         <td>פלט: ${cost.output_tokens.toLocaleString("en-US")} טוקנים${thinking}<br>
             <small>$${cost.output_price_per_million} למיליון טוקנים</small></td>
-        <td>${formatUsd(cost.output_cost_usd)}</td>
+        <td>${formatUsd(outputCostUsd)}</td>
       </tr>${search}
     </table>
     <p class="ai-note">

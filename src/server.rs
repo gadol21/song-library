@@ -201,7 +201,8 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
                 base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64.as_bytes())
                     .map_err(|_| bad_request("Invalid background picture"))?;
             Some(
-                background::normalize_to_png(&bytes)
+                background::normalize_image(&bytes)
+                    .map(|(_, data)| data)
                     .map_err(|e| bad_request(format!("Invalid background picture: {}", e)))?,
             )
         }
@@ -848,7 +849,16 @@ async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
     if !path.exists() {
         return Err(not_found("Background not found"));
     }
-    file_response(&path, "image/png", None, &headers).await
+    let media_type = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        _ => "image/png",
+    };
+    file_response(&path, media_type, None, &headers).await
 }
 
 async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
