@@ -1932,14 +1932,22 @@ fn song_background(
     if let Some((_, name)) = known.iter().find(|(k, _)| *k == key) {
         return Ok(Some(name.clone()));
     }
-    let Some(image) = background::render(song, theme) else {
-        return Ok(None);
+    let (ext, content_type, data) = if background::kind_of(song) == background::Kind::Ai {
+        let Some((ext, mime, bytes)) = background::ai_media(&song.id) else {
+            return Ok(None);
+        };
+        (ext, mime, bytes)
+    } else {
+        let Some(image) = background::render(song, theme) else {
+            return Ok(None);
+        };
+        ("png", "image/png", background::to_png(&image.rgb)?)
     };
-    let name = format!("background{}.png", known.len() + 1);
+    let name = format!("background{}.{}", known.len() + 1, ext);
     media.push(Media {
         name: name.clone(),
-        content_type: Some("image/png"),
-        data: background::to_png(&image.rgb)?,
+        content_type: Some(content_type),
+        data,
     });
     known.push((key, name.clone()));
     Ok(Some(name))

@@ -326,7 +326,7 @@ export function maybeAutoGenerateBackground(params: { title: string; artist: str
       autoBackgroundBusy = false;
       if (shouldApplyAutoBackground({ theme: studio.theme, hasBackground: !!studio.background })) {
         studio.theme = "ai";
-        studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
+        studio.background = { url: `data:${data.mime_type || "image/png"};base64,${data.png_base64}`, base64: data.png_base64, textColor };
         updateSongThemeUi();
         recordStudioChange();
         scheduleSongSave(true);
@@ -371,7 +371,7 @@ async function generateBackgroundWithAi(): Promise<void> {
     const data = await res.json();
     if (seq !== backgroundGenerationSeq) return;
 
-    studio.background = { url: `data:image/png;base64,${data.png_base64}`, base64: data.png_base64, textColor };
+    studio.background = { url: `data:${data.mime_type || "image/png"};base64,${data.png_base64}`, base64: data.png_base64, textColor };
     updateSongThemeUi();
     recordStudioChange();
     scheduleSongSave(true);

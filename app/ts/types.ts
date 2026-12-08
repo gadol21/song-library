@@ -132,7 +132,9 @@ export interface AiCost {
   input_tokens_by_modality?: Record<string, number>;
   input_price_per_million: number;
   output_price_per_million: number;
+  thinking_price_per_million?: number;
   input_cost_usd: number;
+  thinking_cost_usd?: number;
   output_cost_usd: number;
   total_cost_usd: number;
   price_valid_through?: string;
