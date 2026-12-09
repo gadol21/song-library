@@ -1,7 +1,15 @@
 import { sendJson } from "./api.ts";
 import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
-import { openCustomSlideModal, renderAvailableSlides, setupCustomSlides, slideImageUrl } from "./custom-slides.ts";
+import {
+  attachSlideHoverPreview,
+  bindSlidePreviewTrigger,
+  hideSlideHoverPreview,
+  openCustomSlideModal,
+  renderAvailableSlides,
+  setupCustomSlides,
+  slideImageUrl,
+} from "./custom-slides.ts";
 import { $, $one, icon } from "./dom.ts";
 import { setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
@@ -134,6 +142,7 @@ function canHandlePerfShortcut(target: EventTarget | null): boolean {
 }
 
 function setPickerTab(tab: "songs" | "slides"): void {
+  hideSlideHoverPreview();
   activePickerTab = tab;
   const isSongs = tab === "songs";
   $("picker-tab-songs").classList.toggle("active", isSongs);
@@ -600,6 +609,7 @@ export function renderSetlistQueue(): void {
     return;
   }
 
+  hideSlideHoverPreview();
   const container = $("perf-songs-list");
   const prevScrollTop = container.scrollTop;
   container.innerHTML = "";
@@ -770,6 +780,11 @@ export function renderSetlistQueue(): void {
         `,
         );
         if (slide) {
+          const thumbEl = $one(".slide-thumb", row);
+          const mainEl = $one(".row-main", row);
+          bindSlidePreviewTrigger(thumbEl, slide);
+          bindSlidePreviewTrigger(mainEl, slide);
+          attachSlideHoverPreview(thumbEl, slide);
           row.querySelector(".btn-edit-slide")?.addEventListener("click", () => openCustomSlideModal(slide));
         }
         $one(".btn-remove", row).onclick = () => {

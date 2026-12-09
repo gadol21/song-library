@@ -1517,6 +1517,31 @@
     </div>
   </div>
 
+  <!-- Custom Slide Preview Modal -->
+  <div class="modal-overlay" id="slide-preview-modal" role="dialog" aria-modal="true" aria-labelledby="sp-modal-title">
+    <div class="modal-content sp-modal">
+      <div class="modal-header">
+        <div class="sp-header-main">
+          <h3 class="modal-title" id="sp-modal-title">תצוגה מקדימה של שקופית</h3>
+          <div class="slide-badges-row" id="sp-modal-badges"></div>
+        </div>
+        <button type="button" class="icon-btn icon-btn-ghost" id="sp-close-x" title="סגור">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="sp-stage" id="sp-stage"></div>
+      <video id="sp-video" class="sp-video" controls playsinline preload="metadata" hidden></video>
+      <div class="sp-audio-wrap" id="sp-audio-wrap" hidden>
+        <audio id="sp-audio" class="sp-audio" controls preload="metadata"></audio>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating enlarged thumbnail preview on hover -->
+  <div id="slide-hover-preview" class="slide-hover-preview" hidden aria-hidden="true">
+    <img id="slide-hover-preview-img" alt="">
+  </div>
+
   <!-- Quick New Hida Modal (opened from performance setlist song rows) -->
   <div class="modal-overlay" id="quick-hida-modal" role="dialog" aria-modal="true" aria-labelledby="qh-modal-title">
     <div class="modal-content qh-modal">
