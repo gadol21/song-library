@@ -4,8 +4,9 @@
   "type": "module",
   "description": "The web UI of Sing-Along Studio. cargo build compiles it (see build.rs); these scripts are for working on it.",
   "scripts": {
-    "check": "tsc --noEmit",
-    "test": "node --test \"app/ts/**/*.test.ts\"",
+    "postinstall": "node scripts/gen-dom-ids.mjs",
+    "check": "node scripts/gen-dom-ids.mjs && tsc --noEmit",
+    "test": "node scripts/gen-dom-ids.mjs && node --test \"app/ts/**/*.test.ts\"",
     "gen:ids": "node scripts/gen-dom-ids.mjs",
     "format": "prettier --write app/ts scripts",
     "format:check": "prettier --check app/ts scripts"
