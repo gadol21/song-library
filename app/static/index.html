@@ -1542,6 +1542,100 @@
     <img id="slide-hover-preview-img" alt="">
   </div>
 
+  <!-- Quick New Hida Modal (opened from performance setlist song rows) -->
+  <div class="modal-overlay" id="quick-hida-modal" role="dialog" aria-modal="true" aria-labelledby="qh-modal-title">
+    <div class="modal-content qh-modal">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="qh-modal-title">חידה חדשה</h3>
+          <div class="modal-subtitle" id="qh-modal-subtitle"></div>
+        </div>
+        <button type="button" class="icon-btn icon-btn-ghost" id="qh-close-x" title="סגור">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+
+      <div class="qh-diff-row">
+        <span class="form-label">רמת קושי:</span>
+        <div class="segmented-control segmented-sm" role="group" aria-label="רמת קושי">
+          <button type="button" class="seg-btn active" id="qh-diff-easy" aria-pressed="true">קל</button>
+          <button type="button" class="seg-btn" id="qh-diff-hard" aria-pressed="false">קשה</button>
+        </div>
+      </div>
+
+      <div class="hida-fields-grid">
+        <div class="hida-side">
+          <label class="form-label" for="qh-question">שאלה (שקופית 1)</label>
+          <textarea id="qh-question" class="form-textarea hida-textarea" dir="auto" rows="3" placeholder="למשל: מי כתב את השיר ובאילו נסיבות?"></textarea>
+          <div class="image-dropzone image-dropzone-sm" id="qh-q-drop" tabindex="0" title="העלה, גרור או הדבק תמונה לשאלה">
+            <input type="file" id="qh-q-file" accept="image/*" hidden>
+            <div class="image-dropzone-empty" id="qh-q-empty">
+              <svg class="icon"><use href="#i-image"/></svg>
+              <span>תמונה לשאלה (אופציונלי · גרור / Ctrl+V)</span>
+            </div>
+            <div class="image-dropzone-preview" id="qh-q-preview-wrap" hidden>
+              <img id="qh-q-preview" alt="">
+              <div class="image-dropzone-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="qh-q-change">החלף</button>
+                <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="qh-q-remove">הסר</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hida-side">
+          <label class="form-label" for="qh-answer">תשובה (שקופית 2)</label>
+          <textarea id="qh-answer" class="form-textarea hida-textarea" dir="auto" rows="3" placeholder="התשובה שתופיע בשקופית הבאה..."></textarea>
+          <div class="hida-ans-img-row">
+            <label class="hida-ans-mode-label">
+              <span>תמונה בתשובה:</span>
+              <select class="form-select form-select-sm" id="qh-ans-mode">
+                <option value="reuse">אותה תמונה כמו בחידה</option>
+                <option value="custom">תמונה נפרדת לתשובה</option>
+                <option value="none">ללא תמונה</option>
+              </select>
+            </label>
+          </div>
+          <div class="image-dropzone image-dropzone-sm" id="qh-a-drop" tabindex="0" title="העלה, גרור או הדבק תמונה לתשובה" hidden>
+            <input type="file" id="qh-a-file" accept="image/*" hidden>
+            <div class="image-dropzone-empty" id="qh-a-empty">
+              <svg class="icon"><use href="#i-image"/></svg>
+              <span>בחר / גרור / הדבק תמונה לתשובה</span>
+            </div>
+            <div class="image-dropzone-preview" id="qh-a-preview-wrap" hidden>
+              <img id="qh-a-preview" alt="">
+              <div class="image-dropzone-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="qh-a-change">החלף</button>
+                <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="qh-a-remove">הסר</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hida-mini-previews" id="qh-mini-previews" hidden>
+        <div class="hida-mini-slide">
+          <div class="hida-mini-text"><strong class="hida-lbl-q" id="qh-prev-q-lbl">חידה:</strong> <span id="qh-prev-q-body"></span></div>
+          <img class="hida-mini-img" id="qh-prev-q-img" alt="" hidden>
+        </div>
+        <div class="hida-mini-slide">
+          <div class="hida-mini-text"><strong class="hida-lbl-a" id="qh-prev-a-lbl">תשובה:</strong> <span id="qh-prev-a-body"></span></div>
+          <img class="hida-mini-img" id="qh-prev-a-img" alt="" hidden>
+        </div>
+      </div>
+
+      <p id="qh-error" class="import-error" hidden></p>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" id="qh-cancel">ביטול</button>
+        <button type="button" class="btn btn-primary" id="qh-save">
+          <svg class="icon"><use href="#i-save"/></svg>
+          <span>שמור חידה</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Container -->
   <div id="toast-container"></div>
 

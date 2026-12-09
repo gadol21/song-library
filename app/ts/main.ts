@@ -3,6 +3,7 @@
 import { setupArtistPickers } from "./artist-picker.ts";
 import { setupCsvImport } from "./csv-import.ts";
 import { loadCustomSlides } from "./custom-slides.ts";
+import { setupHidaModal } from "./hida-modal.ts";
 import { loadSongs, setupLibrary } from "./library.ts";
 import { setupNavigation } from "./navigation.ts";
 import { setupPreviewModal } from "./preview-modal.ts";
@@ -53,6 +54,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupForcedAlignmentReview();
   setupSongTheme();
   setupSetlist();
+  setupHidaModal();
   setupFullscreenStage();
   setupUpdateCheck();
   setupWindowChrome();
