@@ -8,6 +8,7 @@ import {
   effectiveColor,
   noColors,
   randomDarkColor,
+  resolveStageAppearance,
   songHighlightColor,
   spotlightStageColor,
   validBrightness,
@@ -110,4 +111,44 @@ test("randomDarkColor varies across calls and defaultSongColors uses it for text
   assert.ok(colorLuminance(colors.text_color!) < 0.25);
   assert.equal(effectiveBrightness(colors, null), 150);
   assert.equal(songHighlightColor(null, colors.text_color!), "#D81B60");
+});
+
+test("resolveStageAppearance resolves AI background URL, procedural theme colors, and dark text contrast", () => {
+  const aiSong = resolveStageAppearance({
+    id: "my song",
+    theme: "ai",
+    has_background: true,
+    updated_at: 1700000123.9,
+    text_color: "#1a2b3c",
+    title_color: "#e11d48",
+    text_bg_color: "#f8fafc",
+  });
+  assert.equal(aiSong.theme, "ai");
+  assert.equal(aiSong.backgroundUrl, "/api/songs/my%20song/background?v=1700000123");
+  assert.equal(aiSong.lightText, false);
+  assert.equal(aiSong.highlight, "#D81B60");
+  assert.equal(aiSong.textBg, "#f8fafc");
+  assert.equal(aiSong.glow, "#e11d48");
+  assert.equal(aiSong.light, "#e11d48");
+
+  const aiNoImage = resolveStageAppearance({ id: "s1", theme: "ai", has_background: false });
+  assert.equal(aiNoImage.theme, "ai");
+  assert.equal(aiNoImage.backgroundUrl, null);
+
+  const spotlight = resolveStageAppearance(
+    {
+      id: "s2",
+      theme: "spotlight",
+      bg_color: "#102030",
+      light_color: "#ffcc00",
+      stage_brightness: 100,
+    },
+    { bg_color: "#000000", text_color: "#ffffff", title_color: "#38bdf8" },
+  );
+  assert.equal(spotlight.theme, "spotlight");
+  assert.equal(spotlight.light, "#ffcc00");
+  assert.equal(spotlight.stage, "rgb(16, 32, 48)");
+  assert.equal(spotlight.lightText, true);
+  assert.equal(spotlight.highlight, "#FFD84D");
+  assert.equal(spotlight.backgroundUrl, null);
 });

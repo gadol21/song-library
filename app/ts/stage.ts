@@ -1,4 +1,4 @@
-import { setTextBackground, songHighlightColor, validHex } from "./colors.ts";
+import { resolveStageAppearance, setTextBackground } from "./colors.ts";
 import { slideAudioUrl, slideImageUrl, slideVideoUrl } from "./custom-slides.ts";
 import { $, $one, setIcon } from "./dom.ts";
 import { FS_LINE_HEIGHT, fitFontPx, stageVerseLines } from "./fit-text.ts";
@@ -94,15 +94,33 @@ function computeStageSizes(song: Song): void {
   headerEl.style.fontSize = `${header}px`;
 }
 
+function clearStageTheme(stage: HTMLElement): void {
+  stage.classList.remove("theme-aurora", "theme-spotlight", "theme-ai", "fs-light-bg", "fs-showing-verse");
+  stage.style.backgroundImage = "";
+  stage.style.background = "";
+}
+
 function applyStageColors(song: Song): void {
   const stage = $("fullscreen-stage");
-  const fallback = performanceColors(perfState.current);
-  const pick = (key: "bg_color" | "text_color" | "title_color") => (song && validHex(song[key])) || fallback[key];
-  stage.style.background = pick("bg_color");
-  stage.style.setProperty("--stage-text-color", pick("text_color"));
-  stage.style.setProperty("--stage-title-color", pick("title_color"));
-  stage.style.setProperty("--prev-highlight", songHighlightColor(song, pick("text_color")));
-  setTextBackground(stage, song.text_bg_color);
+  const look = resolveStageAppearance(song, performanceColors(perfState.current));
+  clearStageTheme(stage);
+  stage.style.setProperty("--prev-bg", look.bg);
+  stage.style.setProperty("--prev-glow", look.glow);
+  stage.style.setProperty("--prev-light", look.light);
+  stage.style.setProperty("--prev-stage", look.stage);
+  stage.style.setProperty("--stage-text-color", look.text);
+  stage.style.setProperty("--stage-title-color", look.title);
+  stage.style.setProperty("--prev-highlight", look.highlight);
+  stage.classList.toggle("fs-light-bg", !look.lightText);
+  setTextBackground(stage, look.textBg);
+  if (look.theme === "aurora" || look.theme === "spotlight") {
+    stage.classList.add(`theme-${look.theme}`);
+  } else if (look.theme === "ai" && look.backgroundUrl) {
+    stage.classList.add("theme-ai");
+    stage.style.backgroundImage = `url("${look.backgroundUrl}")`;
+  } else {
+    stage.style.background = look.bg;
+  }
 }
 
 function stepHasActiveMedia(step: StageStep | undefined): boolean {
@@ -234,10 +252,13 @@ export function setupFullscreenStage(): void {
           loadStageStep(fsStepIndex + 1);
         }
       } else {
-        stage.classList.remove("fs-video", "fs-card-active");
+        stage.classList.remove("fs-video", "fs-card-active", "fs-showing-verse");
         $("fs-card-stage").hidden = true;
-        $("fs-lyrics-text").innerText = "סיום ההופעה!\nתודה רבה לכולם!";
-        $("fs-lyrics-text").style.color = "var(--stage-title-color)";
+        const lyricsEl = $("fs-lyrics-text");
+        lyricsEl.classList.remove("fs-title-slide");
+        fsWordCache.key = null;
+        lyricsEl.innerText = "סיום ההופעה!\nתודה רבה לכולם!";
+        lyricsEl.style.color = "var(--stage-title-color)";
         $("fs-next-preview").innerText = "";
       }
     }
@@ -361,6 +382,7 @@ function renderCardStageHida(song: Song, hida: Hida, isAnswer: boolean): void {
   const stage = $("fullscreen-stage");
   const card = $("fs-card-stage");
   stopStageMedia();
+  clearStageTheme(stage);
   stage.classList.remove("fs-video");
   stage.classList.add("fs-card-active");
   card.hidden = false;
@@ -403,6 +425,7 @@ function renderCardStageCustomSlide(slide: CustomSlide): void {
   const stage = $("fullscreen-stage");
   const card = $("fs-card-stage");
   const audio = $("fs-audio");
+  clearStageTheme(stage);
 
   $("fs-dock-title").innerText = slide.title;
   $("fs-dock-artist").innerText =
@@ -491,7 +514,6 @@ function loadStageStep(index: number): void {
   const stage = $("fullscreen-stage");
   stage.classList.remove("fs-card-active");
   $("fs-card-stage").hidden = true;
-  applyStageColors(song);
 
   const audio = $("fs-audio");
   audio.loop = false;
@@ -501,6 +523,11 @@ function loadStageStep(index: number): void {
   const videoSong = isVideoSong(song);
   if (videoSong) fsPlayedVideoIds.add(song.id || String(index));
   stage.classList.toggle("fs-video", videoSong);
+  if (videoSong) {
+    clearStageTheme(stage);
+  } else {
+    applyStageColors(song);
+  }
   const v = Math.floor(song.updated_at || 0);
   audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video?v=${v}` : `/api/songs/${encodeURIComponent(song.id)}/audio?v=${v}`;
   audio.load();
@@ -518,16 +545,23 @@ function loadStageStep(index: number): void {
 
 function showStageTitleSlide(song: Song, songNumber: number, songTotal: number): void {
   fsCurrentVerseIndex = -1;
+  fsWordCache.key = null;
+  const stage = $("fullscreen-stage");
   const titleEl = $("fs-song-title");
   const indexEl = $("fs-verse-index");
   const lyricsEl = $("fs-lyrics-text");
   const nextEl = $("fs-next-preview");
 
+  stage.classList.remove("fs-showing-verse");
   titleEl.innerText = song.title;
   indexEl.innerText = `שיר ${songNumber} מתוך ${songTotal}`;
-  lyricsEl.innerText = song.title + (song.artist ? `\n\n${song.artist}` : "");
+  lyricsEl.classList.add("fs-title-slide");
+  setHtml(
+    lyricsEl,
+    html`<div class="fs-title-bar"></div><div class="fs-title-main">${song.title}</div>${song.artist ? html`<div class="fs-title-artist">${song.artist}</div>` : ""}`,
+  );
   lyricsEl.style.fontSize = `${fsSongSizes.title}px`;
-  lyricsEl.style.color = "var(--stage-title-color)";
+  lyricsEl.style.color = "";
   lyricsEl.setAttribute("dir", textDirection(song.title));
 
   const firstVerse = song.verses && song.verses.length > 0 ? song.verses[0]! : null;
@@ -565,20 +599,24 @@ function displayStageVerse(verseIdx: number): void {
   fsCurrentVerseIndex = verseIdx;
   const verse = song.verses[verseIdx]!;
 
+  const stage = $("fullscreen-stage");
   const titleEl = $("fs-song-title");
   const indexEl = $("fs-verse-index");
   const lyricsEl = $("fs-lyrics-text");
   const nextEl = $("fs-next-preview");
 
+  stage.classList.add("fs-showing-verse");
   titleEl.innerText = song.title;
   indexEl.innerText = `בית ${verseIdx + 1} מתוך ${song.verses.length}`;
 
+  lyricsEl.classList.remove("fs-title-slide");
   lyricsEl.style.fontSize = `${fsSongSizes.verse}px`;
   lyricsEl.style.color = "var(--stage-text-color)";
   lyricsEl.setAttribute("dir", textDirection(verse.text));
   if (verseHasWords(verse)) {
     renderStageWords();
   } else {
+    fsWordCache.key = null;
     lyricsEl.innerText = stageVerseLines(verse).join("\n");
   }
 
@@ -636,7 +674,9 @@ function advanceLiveStageVerse(direction: number): void {
 function closeFullscreenStage(): void {
   flushStageSessionTelemetry(false);
   const stage = $("fullscreen-stage");
+  clearStageTheme(stage);
   stage.classList.remove("active", "fs-video", "fs-card-active");
+  $("fs-lyrics-text").classList.remove("fs-title-slide");
   $("fs-card-stage").hidden = true;
   const audio = $("fs-audio");
   audio.pause();
