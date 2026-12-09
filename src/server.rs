@@ -20,8 +20,8 @@ use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
     artist_search, audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics,
-    jobs, karaoke_search, pptx, sample, slides, storage, telemetry, ui_settings, video, vocals,
-    youtube,
+    jobs, karaoke_search, pitch, pptx, sample, slides, storage, telemetry, ui_settings, video,
+    vocals, youtube,
 };
 
 /// The page and its styles
@@ -278,12 +278,22 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
 
     let res = tokio::task::spawn_blocking(move || -> std::io::Result<(Song, bool)> {
         let mut song = Song::from_dict(data);
-        let existed_before = !song.id.is_empty() && storage::get_song(&song.id).is_some();
+        let existing_before = if !song.id.is_empty() {
+            storage::get_song(&song.id)
+        } else {
+            None
+        };
+        let existed_before = existing_before.is_some();
+        let old_pitch = existing_before
+            .as_ref()
+            .map(Song::pitch_semitones)
+            .unwrap_or(0);
         let singer_replaced = if transcript.is_none() && !song.id.is_empty() {
             if let Some(new_hash) = &uploaded_singer_hash {
-                let old_hash = storage::get_song(&song.id)
-                    .and_then(|s| s.singer_path)
-                    .and_then(|p| auto_timing::sha256_file(Path::new(&p)).ok())
+                let old_hash = existing_before
+                    .as_ref()
+                    .and_then(|s| s.singer_path.as_ref())
+                    .and_then(|p| auto_timing::sha256_file(Path::new(p)).ok())
                     .or_else(|| {
                         storage::read_transcript(&song.id).and_then(|t| {
                             t.get("singer_sha256")
@@ -300,6 +310,7 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         };
         let plan = plan_audio(&mut song, &mut audio, &mut singer, &request)
             .map_err(std::io::Error::other)?;
+        let audio_written = audio.as_ref().is_some_and(|(b, _)| !b.is_empty());
         // Attach filenames for any newly uploaded hida images before saving song.json
         let mut hida_files_to_write: Vec<(String, Vec<u8>)> = Vec::new();
         for (field_name, bytes) in hida_images {
@@ -363,6 +374,23 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
             FullAudio::Keep => plan.had_full,
         };
         saved.has_full_audio = Some(has_full);
+        let new_pitch = saved.pitch_semitones();
+        let needs_pitch_sync = if new_pitch == 0 {
+            old_pitch != 0
+                || saved.pitched_audio_path.is_some()
+                || saved.pitched_video_path.is_some()
+        } else {
+            audio_written
+                || old_pitch != new_pitch
+                || (saved.is_video() && saved.pitched_video_path.is_none())
+                || (!saved.is_video() && saved.has_audio() && saved.pitched_audio_path.is_none())
+        };
+        if needs_pitch_sync {
+            sync_pitched_media(&saved.id, new_pitch).map_err(std::io::Error::other)?;
+            if let Some(refreshed) = storage::get_song(&saved.id) {
+                saved = refreshed;
+            }
+        }
         if let Some(png) = &background_png {
             storage::save_background(&saved.id, png)?;
         }
@@ -800,12 +828,131 @@ async fn file_response(
 }
 
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, |s| &s.audio_path, "audio/mpeg", true, &headers).await
+    song_recording_path(
+        &id,
+        Song::effective_audio_file,
+        "audio/mpeg",
+        true,
+        &headers,
+    )
+    .await
 }
 
 /// The karaoke audio before it was cut to the sung part (for recording the singer version again, longer)
 async fn song_full_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     song_recording(&id, |s| &s.full_audio_path, "audio/mpeg", false, &headers).await
+}
+
+/// Regenerates (or deletes, when `semitones == 0`) the song's pitch-shifted karaoke audio or video copy from its
+/// unshifted original.
+fn sync_pitched_media(song_id: &str, semitones: i32) -> Result<(), String> {
+    let semitones = pitch::clamp_semitones(semitones);
+    if semitones == 0 {
+        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let Some(song) = storage::get_song(song_id) else {
+        return Err("השיר לא נמצא".into());
+    };
+    if let Some(video_path) = song.imported_video_path() {
+        let tmp = storage::pitched_video_temp_path(song_id);
+        let res = pitch::shift_video_audio_mp4(&video_path, &tmp, semitones);
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("שינוי הטון של הסרטון נכשל: {}", e));
+        }
+        storage::set_pitched_video_from_temp(song_id, Some(&tmp)).map_err(|e| e.to_string())?;
+        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+    } else if let Some(audio_path) = song.audio_file() {
+        let mp3 = pitch::shift_audio_to_mp3(&audio_path, semitones, 192)
+            .map_err(|e| format!("שינוי הטון של השמע נכשל: {}", e))?;
+        storage::set_pitched_audio(song_id, Some(&mp3)).map_err(|e| e.to_string())?;
+        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+    } else {
+        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Sets the karaoke key shift (`pitch_semitones` in -6..=6, or null/0 for original pitch) for a saved song (works
+/// for two-versions karaoke, vocal-removed singer-only karaoke, and imported karaoke videos).
+async fn set_song_pitch(
+    UrlPath(id): UrlPath<String>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    let body = parse_body(&body)?;
+    let semitones = match body.get("pitch_semitones") {
+        Some(Value::Null) => 0,
+        Some(v) => match v
+            .as_i64()
+            .filter(|n| *n >= pitch::MIN_SEMITONES as i64 && *n <= pitch::MAX_SEMITONES as i64)
+        {
+            Some(n) => n as i32,
+            None => {
+                return Err(bad_request(format!(
+                    "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
+                    pitch::MIN_SEMITONES,
+                    pitch::MAX_SEMITONES
+                )))
+            }
+        },
+        None => return Err(unprocessable("Field required: pitch_semitones")),
+    };
+    let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
+    if !song.has_audio() && !song.is_video() {
+        return Err(bad_request("לשיר אין גרסת קריוקי שניתן לשנות לה טון"));
+    }
+    let updated = tokio::task::spawn_blocking(move || -> Result<Option<Song>, String> {
+        sync_pitched_media(&id, semitones)?;
+        storage::set_pitch_semitones(&id, semitones).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(internal)?;
+    match updated {
+        Some(song) => Ok(Json(song.to_value())),
+        None => Err(not_found("Song not found")),
+    }
+}
+
+/// Pitch-shifts an uploaded audio file in memory and returns MP3 bytes (used for studio preview before an unsaved
+/// song — e.g. a karaoke video being converted — is persisted to disk).
+async fn audio_pitch_shift(multipart: Multipart) -> ApiResult<Response> {
+    let mut form = read_form(multipart, &["audio"]).await?;
+    let Some((bytes, ext)) = form.audio("audio") else {
+        return Err(bad_request("לא נשלח קובץ שמע"));
+    };
+    let semitones = form
+        .text("semitones")
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|n| (pitch::MIN_SEMITONES..=pitch::MAX_SEMITONES).contains(n))
+        .ok_or_else(|| {
+            bad_request(format!(
+                "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
+                pitch::MIN_SEMITONES,
+                pitch::MAX_SEMITONES
+            ))
+        })?;
+    let mp3 = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let work = tempfile::Builder::new()
+            .prefix("singalong-pitch-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let path = work.path().join(format!("audio{}", ext));
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        pitch::shift_audio_to_mp3(&path, semitones, 192)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(|e| bad_request(format!("שינוי הטון נכשל: {}", e)))?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, "audio/mpeg")
+        .body(Body::from(mp3))
+        .map_err(|e| internal(e.to_string()))
 }
 
 /// The user's correction of a song's tempo: body `{"bpm": 120.5}`, or `{"bpm": null}` for no tempo. (The tempo itself is
@@ -857,7 +1004,14 @@ async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiRes
 
 /// The imported karaoke video of a song (played in the page, so not offered as a download)
 async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, |s| &s.video_path, "video/mp4", false, &headers).await
+    song_recording_path(
+        &id,
+        Song::effective_video_file,
+        "video/mp4",
+        false,
+        &headers,
+    )
+    .await
 }
 
 /// The sound of an imported video as an MP3: the karaoke version when the song is turned into a regular one
@@ -874,6 +1028,27 @@ async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
         .header(header::CONTENT_TYPE, "audio/mpeg")
         .body(Body::from(mp3))
         .map_err(|e| internal(e.to_string()))
+}
+
+async fn song_recording_path(
+    id: &str,
+    path_of: fn(&Song) -> Option<PathBuf>,
+    media_type: &str,
+    as_download: bool,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
+    let song = storage::get_song(id);
+    let Some(path) = song.as_ref().and_then(path_of) else {
+        return Err(not_found("Audio file not found"));
+    };
+    if !path.exists() {
+        return Err(not_found("Audio file missing on disk"));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|_| as_download);
+    file_response(&path, media_type, name.as_deref(), headers).await
 }
 
 async fn song_recording(
@@ -2702,6 +2877,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/songs/{id}/video", get(song_video))
         .route("/api/songs/{id}/video-audio", get(song_video_audio))
         .route("/api/songs/{id}/bpm", put(set_song_bpm))
+        .route("/api/songs/{id}/pitch", put(set_song_pitch))
         .route("/api/songs/{id}/lrc", get(song_lrc))
         .route("/api/songs/{id}/background", get(song_background))
         .route(
@@ -2720,6 +2896,7 @@ pub fn router(extra: Option<Router>) -> Router {
         )
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
+        .route("/api/audio/pitch-shift", post(audio_pitch_shift))
         .route("/api/find-artists", get(find_artists))
         .route("/api/ai/find-lyrics", post(ai_find_lyrics))
         .route("/api/ai/find-karaoke", post(ai_find_karaoke))

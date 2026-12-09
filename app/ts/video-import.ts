@@ -3,11 +3,13 @@ import { clearImportArtistSuggestions } from "./artist-picker.ts";
 import { $ } from "./dom.ts";
 import { loadSongs } from "./library.ts";
 import { switchTab } from "./navigation.ts";
+import { clampPitchSemitones } from "./pitch.ts";
 import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
 import { renderStudioHidot } from "./studio-hidot.ts";
 import { resetStudioHistory } from "./studio-history.ts";
+import { applyPitchNow, updatePitchUi } from "./studio-pitch.ts";
 import { flushSongSave, resetStudio, setSongSaveStatus } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
@@ -176,6 +178,7 @@ export async function editVideoSongDetails(song: Song): Promise<void> {
       source: "video",
       duration: song.duration,
       youtube_url: song.youtube_url || undefined,
+      pitch_semitones: clampPitchSemitones(song.pitch_semitones) || undefined,
       verses: [],
     }),
   );
@@ -224,6 +227,11 @@ export async function convertVideoSong(song: Song): Promise<void> {
   $("song-artist").value = song.artist || "";
   $("karaoke-url").value = song.youtube_url || "";
   setKaraoke(file, song.youtube_url || null);
+  studio.pitchSemitones = clampPitchSemitones(song.pitch_semitones);
+  updatePitchUi();
+  if (studio.pitchSemitones !== 0) {
+    void applyPitchNow();
+  }
   updateAiLyricsButton();
   updateConvertBanner();
   setSongSaveStatus("converting");

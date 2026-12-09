@@ -121,6 +121,8 @@ export interface Song {
   has_transcript?: boolean;
   has_video?: boolean;
   audio_filename?: string;
+  /** karaoke pitch shift in semitones (-6..=6); absent or 0 = original key */
+  pitch_semitones?: number;
 }
 
 export interface Performance {

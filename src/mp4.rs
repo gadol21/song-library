@@ -542,6 +542,45 @@ pub fn merge_streams(files: &[std::path::PathBuf], target: &Path) -> Result<(), 
     write_movie(target, &tracks)
 }
 
+/// Copy the video track of `src` as is (no re-encoding) and pair it with `new_audio` in `target`.
+/// Any initial empty-edit offset on the original audio track is preserved so sound and picture stay in sync.
+pub fn replace_audio_track(
+    src: &Path,
+    target: &Path,
+    mut new_audio: OutTrack,
+) -> Result<(), String> {
+    let movie = read_movie(src).map_err(|e| format!("{}: {}", src.display(), e))?;
+    let video_track = movie
+        .tracks
+        .iter()
+        .find(|t| t.is_video())
+        .ok_or("no video track in MP4")?;
+    let video = copy_track(src, &movie, video_track)?;
+    if let Some(orig_audio) = movie.tracks.iter().find(|t| t.is_audio()) {
+        let leading_empty: Vec<(u64, i64)> = orig_audio
+            .edits
+            .iter()
+            .take_while(|(_, media_time)| *media_time < 0)
+            .map(|(dur, media_time)| {
+                (
+                    if movie.timescale > 0 {
+                        rescale(*dur, movie.timescale, MOVIE_TIMESCALE)
+                    } else {
+                        *dur
+                    },
+                    *media_time,
+                )
+            })
+            .collect();
+        if !leading_empty.is_empty() {
+            let mut edits = leading_empty;
+            edits.extend(new_audio.edits);
+            new_audio.edits = edits;
+        }
+    }
+    write_movie(target, &[video, new_audio])
+}
+
 // ---------------------------------------------------------------- writing
 
 pub struct OutTrack {

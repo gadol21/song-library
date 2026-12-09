@@ -2406,7 +2406,7 @@ pub fn generate_presentation_items(
             }
         };
         let theme = base_theme.for_song(song);
-        if let Some(video) = song.imported_video_path() {
+        if let Some(video) = song.effective_video_file() {
             slides.extend(video_song_slides(
                 song,
                 &video,
@@ -2424,7 +2424,7 @@ pub fn generate_presentation_items(
         // Check audio + timing before building slides: with `word_animation` on, a timed song with audio runs on one
         // bookmark-driven slide (after an optional title slide) so word fills wipe smoothly with zero audio drift.
         let audio = song
-            .audio_file()
+            .effective_audio_file()
             .and_then(|p| powerpoint_audio(&p).map(|(ext, data)| (p, ext, data)));
         if let Some((audio_path, ext, data)) = audio {
             let plan = slide_durations(song, audio_duration(song, &audio_path));

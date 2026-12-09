@@ -1490,6 +1490,81 @@ main {
   margin-top: 0.45rem;
 }
 
+/* Shifting the karaoke key (pitch) up or down in semitones */
+.pitch-box {
+  margin-top: 0.75rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+
+.pitch-box[hidden],
+#btn-pitch-reset[hidden],
+#btn-video-pitch-reset[hidden] {
+  display: none;
+}
+
+.pitch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.pitch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.pitch-head .derive-status {
+  margin-top: 0;
+  text-align: end;
+}
+
+.pitch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pitch-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pitch-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.6rem;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pitch-value.is-shifted {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.pitch-box .audio-option-help {
+  display: block;
+  margin-top: 0.45rem;
+}
+
 /* Recording the singer version while the karaoke version plays */
 .record-row {
   display: flex;
@@ -6435,6 +6510,13 @@ body.picking-color * {
   color: var(--focus);
   border-color: var(--border-strong);
   background: var(--fill);
+}
+
+.chip-pitch {
+  color: var(--primary);
+  border-color: var(--border-strong);
+  background: var(--fill);
+  font-weight: 600;
 }
 
 .segmented-control {

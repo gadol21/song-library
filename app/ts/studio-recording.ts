@@ -243,7 +243,7 @@ export function isRecording(): boolean {
 function desiredPreviewKaraokeSrc(): string {
   if (studio.karaokeFile) return $("studio-audio").src;
   if (studio.song && studio.song.has_audio) {
-    const which = studio.song.has_full_audio && !studio.song.audio_trim_start ? "audio-full" : "audio";
+    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && studio.pitchSemitones === 0 ? "audio-full" : "audio";
     return `/api/songs/${encodeURIComponent(studio.song.id)}/${which}?v=${Math.floor(studio.song.updated_at || 0)}`;
   }
   return $("studio-audio").src;
@@ -446,11 +446,21 @@ function setButton(recording: boolean): void {
 /** The karaoke version as bytes: the file in memory, else the one saved with the song (its full length one when the saved
  * one was cut to an earlier recording, so a longer recording is possible) */
 async function karaokeBytes(): Promise<ArrayBuffer> {
-  if (studio.karaokeFile) return await studio.karaokeFile.arrayBuffer();
+  if (studio.karaokeFile) {
+    // During video conversion with a live pitch preview, #studio-audio holds the pitch-shifted blob URL
+    const currentSrc = $("studio-audio").src;
+    if (studio.pitchSemitones !== 0 && currentSrc) {
+      const res = await fetch(currentSrc, { cache: "no-store" });
+      if (res.ok) return await res.arrayBuffer();
+    }
+    return await studio.karaokeFile.arrayBuffer();
+  }
   if (studio.song && studio.song.has_audio) {
-    // A saved song whose start was cut has its verse times on the cut audio, so the full one does not fit it
-    const which = studio.song.has_full_audio && !studio.song.audio_trim_start ? "audio-full" : "audio";
-    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/${which}`, { cache: "no-store" });
+    // A saved song whose start was cut has its verse times on the cut audio; a pitched song uses /audio (which serves the shifted copy)
+    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && studio.pitchSemitones === 0 ? "audio-full" : "audio";
+    const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/${which}?v=${Math.floor(studio.song.updated_at || 0)}`, {
+      cache: "no-store",
+    });
     if (res.ok) return await res.arrayBuffer();
   }
   throw new Error("לא ניתן לקרוא את גרסת הקריוקי");

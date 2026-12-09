@@ -11,6 +11,7 @@ import { updateAiLyricsButton, updateTimingSourceUi } from "./studio-ai.ts";
 import { syncStudioAudioForMode, updateAudioUi } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { renderStudioHidot } from "./studio-hidot.ts";
+import { schedulePitchApply } from "./studio-pitch.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -36,6 +37,7 @@ export interface StudioSnapshot {
   activeTimingSource: TimingSource | null;
   audioMode: AudioMode;
   cut: { from: number; to: number | null };
+  pitchSemitones: number;
   theme: SongTheme;
   colors: Record<ColorKey, string | null>;
   textBg: string | null;
@@ -65,6 +67,7 @@ function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
     activeTimingSource: s.activeTimingSource,
     audioMode: s.audioMode,
     cut: { from: s.cut.from, to: s.cut.to },
+    pitchSemitones: s.pitchSemitones,
     theme: s.theme,
     colors: { ...s.colors },
     textBg: s.textBg,
@@ -87,7 +90,8 @@ function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
     a.textBg !== b.textBg ||
     a.brightness !== b.brightness ||
     a.cut.from !== b.cut.from ||
-    a.cut.to !== b.cut.to
+    a.cut.to !== b.cut.to ||
+    a.pitchSemitones !== b.pitchSemitones
   ) {
     return false;
   }
@@ -124,6 +128,7 @@ function captureStudioSnapshot(): StudioSnapshot {
     activeTimingSource: studio.activeTimingSource,
     audioMode: studio.audioMode,
     cut: studio.cut,
+    pitchSemitones: studio.pitchSemitones,
     theme: studio.theme,
     colors: studio.colors,
     textBg: studio.textBg,
@@ -200,6 +205,8 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   studio.audioMode = snap.audioMode;
   if (prev?.audioMode !== snap.audioMode) syncStudioAudioForMode();
   studio.cut = { from: snap.cut.from, to: snap.cut.to };
+  const pitchChanged = studio.pitchSemitones !== snap.pitchSemitones;
+  studio.pitchSemitones = snap.pitchSemitones;
   studio.theme = snap.theme;
   for (const key of COLOR_KEYS) {
     studio.colors[key] = snap.colors[key];
@@ -236,7 +243,11 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   updateLivePreview($("studio-audio").currentTime);
   void refreshTranscriptReview();
   void refreshForcedAlignmentReview();
-  scheduleSongSave();
+  if (pitchChanged) {
+    schedulePitchApply();
+  } else {
+    scheduleSongSave();
+  }
   updateStudioHistoryButtons();
 }
 

@@ -58,6 +58,9 @@ export interface DomIds {
   "btn-order-by-bpm": HTMLButtonElement;
   "btn-perf-redo": HTMLButtonElement;
   "btn-perf-undo": HTMLButtonElement;
+  "btn-pitch-down": HTMLButtonElement;
+  "btn-pitch-reset": HTMLButtonElement;
+  "btn-pitch-up": HTMLButtonElement;
   "btn-play-pause": HTMLButtonElement;
   "btn-rec-modal-cancel": HTMLButtonElement;
   "btn-rec-modal-stop": HTMLButtonElement;
@@ -83,6 +86,9 @@ export interface DomIds {
   "btn-tap-sync": HTMLButtonElement;
   "btn-theme": HTMLButtonElement;
   "btn-timing-unlock": HTMLButtonElement;
+  "btn-video-pitch-down": HTMLButtonElement;
+  "btn-video-pitch-reset": HTMLButtonElement;
+  "btn-video-pitch-up": HTMLButtonElement;
   "btn-video-to-convert": HTMLButtonElement;
   "color-settings": HTMLDivElement;
   "color-settings-hint": HTMLElement;
@@ -230,6 +236,10 @@ export interface DomIds {
   "perf-title": HTMLInputElement;
   "picker-tab-slides": HTMLButtonElement;
   "picker-tab-songs": HTMLButtonElement;
+  "pitch-box": HTMLDivElement;
+  "pitch-hint": HTMLElement;
+  "pitch-status": HTMLElement;
+  "pitch-value": HTMLSpanElement;
   "play-icon": SVGSVGElement;
   "play-text": HTMLSpanElement;
   "pptx-export-warning": HTMLDivElement;
@@ -358,5 +368,9 @@ export interface DomIds {
   "video-options-cancel": HTMLButtonElement;
   "video-options-confirm": HTMLButtonElement;
   "video-options-modal": HTMLDivElement;
+  "video-pitch-box": HTMLDivElement;
+  "video-pitch-hint": HTMLElement;
+  "video-pitch-status": HTMLElement;
+  "video-pitch-value": HTMLSpanElement;
   "video-slide-durations": HTMLDivElement;
 }

@@ -5,6 +5,7 @@ import { setupPlaybackSpeed } from "./playback-speed.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
+import { flushPendingPitch, setupAudioPitch } from "./studio-pitch.ts";
 import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { setupStudioHidot } from "./studio-hidot.ts";
@@ -45,6 +46,7 @@ export function setupStudio(): void {
   setupAudioSources();
   setupSingerRecording();
   setupAudioCut();
+  setupAudioPitch();
   setupStudioHidot();
   setupVideoSongStudioConvert();
   setupStudioHistory();
@@ -156,6 +158,7 @@ export function setupStudio(): void {
 
   $("btn-save-song").addEventListener("click", () => saveCurrentSong(true));
   $("btn-studio-reset").addEventListener("click", async () => {
+    await flushPendingPitch();
     await flushSongSave();
     resetStudio();
   });

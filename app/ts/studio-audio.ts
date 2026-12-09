@@ -7,6 +7,7 @@ import { studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { clearCut, cutToSave, updateCutUi } from "./studio-cut.ts";
 import { recordStudioChange } from "./studio-history.ts";
+import { resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -52,8 +53,8 @@ export function resetStudioAudioPlayer(): void {
   setStudioAudioSrc("", "none");
 }
 
-export function loadStudioAudioFromUrl(url: string, track: "karaoke" | "singer"): void {
-  setStudioAudioSrc(url, track);
+export function loadStudioAudioFromUrl(url: string, track: "karaoke" | "singer", isObjectUrl = false): void {
+  setStudioAudioSrc(url, track, isObjectUrl);
 }
 
 export function studioHasKaraoke(): boolean {
@@ -168,6 +169,7 @@ export function updateAudioUi(): void {
   }
   updateRecordingUi();
   updateCutUi();
+  updatePitchUi();
   updateTimingHint();
   updateTimingLock();
 }
@@ -205,6 +207,8 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.karaokeStale = false;
   studio.recordingTrimApplied = null;
   if (!derived) {
+    studio.pitchSemitones = 0;
+    resetPitchState();
     clearCut();
     clearTimingVersions();
     requireTiming();
@@ -401,6 +405,7 @@ async function deriveKaraoke(): Promise<void> {
   const status = $("derive-status");
   studio.deriveBusy = true;
   button.disabled = true;
+  updatePitchUi();
   $("derive-progress").hidden = false;
   status.className = "derive-status";
   status.textContent = "מתחיל...";

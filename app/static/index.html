@@ -19,6 +19,7 @@
       <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5Z"/></symbol>
       <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
@@ -591,6 +592,29 @@
           </div>
           <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך כאן את שם השיר, האמן והחידות לקהל.</p>
           <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
+
+          <!-- Pitch shift (key transposition) for imported karaoke video -->
+          <div class="pitch-box" id="video-pitch-box">
+            <div class="pitch-head">
+              <span class="pitch-title"><svg class="icon"><use href="#i-music"/></svg><span>שינוי טון (סולם) הקריוקי</span></span>
+              <small class="derive-status" id="video-pitch-status"></small>
+            </div>
+            <div class="pitch-row">
+              <div class="pitch-stepper" role="group" aria-label="שינוי טון סרטון הקריוקי">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-video-pitch-down" title="הנמך את הטון בחצי טון">
+                  <svg class="icon"><use href="#i-minus"/></svg><span>הנמך</span>
+                </button>
+                <span class="pitch-value" id="video-pitch-value" dir="ltr">מקורי</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-video-pitch-up" title="העלה את הטון בחצי טון">
+                  <svg class="icon"><use href="#i-plus"/></svg><span>העלה</span>
+                </button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-video-pitch-reset" hidden>
+                <svg class="icon"><use href="#i-restart"/></svg><span>איפוס למקורי</span>
+              </button>
+            </div>
+            <small class="audio-option-help" id="video-pitch-hint">הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב. השינוי חל גם בהופעה, במצגת ובייצוא וידאו.</small>
+          </div>
         </div>
 
         <!-- Timing & live preview -->
@@ -690,6 +714,29 @@
               </button>
             </div>
             <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
+          </div>
+
+          <!-- Pitch shift (key transposition) for the karaoke version (two-versions & vocal-removed singer-only) -->
+          <div class="pitch-box" id="pitch-box" hidden>
+            <div class="pitch-head">
+              <span class="pitch-title"><svg class="icon"><use href="#i-music"/></svg><span>שינוי טון (סולם) הקריוקי</span></span>
+              <small class="derive-status" id="pitch-status"></small>
+            </div>
+            <div class="pitch-row">
+              <div class="pitch-stepper" role="group" aria-label="שינוי טון הקריוקי">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-pitch-down" title="הנמך את הטון בחצי טון">
+                  <svg class="icon"><use href="#i-minus"/></svg><span>הנמך</span>
+                </button>
+                <span class="pitch-value" id="pitch-value" dir="ltr">מקורי</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-pitch-up" title="העלה את הטון בחצי טון">
+                  <svg class="icon"><use href="#i-plus"/></svg><span>העלה</span>
+                </button>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-pitch-reset" hidden>
+                <svg class="icon"><use href="#i-restart"/></svg><span>איפוס למקורי</span>
+              </button>
+            </div>
+            <small class="audio-option-help" id="pitch-hint">הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב או את תזמון המילים.</small>
           </div>
 
           <!-- Live Stage Mini-Preview -->
