@@ -11,7 +11,16 @@ import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { setupStudioHidot } from "./studio-hidot.ts";
 import { recordStudioChange, setupStudioHistory, syncStudioHistoryPresent } from "./studio-history.ts";
-import { flushSongSave, resetStudio, saveCurrentSong, scheduleSongSave, setSongSaveStatus, setupVideoSongStudioConvert } from "./studio-song.ts";
+import {
+  deleteCurrentSong,
+  flushSongSave,
+  resetStudio,
+  saveCurrentSong,
+  scheduleSongSave,
+  setSongSaveStatus,
+  setupVideoSongStudioConvert,
+  updateStudioDeleteUi,
+} from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import { flushStudioSessionTelemetry, noteManualVerseEdit, noteManualWordEdit, noteVerseCleared } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
@@ -159,6 +168,7 @@ export function setupStudio(): void {
 
   $("btn-studio-back-perf").addEventListener("click", () => switchTab("setlist"));
   $("btn-save-song").addEventListener("click", () => saveCurrentSong(true));
+  $("btn-delete-song").addEventListener("click", () => void deleteCurrentSong());
   $("btn-studio-reset").addEventListener("click", async () => {
     await flushPendingPitch();
     await flushSongSave();
@@ -185,6 +195,7 @@ export function setupStudio(): void {
     flushStudioSessionTelemetry(true);
   });
   setSongSaveStatus("new");
+  updateStudioDeleteUi();
 }
 
 // The custom file pickers show the chosen file's name (or their prompt when there is none)

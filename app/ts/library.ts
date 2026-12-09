@@ -9,9 +9,9 @@ import { openPreviewModal } from "./preview-modal.ts";
 import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
-import { app } from "./state.ts";
+import { app, studio } from "./state.ts";
 import { flushPendingPitch } from "./studio-pitch.ts";
-import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
+import { flushSongSave, loadSongIntoStudio, resetStudio } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
 import { convertVideoSong } from "./video-import.ts";
@@ -166,9 +166,13 @@ export function renderSongCards(songs: Song[]): void {
 async function deleteSong(songId: string, songTitle: string): Promise<void> {
   if (!confirm(`האם אתה בטוח שברצונך למחוק את השיר "${songTitle}"?`)) return;
   try {
-    await fetch(`/api/songs/${songId}`, { method: "DELETE" });
+    const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (studio.song?.id === songId) {
+      resetStudio();
+    }
     showToast("השיר נמחק בהצלחה", "success");
-    loadSongs();
+    await loadSongs();
   } catch (err) {
     showToast("שגיאה במחיקת השיר", "error");
   }
