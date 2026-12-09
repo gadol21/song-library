@@ -6920,6 +6920,56 @@ body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
   white-space: nowrap;
 }
 
+.row-hida-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.row-hida-add-btn:hover {
+  color: var(--text);
+  border-color: var(--focus);
+  border-style: solid;
+}
+
+.row-hida-add-btn .icon {
+  width: 0.85em;
+  height: 0.85em;
+}
+
+/* Quick New Hida Modal */
+.qh-modal {
+  max-width: 680px;
+  width: min(94vw, 680px);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.qh-modal .modal-header {
+  margin-bottom: 0.75rem;
+}
+
+.qh-diff-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.qh-diff-row .form-label {
+  margin-bottom: 0;
+}
+
+.qh-modal .hida-mini-previews {
+  margin-top: 0.75rem;
+}
+
 .queue-link-seam {
   display: flex;
   justify-content: center;

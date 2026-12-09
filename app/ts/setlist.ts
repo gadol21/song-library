@@ -7,7 +7,8 @@ import { setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
-import { hidaSummaryText, resolveHida } from "./hidot.ts";
+import { openNewHidaModal } from "./hida-modal.ts";
+import { defaultHidaDifficultyForPerf, hidaSummaryText, resolveHida } from "./hidot.ts";
 import { UndoHistory, matchHistoryShortcut } from "./history.ts";
 import { html, setHtml } from "./html.ts";
 import {
@@ -549,10 +550,12 @@ export function currentSetlistPlan(): { items: PerformanceItem[]; hidaLevel: Hid
   return { items: structuredClone(currentItems()), hidaLevel: currentHidaLevel() };
 }
 
+const ADD_HIDA_OPTION_VALUE = "__add__";
+
 function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: "song" }>, perfLevel: HidaLevel) {
   const hidot = song.hidot || [];
   if (hidot.length === 0) {
-    return html`<span class="row-hida-empty" title="אפשר להוסיף חידות לשיר באולפן">אין חידות</span>`;
+    return html`<button type="button" class="btn btn-ghost btn-sm row-hida-add-btn" title="הוסף חידה ראשונה לשיר זה" aria-label="הוסף חידה לשיר ${song.title}">${icon("plus")}<span>הוסף חידה</span></button>`;
   }
   const mode = item.hida_mode || "inherit";
   const hasSpecific = mode === "specific" && !!item.hida_id && hidot.some((h) => h.id === item.hida_id);
@@ -571,6 +574,7 @@ function buildHidaSelectHtml(song: Song, item: Extract<PerformanceItem, { type: 
     <option value="inherit"${currentVal === "inherit" ? " selected" : ""}>${inheritLabel}</option>
     <option value="none"${currentVal === "none" ? " selected" : ""}>ללא חידה</option>
     ${hidot.map((h) => html`<option value="id:${h.id}"${currentVal === `id:${h.id}` ? " selected" : ""}>${hidaSummaryText(h, 34)}</option>`)}
+    <option value="${ADD_HIDA_OPTION_VALUE}">+ הוסף חידה חדשה…</option>
   </select>`;
 }
 
@@ -694,10 +698,28 @@ export function renderSetlistQueue(): void {
         `,
         );
         setupBpmBadge(row, song);
+        const openCreateHida = () => {
+          openNewHidaModal(song, defaultHidaDifficultyForPerf(perfLevel), (_saved, newHida) => {
+            it.hida_mode = "specific";
+            it.hida_id = newHida.id;
+            changed();
+          });
+        };
+        const hidaAddBtn = row.querySelector<HTMLButtonElement>(".row-hida-add-btn");
+        if (hidaAddBtn) {
+          hidaAddBtn.addEventListener("click", openCreateHida);
+        }
         const hidaSelect = row.querySelector<HTMLSelectElement>(".row-hida-select");
         if (hidaSelect) {
+          let prevVal = hidaSelect.value;
           hidaSelect.addEventListener("change", () => {
             const val = hidaSelect.value;
+            if (val === ADD_HIDA_OPTION_VALUE) {
+              hidaSelect.value = prevVal;
+              openCreateHida();
+              return;
+            }
+            prevVal = val;
             if (val === "inherit") {
               delete it.hida_mode;
               delete it.hida_id;
