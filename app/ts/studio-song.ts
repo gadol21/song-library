@@ -8,6 +8,7 @@ import { clampPitchSemitones } from "./pitch.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
+import type { TabId } from "./state.ts";
 import { clearPendingHidaImages, renderStudioHidot } from "./studio-hidot.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import {
@@ -449,14 +450,22 @@ export async function saveCurrentSong(redirect = true, options?: { applyCut?: bo
   songSaveChain = run;
   const saved = await run;
   if (saved && redirect && sid === studioSessionId) {
+    const targetTab = studio.returnTab;
     resetStudio();
-    switchTab("library");
+    switchTab(targetTab);
   }
   return saved;
 }
 
-export function loadSongIntoStudio(song: Song & { background_text_color?: string }): void {
+function updateStudioReturnUi(): void {
+  const backBtn = document.getElementById("btn-studio-back-perf");
+  if (backBtn) backBtn.hidden = studio.returnTab !== "setlist";
+}
+
+export function loadSongIntoStudio(song: Song & { background_text_color?: string }, options?: { returnTab?: TabId }): void {
   resetStudio();
+  studio.returnTab = options?.returnTab ?? "library";
+  updateStudioReturnUi();
   studio.song = song;
   studio.videoSongMode = isVideoSong(song);
   studio.pitchSemitones = clampPitchSemitones(song.pitch_semitones);
@@ -525,6 +534,8 @@ export function resetStudio(): void {
   cancelAutoBackground();
   resetPitchState();
   studio.song = null;
+  studio.returnTab = "library";
+  updateStudioReturnUi();
   studio.convertingVideoSong = false;
   studio.videoSongMode = false;
   studio.pitchSemitones = 0;

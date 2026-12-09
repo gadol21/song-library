@@ -24,6 +24,8 @@ export interface StudioBackground {
 export const studio = {
   /** The song being edited (null: a new one) */
   song: null as Song | null,
+  /** Which tab to return to after saving or clicking back (e.g. "setlist" when opened from a performance) */
+  returnTab: "library" as TabId,
   verses: [] as Verse[],
   nextUntimedIndex: 0,
   /** Tapping words: the verse being tapped and the index of the word the next tap sets (null: the next tap starts a verse) */

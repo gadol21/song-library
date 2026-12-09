@@ -1,6 +1,7 @@
 import { $, setIcon } from "./dom.ts";
 import { askVideoOptions, exportSongVideo } from "./exports.ts";
 import { formatTime } from "./format.ts";
+import { switchTab } from "./navigation.ts";
 import { setupPlaybackSpeed } from "./playback-speed.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
@@ -156,6 +157,7 @@ export function setupStudio(): void {
     showToast("התזמונים אופסו", "info");
   });
 
+  $("btn-studio-back-perf").addEventListener("click", () => switchTab("setlist"));
   $("btn-save-song").addEventListener("click", () => saveCurrentSong(true));
   $("btn-studio-reset").addEventListener("click", async () => {
     await flushPendingPitch();

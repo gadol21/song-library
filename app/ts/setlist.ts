@@ -39,6 +39,8 @@ import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
 import { launchFullscreenFromSetlist } from "./stage.ts";
 import { app, perfState } from "./state.ts";
+import { flushPendingPitch } from "./studio-pitch.ts";
+import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { CustomSlide, HidaLevel, Performance, PerformanceItem, Song } from "./types.ts";
 
@@ -497,6 +499,14 @@ function resetPerformance(): void {
 
 const videoBadge = html`<span class="card-badge small" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון</span>`;
 
+async function editSongFromSetlist(song: Song): Promise<void> {
+  await flushPerformanceSave();
+  await flushPendingPitch();
+  await flushSongSave();
+  const latest = app.songs.find((s) => s.id === song.id) || song;
+  loadSongIntoStudio(latest, { returnTab: "setlist" });
+}
+
 export function renderSetlistAvailableSongs(): void {
   const container = document.getElementById("setlist-available-songs");
   if (!container) return;
@@ -524,6 +534,7 @@ export function renderSetlistAvailableSongs(): void {
         ${songTimingErrorChip(song)}
         ${bpmBadgeHtml(song)}
         ${isAdded ? html`<span class="row-status">${icon("check")} ${addedCount > 1 ? `${addedCount} פעמים` : "ברשימה"}</span>` : ""}
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-song" title="${isVideoSong(song) ? "ערוך פרטים וחידות באולפן" : "ערוך שיר באולפן"}" aria-label="ערוך את השיר ${song.title}">${icon("edit")}</button>
         <button class="btn btn-secondary btn-sm btn-add-to-set" title="${isAdded ? "הוסף שוב להופעה" : "הוסף להופעה"}">
           ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
         </button>
@@ -532,6 +543,7 @@ export function renderSetlistAvailableSongs(): void {
     );
 
     setupBpmBadge(item, song);
+    $one(".btn-edit-song", item).addEventListener("click", () => void editSongFromSetlist(song));
     $one(".btn-add-to-set", item).onclick = () => {
       currentItems().push({ type: "song", song_id: song.id });
       syncSongIdsFromItems();
@@ -703,11 +715,13 @@ export function renderSetlistQueue(): void {
           <div class="row-actions">
             ${songTimingErrorChip(song)}
             ${bpmBadgeHtml(song)}
+            <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-song" title="${isVideoSong(song) ? "ערוך פרטים וחידות באולפן" : "ערוך שיר באולפן"}" aria-label="ערוך את השיר ${song.title}">${icon("edit")}</button>
             <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
           </div>
         `,
         );
         setupBpmBadge(row, song);
+        $one(".btn-edit-song", row).addEventListener("click", () => void editSongFromSetlist(song));
         const openCreateHida = () => {
           openNewHidaModal(song, defaultHidaDifficultyForPerf(perfLevel), (_saved, newHida) => {
             it.hida_mode = "specific";
