@@ -1,4 +1,5 @@
-import type { ColorKey, Song, SongColors } from "./types.ts";
+import { songTheme } from "./songs.ts";
+import type { ColorKey, Song, SongColors, SongTheme } from "./types.ts";
 
 // Colors of a song as it is shown and exported.
 
@@ -110,4 +111,61 @@ export function effectiveBrightness(colors: SongColors, brightness: number | nul
 /** Whether a picture made for text of `madeFor` no longer suits the text color now */
 export function backgroundIsStale(madeFor: string | null | undefined, textColor: string): boolean {
   return !!madeFor && madeFor.toLowerCase() !== textColor.toLowerCase();
+}
+
+export interface StageAppearance {
+  theme: SongTheme;
+  bg: string;
+  text: string;
+  title: string;
+  glow: string;
+  light: string;
+  stage: string;
+  highlight: string;
+  textBg: string | null;
+  lightText: boolean;
+  backgroundUrl: string | null;
+}
+
+/** Resolve a song's complete stage styling (theme, colors, spotlight brightness, highlight, text box, AI background URL) */
+export function resolveStageAppearance(
+  song: Pick<
+    Song,
+    | "id"
+    | "theme"
+    | "bg_color"
+    | "text_color"
+    | "title_color"
+    | "glow_color"
+    | "light_color"
+    | "highlight_color"
+    | "text_bg_color"
+    | "stage_brightness"
+    | "has_background"
+    | "updated_at"
+  >,
+  fallback: { bg_color: string; text_color: string; title_color: string } = DEFAULT_PERF_COLORS,
+): StageAppearance {
+  const theme = songTheme(song.theme);
+  const bg = validHex(song.bg_color) || fallback.bg_color;
+  const text = validHex(song.text_color) || fallback.text_color;
+  const title = validHex(song.title_color) || fallback.title_color;
+  const lightText = colorLuminance(text) >= 0.5;
+  const brightness = validBrightness(song.stage_brightness) ?? (lightText ? 45 : 150);
+  const backgroundUrl =
+    theme === "ai" && song.has_background && song.id ? `/api/songs/${encodeURIComponent(song.id)}/background?v=${Math.floor(song.updated_at || 0)}` : null;
+
+  return {
+    theme,
+    bg,
+    text,
+    title,
+    glow: validHex(song.glow_color) || title,
+    light: validHex(song.light_color) || title,
+    stage: spotlightStageColor(bg, brightness),
+    highlight: songHighlightColor(song, text),
+    textBg: validHex(song.text_bg_color),
+    lightText,
+    backgroundUrl,
+  };
 }
