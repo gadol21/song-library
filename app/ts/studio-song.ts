@@ -339,6 +339,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
     if (sessionId !== studioSessionId) return saved;
 
     studio.song = saved;
+    updateStudioDeleteUi();
     if (sentHidaImages.size > 0) {
       let updatedHidot = false;
       for (const [key, file] of sentHidaImages.entries()) {
@@ -462,11 +463,46 @@ function updateStudioReturnUi(): void {
   if (backBtn) backBtn.hidden = studio.returnTab !== "setlist";
 }
 
+export function updateStudioDeleteUi(): void {
+  const deleteBtn = document.getElementById("btn-delete-song");
+  if (deleteBtn) deleteBtn.hidden = !studio.song;
+}
+
+export async function deleteCurrentSong(): Promise<void> {
+  if (!studio.song) return;
+  const title = $("song-title").value.trim() || studio.song.title || "ללא שם";
+  if (!confirm(`האם אתה בטוח שברצונך למחוק את השיר "${title}"?`)) return;
+
+  const songId = studio.song.id;
+  const targetTab = studio.returnTab;
+  const sid = studioSessionId;
+  const deleteBtn = $("btn-delete-song");
+  deleteBtn.disabled = true;
+  cancelPendingSongSave();
+  cancelPendingPitchTimer();
+  try {
+    await songSaveChain.catch(() => null);
+    if (sid !== studioSessionId) return;
+    const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה במחיקת השיר"));
+    app.songs = app.songs.filter((s) => s.id !== songId);
+    resetStudio();
+    showToast("השיר נמחק בהצלחה", "success");
+    switchTab(targetTab);
+  } catch (err) {
+    showToast(err instanceof Error && err.message ? err.message : "שגיאה במחיקת השיר", "error");
+    console.error(err);
+  } finally {
+    deleteBtn.disabled = false;
+  }
+}
+
 export function loadSongIntoStudio(song: Song & { background_text_color?: string }, options?: { returnTab?: TabId }): void {
   resetStudio();
   studio.returnTab = options?.returnTab ?? "library";
   updateStudioReturnUi();
   studio.song = song;
+  updateStudioDeleteUi();
   studio.videoSongMode = isVideoSong(song);
   studio.pitchSemitones = clampPitchSemitones(song.pitch_semitones);
   studio.hidot = JSON.parse(JSON.stringify(song.hidot || []));
@@ -534,6 +570,7 @@ export function resetStudio(): void {
   cancelAutoBackground();
   resetPitchState();
   studio.song = null;
+  updateStudioDeleteUi();
   studio.returnTab = "library";
   updateStudioReturnUi();
   studio.convertingVideoSong = false;

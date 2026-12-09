@@ -10,7 +10,7 @@ import { setKaraoke, showSourceTab } from "./studio-audio.ts";
 import { renderStudioHidot } from "./studio-hidot.ts";
 import { resetStudioHistory } from "./studio-history.ts";
 import { applyPitchNow, updatePitchUi } from "./studio-pitch.ts";
-import { flushSongSave, resetStudio, setSongSaveStatus } from "./studio-song.ts";
+import { flushSongSave, resetStudio, setSongSaveStatus, updateStudioDeleteUi } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
 
@@ -219,6 +219,7 @@ export async function convertVideoSong(song: Song): Promise<void> {
   await flushSongSave();
   resetStudio();
   studio.song = song; // the same name: the song saved from the studio takes the video's place
+  updateStudioDeleteUi();
   studio.convertingVideoSong = true;
   studio.hidot = JSON.parse(JSON.stringify(song.hidot || []));
   renderStudioHidot();
