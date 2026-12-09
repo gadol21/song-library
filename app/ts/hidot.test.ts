@@ -1,11 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectiveAnswerImage, hidaLabelAndBody, hidaSummaryText, resolveHida } from "./hidot.ts";
+import { defaultHidaDifficultyForPerf, effectiveAnswerImage, hidaLabelAndBody, hidaSummaryText, resolveHida } from "./hidot.ts";
 import type { Hida, Song } from "./types.ts";
 
 const easy: Hida = { id: "e1", difficulty: "easy", question: "חידה: מי שר?", answer: "תשובה: אריק" };
 const easy2: Hida = { id: "e2", difficulty: "easy", question: "באיזו שנה?", answer: "1975" };
 const hard: Hida = { id: "h1", difficulty: "hard", question: "מה המקור של הלחן?", answer: "גרמניה" };
+
+test("defaultHidaDifficultyForPerf matches hard when performance is hard, otherwise easy", () => {
+  assert.equal(defaultHidaDifficultyForPerf("hard"), "hard");
+  assert.equal(defaultHidaDifficultyForPerf("easy"), "easy");
+  assert.equal(defaultHidaDifficultyForPerf("none"), "easy");
+  assert.equal(defaultHidaDifficultyForPerf(undefined), "easy");
+});
 
 test("resolveHida picks matching difficulty with symmetric fallback", () => {
   const onlyHard: Pick<Song, "hidot"> = { hidot: [hard] };

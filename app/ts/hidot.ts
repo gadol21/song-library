@@ -1,5 +1,10 @@
 // Pure helpers for audience questions ("hidot"): resolution, fallback, label formatting, and image helpers.
-import type { Hida, HidaLevel, Song, SongHidaMode } from "./types.ts";
+import type { Hida, HidaDifficulty, HidaLevel, Song, SongHidaMode } from "./types.ts";
+
+/** Default difficulty for a newly created hida inside a performance: matches hard when performance is hard, otherwise easy. */
+export function defaultHidaDifficultyForPerf(perfLevel: HidaLevel | undefined): HidaDifficulty {
+  return perfLevel === "hard" ? "hard" : "easy";
+}
 
 /**
  * Pick which hida (if any) to show before a song given the performance's global level and this item's override.

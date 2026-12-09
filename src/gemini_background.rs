@@ -52,17 +52,19 @@ pub fn build_prompt(
     };
     let lyrics: String = lyrics.trim().chars().take(MAX_LYRICS_CHARS).collect();
     let mut prompt = format!(
-        "Create a background image for a presentation slide shown at a sing-along event, for the song \"{title}\"{by}.\n\
+        "Create an artistic, painterly background illustration for a presentation slide shown at a sing-along event, for the song \"{title}\"{by}.\n\
+\n\
+Style (unless the user's additional wishes below request a different style, such as a photograph): a rich, expressive hand-painted / digital art illustration (painterly brushstrokes, storybook or album-cover aesthetic, stylized lighting and color harmony — NOT a realistic photograph).\n\
 \n\
 The slide is a wide 16:9 landscape. The song's lyrics will be displayed on top of the image as large text in the CENTER of the slide, in the color {color} ({shade}). Because of that:\n\
-- The whole picture, the center included, must be sharp, crisp and in focus, like a clear high-resolution photograph or illustration. Do NOT blur, fog, haze or smear the center, and do not use a depth-of-field or soft-focus effect or a washed-out, faded or semi-transparent overlay there.\n\
-- Keep the central area uncluttered, with no bright or busy elements: fill it with a clear, clean, simple continuation of the scene (open sky, calm water, a smooth wall, a gentle gradient, a quiet landscape) rather than a blur.\n\
+- The whole illustration, the center included, must be crisp, clear and cleanly rendered. Do NOT blur, fog, haze or smear the center, and do not use a depth-of-field or soft-focus effect or a washed-out, faded or semi-transparent overlay there.\n\
+- Keep the central area uncluttered, with no bright or busy elements: fill it with a clear, clean, simple continuation of the painted scene (open sky, calm water, a smooth painted backdrop, a gentle gradient, a quiet landscape) rather than a blur.\n\
 - Do NOT put any text, letters, numbers, captions, signs, banners, frames, boxes or placeholder shapes in the center or anywhere else.\n\
 - The picture must contrast strongly with the {color} text: make the image overall {tone}, and especially the center. Do not use {color}, or any {avoid} tones similar to it, in the center.\n\
 - Put any richer detail, color and interest toward the edges and corners, like a vignette or frame.\n\
 - Do NOT include any logos or watermarks.\n\
 \n\
-Make it an artistic, atmospheric picture that captures the mood, theme and imagery of the song and its lyrics.\n",
+Make it an artistic, atmospheric illustration that captures the mood, theme and imagery of the song and its lyrics.\n",
         title = title,
         by = if artist.trim().is_empty() { String::new() } else { format!(" by {}", artist.trim()) },
         color = text_color.to_uppercase(),
@@ -281,6 +283,7 @@ mod tests {
                 && p.contains("שורה שתיים")
         );
         assert!(p.contains("dark or deep"));
+        assert!(p.contains("painterly") && p.contains("NOT a realistic photograph"));
         assert!(!p.contains("Additional wishes"));
     }
 
