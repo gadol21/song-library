@@ -91,6 +91,7 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
     // Cumulative synthesis phase rotation (psi - phi) per bin, shared across channels for stereo coherence.
     let mut rot_angle = vec![0.0f64; bins];
     let mut prev_rot_angle = vec![0.0f64; bins];
+    let mut rot_phasor = vec![Complex::new(1.0f32, 0.0); bins];
     let mut peaks: Vec<usize> = Vec::with_capacity(bins / 4);
     let mut buf = vec![Complex::new(0.0f32, 0.0); fft_size];
 
@@ -152,9 +153,10 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
         };
         prev_energy = energy;
 
-        // 4. Phase-locked phase advance.
+        // 4. Phase-locked phase advance (compute sin/cos once per peak and share across all bins & channels).
         if step == 0 || is_transient {
             rot_angle.fill(0.0);
+            rot_phasor.fill(Complex::new(1.0, 0.0));
         } else {
             let actual_ha = (a_pos - prev_a_pos) as f64;
 
@@ -185,11 +187,16 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
                     } else {
                         omega_k
                     };
-                    rot_angle[k] =
+                    let angle =
                         wrap_pi(prev_rot_angle[k] + (hop_s as f64) * omega_inst - delta_phi);
+                    rot_angle[k] = angle;
+                    let (sin_r, cos_r) = angle.sin_cos();
+                    rot_phasor[k] = Complex::new(cos_r as f32, sin_r as f32);
                 }
                 rot_angle[0] = 0.0;
                 rot_angle[half] = 0.0;
+                rot_phasor[0] = Complex::new(1.0, 0.0);
+                rot_phasor[half] = Complex::new(1.0, 0.0);
             } else {
                 // Assign each bin to its peak's region of influence (bounded by the magnitude valley between peaks).
                 let mut reg_start = 1usize;
@@ -219,14 +226,17 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
                     };
                     let peak_rot =
                         wrap_pi(prev_rot_angle[kp] + (hop_s as f64) * omega_inst - delta_phi);
+                    let (sin_r, cos_r) = peak_rot.sin_cos();
+                    let phasor = Complex::new(cos_r as f32, sin_r as f32);
 
-                    for r in rot_angle.iter_mut().take(reg_end).skip(reg_start) {
-                        *r = peak_rot;
-                    }
+                    rot_angle[reg_start..reg_end].fill(peak_rot);
+                    rot_phasor[reg_start..reg_end].fill(phasor);
                     reg_start = reg_end;
                 }
                 rot_angle[0] = 0.0;
                 rot_angle[half] = 0.0;
+                rot_phasor[0] = Complex::new(1.0, 0.0);
+                rot_phasor[half] = Complex::new(1.0, 0.0);
             }
         }
 
@@ -234,10 +244,9 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
         for c in 0..ch {
             buf[0] = Complex::new(cur_spec[c][0].re, 0.0);
             buf[half] = Complex::new(cur_spec[c][half].re, 0.0);
+            let spec_c = &cur_spec[c];
             for k in 1..half {
-                let (sin_r, cos_r) = rot_angle[k].sin_cos();
-                let rot = Complex::new(cos_r as f32, sin_r as f32);
-                let y = cur_spec[c][k] * rot;
+                let y = spec_c[k] * rot_phasor[k];
                 buf[k] = y;
                 buf[fft_size - k] = y.conj();
             }
@@ -259,11 +268,9 @@ fn time_stretch(pcm: &Pcm, alpha: f64) -> Pcm {
             }
         }
 
-        for c in 0..ch {
-            prev_spec[c].copy_from_slice(&cur_spec[c]);
-        }
-        prev_mag.copy_from_slice(&mag);
-        prev_rot_angle.copy_from_slice(&rot_angle);
+        std::mem::swap(&mut prev_spec, &mut cur_spec);
+        std::mem::swap(&mut prev_mag, &mut mag);
+        std::mem::swap(&mut prev_rot_angle, &mut rot_angle);
         prev_a_pos = a_pos;
     }
 
@@ -298,8 +305,8 @@ fn cross_phase_diff(cur: &[Vec<Complex<f32>>], prev: &[Vec<Complex<f32>>], k: us
 }
 
 /// Resamples `pcm` by reading at continuous step `input_step` per output frame (`input_step > 1` downsamples / pitches
-/// up; `input_step < 1` upsamples / pitches down) into `frames_out` frames at `pcm.rate`, using a 64-tap Blackman-Harris
-/// windowed-sinc filter.
+/// up; `input_step < 1` upsamples / pitches down) into `frames_out` frames at `pcm.rate`, using a 24-tap Blackman-Harris
+/// windowed-sinc filter (>92 dB stopband rejection), branchless interior loops, and all available CPU cores.
 fn resample_to_frames(pcm: &Pcm, input_step: f64, frames_out: usize) -> Pcm {
     if pcm.samples.is_empty() || frames_out == 0 {
         return Pcm {
@@ -309,7 +316,7 @@ fn resample_to_frames(pcm: &Pcm, input_step: f64, frames_out: usize) -> Pcm {
         };
     }
     const PHASES: usize = 1024;
-    const HALF: usize = 32;
+    const HALF: usize = 12;
     let ch = pcm.channels.max(1);
     let frames_in = pcm.frames();
     let ratio = 1.0 / input_step;
@@ -320,11 +327,12 @@ fn resample_to_frames(pcm: &Pcm, input_step: f64, frames_out: usize) -> Pcm {
     };
     let reach = HALF as f64 / cutoff;
     let taps = (2.0 * reach).ceil() as usize + 2;
+    let half_taps = taps as i64 / 2 - 1;
     let table: Vec<f32> = (0..PHASES)
         .flat_map(|p| {
             let frac = p as f64 / PHASES as f64;
             (0..taps).map(move |k| {
-                let d = (k as i64 - (taps as i64 / 2 - 1)) as f64 - frac;
+                let d = (k as i64 - half_taps) as f64 - frac;
                 if d.abs() >= reach {
                     return 0.0f32;
                 }
@@ -335,23 +343,86 @@ fn resample_to_frames(pcm: &Pcm, input_step: f64, frames_out: usize) -> Pcm {
         })
         .collect();
 
+    let in_samples = pcm.samples.as_slice();
+    let table_ref = table.as_slice();
     let mut samples = vec![0.0f32; frames_out * ch];
-    for n in 0..frames_out {
-        let pos = n as f64 * input_step;
-        let base = pos.floor();
-        let phase = (((pos - base) * PHASES as f64).round() as usize).min(PHASES - 1);
-        let start = base as i64 - (taps as i64 / 2 - 1);
-        let kernel = &table[phase * taps..(phase + 1) * taps];
-        for c in 0..ch {
-            let mut acc = 0.0f32;
-            for (k, &w) in kernel.iter().enumerate() {
-                let i = start + k as i64;
-                if i >= 0 && (i as usize) < frames_in {
-                    acc += w * pcm.samples[i as usize * ch + c];
+
+    let process_chunk = |start_frame: usize, out_chunk: &mut [f32]| {
+        let chunk_frames = out_chunk.len() / ch;
+        for local_n in 0..chunk_frames {
+            let n = start_frame + local_n;
+            let pos = n as f64 * input_step;
+            let base = pos.floor();
+            let phase = (((pos - base) * PHASES as f64).round() as usize).min(PHASES - 1);
+            let start = base as i64 - half_taps;
+            let kernel = &table_ref[phase * taps..(phase + 1) * taps];
+
+            if start >= 0 && (start as usize) + taps <= frames_in {
+                let s0 = start as usize;
+                match ch {
+                    2 => {
+                        let src = &in_samples[s0 * 2..(s0 + taps) * 2];
+                        let mut acc_l = 0.0f32;
+                        let mut acc_r = 0.0f32;
+                        for (k, &w) in kernel.iter().enumerate() {
+                            acc_l += w * src[k * 2];
+                            acc_r += w * src[k * 2 + 1];
+                        }
+                        out_chunk[local_n * 2] = acc_l;
+                        out_chunk[local_n * 2 + 1] = acc_r;
+                    }
+                    1 => {
+                        let src = &in_samples[s0..s0 + taps];
+                        let mut acc = 0.0f32;
+                        for (&w, &s) in kernel.iter().zip(src.iter()) {
+                            acc += w * s;
+                        }
+                        out_chunk[local_n] = acc;
+                    }
+                    _ => {
+                        for c in 0..ch {
+                            let mut acc = 0.0f32;
+                            for (k, &w) in kernel.iter().enumerate() {
+                                acc += w * in_samples[(s0 + k) * ch + c];
+                            }
+                            out_chunk[local_n * ch + c] = acc;
+                        }
+                    }
+                }
+            } else {
+                for c in 0..ch {
+                    let mut acc = 0.0f32;
+                    for (k, &w) in kernel.iter().enumerate() {
+                        let i = start + k as i64;
+                        if i >= 0 && (i as usize) < frames_in {
+                            acc += w * in_samples[i as usize * ch + c];
+                        }
+                    }
+                    out_chunk[local_n * ch + c] = acc;
                 }
             }
-            samples[n * ch + c] = acc;
         }
+    };
+
+    let workers = if frames_out >= 32_768 {
+        std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+            .clamp(1, 8)
+    } else {
+        1
+    };
+
+    if workers == 1 {
+        process_chunk(0, &mut samples);
+    } else {
+        let frames_per_worker = frames_out.div_ceil(workers);
+        std::thread::scope(|scope| {
+            for (wi, chunk) in samples.chunks_mut(frames_per_worker * ch).enumerate() {
+                let start_frame = wi * frames_per_worker;
+                scope.spawn(move || process_chunk(start_frame, chunk));
+            }
+        });
     }
 
     Pcm {

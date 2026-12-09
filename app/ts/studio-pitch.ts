@@ -79,6 +79,7 @@ function renderPitchBox(opts: {
   upId: "btn-pitch-up" | "btn-video-pitch-up";
   resetId: "btn-pitch-reset" | "btn-video-pitch-reset";
   valueId: "pitch-value" | "video-pitch-value";
+  busyId: "pitch-busy" | "video-pitch-busy";
   statusId: "pitch-status" | "video-pitch-status";
   visible: boolean;
   canAdjust: boolean;
@@ -86,7 +87,13 @@ function renderPitchBox(opts: {
 }): void {
   const box = $(opts.boxId);
   box.hidden = !opts.visible;
-  if (!opts.visible) return;
+  const statusEl = $(opts.statusId);
+  if (!opts.visible) {
+    $(opts.busyId).hidden = true;
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+    return;
+  }
 
   const semitones = clampPitchSemitones(studio.pitchSemitones);
   const valueEl = $(opts.valueId);
@@ -97,26 +104,23 @@ function renderPitchBox(opts: {
   const disabled = !opts.canAdjust || pitchBusy;
   $(opts.downId).disabled = disabled || semitones <= MIN_PITCH_SEMITONES;
   $(opts.upId).disabled = disabled || semitones >= MAX_PITCH_SEMITONES;
+  $(opts.busyId).hidden = !pitchBusy;
   const resetBtn = $(opts.resetId);
-  resetBtn.hidden = semitones === 0;
+  resetBtn.hidden = semitones === 0 || pitchBusy;
   resetBtn.disabled = disabled;
 
-  const statusEl = $(opts.statusId);
-  if (pitchBusy) {
-    statusEl.textContent = "מעבד שינוי טון...";
-    statusEl.className = "derive-status";
-  } else if (pitchError) {
+  if (pitchError) {
     statusEl.textContent = pitchError;
-    statusEl.className = "derive-status error";
-  } else if (!opts.canAdjust && opts.blockedReason) {
+    statusEl.className = "audio-tools-note derive-status error";
+    statusEl.hidden = false;
+  } else if (!pitchBusy && !opts.canAdjust && opts.blockedReason) {
     statusEl.textContent = opts.blockedReason;
-    statusEl.className = "derive-status warn";
-  } else if (semitones !== 0) {
-    statusEl.textContent = formatPitchLabel(semitones);
-    statusEl.className = "derive-status ok";
+    statusEl.className = "audio-tools-note derive-status warn";
+    statusEl.hidden = false;
   } else {
     statusEl.textContent = "";
-    statusEl.className = "derive-status";
+    statusEl.className = "audio-tools-note derive-status";
+    statusEl.hidden = true;
   }
 }
 
@@ -131,11 +135,13 @@ export function updatePitchUi(): void {
     upId: "btn-pitch-up",
     resetId: "btn-pitch-reset",
     valueId: "pitch-value",
+    busyId: "pitch-busy",
     statusId: "pitch-status",
     visible: !studio.videoSongMode && studioHasPlayableAudio(),
     canAdjust: hasKaraoke && !studio.deriveBusy,
     blockedReason,
   });
+  $("audio-tools-bar").hidden = $("pitch-box").hidden && $("cut-box").hidden;
 
   renderPitchBox({
     boxId: "video-pitch-box",
@@ -143,6 +149,7 @@ export function updatePitchUi(): void {
     upId: "btn-video-pitch-up",
     resetId: "btn-video-pitch-reset",
     valueId: "video-pitch-value",
+    busyId: "video-pitch-busy",
     statusId: "video-pitch-status",
     visible: studio.videoSongMode && !!studio.song?.has_video,
     canAdjust: studio.videoSongMode && !!studio.song?.id && !!studio.song.has_video,

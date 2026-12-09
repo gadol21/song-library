@@ -21,6 +21,7 @@ export interface DomIds {
   "audio-scrubber": HTMLInputElement;
   "audio-section": HTMLDivElement;
   "audio-time-display": HTMLDivElement;
+  "audio-tools-bar": HTMLDivElement;
   "btn-add-hida": HTMLButtonElement;
   "btn-add-new-song": HTMLButtonElement;
   "btn-ai-background": HTMLButtonElement;
@@ -144,10 +145,12 @@ export interface DomIds {
   "csv-step": HTMLParagraphElement;
   "custom-slide-modal": HTMLDivElement;
   "cut-box": HTMLDivElement;
-  "cut-hint": HTMLElement;
+  "cut-hint": HTMLSpanElement;
   "cut-keep": HTMLDivElement;
+  "cut-pending": HTMLDivElement;
   "cut-status": HTMLElement;
   "cut-track": HTMLDivElement;
+  "cut-warn": HTMLElement;
   "derive-box": HTMLDivElement;
   "derive-hint": HTMLElement;
   "derive-progress": HTMLDivElement;
@@ -237,7 +240,7 @@ export interface DomIds {
   "picker-tab-slides": HTMLButtonElement;
   "picker-tab-songs": HTMLButtonElement;
   "pitch-box": HTMLDivElement;
-  "pitch-hint": HTMLElement;
+  "pitch-busy": HTMLSpanElement;
   "pitch-status": HTMLElement;
   "pitch-value": HTMLSpanElement;
   "play-icon": SVGSVGElement;
@@ -369,7 +372,7 @@ export interface DomIds {
   "video-options-confirm": HTMLButtonElement;
   "video-options-modal": HTMLDivElement;
   "video-pitch-box": HTMLDivElement;
-  "video-pitch-hint": HTMLElement;
+  "video-pitch-busy": HTMLSpanElement;
   "video-pitch-status": HTMLElement;
   "video-pitch-value": HTMLSpanElement;
   "video-slide-durations": HTMLDivElement;
