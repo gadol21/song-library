@@ -501,7 +501,8 @@ function loadStageStep(index: number): void {
   const videoSong = isVideoSong(song);
   if (videoSong) fsPlayedVideoIds.add(song.id || String(index));
   stage.classList.toggle("fs-video", videoSong);
-  audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video` : `/api/songs/${song.id}/audio`;
+  const v = Math.floor(song.updated_at || 0);
+  audio.src = videoSong ? `/api/songs/${encodeURIComponent(song.id)}/video?v=${v}` : `/api/songs/${encodeURIComponent(song.id)}/audio?v=${v}`;
   audio.load();
   if (videoSong) {
     fsCurrentVerseIndex = -1;

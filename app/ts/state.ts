@@ -46,6 +46,8 @@ export const studio = {
   timingNeeded: true,
   /** the cut asked for by hand: the song will start at `from` and end at `to` (null: its end), applied when it is saved */
   cut: { from: 0, to: null } as { from: number; to: number | null },
+  /** karaoke key transposition in semitones (-6..=6), 0 = original pitch */
+  pitchSemitones: 0,
   /** where the song would be cut after the last recording (it stopped much earlier than the song); null: nothing to offer */
   recordingTrimSeconds: null as number | null,
   /** trim length already applied on the server in this session (null when full audio is stored) */

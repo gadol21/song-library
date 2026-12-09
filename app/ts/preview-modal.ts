@@ -65,16 +65,17 @@ export function openPreviewModal(song: Song): void {
   video.hidden = !videoSong;
   $("modal-export-pptx").onclick = () => exportSongPptx(song.id);
   $("modal-export-video").onclick = () => exportSongVideo(song.id);
+  const v = Math.floor(song.updated_at || 0);
   if (videoSong) {
     audio.pause();
     audio.removeAttribute("src");
-    video.src = `/api/songs/${encodeURIComponent(song.id)}/video`;
+    video.src = `/api/songs/${encodeURIComponent(song.id)}/video?v=${v}`;
     modal.classList.add("active");
     video.play().catch(() => {});
     return;
   }
 
-  audio.src = `/api/songs/${song.id}/audio`;
+  audio.src = `/api/songs/${encodeURIComponent(song.id)}/audio?v=${v}`;
   const player: ModalPlayer = { song, cache: { key: null, els: [] }, frame: null };
   modalPlayer = player;
   applyModalColors(song);

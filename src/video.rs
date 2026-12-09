@@ -2068,13 +2068,12 @@ fn convert_pcm(p: &audio::Pcm, rate: u32, channels: usize) -> Vec<f32> {
 /// A song's audio (decoded) and length: the audio file's length as ffprobe reported it, else the song's stored
 /// duration, else derived from the verses.
 fn song_audio(song: &Song) -> (Option<audio::Pcm>, f64) {
-    // An imported karaoke video brings its own sound
-    let source = if song.is_video() {
-        &song.video_path
+    // An imported karaoke video brings its own sound; use the pitch-shifted copy when pitch_semitones != 0
+    let audio_path = if song.is_video() {
+        song.effective_video_file()
     } else {
-        &song.audio_path
+        song.effective_audio_file()
     };
-    let audio_path = source.as_deref().map(PathBuf::from).filter(|p| p.exists());
     let mut duration = song.duration.unwrap_or(0.0);
     let mut pcm = None;
     if let Some(path) = &audio_path {

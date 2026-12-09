@@ -28,7 +28,9 @@ export function updateCutUi(): void {
   const audio = $("studio-audio");
   const duration = audio.duration;
   const known = Number.isFinite(duration) && duration > 0;
-  $("cut-box").hidden = !studioHasPlayableAudio();
+  const visible = studioHasPlayableAudio();
+  $("cut-box").hidden = !visible;
+  $("audio-tools-bar").hidden = $("pitch-box").hidden && $("cut-box").hidden;
   const cut = known ? effectiveCut(studio.cut, duration) : null;
   const pendingRecordingCut =
     studio.recordingTrimSeconds !== null &&
@@ -37,18 +39,29 @@ export function updateCutUi(): void {
     !studio.recordingStale &&
     $("record-trim").checked;
   for (const id of ["btn-cut-start", "btn-cut-end"] as const) $(id).disabled = !known || pendingRecordingCut;
-  $("btn-cut-apply").hidden = !cut;
-  $("btn-cut-clear").hidden = !cut;
-  $("cut-track").hidden = !cut;
-  $("cut-hint").textContent = studio.verses.some(isVerseTimed)
+  $("cut-pending").hidden = !cut;
+  $("cut-hint").title = studio.verses.some(isVerseTimed)
     ? 'עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.'
     : 'עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". התזמון האוטומטי והסרת השירה ירוצו רק על הקטע שנשמר.';
+  const warn = $("cut-warn");
   const status = $("cut-status");
   if (!cut) {
-    status.textContent = pendingRecordingCut ? "החיתוך לפי ההקלטה פעיל. בטל אותו קודם כדי לחתוך ידנית." : "";
-    status.className = pendingRecordingCut ? "derive-status warn" : "derive-status";
+    status.textContent = "";
+    status.className = "derive-status";
+    if (pendingRecordingCut) {
+      warn.textContent = "החיתוך לפי ההקלטה פעיל. בטל אותו קודם כדי לחתוך ידנית.";
+      warn.className = "audio-tools-note derive-status warn";
+      warn.hidden = false;
+    } else {
+      warn.textContent = "";
+      warn.className = "audio-tools-note derive-status";
+      warn.hidden = true;
+    }
     return;
   }
+  warn.textContent = "";
+  warn.className = "audio-tools-note derive-status";
+  warn.hidden = true;
   const shares = keptShares(cut, duration);
   const keep = $("cut-keep");
   keep.style.insetInlineStart = `${(shares.start * 100).toFixed(2)}%`;

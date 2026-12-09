@@ -21,6 +21,7 @@ pub mod karaoke_search;
 pub mod log;
 pub mod mp4;
 pub mod notes;
+pub mod pitch;
 pub mod pptx;
 pub mod py;
 mod py_tables;

@@ -19,6 +19,7 @@
       <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
       <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L7.5 3.64A1 1 0 0 0 6 4.5Z"/></symbol>
       <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
@@ -591,6 +592,36 @@
           </div>
           <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך כאן את שם השיר, האמן והחידות לקהל.</p>
           <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
+
+          <!-- Pitch shift (key transposition) for imported karaoke video -->
+          <div class="audio-tools-bar" id="video-pitch-box">
+            <div class="audio-tools-row">
+              <div class="audio-tools-group">
+                <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב. השינוי חל גם בהופעה, במצגת ובייצוא וידאו.">
+                  <svg class="icon"><use href="#i-music"/></svg>
+                  <span>טון הקריוקי:</span>
+                </span>
+                <div class="pitch-seg" role="group" aria-label="שינוי טון סרטון הקריוקי">
+                  <button type="button" class="pitch-seg-btn" id="btn-video-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
+                    <svg class="icon"><use href="#i-minus"/></svg>
+                  </button>
+                  <span class="pitch-seg-val" id="video-pitch-value" dir="ltr">מקורי</span>
+                  <button type="button" class="pitch-seg-btn" id="btn-video-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
+                    <svg class="icon"><use href="#i-plus"/></svg>
+                  </button>
+                </div>
+                <span class="pitch-busy" id="video-pitch-busy" hidden aria-live="polite">
+                  <span class="ai-spinner-inline" aria-hidden="true"></span>
+                  <span>מעבד...</span>
+                </span>
+                <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-video-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
+                  <svg class="icon"><use href="#i-restart"/></svg>
+                </button>
+              </div>
+              <small class="audio-tools-inline-hint">חצאי טון (±6), חל גם בהופעה ובייצוא</small>
+            </div>
+            <small class="audio-tools-note derive-status" id="video-pitch-status" hidden></small>
+          </div>
         </div>
 
         <!-- Timing & live preview -->
@@ -668,28 +699,64 @@
             </button>
           </div>
 
-          <!-- Cutting the start and/or the end off the song's audio (applied on demand or explicit save, never mid-autosave) -->
-          <div class="cut-box" id="cut-box" hidden>
-            <div class="cut-head">
-              <span class="cut-title"><svg class="icon"><use href="#i-scissors"/></svg><span>חיתוך השיר</span></span>
-              <small class="derive-status" id="cut-status"></small>
+          <!-- Compact audio tools strip: karaoke pitch shift + start/end audio cut -->
+          <div class="audio-tools-bar" id="audio-tools-bar" hidden>
+            <div class="audio-tools-row">
+              <!-- Pitch shift (key transposition) for the karaoke version (two-versions & vocal-removed singer-only) -->
+              <div class="audio-tools-group" id="pitch-box">
+                <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב או את תזמון המילים.">
+                  <svg class="icon"><use href="#i-music"/></svg>
+                  <span>טון:</span>
+                </span>
+                <div class="pitch-seg" role="group" aria-label="שינוי טון הקריוקי">
+                  <button type="button" class="pitch-seg-btn" id="btn-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
+                    <svg class="icon"><use href="#i-minus"/></svg>
+                  </button>
+                  <span class="pitch-seg-val" id="pitch-value" dir="ltr">מקורי</span>
+                  <button type="button" class="pitch-seg-btn" id="btn-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
+                    <svg class="icon"><use href="#i-plus"/></svg>
+                  </button>
+                </div>
+                <span class="pitch-busy" id="pitch-busy" hidden aria-live="polite">
+                  <span class="ai-spinner-inline" aria-hidden="true"></span>
+                  <span>מעבד...</span>
+                </span>
+                <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
+                  <svg class="icon"><use href="#i-restart"/></svg>
+                </button>
+              </div>
+
+              <span class="audio-tools-sep" aria-hidden="true"></span>
+
+              <!-- Cutting the start and/or the end off the song's audio (applied on demand or explicit save, never mid-autosave) -->
+              <div class="audio-tools-group" id="cut-box">
+                <span class="audio-tools-label" id="cut-hint" title="עצור את הנגן במקום הרצוי ולחץ, ואז לחץ &quot;החל חיתוך&quot;. זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.">
+                  <svg class="icon"><use href="#i-scissors"/></svg>
+                  <span>חיתוך:</span>
+                </span>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">התחלה עד כאן</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">סוף מכאן</button>
+              </div>
             </div>
-            <div class="cut-track" id="cut-track" hidden><div class="cut-keep" id="cut-keep"></div></div>
-            <div class="cut-row">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">
-                <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את ההתחלה עד כאן</span>
-              </button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">
-                <svg class="icon"><use href="#i-scissors"/></svg><span>חתוך את הסוף מכאן</span>
-              </button>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-cut-apply" hidden>
-                <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
-              </button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-clear" hidden>
-                <svg class="icon"><use href="#i-x"/></svg><span>בטל חיתוך</span>
-              </button>
+
+            <!-- Shown only while a start/end cut is pending application -->
+            <div class="audio-tools-sub cut-pending" id="cut-pending" hidden>
+              <div class="cut-track" id="cut-track"><div class="cut-keep" id="cut-keep"></div></div>
+              <div class="cut-pending-row">
+                <small class="derive-status" id="cut-status"></small>
+                <div class="cut-pending-actions">
+                  <button type="button" class="btn btn-primary btn-xs" id="btn-cut-apply">
+                    <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-clear">
+                    <svg class="icon"><use href="#i-x"/></svg><span>בטל</span>
+                  </button>
+                </div>
+              </div>
             </div>
-            <small class="audio-option-help" id="cut-hint">עצור את הנגן במקום הרצוי ולחץ, ואז לחץ "החל חיתוך". זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.</small>
+
+            <small class="audio-tools-note derive-status" id="cut-warn" hidden></small>
+            <small class="audio-tools-note derive-status" id="pitch-status" hidden></small>
           </div>
 
           <!-- Live Stage Mini-Preview -->

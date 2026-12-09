@@ -86,6 +86,24 @@ mod lenient {
         Ok(py::float(&Value::deserialize(d)?))
     }
 
+    /// Integer read leniently (number or numeric text); ignores booleans and non-numeric values
+    pub fn integer<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Number(n) => n.as_i64().map(|v| v as i32).or_else(|| {
+                n.as_f64()
+                    .filter(|f| f.is_finite())
+                    .map(|f| f.round() as i32)
+            }),
+            Value::String(s) => s
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .map(|f| f.round() as i32),
+            _ => None,
+        })
+    }
+
     /// The id is text; a number is its digits, and a missing, empty or zero id is no id
     pub fn id<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         Ok(match Value::deserialize(d)? {
@@ -556,6 +574,18 @@ pub struct Song {
     )]
     pub video_path: Option<String>,
 
+    /// Karaoke key transposition in semitones (-6..=6); absent or 0 = original pitch
+    #[serde(
+        default,
+        deserialize_with = "lenient::integer",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pitch_semitones: Option<i32>,
+    #[serde(skip)]
+    pub pitched_audio_path: Option<String>,
+    #[serde(skip)]
+    pub pitched_video_path: Option<String>,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -590,6 +620,11 @@ impl Song {
         self.has_video.unwrap_or(false)
     }
 
+    /// Karaoke key shift in semitones (`-6..=6`), `0` when original pitch
+    pub fn pitch_semitones(&self) -> i32 {
+        crate::pitch::clamp_semitones(self.pitch_semitones.unwrap_or(0))
+    }
+
     /// A karaoke video imported as it is (`source` "video" and the file found): shown and exported as it is, with no
     /// lyrics or timing.
     pub fn is_video(&self) -> bool {
@@ -608,12 +643,47 @@ impl Song {
             .filter(|p| p.exists())
     }
 
-    /// The song's karaoke audio, when its file is there
+    /// The imported video file to play or export: the pitch-shifted copy when `pitch_semitones != 0` and present, else
+    /// the original video file.
+    pub fn effective_video_file(&self) -> Option<PathBuf> {
+        if !self.is_video() {
+            return None;
+        }
+        if self.pitch_semitones() != 0 {
+            if let Some(p) = self
+                .pitched_video_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+            {
+                return Some(p);
+            }
+        }
+        self.imported_video_path()
+    }
+
+    /// The song's original (unpitched) karaoke audio, when its file is there
     pub fn audio_file(&self) -> Option<PathBuf> {
         self.audio_path
             .as_deref()
             .map(PathBuf::from)
             .filter(|p| p.exists())
+    }
+
+    /// The karaoke audio file to play or export: the pitch-shifted copy when `pitch_semitones != 0` and present, else
+    /// the original karaoke audio.
+    pub fn effective_audio_file(&self) -> Option<PathBuf> {
+        if self.pitch_semitones() != 0 {
+            if let Some(p) = self
+                .pitched_audio_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+            {
+                return Some(p);
+            }
+        }
+        self.audio_file()
     }
 
     /// Pick which hida (if any) to show before this song given the performance's global level
@@ -824,5 +894,34 @@ mod tests {
         assert!(!song(json!({"source": "video"})).is_video());
         assert!(!song(json!({"video_path": "/x.mp4"})).is_video());
         assert!(!song(json!({"source": "video", "video_path": ""})).is_video());
+    }
+
+    #[test]
+    fn pitch_semitones_parses_leniently_and_selects_effective_media() {
+        assert_eq!(song(json!({})).pitch_semitones(), 0);
+        assert_eq!(song(json!({"pitch_semitones": -3})).pitch_semitones(), -3);
+        assert_eq!(song(json!({"pitch_semitones": "2"})).pitch_semitones(), 2);
+        assert_eq!(song(json!({"pitch_semitones": 99})).pitch_semitones(), 6);
+        assert_eq!(song(json!({"pitch_semitones": -99})).pitch_semitones(), -6);
+        assert_eq!(song(json!({"pitch_semitones": "bad"})).pitch_semitones(), 0);
+        assert_eq!(song(json!({"pitch_semitones": true})).pitch_semitones(), 0);
+
+        let dir = tempfile::tempdir().unwrap();
+        let orig = dir.path().join("audio.mp3");
+        let pitched = dir.path().join("audio-pitched.mp3");
+        std::fs::write(&orig, b"orig").unwrap();
+        std::fs::write(&pitched, b"pitched").unwrap();
+
+        let mut s = song(json!({}));
+        s.audio_path = Some(orig.to_string_lossy().into_owned());
+        s.pitched_audio_path = Some(pitched.to_string_lossy().into_owned());
+        // At 0 semitones: always serves original audio
+        assert_eq!(s.effective_audio_file().as_deref(), Some(orig.as_path()));
+        // At non-zero semitones: serves pitched copy when present
+        s.pitch_semitones = Some(-2);
+        assert_eq!(s.effective_audio_file().as_deref(), Some(pitched.as_path()));
+        // Missing pitched copy falls back cleanly to original
+        s.pitched_audio_path = None;
+        assert_eq!(s.effective_audio_file().as_deref(), Some(orig.as_path()));
     }
 }

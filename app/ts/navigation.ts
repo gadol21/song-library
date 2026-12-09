@@ -3,6 +3,7 @@ import { loadSongs } from "./library.ts";
 import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
+import { flushPendingPitch } from "./studio-pitch.ts";
 import { flushSongSave, resetStudio } from "./studio-song.ts";
 import { flushStudioSessionTelemetry } from "./telemetry.ts";
 
@@ -14,6 +15,7 @@ export function setupNavigation(): void {
   });
 
   $("btn-add-new-song").addEventListener("click", async () => {
+    await flushPendingPitch();
     await flushSongSave();
     resetStudio();
     switchTab("studio");
@@ -34,11 +36,15 @@ export function switchTab(tabId: TabId): void {
     flushStudioSessionTelemetry(false);
   }
   if (tabId === "library") {
-    void flushSongSave().then(() => loadSongs());
+    void flushPendingPitch()
+      .then(() => flushSongSave())
+      .then(() => loadSongs());
   } else if (tabId === "setlist") {
-    void flushSongSave().then(() => {
-      renderSetlistAvailableSongs();
-      renderSetlistQueue();
-    });
+    void flushPendingPitch()
+      .then(() => flushSongSave())
+      .then(() => {
+        renderSetlistAvailableSongs();
+        renderSetlistQueue();
+      });
   }
 }

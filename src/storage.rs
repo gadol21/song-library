@@ -280,6 +280,91 @@ pub fn set_full_audio(song_id: &str, full: Option<(&[u8], &str)>) -> std::io::Re
     Ok(())
 }
 
+/// The song folder's audio-pitched.* files: the pitch-shifted copy of `audio.*` when `pitch_semitones != 0`
+fn pitched_audio_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with("audio-pitched.")
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// The song folder's video-pitched.* files: the pitch-shifted copy of `video.*` when `pitch_semitones != 0`
+fn pitched_video_files(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .starts_with("video-pitched.")
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Store the pitch-shifted karaoke MP3 (`audio-pitched.mp3`), or with `None` delete any pitched audio copy.
+pub fn set_pitched_audio(song_id: &str, mp3: Option<&[u8]>) -> std::io::Result<()> {
+    let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let folder = paths().songs.join(song_id);
+    if let Some(bytes) = mp3 {
+        std::fs::create_dir_all(&folder)?;
+        let target = folder.join("audio-pitched.mp3");
+        write_atomic(&target, bytes)?;
+        for old in pitched_audio_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    } else {
+        for old in pitched_audio_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(())
+}
+
+/// A dot-prefixed temporary path inside the song folder for writing a new `video-pitched.mp4` before atomic rename.
+pub fn pitched_video_temp_path(song_id: &str) -> PathBuf {
+    paths().songs.join(song_id).join(".video-pitched.mp4.tmp")
+}
+
+/// Move a freshly written pitch-shifted MP4 into `video-pitched.mp4`, or with `None` delete any pitched video copy.
+pub fn set_pitched_video_from_temp(song_id: &str, temp_path: Option<&Path>) -> std::io::Result<()> {
+    let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let folder = paths().songs.join(song_id);
+    if let Some(tmp) = temp_path {
+        let target = folder.join("video-pitched.mp4");
+        if std::fs::rename(tmp, &target).is_err() {
+            std::fs::copy(tmp, &target)?;
+            let _ = std::fs::remove_file(tmp);
+        }
+        for old in pitched_video_files(&folder) {
+            if old != target {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    } else {
+        for old in pitched_video_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(())
+}
+
 /// Moves the stored transcript's `offset_seconds` (heard times -> karaoke timeline) by `delta` seconds, when the karaoke audio
 /// lost its first seconds. Does nothing for a song without a transcript.
 pub fn shift_transcript(song_id: &str, delta: f64) -> std::io::Result<()> {
@@ -524,6 +609,12 @@ pub fn get_song(song_id: &str) -> Option<Song> {
                 data.audio_filename = Some(file_name(first));
                 data.audio_path = Some(first.to_string_lossy().into_owned());
             }
+            if let Some(first) = pitched_audio_files(&folder).first() {
+                data.pitched_audio_path = Some(first.to_string_lossy().into_owned());
+            }
+            if let Some(first) = pitched_video_files(&folder).first() {
+                data.pitched_video_path = Some(first.to_string_lossy().into_owned());
+            }
             Some(data)
         }
         Err(e) => {
@@ -566,6 +657,24 @@ fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Resu
     data.bpm = Bpm::known(bpm);
     write_text(&json_file, &py::json_pretty(&data.to_value()))?;
     Ok(true)
+}
+
+/// Persist the song's karaoke pitch shift in semitones (`0` removes the field), bump `updated_at` so players bust
+/// cached audio/video URLs, and return the refreshed song.
+pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Option<Song>> {
+    let json_file = paths().songs.join(song_id).join("song.json");
+    {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        let clamped = crate::pitch::clamp_semitones(semitones);
+        data.pitch_semitones = (clamped != 0).then_some(clamped);
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value()))?;
+    }
+    Ok(get_song(song_id))
 }
 
 /// Does the library have a song with this title by this artist (the same name by another artist does not count)?
@@ -638,6 +747,10 @@ pub fn save_song(
         }
     }
 
+    // Normalize pitch_semitones (0 = absent so song.json stays clean for unshifted songs)
+    let clamped_pitch = song.pitch_semitones();
+    song.pitch_semitones = (clamped_pitch != 0).then_some(clamped_pitch);
+
     // An imported karaoke video turned into a regular song: the video and its mark go
     if song
         .extra
@@ -646,6 +759,9 @@ pub fn save_song(
     {
         song.source = None;
         for old in video_files(&folder) {
+            let _ = std::fs::remove_file(old);
+        }
+        for old in pitched_video_files(&folder) {
             let _ = std::fs::remove_file(old);
         }
     }
@@ -683,6 +799,17 @@ pub fn save_song(
     song.extra.remove("drop_singer");
     song.has_singer = Some(!singer_files(&folder).is_empty());
     song.has_full_audio = Some(!full_audio_files(&folder).is_empty());
+    let video = video_files(&folder);
+    song.has_video = Some(!video.is_empty());
+    if let Some(first) = video.first() {
+        song.video_path = Some(first.to_string_lossy().into_owned());
+    }
+    if let Some(first) = pitched_audio_files(&folder).first() {
+        song.pitched_audio_path = Some(first.to_string_lossy().into_owned());
+    }
+    if let Some(first) = pitched_video_files(&folder).first() {
+        song.pitched_video_path = Some(first.to_string_lossy().into_owned());
+    }
 
     song.updated_at = Some(py::time_now());
     cleanup_unused_hida_images(&song_id, &song.hidot);
