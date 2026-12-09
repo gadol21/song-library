@@ -1,7 +1,7 @@
 // Reusable Custom Slides library & editor modal (inside the Setlist tab).
 import { errorDetail } from "./api.ts";
 import { $, $one, icon } from "./dom.ts";
-import { formatTime } from "./format.ts";
+import { formatTime, textDirection } from "./format.ts";
 import { ensurePngOrJpeg } from "./hidot.ts";
 import { html, setHtml } from "./html.ts";
 import { app } from "./state.ts";
@@ -260,9 +260,173 @@ export async function deleteCustomSlide(slide: CustomSlide): Promise<void> {
   }
 }
 
+let hoverPreviewAnchor: HTMLElement | null = null;
+
+function positionHoverPreview(anchor: HTMLElement): void {
+  const popup = $("slide-hover-preview");
+  const rect = anchor.getBoundingClientRect();
+  const gap = 10;
+  const margin = 12;
+  const popW = popup.offsetWidth || 280;
+  const popH = popup.offsetHeight || 190;
+
+  // Prefer placing above the thumbnail; fall back below if near the top edge.
+  let top = rect.top - popH - gap;
+  if (top < margin) {
+    top = rect.bottom + gap;
+  }
+  top = Math.max(margin, Math.min(window.innerHeight - popH - margin, top));
+
+  let left = rect.left + rect.width / 2 - popW / 2;
+  left = Math.max(margin, Math.min(window.innerWidth - popW - margin, left));
+
+  popup.style.top = `${Math.round(top)}px`;
+  popup.style.left = `${Math.round(left)}px`;
+}
+
+export function hideSlideHoverPreview(): void {
+  hoverPreviewAnchor = null;
+  const popup = $("slide-hover-preview");
+  popup.hidden = true;
+}
+
+export function attachSlideHoverPreview(thumbEl: HTMLElement, slide: CustomSlide): void {
+  if (!slide.has_image || slide.kind !== "image") return;
+  const url = slideImageUrl(slide);
+  thumbEl.addEventListener("pointerenter", (e) => {
+    if (e.pointerType === "touch") return;
+    if (document.querySelector(".modal-overlay.active")) return;
+    const popup = $("slide-hover-preview");
+    const img = $("slide-hover-preview-img");
+    hoverPreviewAnchor = thumbEl;
+    const reposition = () => {
+      if (hoverPreviewAnchor === thumbEl && !popup.hidden) positionHoverPreview(thumbEl);
+    };
+    img.onload = reposition;
+    if (img.getAttribute("src") !== url) {
+      img.src = url;
+    }
+    popup.hidden = false;
+    positionHoverPreview(thumbEl);
+  });
+  thumbEl.addEventListener("pointerleave", () => {
+    if (hoverPreviewAnchor === thumbEl) hideSlideHoverPreview();
+  });
+  thumbEl.addEventListener("pointerdown", () => {
+    if (hoverPreviewAnchor === thumbEl) hideSlideHoverPreview();
+  });
+}
+
+export function bindSlidePreviewTrigger(el: HTMLElement, slide: CustomSlide): void {
+  el.classList.add("is-clickable");
+  el.setAttribute("role", "button");
+  el.setAttribute("tabindex", "0");
+  if (!el.getAttribute("title")) {
+    el.setAttribute("title", "לחץ לתצוגה מקדימה");
+  }
+  el.addEventListener("click", () => openSlidePreviewModal(slide));
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openSlidePreviewModal(slide);
+    }
+  });
+}
+
+function slideBadgesHtml(slide: CustomSlide) {
+  return [
+    slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
+    slide.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : "",
+    slide.kind === "text" ? html`<span class="mini-badge">${icon("text")} טקסט</span>` : "",
+    slide.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : "",
+    (slide.has_audio || slide.kind === "video") && slide.media_end === "loop"
+      ? html`<span class="mini-badge">${icon("repeat")} לולאה</span>`
+      : slide.has_audio || slide.kind === "video"
+        ? html`<span class="mini-badge">${icon("next")} מעבר אוטומטי</span>`
+        : "",
+  ];
+}
+
+export function openSlidePreviewModal(slide: CustomSlide): void {
+  hideSlideHoverPreview();
+  const modal = $("slide-preview-modal");
+  const stage = $("sp-stage");
+  const video = $("sp-video");
+  const audioWrap = $("sp-audio-wrap");
+  const audio = $("sp-audio");
+
+  $("sp-modal-title").textContent = slide.title;
+  setHtml($("sp-modal-badges"), html`${slideBadgesHtml(slide)}`);
+
+  // Reset any previous media
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.hidden = true;
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+  audioWrap.hidden = true;
+
+  if (slide.kind === "video" && slide.has_video) {
+    stage.hidden = true;
+    stage.innerHTML = "";
+    video.hidden = false;
+    video.loop = slide.media_end === "loop";
+    video.src = slideVideoUrl(slide);
+  } else {
+    stage.hidden = false;
+    const text = (slide.text || "").trim();
+    const imgUrl = slide.has_image && slide.kind === "image" ? slideImageUrl(slide) : null;
+    if (imgUrl && !text) {
+      setHtml(
+        stage,
+        html`
+        <div class="sp-image-only">
+          <img class="sp-image" src="${imgUrl}" alt="${slide.title}">
+        </div>
+      `,
+      );
+    } else {
+      const dir = textDirection(text || slide.title);
+      setHtml(
+        stage,
+        html`
+        <div class="sp-card${imgUrl ? " has-image" : ""}" dir="${dir}">
+          <div class="sp-card-text">${text || slide.title}</div>
+          ${imgUrl ? html`<div class="sp-card-img-wrap"><img class="sp-image" src="${imgUrl}" alt="${slide.title}"></div>` : ""}
+        </div>
+      `,
+      );
+    }
+    if (slide.has_audio) {
+      audioWrap.hidden = false;
+      audio.loop = slide.media_end === "loop";
+      audio.src = slideAudioUrl(slide);
+    }
+  }
+
+  modal.classList.add("active");
+}
+
+export function closeSlidePreviewModal(): void {
+  const modal = $("slide-preview-modal");
+  if (!modal.classList.contains("active")) return;
+  modal.classList.remove("active");
+  const video = $("sp-video");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  const audio = $("sp-audio");
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
+}
+
 export function setupCustomSlides(onChanged: () => void): void {
   onSlidesMutated = onChanged;
   const modal = $("custom-slide-modal");
+  const previewModal = $("slide-preview-modal");
   $("btn-new-slide").addEventListener("click", () => openCustomSlideModal(null));
   $("cs-cancel").addEventListener("click", closeCustomSlideModal);
   $("cs-close-x").addEventListener("click", closeCustomSlideModal);
@@ -270,9 +434,21 @@ export function setupCustomSlides(onChanged: () => void): void {
   modal.addEventListener("click", (e) => {
     if (e.target === modal) closeCustomSlideModal();
   });
-  window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && modal.classList.contains("active")) closeCustomSlideModal();
+  $("sp-close-x").addEventListener("click", closeSlidePreviewModal);
+  previewModal.addEventListener("click", (e) => {
+    if (e.target === previewModal) closeSlidePreviewModal();
   });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (previewModal.classList.contains("active")) {
+        closeSlidePreviewModal();
+        return;
+      }
+      if (modal.classList.contains("active")) closeCustomSlideModal();
+    }
+  });
+  window.addEventListener("scroll", hideSlideHoverPreview, { capture: true, passive: true });
+  window.addEventListener("blur", hideSlideHoverPreview);
 
   document.querySelectorAll<HTMLInputElement>('input[name="cs-kind"]').forEach((r) => {
     r.addEventListener("change", syncModalVisibility);
@@ -350,6 +526,7 @@ export function setupCustomSlides(onChanged: () => void): void {
 }
 
 export function renderAvailableSlides(search: string, addedIds: ReadonlySet<string>, onAdd: (slide: CustomSlide) => void): void {
+  hideSlideHoverPreview();
   const container = $("setlist-available-slides");
   const needle = search.trim().toLowerCase();
   const filtered = app.slides.filter((s) => !needle || s.title.toLowerCase().includes(needle) || (s.text || "").toLowerCase().includes(needle));
@@ -404,6 +581,11 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     `,
     );
 
+    const thumbEl = $one(".slide-thumb", item);
+    const mainEl = $one(".row-main", item);
+    bindSlidePreviewTrigger(thumbEl, slide);
+    bindSlidePreviewTrigger(mainEl, slide);
+    attachSlideHoverPreview(thumbEl, slide);
     $one(".btn-edit-slide", item).addEventListener("click", () => openCustomSlideModal(slide));
     $one(".btn-del-slide", item).addEventListener("click", () => void deleteCustomSlide(slide));
     $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
