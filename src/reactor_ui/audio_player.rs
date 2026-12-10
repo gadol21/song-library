@@ -401,8 +401,8 @@ impl AudioPlayer {
         }
     }
 
-    /// Polls the latest synchronized video frame from the native OS media engine (Windows).
-    pub fn current_video_frame(&mut self) -> Option<slint::Image> {
+    /// Polls the latest synchronized video frame as a 32-bit BMP from the native OS media engine (Windows).
+    pub fn current_video_frame(&mut self) -> Option<Arc<[u8]>> {
         #[cfg(windows)]
         {
             self.win_media.as_mut().and_then(|w| w.poll_video_frame())

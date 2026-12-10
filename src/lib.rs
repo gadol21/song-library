@@ -20,11 +20,11 @@ pub mod notes;
 pub mod pptx;
 pub mod py;
 mod py_tables;
+#[cfg(feature = "reactor-ui")]
+pub mod reactor_ui;
 pub mod sample;
 pub mod scribe;
 pub mod server;
-#[cfg(feature = "slint-ui")]
-pub mod slint_ui;
 pub mod song;
 pub mod storage;
 pub mod sync;

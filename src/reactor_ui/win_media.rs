@@ -68,7 +68,6 @@ mod imp {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, OnceLock};
 
-    use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
     use windows::core::{implement, IUnknown, Interface, BSTR};
     use windows::Win32::Foundation::{RECT, RPC_E_CHANGED_MODE};
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -91,6 +90,7 @@ mod imp {
     };
     use windows::Win32::UI::Shell::SHCreateMemStream;
 
+    use super::super::media_bmp::encode_bmp_bgra_top_down;
     use super::{fit_video_dims, path_to_file_url, MAX_VIDEO_H, MAX_VIDEO_W};
 
     fn ensure_mf_started() -> Result<(), String> {
@@ -177,7 +177,7 @@ mod imp {
         // Reusable WIC bitmap target for video frame transfers
         wic_factory: Option<IWICImagingFactory>,
         wic_bitmap: Option<(u32, u32, IWICBitmap)>,
-        cached_frame: Option<Image>,
+        cached_frame: Option<Arc<[u8]>>,
     }
 
     impl Drop for WinMediaPlayer {
@@ -446,9 +446,9 @@ mod imp {
             }
         }
 
-        /// Polls Media Foundation for a new synchronized video frame and converts it into a
-        /// `slint::Image` via a reusable `IWICBitmap`. Returns the cached frame between ticks.
-        pub fn poll_video_frame(&mut self) -> Option<Image> {
+        /// Polls Media Foundation for a new synchronized video frame and encodes it into a
+        /// top-down 32-bit BMP via a reusable `IWICBitmap`. Returns the cached frame between ticks.
+        pub fn poll_video_frame(&mut self) -> Option<Arc<[u8]>> {
             if !self.has_video {
                 return None;
             }
@@ -527,23 +527,9 @@ mod imp {
                 return self.cached_frame.clone();
             }
 
-            let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
-            let dst_pixels = out.make_mut_slice();
             let src = unsafe { std::slice::from_raw_parts(data_ptr, needed) };
-            for y in 0..(h as usize) {
-                let row = &src[y * stride..y * stride + (w as usize) * 4];
-                let dst_row = &mut dst_pixels[y * (w as usize)..(y + 1) * (w as usize)];
-                for (dst, bgra) in dst_row.iter_mut().zip(row.as_chunks::<4>().0) {
-                    *dst = Rgba8Pixel {
-                        r: bgra[2],
-                        g: bgra[1],
-                        b: bgra[0],
-                        a: 255,
-                    };
-                }
-            }
-
-            self.cached_frame = Some(Image::from_rgba8(out));
+            let bmp = encode_bmp_bgra_top_down(w, h, src, stride);
+            self.cached_frame = Some(bmp);
             self.cached_frame.clone()
         }
 

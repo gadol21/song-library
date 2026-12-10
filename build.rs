@@ -10,8 +10,14 @@ use std::process::Command;
 fn main() {
     build_web_ui();
 
-    #[cfg(feature = "slint-ui")]
-    build_slint_ui();
+    #[cfg(all(windows, feature = "reactor-ui"))]
+    {
+        let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+        let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+        if target_os == "windows" && target_env == "msvc" {
+            windows_reactor_setup::as_self_contained();
+        }
+    }
 
     #[cfg(windows)]
     {
@@ -26,14 +32,6 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
-}
-
-#[cfg(feature = "slint-ui")]
-fn build_slint_ui() {
-    println!("cargo:rerun-if-changed=ui");
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
-    slint_build::compile_with_config("ui/app.slint", config)
-        .expect("Slint UI (ui/app.slint) failed to compile");
 }
 
 fn build_web_ui() {

@@ -96,14 +96,13 @@ fn main() {
         run_server(host, port);
         return;
     }
-    #[cfg(feature = "slint-ui")]
+    #[cfg(all(windows, feature = "reactor-ui"))]
     {
-        let screenshot_dir = arg_value(&args, "--screenshot").map(std::path::PathBuf::from);
-        singalong::slint_ui::run(screenshot_dir);
+        singalong::reactor_ui::run();
     }
-    #[cfg(not(feature = "slint-ui"))]
+    #[cfg(not(all(windows, feature = "reactor-ui")))]
     {
-        singalong::log::info("Built without slint-ui; starting the web server.");
+        singalong::log::info("Windows Reactor UI is Windows-only; starting the web server.");
         config::init(config::default_home(false));
         run_server("0.0.0.0".into(), 8000);
     }

@@ -10,8 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
-
+use super::media_bmp::encode_bmp_rgb_top_down;
 use crate::h264::{FrameReader, SourceFrame};
 
 struct DecodedFrame {
@@ -33,7 +32,7 @@ pub struct VideoPlayer {
     shared: Option<Arc<SharedVideo>>,
     worker: Option<JoinHandle<()>>,
     last_seen_gen: u64,
-    cached_image: Option<Image>,
+    cached_bmp: Option<Arc<[u8]>>,
 }
 
 impl Default for VideoPlayer {
@@ -55,7 +54,7 @@ impl VideoPlayer {
             shared: None,
             worker: None,
             last_seen_gen: 0,
-            cached_image: None,
+            cached_bmp: None,
         }
     }
 
@@ -75,7 +74,7 @@ impl VideoPlayer {
         self.shared = Some(shared);
         self.worker = Some(handle);
         self.last_seen_gen = 0;
-        self.cached_image = None;
+        self.cached_bmp = None;
     }
 
     pub fn stop(&mut self) {
@@ -87,7 +86,7 @@ impl VideoPlayer {
         self.shared = None;
         self.path = None;
         self.last_seen_gen = 0;
-        self.cached_image = None;
+        self.cached_bmp = None;
     }
 
     pub fn is_open(&self) -> bool {
@@ -104,24 +103,23 @@ impl VideoPlayer {
         }
     }
 
-    /// Returns the current Slint `Image` frame if one has been decoded.
-    pub fn current_image(&mut self) -> Option<Image> {
+    /// Returns the current frame as a 32-bit top-down BMP if one has been decoded.
+    pub fn current_frame_bmp(&mut self) -> Option<Arc<[u8]>> {
         if let Some(sh) = &self.shared {
             if let Ok(guard) = sh.latest.lock() {
                 if let Some(frame) = guard.as_ref() {
                     if frame.generation != self.last_seen_gen {
-                        let buf = SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(
-                            &frame.rgb,
+                        self.cached_bmp = Some(encode_bmp_rgb_top_down(
                             frame.width,
                             frame.height,
-                        );
-                        self.cached_image = Some(Image::from_rgb8(buf));
+                            &frame.rgb,
+                        ));
                         self.last_seen_gen = frame.generation;
                     }
                 }
             }
         }
-        self.cached_image.clone()
+        self.cached_bmp.clone()
     }
 }
 
