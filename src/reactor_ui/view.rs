@@ -3024,7 +3024,7 @@ fn render_youtube_search_modal(
                                 .children((
                                     rtl_text(&pick.title, 13.5, FontWeight::SEMI_BOLD, p.text),
                                     rtl_text(
-                                        &format!("{} · {}", pick.channel, pick.duration_label),
+                                        &format!("{} · {}", pick.channel, pick.duration),
                                         11.5,
                                         FontWeight::NORMAL,
                                         p.text_secondary,
@@ -3314,7 +3314,7 @@ fn render_settings_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlo
         .spacing(10.0)
         .children((
             rtl_text(
-                &format!("תיקיית ספרייה: {}", paths.data.display()),
+                &format!("תיקיית ספרייה: {}", paths.home.display()),
                 13.0,
                 FontWeight::NORMAL,
                 p.text_soft,
