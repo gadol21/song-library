@@ -5,6 +5,7 @@
 
 pub mod audio_player;
 pub mod exports;
+pub mod icons;
 pub mod importers;
 pub mod media_bmp;
 pub mod palette;

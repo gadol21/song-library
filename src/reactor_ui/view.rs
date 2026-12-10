@@ -1,6 +1,8 @@
-//! Declarative WinUI 3 UI built with Microsoft's `windows-reactor` crate, styled to match
-//! Sing-Along Studio's CSS design system (`original`, `dark`, `light`) instead of stock
-//! native grey chrome.
+//! Declarative WinUI 3 UI built with Microsoft's `windows-reactor` crate, mirroring
+//! Sing-Along Studio's web UI (`app/static/index.html` + `app/static/css/style.css`)
+//! with exact Lucide SVG line icons, `1320px` centered layout, page headers, `.card-cover`
+//! song cards, numbered Studio panels, 3-tile Setlist export grid, and all three themes
+//! (`original`, `dark`, `light`).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,6 +19,7 @@ use windows_reactor::{
 
 use crate::song::{Bpm, Song};
 
+use super::icons::{lucide_icon, IconName};
 use super::palette::{Palette, RgbColor, COLOR_PRESETS};
 use super::state::{
     format_minutes_he, format_mm_ss, format_mm_ss_tenths, Action, ActiveModal, AppModel,
@@ -26,6 +29,7 @@ use super::verses::flat_words;
 
 const FONT_UI: &str = "Heebo, Segoe UI";
 const FONT_MONO: &str = "Cascadia Mono, Consolas";
+const MAX_CONTENT_W: f64 = 1320.0;
 
 // ---------------------------------------------------------------------------
 // Root Component
@@ -90,7 +94,7 @@ impl Component for SingAlongApp {
         let title = if self.model.stage.open {
             format!("Sing-Along Studio — {}", self.model.stage.performance_name)
         } else {
-            "Sing-Along Studio".to_string()
+            "Sing-Along Studio | אולפן שירה בציבור וקריוקי".to_string()
         };
         context.window_title(title);
 
@@ -109,7 +113,6 @@ impl Component for SingAlongApp {
             };
             if let Some(k) = mapped {
                 let _ = sender.send(Action::KeyPress(k));
-                // Consume Space/Escape/arrows on Live Stage; let TextBox handle typing elsewhere
                 matches!(k, KeyAction::Escape)
             } else {
                 false
@@ -141,7 +144,7 @@ impl Component for SingAlongApp {
 }
 
 // ---------------------------------------------------------------------------
-// Custom Sing-Along Studio Styled Primitives
+// Custom Sing-Along Studio Styled Primitives (matching style.css)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -154,107 +157,220 @@ enum BtnKind {
     Gold,
 }
 
-fn app_button(
+fn button_colors(kind: BtnKind, p: Palette) -> (RgbColor, RgbColor, RgbColor, RgbColor, RgbColor) {
+    match kind {
+        BtnKind::Primary => (
+            p.primary,
+            p.primary_hover,
+            p.on_primary,
+            p.primary,
+            p.primary_hover,
+        ),
+        BtnKind::Secondary => (p.fill, p.surface_hover, p.text, p.border, p.border_hover),
+        BtnKind::Ghost => (
+            RgbColor::transparent(),
+            p.fill,
+            p.text_secondary,
+            RgbColor::transparent(),
+            RgbColor::transparent(),
+        ),
+        BtnKind::Ai => (
+            p.ai_btn_bg,
+            p.ai_btn_hover,
+            p.ai_btn_fg,
+            if p.is_original {
+                RgbColor::transparent()
+            } else {
+                p.border
+            },
+            if p.is_original {
+                RgbColor::transparent()
+            } else {
+                p.ai
+            },
+        ),
+        BtnKind::Danger => (
+            p.danger_soft,
+            p.danger_border,
+            p.danger,
+            p.danger_border,
+            p.danger,
+        ),
+        BtnKind::Gold => {
+            if p.is_original {
+                (p.gold, p.gold_hover, p.on_primary, p.gold, p.gold_hover)
+            } else {
+                (
+                    p.primary,
+                    p.primary_hover,
+                    p.on_primary,
+                    p.primary,
+                    p.primary_hover,
+                )
+            }
+        }
+    }
+}
+
+fn button_overrides(
+    bg: RgbColor,
+    bg_hover: RgbColor,
+    fg: RgbColor,
+    border: RgbColor,
+    border_hover: RgbColor,
+    radius: f64,
+    p: Palette,
+) -> ResourceOverrides {
+    ResourceOverrides::new()
+        .set("ButtonBackground", bg.to_reactor())
+        .set("ButtonBackgroundPointerOver", bg_hover.to_reactor())
+        .set("ButtonBackgroundPressed", bg_hover.to_reactor())
+        .set("ButtonBackgroundDisabled", p.disabled_bg.to_reactor())
+        .set("ButtonForeground", fg.to_reactor())
+        .set("ButtonForegroundPointerOver", fg.to_reactor())
+        .set("ButtonForegroundPressed", fg.to_reactor())
+        .set("ButtonForegroundDisabled", p.disabled_fg.to_reactor())
+        .set("ButtonBorderBrush", border.to_reactor())
+        .set("ButtonBorderBrushPointerOver", border_hover.to_reactor())
+        .set("ButtonBorderBrushPressed", border_hover.to_reactor())
+        .set("ButtonBorderBrushDisabled", p.disabled_border.to_reactor())
+        .set("ControlCornerRadius", CornerRadius::uniform(radius))
+}
+
+fn btn_text(
     label: &str,
+    icon: Option<IconName>,
     kind: BtnKind,
     p: Palette,
     on_click: impl Fn() -> Action + 'static,
     ctx: &ViewContext<SingAlongApp>,
 ) -> Button {
-    app_button_sized(
+    btn_styled(
         label,
+        icon,
         kind,
         p,
         13.5,
-        Thickness::xy(14.0, 7.0),
+        Thickness::xy(14.0, 8.0),
+        9.0,
         true,
         on_click,
         ctx,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn app_button_sized(
+fn btn_sm(
     label: &str,
+    icon: Option<IconName>,
     kind: BtnKind,
     p: Palette,
-    font_size: f64,
-    padding: Thickness,
     enabled: bool,
     on_click: impl Fn() -> Action + 'static,
     ctx: &ViewContext<SingAlongApp>,
 ) -> Button {
-    let (bg, bg_hover, fg, border, border_hover) = match kind {
-        BtnKind::Primary => (
-            p.primary.to_reactor(),
-            p.primary_hover.to_reactor(),
-            p.on_primary.to_reactor(),
-            p.primary.to_reactor(),
-            p.primary_hover.to_reactor(),
-        ),
-        BtnKind::Secondary => (
-            p.fill.to_reactor(),
-            p.surface_hover.to_reactor(),
-            p.text.to_reactor(),
-            p.border.to_reactor(),
-            p.border_hover.to_reactor(),
-        ),
-        BtnKind::Ghost => (
-            Color::transparent(),
-            p.fill.to_reactor(),
-            p.text_secondary.to_reactor(),
-            Color::transparent(),
-            p.border.to_reactor(),
-        ),
-        BtnKind::Ai => (
-            p.ai_soft.to_reactor(),
-            p.surface_hover.to_reactor(),
-            p.ai.to_reactor(),
-            p.ai.to_reactor(),
-            p.ai.to_reactor(),
-        ),
-        BtnKind::Danger => (
-            p.danger_soft.to_reactor(),
-            p.danger_border.to_reactor(),
-            p.danger.to_reactor(),
-            p.danger_border.to_reactor(),
-            p.danger.to_reactor(),
-        ),
-        BtnKind::Gold => (
-            p.gold.to_reactor(),
-            p.gold_hover.to_reactor(),
-            Color::rgb(0x0b, 0x0f, 0x19),
-            p.gold.to_reactor(),
-            p.gold_hover.to_reactor(),
-        ),
-    };
+    btn_styled(
+        label,
+        icon,
+        kind,
+        p,
+        12.5,
+        Thickness::xy(10.0, 5.5),
+        8.0,
+        enabled,
+        on_click,
+        ctx,
+    )
+}
 
-    let overrides = ResourceOverrides::new()
-        .set("ButtonBackground", bg)
-        .set("ButtonBackgroundPointerOver", bg_hover)
-        .set("ButtonBackgroundPressed", bg_hover)
-        .set("ButtonForeground", fg)
-        .set("ButtonForegroundPointerOver", fg)
-        .set("ButtonForegroundPressed", fg)
-        .set("ButtonBorderBrush", border)
-        .set("ButtonBorderBrushPointerOver", border_hover)
-        .set("ButtonBorderBrushPressed", border_hover)
-        .set("ControlCornerRadius", CornerRadius::uniform(8.0));
+#[allow(clippy::too_many_arguments)]
+fn btn_styled(
+    label: &str,
+    icon: Option<IconName>,
+    kind: BtnKind,
+    p: Palette,
+    font_size: f64,
+    padding: Thickness,
+    radius: f64,
+    enabled: bool,
+    on_click: impl Fn() -> Action + 'static,
+    ctx: &ViewContext<SingAlongApp>,
+) -> Button {
+    let (bg, bg_hover, fg, border, border_hover) = button_colors(kind, p);
+    let fg_effective = if enabled { fg } else { p.disabled_fg };
+    let overrides = button_overrides(bg, bg_hover, fg, border, border_hover, radius, p);
+
+    // Visual RTL order inside horizontal buttons: label on left, icon on right
+    let content: View = if let Some(ic) = icon {
+        let icon_sz = (font_size + 1.5).clamp(13.0, 18.0);
+        StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(6.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                TextBlock::new()
+                    .text(label)
+                    .font_family(FONT_UI)
+                    .font_size(font_size)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(fg_effective.to_reactor())
+                    .vertical_alignment(VerticalAlignment::Center),
+                lucide_icon(ic, icon_sz, fg_effective),
+            ))
+            .into()
+    } else {
+        TextBlock::new()
+            .text(label)
+            .font_family(FONT_UI)
+            .font_size(font_size)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(fg_effective.to_reactor())
+            .vertical_alignment(VerticalAlignment::Center)
+            .into()
+    };
 
     let sender = ctx.sender();
     Button::new()
-        .background(bg)
+        .background(if enabled {
+            bg.to_reactor()
+        } else {
+            p.disabled_bg.to_reactor()
+        })
         .padding(padding)
         .resource_overrides(overrides)
         .is_enabled(enabled)
-        .content(
-            TextBlock::new()
-                .text(label)
-                .font_family(FONT_UI)
-                .font_size(font_size)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(fg),
-        )
+        .content(content)
+        .on_click(move || {
+            let _ = sender.send(on_click());
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_only_btn(
+    icon: IconName,
+    kind: BtnKind,
+    size: f64,
+    icon_size: f64,
+    p: Palette,
+    enabled: bool,
+    on_click: impl Fn() -> Action + 'static,
+    ctx: &ViewContext<SingAlongApp>,
+) -> Button {
+    let (bg, bg_hover, fg, border, border_hover) = button_colors(kind, p);
+    let fg_eff = if enabled { fg } else { p.disabled_fg };
+    let overrides = button_overrides(bg, bg_hover, fg, border, border_hover, 8.0, p);
+    let sender = ctx.sender();
+    Button::new()
+        .width(size)
+        .height(size)
+        .padding(Thickness::uniform(0.0))
+        .background(if enabled {
+            bg.to_reactor()
+        } else {
+            p.disabled_bg.to_reactor()
+        })
+        .resource_overrides(overrides)
+        .is_enabled(enabled)
+        .content(lucide_icon(icon, icon_size, fg_eff))
         .on_click(move || {
             let _ = sender.send(on_click());
         })
@@ -271,31 +387,131 @@ fn rtl_text(text: &str, size: f64, weight: FontWeight, color: RgbColor) -> TextB
         .text_wrapping(TextWrapping::Wrap)
 }
 
-fn card(p: Palette, padding: Thickness, content: impl Into<View>) -> Border {
+fn panel(p: Palette, padding: Thickness, content: impl Into<View>) -> Border {
     Border::new()
         .background(p.surface.to_reactor())
         .border_brush(p.border.to_reactor())
         .border_thickness(Thickness::uniform(1.0))
-        .corner_radius(CornerRadius::uniform(12.0))
+        .corner_radius(CornerRadius::uniform(14.0))
         .padding(padding)
         .content(content)
 }
 
-fn pill_badge(text: &str, bg: RgbColor, fg: RgbColor, border: RgbColor) -> Border {
+fn divider(p: Palette) -> Border {
+    Border::new()
+        .height(1.0)
+        .background(p.border.to_reactor())
+        .margin(Thickness::xy(0.0, 6.0))
+}
+
+fn step_heading(step: &str, title: &str, p: Palette) -> StackPanel {
+    StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(10.0)
+        .horizontal_alignment(HorizontalAlignment::Right)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            TextBlock::new()
+                .text(title)
+                .font_family(FONT_UI)
+                .font_size(15.5)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(p.panel_title_text.to_reactor())
+                .vertical_alignment(VerticalAlignment::Center),
+            Border::new()
+                .width(24.0)
+                .height(24.0)
+                .corner_radius(CornerRadius::uniform(12.0))
+                .background(p.step_bg.to_reactor())
+                .content(
+                    TextBlock::new()
+                        .text(step)
+                        .font_family(FONT_UI)
+                        .font_size(12.0)
+                        .font_weight(FontWeight::BOLD)
+                        .foreground(p.step_fg.to_reactor())
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .vertical_alignment(VerticalAlignment::Center),
+                ),
+        ))
+}
+
+fn page_header(title: &str, subtitle: &str, actions: Vec<View>, p: Palette) -> Border {
+    let bottom_thickness = if p.is_original { 1.0 } else { 0.0 };
+    Border::new()
+        .border_brush(p.border.to_reactor())
+        .border_thickness(Thickness::new(0.0, 0.0, 0.0, bottom_thickness))
+        .padding(Thickness::new(
+            0.0,
+            0.0,
+            0.0,
+            if p.is_original { 14.0 } else { 6.0 },
+        ))
+        .margin(Thickness::new(0.0, 0.0, 0.0, 16.0))
+        .content(
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::STAR])
+                .column_spacing(16.0)
+                .children((
+                    StackPanel::new()
+                        .grid_column(0)
+                        .orientation(Orientation::Horizontal)
+                        .spacing(8.0)
+                        .vertical_alignment(VerticalAlignment::Bottom)
+                        .children(actions),
+                    StackPanel::new()
+                        .grid_column(1)
+                        .orientation(Orientation::Vertical)
+                        .spacing(4.0)
+                        .children((
+                            rtl_text(title, 24.0, FontWeight::BOLD, p.text),
+                            rtl_text(subtitle, 13.5, FontWeight::NORMAL, p.text_secondary),
+                        )),
+                )),
+        )
+}
+
+fn meta_chip(
+    label: &str,
+    icon: Option<IconName>,
+    bg: RgbColor,
+    fg: RgbColor,
+    border: RgbColor,
+) -> Border {
+    let inner: View = if let Some(ic) = icon {
+        StackPanel::new()
+            .orientation(Orientation::Horizontal)
+            .spacing(5.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                TextBlock::new()
+                    .text(label)
+                    .font_family(FONT_UI)
+                    .font_size(12.0)
+                    .font_weight(FontWeight::MEDIUM)
+                    .foreground(fg.to_reactor())
+                    .vertical_alignment(VerticalAlignment::Center),
+                lucide_icon(ic, 12.5, fg),
+            ))
+            .into()
+    } else {
+        TextBlock::new()
+            .text(label)
+            .font_family(FONT_UI)
+            .font_size(12.0)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(fg.to_reactor())
+            .vertical_alignment(VerticalAlignment::Center)
+            .into()
+    };
+
     Border::new()
         .background(bg.to_reactor())
         .border_brush(border.to_reactor())
-        .border_thickness(Thickness::uniform(1.0))
-        .corner_radius(CornerRadius::uniform(6.0))
-        .padding(Thickness::xy(8.0, 3.0))
-        .content(
-            TextBlock::new()
-                .text(text)
-                .font_family(FONT_UI)
-                .font_size(11.5)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(fg.to_reactor()),
-        )
+        .border_thickness(Thickness::uniform(if border.a == 0 { 0.0 } else { 1.0 }))
+        .corner_radius(CornerRadius::uniform(7.0))
+        .padding(Thickness::xy(9.0, 4.0))
+        .content(inner)
 }
 
 fn rtl_textbox(
@@ -325,12 +541,24 @@ fn rtl_textbox(
         .border_brush(p.border_strong.to_reactor())
         .border_thickness(Thickness::uniform(1.0))
         .corner_radius(CornerRadius::uniform(8.0))
-        .padding(Thickness::xy(10.0, 7.0))
+        .padding(Thickness::xy(12.0, 7.0))
         .on_text_changed(ctx.callback(move |s: Rc<str>| on_change(s.to_string())));
     if multiline {
-        tb = tb.min_height(140.0);
+        tb = tb.min_height(160.0);
+    } else {
+        tb = tb.min_height(38.0);
     }
     tb
+}
+
+fn labeled_field(label: &str, input: impl Into<View>, p: Palette) -> StackPanel {
+    StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(5.0)
+        .children((
+            rtl_text(label, 12.5, FontWeight::MEDIUM, p.text_secondary),
+            input.into(),
+        ))
 }
 
 fn stage_image_frame(
@@ -348,7 +576,7 @@ fn stage_image_frame(
         TextBlock::new()
             .text(placeholder)
             .font_family(FONT_UI)
-            .font_size(15.0)
+            .font_size(14.5)
             .foreground(p.text_muted.to_reactor())
             .horizontal_alignment(HorizontalAlignment::Center)
             .vertical_alignment(VerticalAlignment::Center)
@@ -357,7 +585,7 @@ fn stage_image_frame(
 
     Border::new()
         .background(Color::rgb(0x05, 0x07, 0x0e))
-        .border_brush(p.border_strong.to_reactor())
+        .border_brush(p.border.to_reactor())
         .border_thickness(Thickness::uniform(1.0))
         .corner_radius(CornerRadius::uniform(12.0))
         .height(height)
@@ -365,7 +593,7 @@ fn stage_image_frame(
 }
 
 // ---------------------------------------------------------------------------
-// Main Application Shell (Top Header + Active Tab Content)
+// Main Application Shell (Sticky 64px Header + Centered 1320px Content)
 // ---------------------------------------------------------------------------
 
 fn render_main_shell(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
@@ -382,46 +610,106 @@ fn render_main_shell(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
             render_header(model, p, ctx).grid_row(0),
             Border::new()
                 .grid_row(1)
-                .padding(Thickness::xy(20.0, 16.0))
-                .content(content),
+                .padding(Thickness::new(24.0, 20.0, 24.0, 20.0))
+                .content(
+                    Border::new()
+                        .max_width(MAX_CONTENT_W)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .content(content),
+                ),
         ))
         .into()
 }
 
 fn render_header(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> Border {
-    // Left side: utility buttons + 3-way theme switcher
-    let mut left_items: Vec<View> = Vec::new();
-    if let Some(ver) = &model.update_banner.available_version {
-        if !model.update_banner.dismissed {
-            left_items.push(
-                app_button_sized(
-                    &format!("⬆ עדכון {ver}"),
-                    BtnKind::Gold,
-                    p,
-                    12.0,
-                    Thickness::xy(10.0, 5.0),
-                    true,
-                    || Action::InstallUpdate,
-                    ctx,
-                )
-                .into(),
-            );
-        }
-    }
+    // Segmented nav bar matching .nav-tabs (RTL visual order: הופעה | אולפן תזמון | ספרייה)
+    let nav_btn = |tab: Tab, label: &'static str, icon: IconName| {
+        let active = model.active_tab == tab;
+        let bg = if active {
+            p.nav_active
+        } else {
+            RgbColor::transparent()
+        };
+        let fg = if active {
+            p.nav_active_text
+        } else {
+            p.text_secondary
+        };
+        let hover = if active {
+            p.nav_active
+        } else {
+            p.surface_hover
+        };
+        let overrides = button_overrides(
+            bg,
+            hover,
+            fg,
+            RgbColor::transparent(),
+            RgbColor::transparent(),
+            8.0,
+            p,
+        );
+        let sender = ctx.sender();
+        Button::new()
+            .background(bg.to_reactor())
+            .padding(Thickness::xy(14.0, 7.0))
+            .resource_overrides(overrides)
+            .content(
+                StackPanel::new()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(6.0)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .children((
+                        TextBlock::new()
+                            .text(label)
+                            .font_family(FONT_UI)
+                            .font_size(13.5)
+                            .font_weight(if active {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .foreground(fg.to_reactor())
+                            .vertical_alignment(VerticalAlignment::Center),
+                        lucide_icon(icon, 14.5, fg),
+                    )),
+            )
+            .on_click(move || {
+                let _ = sender.send(Action::SelectTab(tab));
+            })
+    };
+
+    let nav_tabs = Border::new()
+        .background(p.fill.to_reactor())
+        .border_brush(p.border.to_reactor())
+        .border_thickness(Thickness::uniform(1.0))
+        .corner_radius(CornerRadius::uniform(11.0))
+        .padding(Thickness::uniform(3.0))
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(2.0)
+                .children((
+                    nav_btn(Tab::Setlist, "הופעה", IconName::List),
+                    nav_btn(Tab::Studio, "אולפן תזמון", IconName::Wave),
+                    nav_btn(Tab::Library, "ספרייה", IconName::Library),
+                )),
+        );
 
     let theme_pill = |id: &'static str, label: &'static str| {
         let active = model.theme_mode == id;
-        let kind = if active {
-            BtnKind::Primary
-        } else {
-            BtnKind::Ghost
-        };
-        app_button_sized(
+        btn_styled(
             label,
-            kind,
+            None,
+            if active {
+                BtnKind::Primary
+            } else {
+                BtnKind::Ghost
+            },
             p,
             12.0,
-            Thickness::xy(10.0, 5.0),
+            Thickness::xy(9.0, 5.0),
+            7.0,
             true,
             move || Action::SetThemeMode(id.into()),
             ctx,
@@ -445,133 +733,84 @@ fn render_header(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) 
                 )),
         );
 
-    left_items.push(
-        app_button_sized(
-            "⚙",
+    let mut left_group: Vec<View> = Vec::new();
+    left_group.push(
+        icon_only_btn(
+            IconName::Sliders,
             BtnKind::Ghost,
+            34.0,
+            15.0,
             p,
-            14.0,
-            Thickness::xy(9.0, 5.0),
             true,
             || Action::OpenSettings,
             ctx,
         )
         .into(),
     );
-    left_items.push(
-        app_button_sized(
-            "?",
+    left_group.push(
+        icon_only_btn(
+            IconName::Help,
             BtnKind::Ghost,
+            34.0,
+            15.0,
             p,
-            13.5,
-            Thickness::xy(9.0, 5.0),
             true,
             || Action::OpenShortcutsHelp,
             ctx,
         )
         .into(),
     );
-    left_items.push(theme_group.into());
+    left_group.push(theme_group.into());
+    if let Some(ver) = &model.update_banner.available_version {
+        if !model.update_banner.dismissed {
+            left_group.push(
+                btn_sm(
+                    &format!("עדכון {ver}"),
+                    Some(IconName::Download),
+                    BtnKind::Gold,
+                    p,
+                    true,
+                    || Action::InstallUpdate,
+                    ctx,
+                )
+                .into(),
+            );
+        }
+    }
+    left_group.push(nav_tabs.into());
 
-    // Center: Main navigation tabs (RTL visual order: Setlist | Studio | Library)
-    let nav_btn = |tab: Tab, label: &'static str| {
-        let active = model.active_tab == tab;
-        let bg = if active {
-            p.nav_active.to_reactor()
-        } else {
-            Color::transparent()
-        };
-        let fg = if active {
-            p.nav_active_text.to_reactor()
-        } else {
-            p.text_secondary.to_reactor()
-        };
-        let hover = if active {
-            p.nav_active.to_reactor()
-        } else {
-            p.surface_hover.to_reactor()
-        };
-        let overrides = ResourceOverrides::new()
-            .set("ButtonBackground", bg)
-            .set("ButtonBackgroundPointerOver", hover)
-            .set("ButtonBackgroundPressed", hover)
-            .set("ButtonForeground", fg)
-            .set("ButtonForegroundPointerOver", fg)
-            .set("ButtonForegroundPressed", fg)
-            .set("ButtonBorderBrush", Color::transparent())
-            .set("ButtonBorderBrushPointerOver", Color::transparent())
-            .set("ControlCornerRadius", CornerRadius::uniform(8.0));
-        let sender = ctx.sender();
-        Button::new()
-            .background(bg)
-            .padding(Thickness::xy(16.0, 7.0))
-            .resource_overrides(overrides)
-            .content(
-                TextBlock::new()
-                    .text(label)
-                    .font_family(FONT_UI)
-                    .font_size(14.0)
-                    .font_weight(FontWeight::SEMI_BOLD)
-                    .foreground(fg),
-            )
-            .on_click(move || {
-                let _ = sender.send(Action::SelectTab(tab));
-            })
-    };
-
-    let nav_bar = Border::new()
-        .background(p.fill.to_reactor())
-        .border_brush(p.border.to_reactor())
-        .border_thickness(Thickness::uniform(1.0))
-        .corner_radius(CornerRadius::uniform(10.0))
-        .padding(Thickness::uniform(4.0))
-        .horizontal_alignment(HorizontalAlignment::Center)
-        .content(
-            StackPanel::new()
-                .orientation(Orientation::Horizontal)
-                .spacing(4.0)
-                .children((
-                    nav_btn(Tab::Setlist, "רשימת הופעה"),
-                    nav_btn(Tab::Studio, "עורך שיר"),
-                    nav_btn(Tab::Library, "ספריית שירים"),
-                )),
-        );
-
-    // Right: Brand logo & title
+    // Brand on right (matches .logo in index.html)
     let brand = StackPanel::new()
         .orientation(Orientation::Horizontal)
-        .spacing(10.0)
+        .spacing(11.0)
         .horizontal_alignment(HorizontalAlignment::Right)
         .vertical_alignment(VerticalAlignment::Center)
         .children((
             StackPanel::new()
                 .orientation(Orientation::Vertical)
+                .vertical_alignment(VerticalAlignment::Center)
                 .children((
                     TextBlock::new()
                         .text("Sing-Along Studio")
                         .font_family(FONT_UI)
-                        .font_size(17.0)
-                        .font_weight(FontWeight::EXTRA_BOLD)
-                        .foreground(p.primary.to_reactor())
+                        .font_size(16.0)
+                        .font_weight(FontWeight::BOLD)
+                        .foreground(p.text.to_reactor())
                         .text_alignment(TextAlignment::Right),
                     TextBlock::new()
-                        .text("אולפן קריוקי והופעות חי")
+                        .text("שירה בציבור וקריוקי")
                         .font_family(FONT_UI)
-                        .font_size(11.0)
-                        .foreground(p.text_muted.to_reactor())
+                        .font_size(12.0)
+                        .foreground(p.text_secondary.to_reactor())
                         .text_alignment(TextAlignment::Right),
                 )),
             Border::new()
-                .background(p.primary.to_reactor())
-                .corner_radius(CornerRadius::uniform(10.0))
                 .width(36.0)
                 .height(36.0)
+                .corner_radius(CornerRadius::uniform(10.0))
+                .background(p.logo_bg.to_reactor())
                 .content(
-                    TextBlock::new()
-                        .text("♪")
-                        .font_size(19.0)
-                        .font_weight(FontWeight::BOLD)
-                        .foreground(p.on_primary.to_reactor())
+                    lucide_icon(IconName::Mic, 18.0, p.logo_fg)
                         .horizontal_alignment(HorizontalAlignment::Center)
                         .vertical_alignment(VerticalAlignment::Center),
                 ),
@@ -581,55 +820,68 @@ fn render_header(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) 
         .background(p.header_bg.to_reactor())
         .border_brush(p.border.to_reactor())
         .border_thickness(Thickness::new(0.0, 0.0, 0.0, 1.0))
-        .padding(Thickness::xy(20.0, 10.0))
+        .height(64.0)
+        .padding(Thickness::xy(24.0, 0.0))
         .content(
-            Grid::new()
-                .columns([GridLength::STAR, GridLength::Auto, GridLength::STAR])
-                .column_spacing(12.0)
-                .children((
-                    StackPanel::new()
-                        .grid_column(0)
-                        .orientation(Orientation::Horizontal)
-                        .spacing(6.0)
-                        .vertical_alignment(VerticalAlignment::Center)
-                        .children(left_items),
-                    nav_bar
-                        .grid_column(1)
-                        .vertical_alignment(VerticalAlignment::Center),
-                    brand.grid_column(2),
-                )),
+            Border::new()
+                .max_width(MAX_CONTENT_W)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .content(
+                    Grid::new()
+                        .columns([GridLength::Auto, GridLength::STAR])
+                        .column_spacing(16.0)
+                        .children((
+                            StackPanel::new()
+                                .grid_column(0)
+                                .orientation(Orientation::Horizontal)
+                                .spacing(8.0)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .children(left_group),
+                            brand.grid_column(1),
+                        )),
+                ),
         )
 }
 
 // ---------------------------------------------------------------------------
-// Library Tab
+// TAB 1: Library (matches #tab-library & library.ts)
 // ---------------------------------------------------------------------------
 
 fn render_library_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
-    // Action toolbar (left: buttons, right: search + count)
-    let mut actions: Vec<View> = vec![
-        app_button("+ שיר חדש", BtnKind::Primary, p, || Action::NewSong, ctx).into(),
-        app_button(
-            "🎬 ייבוא וידאו",
-            BtnKind::Secondary,
+    let mut header_actions: Vec<View> = vec![
+        btn_text(
+            "שיר חדש",
+            Some(IconName::Plus),
+            BtnKind::Gold,
             p,
-            || Action::OpenVideoImport,
+            || Action::NewSong,
             ctx,
         )
         .into(),
-        app_button(
-            "📄 ייבוא CSV",
+        btn_text(
+            "ייבוא רשימה מ-CSV",
+            Some(IconName::Table),
             BtnKind::Secondary,
             p,
             || Action::OpenCsvImport,
             ctx,
         )
         .into(),
+        btn_text(
+            "ייבוא סרטון קריוקי",
+            Some(IconName::Film),
+            BtnKind::Secondary,
+            p,
+            || Action::OpenVideoImport,
+            ctx,
+        )
+        .into(),
     ];
     if model.songs.is_empty() && model.library_search.trim().is_empty() {
-        actions.push(
-            app_button(
-                "✨ טען שירים לדוגמה",
+        header_actions.push(
+            btn_text(
+                "שירים לדוגמה",
+                Some(IconName::Sparkles),
                 BtnKind::Ai,
                 p,
                 || Action::SeedSample,
@@ -639,79 +891,105 @@ fn render_library_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
         );
     }
 
-    let search_box = rtl_textbox(
-        &model.library_search,
-        "חיפוש שיר לפי שם או אמן...",
+    let hdr = page_header(
+        "ספריית השירים",
+        "כל שיר נשמר עם קובץ שמע, מילים ותזמון לכל בית.",
+        header_actions,
         p,
-        false,
-        false,
-        Action::SetLibrarySearch,
-        ctx,
-    )
-    .width(320.0);
+    );
 
-    let toolbar = Grid::new()
+    // Separate toolbar row for search (matches .toolbar in index.html)
+    let search_bar = Grid::new()
         .columns([GridLength::STAR, GridLength::Auto])
-        .column_spacing(16.0)
-        .margin(Thickness::new(0.0, 0.0, 0.0, 14.0))
+        .margin(Thickness::new(0.0, 0.0, 0.0, 16.0))
         .children((
-            StackPanel::new()
-                .grid_column(0)
-                .orientation(Orientation::Horizontal)
-                .spacing(8.0)
-                .vertical_alignment(VerticalAlignment::Center)
-                .children(actions),
-            StackPanel::new()
-                .grid_column(1)
-                .orientation(Orientation::Horizontal)
-                .spacing(10.0)
-                .vertical_alignment(VerticalAlignment::Center)
-                .children((
-                    pill_badge(
-                        &format!("{} שירים", model.songs.len()),
-                        p.fill,
-                        p.text_secondary,
-                        p.border,
-                    ),
-                    search_box,
-                )),
+            Border::new().grid_column(1).width(380.0).content(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Auto])
+                    .column_spacing(8.0)
+                    .children((
+                        rtl_textbox(
+                            &model.library_search,
+                            "חיפוש לפי שם שיר או אמן",
+                            p,
+                            false,
+                            false,
+                            Action::SetLibrarySearch,
+                            ctx,
+                        )
+                        .grid_column(0),
+                        Border::new()
+                            .grid_column(1)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .content(lucide_icon(IconName::Search, 16.0, p.text_muted)),
+                    )),
+            ),
+            meta_chip(
+                &format!("{} שירים", model.songs.len()),
+                None,
+                p.fill,
+                p.text_secondary,
+                RgbColor::transparent(),
+            )
+            .grid_column(0)
+            .horizontal_alignment(HorizontalAlignment::Left)
+            .vertical_alignment(VerticalAlignment::Center),
         ));
 
-    // Song grid (3 cards per row)
-    let list_body: View = if model.songs.is_empty() {
-        card(
+    let body: View = if model.songs.is_empty() {
+        panel(
             p,
-            Thickness::uniform(40.0),
+            Thickness::uniform(48.0),
             StackPanel::new()
                 .orientation(Orientation::Vertical)
                 .spacing(12.0)
                 .horizontal_alignment(HorizontalAlignment::Center)
                 .children((
+                    Border::new()
+                        .width(48.0)
+                        .height(48.0)
+                        .corner_radius(CornerRadius::uniform(12.0))
+                        .background(p.fill.to_reactor())
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .content(
+                            lucide_icon(IconName::Music, 22.0, p.text_secondary)
+                                .horizontal_alignment(HorizontalAlignment::Center)
+                                .vertical_alignment(VerticalAlignment::Center),
+                        ),
                     TextBlock::new()
                         .text(if model.library_search.trim().is_empty() {
-                            "הספרייה ריקה עדיין"
+                            "הספרייה ריקה"
                         } else {
-                            "לא נמצאו שירים תואמים לחיפוש"
+                            "לא נמצאו שירים תואמים"
                         })
                         .font_family(FONT_UI)
-                        .font_size(20.0)
-                        .font_weight(FontWeight::BOLD)
+                        .font_size(18.0)
+                        .font_weight(FontWeight::SEMI_BOLD)
                         .foreground(p.text.to_reactor())
                         .horizontal_alignment(HorizontalAlignment::Center),
                     TextBlock::new()
-                        .text("צור שיר חדש, ייבא וידאו מיוטיוב או טען שירי דוגמה כדי להתחיל.")
+                        .text("צור שיר חדש באולפן, ייבא סרטון קריוקי או טען שירי דוגמה.")
                         .font_family(FONT_UI)
-                        .font_size(14.0)
+                        .font_size(13.5)
                         .foreground(p.text_secondary.to_reactor())
                         .horizontal_alignment(HorizontalAlignment::Center),
                     StackPanel::new()
                         .orientation(Orientation::Horizontal)
                         .spacing(10.0)
                         .horizontal_alignment(HorizontalAlignment::Center)
+                        .margin(Thickness::new(0.0, 6.0, 0.0, 0.0))
                         .children((
-                            app_button("+ שיר חדש", BtnKind::Primary, p, || Action::NewSong, ctx),
-                            app_button(
-                                "✨ שירים לדוגמה",
+                            btn_text(
+                                "שיר חדש",
+                                Some(IconName::Plus),
+                                BtnKind::Gold,
+                                p,
+                                || Action::NewSong,
+                                ctx,
+                            ),
+                            btn_text(
+                                "טען שירי דוגמה",
+                                Some(IconName::Sparkles),
                                 BtnKind::Ai,
                                 p,
                                 || Action::SeedSample,
@@ -720,21 +998,20 @@ fn render_library_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
                         )),
                 )),
         )
-        .vertical_alignment(VerticalAlignment::Center)
+        .vertical_alignment(VerticalAlignment::Top)
         .into()
     } else {
         let mut rows: Vec<View> = Vec::new();
         for chunk in model.songs.chunks(3) {
             let mut cols: Vec<View> = Vec::with_capacity(3);
             for (c_idx, song) in chunk.iter().enumerate() {
-                // Fill right-to-left (column 2, 1, 0) for natural Hebrew reading order
                 let col = (2 - c_idx) as i32;
                 cols.push(render_song_card(song, p, ctx).grid_column(col).into());
             }
             rows.push(
                 Grid::new()
                     .columns([GridLength::STAR, GridLength::STAR, GridLength::STAR])
-                    .column_spacing(14.0)
+                    .column_spacing(16.0)
                     .children(cols)
                     .into(),
             );
@@ -745,29 +1022,21 @@ fn render_library_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Vertical)
-                    .spacing(14.0)
-                    .padding_or_margin_bottom()
+                    .spacing(16.0)
+                    .margin(Thickness::new(0.0, 0.0, 0.0, 24.0))
                     .children(rows),
             )
             .into()
     };
 
     Grid::new()
-        .rows([GridLength::Auto, GridLength::STAR])
+        .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
         .children((
-            toolbar.grid_row(0),
-            Border::new().grid_row(1).content(list_body),
+            hdr.grid_row(0),
+            search_bar.grid_row(1),
+            Border::new().grid_row(2).content(body),
         ))
         .into()
-}
-
-trait StackPanelExt {
-    fn padding_or_margin_bottom(self) -> Self;
-}
-impl StackPanelExt for StackPanel {
-    fn padding_or_margin_bottom(self) -> Self {
-        self.margin(Thickness::new(0.0, 0.0, 0.0, 24.0))
-    }
 }
 
 fn render_song_card(song: &Song, p: Palette, ctx: &ViewContext<SingAlongApp>) -> Border {
@@ -778,284 +1047,390 @@ fn render_song_card(song: &Song, p: Palette, ctx: &ViewContext<SingAlongApp>) ->
     let id_mp4 = song.id.clone();
     let id_del = song.id.clone();
     let title_del = song.title().to_string();
+    let is_video = song.is_video();
 
-    let mut badges: Vec<View> = Vec::new();
-    if let Some(dur) = song.duration {
-        if dur > 0.0 {
-            badges.push(pill_badge(&format_mm_ss(dur), p.fill, p.text_secondary, p.border).into());
-        }
+    // .card-cover (48×48 clickable square on right — opens Quick Preview like web UI!)
+    let cover_overrides = button_overrides(
+        p.fill,
+        p.primary,
+        p.text_secondary,
+        p.border,
+        p.primary,
+        10.0,
+        p,
+    );
+    let sender_cover = ctx.sender();
+    let cover_btn = Button::new()
+        .width(48.0)
+        .height(48.0)
+        .padding(Thickness::uniform(0.0))
+        .background(p.fill.to_reactor())
+        .resource_overrides(cover_overrides)
+        .content(lucide_icon(
+            if is_video {
+                IconName::Video
+            } else {
+                IconName::Music
+            },
+            20.0,
+            p.text_secondary,
+        ))
+        .on_click(move || {
+            let _ = sender_cover.send(Action::OpenQuickPreview(id_play.clone()));
+        });
+
+    let mut header_children: Vec<View> = Vec::new();
+    if is_video {
+        header_children.push(
+            meta_chip(
+                "סרטון קריוקי",
+                Some(IconName::Video),
+                p.video_badge_bg,
+                p.video_badge_fg,
+                RgbColor::transparent(),
+            )
+            .grid_column(0)
+            .vertical_alignment(VerticalAlignment::Top)
+            .into(),
+        );
     }
+    header_children.push(
+        StackPanel::new()
+            .grid_column(1)
+            .orientation(Orientation::Vertical)
+            .spacing(3.0)
+            .vertical_alignment(VerticalAlignment::Center)
+            .children((
+                TextBlock::new()
+                    .text(song.title())
+                    .font_family(FONT_UI)
+                    .font_size(16.0)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(p.text.to_reactor())
+                    .text_alignment(TextAlignment::Right)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .max_lines(1),
+                TextBlock::new()
+                    .text(if song.artist().is_empty() {
+                        "אמן לא צוין"
+                    } else {
+                        song.artist()
+                    })
+                    .font_family(FONT_UI)
+                    .font_size(13.5)
+                    .foreground(p.artist_text.to_reactor())
+                    .text_alignment(TextAlignment::Right)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .max_lines(1),
+            ))
+            .into(),
+    );
+    header_children.push(cover_btn.grid_column(2).into());
+
+    let card_header = Grid::new()
+        .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+        .column_spacing(12.0)
+        .children(header_children);
+
+    // .card-meta chips (exact match to library.ts!)
+    let mut chips: Vec<View> = Vec::new();
     if let Bpm::Value(b) = song.bpm {
-        badges.push(
-            pill_badge(
+        chips.push(
+            meta_chip(
                 &format!("{} BPM", b.round() as i64),
-                p.warning_soft,
-                p.gold,
-                p.warning_border,
+                None,
+                p.bpm_bg,
+                p.bpm_fg,
+                RgbColor::transparent(),
             )
             .into(),
         );
     }
-    if song.is_video() {
-        badges.push(pill_badge("🎬 וידאו", p.ai_soft, p.ai, p.ai).into());
-    } else if song.has_audio.unwrap_or(false) {
-        badges.push(pill_badge("🎵 אודיו", p.success_soft, p.success, p.success).into());
+    if let Some(dur) = song.duration {
+        if dur > 0.0 {
+            chips.push(
+                meta_chip(
+                    &format_mm_ss(dur),
+                    Some(IconName::Clock),
+                    p.fill,
+                    p.text_secondary,
+                    RgbColor::transparent(),
+                )
+                .into(),
+            );
+        }
     }
-    let timed_count = song
-        .verses
-        .iter()
-        .filter(|v| v.start_time.is_some())
-        .count();
-    if !song.verses.is_empty() {
-        let lbl = if timed_count == song.verses.len() {
-            format!("✓ {} בתים", song.verses.len())
-        } else {
-            format!("{}/{} מתוזמן", timed_count, song.verses.len())
-        };
-        badges.push(pill_badge(&lbl, p.fill, p.text_soft, p.border).into());
+    if is_video {
+        chips.push(
+            meta_chip(
+                "מוצג כמו שהוא",
+                Some(IconName::Video),
+                p.fill,
+                p.text_secondary,
+                RgbColor::transparent(),
+            )
+            .into(),
+        );
+    } else {
+        if !song.has_audio.unwrap_or(false) {
+            chips.push(
+                meta_chip(
+                    "ללא שמע",
+                    Some(IconName::Mute),
+                    RgbColor::transparent(),
+                    p.text_muted,
+                    RgbColor::transparent(),
+                )
+                .into(),
+            );
+        }
+        chips.push(
+            meta_chip(
+                &format!("{} בתים", song.verses.len()),
+                Some(IconName::Text),
+                p.fill,
+                p.text_secondary,
+                RgbColor::transparent(),
+            )
+            .into(),
+        );
     }
 
-    let accent_hex = song.title_color.as_deref().unwrap_or("#38bdf8");
-    let accent = RgbColor::from_hex(accent_hex, p.primary);
+    // .card-actions with top divider (far left: trash icon; right: ערוך, מצגת, וידאו, במה)
+    let card_actions = Border::new()
+        .border_brush(p.fill.to_reactor())
+        .border_thickness(Thickness::new(0.0, 1.0, 0.0, 0.0))
+        .padding(Thickness::new(0.0, 11.0, 0.0, 0.0))
+        .content(
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
+                .children((
+                    icon_only_btn(
+                        IconName::Trash,
+                        BtnKind::Danger,
+                        32.0,
+                        14.0,
+                        p,
+                        true,
+                        move || {
+                            Action::OpenConfirmDelete(DeleteTarget::Song {
+                                id: id_del.clone(),
+                                title: title_del.clone(),
+                            })
+                        },
+                        ctx,
+                    )
+                    .grid_column(0),
+                    StackPanel::new()
+                        .grid_column(2)
+                        .orientation(Orientation::Horizontal)
+                        .spacing(4.0)
+                        .children((
+                            btn_sm(
+                                "במה",
+                                Some(IconName::Screen),
+                                BtnKind::Ghost,
+                                p,
+                                true,
+                                move || Action::StartStageSingle(id_stage.clone()),
+                                ctx,
+                            ),
+                            btn_sm(
+                                "וידאו",
+                                Some(IconName::Video),
+                                BtnKind::Ghost,
+                                p,
+                                true,
+                                move || Action::OpenVideoExport(ExportTarget::Song(id_mp4.clone())),
+                                ctx,
+                            ),
+                            btn_sm(
+                                "מצגת",
+                                Some(IconName::Slides),
+                                BtnKind::Ghost,
+                                p,
+                                true,
+                                move || Action::OpenPptxExport(ExportTarget::Song(id_pptx.clone())),
+                                ctx,
+                            ),
+                            btn_sm(
+                                "ערוך",
+                                Some(IconName::Edit),
+                                BtnKind::Secondary,
+                                p,
+                                true,
+                                move || Action::EditSong(id_edit.clone()),
+                                ctx,
+                            ),
+                        )),
+                )),
+        );
 
-    card(
+    panel(
         p,
-        Thickness::uniform(14.0),
+        Thickness::new(18.0, 18.0, 18.0, 14.0),
         StackPanel::new()
             .orientation(Orientation::Vertical)
-            .spacing(10.0)
+            .spacing(12.0)
             .children((
-                // Top accent stripe + title/artist
-                Grid::new()
-                    .columns([GridLength::STAR, GridLength::Pixel(4.0)])
-                    .column_spacing(10.0)
-                    .children((
-                        StackPanel::new()
-                            .grid_column(0)
-                            .orientation(Orientation::Vertical)
-                            .spacing(3.0)
-                            .children((
-                                TextBlock::new()
-                                    .text(song.title())
-                                    .font_family(FONT_UI)
-                                    .font_size(16.5)
-                                    .font_weight(FontWeight::BOLD)
-                                    .foreground(p.text.to_reactor())
-                                    .text_alignment(TextAlignment::Right)
-                                    .text_trimming(TextTrimming::CharacterEllipsis)
-                                    .max_lines(1),
-                                TextBlock::new()
-                                    .text(if song.artist().is_empty() {
-                                        "ללא שם אמן"
-                                    } else {
-                                        song.artist()
-                                    })
-                                    .font_family(FONT_UI)
-                                    .font_size(13.0)
-                                    .foreground(p.text_secondary.to_reactor())
-                                    .text_alignment(TextAlignment::Right)
-                                    .text_trimming(TextTrimming::CharacterEllipsis)
-                                    .max_lines(1),
-                            )),
-                        Border::new()
-                            .grid_column(1)
-                            .background(accent.to_reactor())
-                            .corner_radius(CornerRadius::uniform(2.0)),
-                    )),
-                // Metadata badges
+                card_header,
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
                     .spacing(6.0)
                     .horizontal_alignment(HorizontalAlignment::Right)
-                    .children(badges),
-                // Primary actions row
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(6.0)
-                    .horizontal_alignment(HorizontalAlignment::Right)
-                    .children((
-                        app_button_sized(
-                            "🗑",
-                            BtnKind::Danger,
-                            p,
-                            12.5,
-                            Thickness::xy(9.0, 5.0),
-                            true,
-                            move || {
-                                Action::OpenConfirmDelete(DeleteTarget::Song {
-                                    id: id_del.clone(),
-                                    title: title_del.clone(),
-                                })
-                            },
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "MP4",
-                            BtnKind::Ghost,
-                            p,
-                            11.5,
-                            Thickness::xy(8.0, 5.0),
-                            true,
-                            move || Action::OpenVideoExport(ExportTarget::Song(id_mp4.clone())),
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "PPTX",
-                            BtnKind::Ghost,
-                            p,
-                            11.5,
-                            Thickness::xy(8.0, 5.0),
-                            true,
-                            move || Action::OpenPptxExport(ExportTarget::Song(id_pptx.clone())),
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "✏ עריכה",
-                            BtnKind::Secondary,
-                            p,
-                            12.5,
-                            Thickness::xy(10.0, 5.0),
-                            true,
-                            move || Action::EditSong(id_edit.clone()),
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "🎤 במה",
-                            BtnKind::Gold,
-                            p,
-                            12.5,
-                            Thickness::xy(10.0, 5.0),
-                            true,
-                            move || Action::StartStageSingle(id_stage.clone()),
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "▶ נגן",
-                            BtnKind::Primary,
-                            p,
-                            12.5,
-                            Thickness::xy(12.0, 5.0),
-                            true,
-                            move || Action::OpenQuickPreview(id_play.clone()),
-                            ctx,
-                        ),
-                    )),
+                    .children(chips),
+                card_actions,
             )),
     )
 }
 
 // ---------------------------------------------------------------------------
-// Studio Tab
+// TAB 2: Tap-to-Sync Studio (matches #tab-studio: two equal .panel columns)
 // ---------------------------------------------------------------------------
 
 fn render_studio_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
-    let left_col = ScrollViewer::new()
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .content(render_studio_left_column(model, p, ctx));
+    let edit_id_mp4 = model.studio.editing_id.clone();
 
-    let right_col = ScrollViewer::new()
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .content(render_studio_right_column(model, p, ctx));
+    let mut page_actions: Vec<View> = vec![
+        btn_text(
+            "שמור בספרייה",
+            Some(IconName::Save),
+            BtnKind::Primary,
+            p,
+            || Action::StudioSave,
+            ctx,
+        )
+        .into(),
+        btn_text(
+            "ייצוא וידאו",
+            Some(IconName::Video),
+            BtnKind::Gold,
+            p,
+            move || {
+                if let Some(id) = edit_id_mp4.clone() {
+                    Action::OpenVideoExport(ExportTarget::Song(id))
+                } else {
+                    Action::StudioSave
+                }
+            },
+            ctx,
+        )
+        .into(),
+        btn_text(
+            "איפוס",
+            Some(IconName::Restart),
+            BtnKind::Ghost,
+            p,
+            || Action::NewSong,
+            ctx,
+        )
+        .into(),
+    ];
+    // Reverse order so primary Save sits leftmost / prominent in RTL page-actions
+    page_actions.reverse();
+
+    let hdr = page_header(
+        "אולפן תזמון",
+        "טען שמע, הדבק מילים, נגן את השיר והקש רווח בתחילת כל בית.",
+        page_actions,
+        p,
+    );
+
+    let left_panel = panel(
+        p,
+        Thickness::uniform(22.0),
+        ScrollViewer::new()
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(render_studio_left_panel(model, p, ctx)),
+    );
+
+    let right_panel = panel(
+        p,
+        Thickness::uniform(22.0),
+        ScrollViewer::new()
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(render_studio_right_panel(model, p, ctx)),
+    );
 
     Grid::new()
-        .columns([GridLength::Star(1.15), GridLength::Star(1.0)])
-        .column_spacing(18.0)
-        .children((left_col.grid_column(0), right_col.grid_column(1)))
+        .rows([GridLength::Auto, GridLength::STAR])
+        .children((
+            hdr.grid_row(0),
+            Grid::new()
+                .grid_row(1)
+                .columns([GridLength::STAR, GridLength::STAR])
+                .column_spacing(20.0)
+                .children((left_panel.grid_column(0), right_panel.grid_column(1))),
+        ))
         .into()
 }
 
-fn render_studio_right_column(
+fn render_studio_right_panel(
     model: &AppModel,
     p: Palette,
     ctx: &ViewContext<SingAlongApp>,
 ) -> StackPanel {
     let st = &model.studio;
 
-    // 1. Song details + Save/Reset bar
-    let details_card = card(
-        p,
-        Thickness::uniform(16.0),
-        StackPanel::new()
-            .orientation(Orientation::Vertical)
-            .spacing(10.0)
-            .children((
-                Grid::new()
-                    .columns([GridLength::Auto, GridLength::STAR])
-                    .children((
-                        StackPanel::new()
-                            .grid_column(0)
-                            .orientation(Orientation::Horizontal)
-                            .spacing(8.0)
-                            .children((
-                                app_button("שיר חדש", BtnKind::Ghost, p, || Action::NewSong, ctx),
-                                app_button(
-                                    "💾 שמור שיר",
-                                    BtnKind::Primary,
-                                    p,
-                                    || Action::StudioSave,
-                                    ctx,
-                                ),
-                            )),
-                        rtl_text(
-                            if st.editing_id.is_some() {
-                                "עריכת שיר"
-                            } else {
-                                "שיר חדש"
-                            },
-                            17.0,
-                            FontWeight::BOLD,
-                            p.text,
-                        )
-                        .grid_column(1)
-                        .vertical_alignment(VerticalAlignment::Center),
-                    )),
-                Grid::new()
-                    .columns([GridLength::STAR, GridLength::STAR])
-                    .column_spacing(10.0)
-                    .children((
+    // Step 1: Song Details
+    let details = StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(12.0)
+        .children((
+            step_heading("1", "פרטי השיר", p),
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::STAR])
+                .column_spacing(12.0)
+                .children((
+                    labeled_field(
+                        "אמן / מבצע",
                         rtl_textbox(
                             &st.artist,
-                            "שם האמן / מבצע",
+                            "למשל: רמי קלינשטיין",
                             p,
                             false,
                             false,
                             Action::StudioSetArtist,
                             ctx,
-                        )
-                        .grid_column(0),
+                        ),
+                        p,
+                    )
+                    .grid_column(0),
+                    labeled_field(
+                        "שם השיר",
                         rtl_textbox(
                             &st.title,
-                            "שם השיר *",
+                            "למשל: עוד לא תמו כל פלאייך",
                             p,
                             false,
                             false,
                             Action::StudioSetTitle,
                             ctx,
-                        )
-                        .grid_column(1),
-                    )),
-            )),
-    );
+                        ),
+                        p,
+                    )
+                    .grid_column(1),
+                )),
+        ));
 
-    // 2. Audio source, YouTube, Mic & Vocal Removal
-    let mut audio_rows: Vec<View> = vec![
-        rtl_text("🎵 אודיו, יוטיוב והקלטה", 15.0, FontWeight::BOLD, p.text).into(),
+    // Step 2: Audio & Recording
+    let mut audio_items: Vec<View> = vec![
+        step_heading("2", "שמע", p).into(),
         Grid::new()
             .columns([GridLength::Auto, GridLength::STAR])
             .column_spacing(8.0)
             .children((
-                app_button_sized(
+                btn_sm(
                     if st.busy_youtube {
                         "מוריד..."
                     } else {
-                        "הורד"
+                        "הורד MP3"
                     },
+                    Some(IconName::Download),
                     BtnKind::Secondary,
                     p,
-                    12.5,
-                    Thickness::xy(12.0, 6.0),
                     !st.busy_youtube,
                     || Action::StudioDownloadYoutubeAudio,
                     ctx,
@@ -1063,7 +1438,7 @@ fn render_studio_right_column(
                 .grid_column(0),
                 rtl_textbox(
                     &st.youtube_url,
-                    "https://youtube.com/watch?v=...",
+                    "https://www.youtube.com/watch?v=...",
                     p,
                     true,
                     false,
@@ -1075,98 +1450,101 @@ fn render_studio_right_column(
             .into(),
         StackPanel::new()
             .orientation(Orientation::Horizontal)
-            .spacing(6.0)
+            .spacing(8.0)
             .horizontal_alignment(HorizontalAlignment::Right)
             .children((
-                app_button_sized(
-                    "🎤 חפש זמר (AI)",
+                btn_sm(
+                    "מצא קליפ מקורי",
+                    Some(IconName::Search),
                     BtnKind::Ai,
                     p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
                     true,
                     || Action::StudioOpenYoutubeSearch(SearchTarget::Singer),
                     ctx,
                 ),
-                app_button_sized(
-                    "✨ חפש קריוקי (AI)",
+                btn_sm(
+                    "מצא גרסת קריוקי",
+                    Some(IconName::Search),
                     BtnKind::Ai,
                     p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
                     true,
                     || Action::StudioOpenYoutubeSearch(SearchTarget::Karaoke),
                     ctx,
                 ),
-                app_button_sized(
-                    "📁 בחר קובץ אודיו",
+                btn_sm(
+                    "בחר קובץ שמע",
+                    Some(IconName::Upload),
                     BtnKind::Secondary,
                     p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
                     true,
                     || Action::StudioPickAudioFile,
                     ctx,
                 ),
             ))
             .into(),
-        StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(6.0)
-            .horizontal_alignment(HorizontalAlignment::Right)
-            .children((
-                app_button_sized(
-                    if st.busy_vocals {
-                        "מסיר שירה..."
-                    } else {
-                        "🔇 הסר שירה (AI)"
-                    },
-                    BtnKind::Secondary,
-                    p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
-                    !st.busy_vocals && st.has_any_audio(),
-                    || Action::StudioRunVocalRemoval,
-                    ctx,
-                ),
-                app_button_sized(
-                    if st.mic_recording {
-                        "⏹ עצור הקלטה"
-                    } else {
-                        "⏺ הקלט מיקרופון"
-                    },
-                    if st.mic_recording {
-                        BtnKind::Danger
-                    } else {
-                        BtnKind::Secondary
-                    },
-                    p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
-                    true,
-                    || Action::StudioToggleMicRecord,
-                    ctx,
-                ),
-                app_button_sized(
-                    if st.mic_monitoring {
-                        "כבה ניטור"
-                    } else {
-                        "🎙 בדוק מיקרופון"
-                    },
-                    BtnKind::Ghost,
-                    p,
-                    12.0,
-                    Thickness::xy(10.0, 6.0),
-                    true,
-                    || Action::StudioToggleMicMonitor,
-                    ctx,
-                ),
-            ))
+        // Derive / Mic row
+        Border::new()
+            .background(p.surface_muted.to_reactor())
+            .border_brush(p.border.to_reactor())
+            .border_thickness(Thickness::uniform(1.0))
+            .corner_radius(CornerRadius::uniform(10.0))
+            .padding(Thickness::uniform(12.0))
+            .content(
+                StackPanel::new()
+                    .orientation(Orientation::Horizontal)
+                    .spacing(8.0)
+                    .horizontal_alignment(HorizontalAlignment::Right)
+                    .children((
+                        btn_sm(
+                            if st.busy_vocals {
+                                "מסיר שירה..."
+                            } else {
+                                "הסר שירה"
+                            },
+                            Some(IconName::Scissors),
+                            BtnKind::Secondary,
+                            p,
+                            !st.busy_vocals && st.has_any_audio(),
+                            || Action::StudioRunVocalRemoval,
+                            ctx,
+                        ),
+                        btn_sm(
+                            if st.mic_recording {
+                                "עצור הקלטה"
+                            } else {
+                                "הקלט מיקרופון"
+                            },
+                            Some(IconName::Mic),
+                            if st.mic_recording {
+                                BtnKind::Danger
+                            } else {
+                                BtnKind::Secondary
+                            },
+                            p,
+                            true,
+                            || Action::StudioToggleMicRecord,
+                            ctx,
+                        ),
+                        btn_sm(
+                            if st.mic_monitoring {
+                                "כבה ניטור"
+                            } else {
+                                "בדיקת מיקרופון"
+                            },
+                            Some(IconName::Activity),
+                            BtnKind::Ghost,
+                            p,
+                            true,
+                            || Action::StudioToggleMicMonitor,
+                            ctx,
+                        ),
+                    )),
+            )
             .into(),
     ];
 
     if st.mic_monitoring {
-        audio_rows.push(
+        audio_items.push(
             StackPanel::new()
                 .orientation(Orientation::Vertical)
                 .spacing(4.0)
@@ -1185,9 +1563,8 @@ fn render_studio_right_column(
                 .into(),
         );
     }
-
     if st.busy_vocals {
-        audio_rows.push(
+        audio_items.push(
             StackPanel::new()
                 .orientation(Orientation::Vertical)
                 .spacing(4.0)
@@ -1202,103 +1579,134 @@ fn render_studio_right_column(
         );
     }
 
-    let audio_card = card(
-        p,
-        Thickness::uniform(16.0),
-        StackPanel::new()
-            .orientation(Orientation::Vertical)
-            .spacing(10.0)
-            .children(audio_rows),
-    );
+    // Step 3: Lyrics
+    let lyrics = StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(10.0)
+        .children((
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::STAR])
+                .children((
+                    btn_sm(
+                        if st.busy_ai_lyrics {
+                            "מחפש..."
+                        } else {
+                            "מצא מילים · AI"
+                        },
+                        Some(IconName::Sparkles),
+                        BtnKind::Ai,
+                        p,
+                        !st.busy_ai_lyrics,
+                        || Action::StudioRunAiLyrics,
+                        ctx,
+                    )
+                    .grid_column(0),
+                    step_heading("3", "מילים", p).grid_column(1),
+                )),
+            rtl_textbox(
+                &st.lyrics_text,
+                "הדבק כאן את מילות השיר. שורה ריקה מפרידה בין בתים.",
+                p,
+                false,
+                true,
+                Action::StudioSetLyrics,
+                ctx,
+            ),
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::Auto])
+                .children((
+                    rtl_text(
+                        "שורה ריקה = בית חדש. עריכה שומרת את התזמון של בתים שלא השתנו.",
+                        11.5,
+                        FontWeight::NORMAL,
+                        p.text_muted,
+                    )
+                    .grid_column(0)
+                    .vertical_alignment(VerticalAlignment::Center),
+                    meta_chip(
+                        &format!("זוהו {} בתים", st.verses.len()),
+                        None,
+                        p.fill,
+                        p.text_secondary,
+                        RgbColor::transparent(),
+                    )
+                    .grid_column(1),
+                )),
+        ));
 
-    // 3. Lyrics Card
-    let lyrics_card = card(
-        p,
-        Thickness::uniform(16.0),
-        StackPanel::new()
-            .orientation(Orientation::Vertical)
-            .spacing(10.0)
-            .children((
-                Grid::new()
-                    .columns([GridLength::Auto, GridLength::STAR])
-                    .children((
-                        app_button_sized(
-                            if st.busy_ai_lyrics {
-                                "מחפש מילים..."
-                            } else {
-                                "✨ מצא מילים (AI)"
-                            },
-                            BtnKind::Ai,
-                            p,
-                            12.0,
-                            Thickness::xy(10.0, 5.0),
-                            !st.busy_ai_lyrics,
-                            || Action::StudioRunAiLyrics,
-                            ctx,
-                        )
-                        .grid_column(0),
-                        rtl_text(
-                            "📝 מילות השיר (הפרד בתים בשורה ריקה)",
-                            15.0,
-                            FontWeight::BOLD,
-                            p.text,
-                        )
-                        .grid_column(1)
-                        .vertical_alignment(VerticalAlignment::Center),
-                    )),
-                rtl_textbox(
-                    &st.lyrics_text,
-                    "הדבק כאן את מילות השיר...\n\nבית שני...",
-                    p,
-                    false,
-                    true,
-                    Action::StudioSetLyrics,
-                    ctx,
-                ),
-            )),
-    );
-
-    // 4. Stage Appearance & Colors Card
-    let theme_btn = |id: &'static str, label: &'static str| {
-        let active = st.theme == id;
-        app_button_sized(
-            label,
-            if active {
-                BtnKind::Primary
-            } else {
-                BtnKind::Secondary
-            },
-            p,
-            12.0,
-            Thickness::xy(11.0, 6.0),
-            true,
-            move || Action::StudioSetTheme(id.into()),
-            ctx,
-        )
-    };
+    // Step 4: Song Theme & Colors (4 theme cards matching .theme-options in index.html)
+    let theme_card =
+        |id: &'static str, name: &'static str, desc: &'static str, swatch_col: RgbColor| {
+            let active = st.theme == id;
+            let sender = ctx.sender();
+            Border::new()
+                .background(p.surface_muted.to_reactor())
+                .border_brush(if active {
+                    p.primary.to_reactor()
+                } else {
+                    p.border.to_reactor()
+                })
+                .border_thickness(Thickness::uniform(if active { 2.0 } else { 1.0 }))
+                .corner_radius(CornerRadius::uniform(10.0))
+                .padding(Thickness::uniform(10.0))
+                .pointer_cursor(InputSystemCursorShape::Hand)
+                .on_pointer_pressed(move |_| {
+                    let _ = sender.send(Action::StudioSetTheme(id.into()));
+                })
+                .content(
+                    StackPanel::new()
+                        .orientation(Orientation::Vertical)
+                        .spacing(6.0)
+                        .children((
+                            Border::new()
+                                .height(28.0)
+                                .corner_radius(CornerRadius::uniform(6.0))
+                                .background(swatch_col.to_reactor())
+                                .content(if id == "ai" {
+                                    View::from(
+                                        lucide_icon(
+                                            IconName::Sparkles,
+                                            14.0,
+                                            RgbColor::rgb(255, 255, 255),
+                                        )
+                                        .horizontal_alignment(HorizontalAlignment::Center)
+                                        .vertical_alignment(VerticalAlignment::Center),
+                                    )
+                                } else {
+                                    View::from(Border::new())
+                                }),
+                            rtl_text(name, 12.5, FontWeight::SEMI_BOLD, p.text),
+                            rtl_text(desc, 11.0, FontWeight::NORMAL, p.text_muted),
+                        )),
+                )
+        };
 
     let swatch_btn = |field: ColorField, hex: &str| {
         let col = RgbColor::from_hex(hex, p.fill);
         let sender = ctx.sender();
+        let overrides = button_overrides(
+            p.surface_muted,
+            p.surface_hover,
+            p.text_soft,
+            p.border,
+            p.border_hover,
+            8.0,
+            p,
+        );
         Button::new()
-            .background(p.fill.to_reactor())
-            .padding(Thickness::xy(8.0, 5.0))
-            .resource_overrides(
-                ResourceOverrides::new()
-                    .set("ButtonBackground", p.fill.to_reactor())
-                    .set("ButtonBackgroundPointerOver", p.surface_hover.to_reactor())
-                    .set("ButtonBorderBrush", p.border.to_reactor())
-                    .set("ControlCornerRadius", CornerRadius::uniform(8.0)),
-            )
+            .background(p.surface_muted.to_reactor())
+            .padding(Thickness::xy(9.0, 5.0))
+            .resource_overrides(overrides)
             .content(
                 StackPanel::new()
                     .orientation(Orientation::Horizontal)
-                    .spacing(6.0)
+                    .spacing(7.0)
+                    .vertical_alignment(VerticalAlignment::Center)
                     .children((
                         TextBlock::new()
                             .text(field.label_he())
                             .font_family(FONT_UI)
-                            .font_size(11.5)
+                            .font_size(12.0)
                             .foreground(p.text_soft.to_reactor())
                             .vertical_alignment(VerticalAlignment::Center),
                         Border::new()
@@ -1315,17 +1723,34 @@ fn render_studio_right_column(
             })
     };
 
-    let mut appearance_children: Vec<View> = vec![
-        rtl_text("🎨 עיצוב הבמה והרקע", 15.0, FontWeight::BOLD, p.text).into(),
-        StackPanel::new()
-            .orientation(Orientation::Horizontal)
-            .spacing(6.0)
-            .horizontal_alignment(HorizontalAlignment::Right)
+    let mut theme_items: Vec<View> = vec![
+        step_heading("4", "עיצוב השיר", p).into(),
+        Grid::new()
+            .columns([
+                GridLength::STAR,
+                GridLength::STAR,
+                GridLength::STAR,
+                GridLength::STAR,
+            ])
+            .column_spacing(8.0)
             .children((
-                theme_btn("ai", "✨ רקע AI"),
-                theme_btn("spotlight", "זרקור"),
-                theme_btn("aurora", "אורורה"),
-                theme_btn("blank", "חלק"),
+                theme_card("ai", "רקע מותאם AI", "נוצר לפי השיר", p.ai_btn_bg).grid_column(0),
+                theme_card(
+                    "spotlight",
+                    "Spotlight",
+                    "זרקור על במה",
+                    RgbColor::rgb(0x1e, 0x29, 0x3b),
+                )
+                .grid_column(1),
+                theme_card(
+                    "aurora",
+                    "Aurora Glow",
+                    "זוהר צבעוני",
+                    RgbColor::rgb(0x1d, 0x3b, 0x5c),
+                )
+                .grid_column(2),
+                theme_card("blank", "חלק", "צבע אחיד", RgbColor::rgb(0x0b, 0x11, 0x20))
+                    .grid_column(3),
             ))
             .into(),
         StackPanel::new()
@@ -1344,12 +1769,11 @@ fn render_studio_right_column(
             .spacing(6.0)
             .horizontal_alignment(HorizontalAlignment::Right)
             .children((
-                app_button_sized(
-                    "נקה תיבת טקסט",
+                btn_sm(
+                    "נקה רקע טקסט",
+                    Some(IconName::X),
                     BtnKind::Ghost,
                     p,
-                    11.0,
-                    Thickness::xy(8.0, 5.0),
                     !st.text_bg_color.is_empty(),
                     || Action::StudioClearTextBg,
                     ctx,
@@ -1362,21 +1786,20 @@ fn render_studio_right_column(
     ];
 
     if st.theme == "ai" {
-        appearance_children.push(
+        theme_items.push(
             Grid::new()
                 .columns([GridLength::Auto, GridLength::STAR])
                 .column_spacing(8.0)
                 .children((
-                    app_button_sized(
+                    btn_sm(
                         if st.busy_ai_bg {
-                            "יוצר רקע..."
+                            "יוצר..."
                         } else {
-                            "✨ צור רקע"
+                            "צור רקע · AI"
                         },
+                        Some(IconName::Sparkles),
                         BtnKind::Ai,
                         p,
-                        12.0,
-                        Thickness::xy(12.0, 6.0),
                         !st.busy_ai_bg,
                         || Action::StudioRunAiBackground,
                         ctx,
@@ -1384,7 +1807,7 @@ fn render_studio_right_column(
                     .grid_column(0),
                     rtl_textbox(
                         &st.ai_bg_prompt,
-                        "תיאור רקע מותאם (אופציונלי)...",
+                        "הנחיות נוספות לתמונה (למשל: חוף ים בשקיעה)",
                         p,
                         false,
                         false,
@@ -1397,243 +1820,345 @@ fn render_studio_right_column(
         );
     }
 
-    let appearance_card = card(
-        p,
-        Thickness::uniform(16.0),
-        StackPanel::new()
-            .orientation(Orientation::Vertical)
-            .spacing(10.0)
-            .children(appearance_children),
-    );
-
     StackPanel::new()
         .orientation(Orientation::Vertical)
-        .spacing(14.0)
-        .margin(Thickness::new(0.0, 0.0, 0.0, 24.0))
-        .children((details_card, audio_card, lyrics_card, appearance_card))
+        .spacing(16.0)
+        .margin(Thickness::new(0.0, 0.0, 0.0, 12.0))
+        .children((
+            details,
+            divider(p),
+            StackPanel::new()
+                .orientation(Orientation::Vertical)
+                .spacing(10.0)
+                .children(audio_items),
+            divider(p),
+            lyrics,
+            divider(p),
+            StackPanel::new()
+                .orientation(Orientation::Vertical)
+                .spacing(10.0)
+                .children(theme_items),
+        ))
 }
 
-fn render_studio_left_column(
+fn render_studio_left_panel(
     model: &AppModel,
     p: Palette,
     ctx: &ViewContext<SingAlongApp>,
 ) -> StackPanel {
     let st = &model.studio;
 
-    // 1. Live 16:9 Karaoke Slide Preview
-    let preview_card = card(
+    // Step 5 Header + AI Auto-Timing + Transcript Review
+    let mut timing_btns: Vec<View> = vec![btn_sm(
+        if st.busy_auto_timing {
+            "מתזמן..."
+        } else {
+            "תזמון מילים אוטומטי"
+        },
+        Some(IconName::Sparkles),
+        BtnKind::Ai,
         p,
-        Thickness::uniform(12.0),
-        StackPanel::new()
-            .orientation(Orientation::Vertical)
-            .spacing(10.0)
-            .children((
-                stage_image_frame(
-                    st.preview_bmp.as_ref(),
-                    "תצוגה מקדימה של שקופית הקריוקי",
-                    280.0,
-                    p,
-                ),
-                // Transport slider + times
-                Grid::new()
-                    .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
-                    .column_spacing(10.0)
-                    .children((
-                        TextBlock::new()
-                            .grid_column(0)
-                            .text(format_mm_ss(st.current_time))
-                            .font_family(FONT_MONO)
-                            .font_size(12.5)
-                            .foreground(p.text_secondary.to_reactor())
-                            .vertical_alignment(VerticalAlignment::Center),
-                        Slider::new()
-                            .grid_column(1)
-                            .minimum(0.0)
-                            .maximum(st.duration.max(1.0))
-                            .value(st.current_time.clamp(0.0, st.duration.max(1.0)))
-                            .step_frequency(0.1)
-                            .on_value_changed(ctx.callback(Action::StudioSeek)),
-                        TextBlock::new()
-                            .grid_column(2)
-                            .text(format_mm_ss(st.duration))
-                            .font_family(FONT_MONO)
-                            .font_size(12.5)
-                            .foreground(p.text_muted.to_reactor())
-                            .vertical_alignment(VerticalAlignment::Center),
-                    )),
-                // Transport & Sync toolbar
-                StackPanel::new()
-                    .orientation(Orientation::Horizontal)
-                    .spacing(6.0)
-                    .horizontal_alignment(HorizontalAlignment::Right)
-                    .children((
-                        app_button_sized(
-                            "✂ חיתוך",
-                            if st.cut_enabled {
-                                BtnKind::Gold
-                            } else {
-                                BtnKind::Ghost
-                            },
-                            p,
-                            12.0,
-                            Thickness::xy(10.0, 6.0),
-                            st.duration > 0.0,
-                            || Action::StudioToggleCut,
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "🔍 תמלול",
-                            BtnKind::Secondary,
-                            p,
-                            12.0,
-                            Thickness::xy(10.0, 6.0),
-                            st.pending_transcript.is_some(),
-                            || Action::StudioOpenTranscriptReview,
-                            ctx,
-                        ),
-                        app_button_sized(
-                            if st.busy_auto_timing {
-                                "מתזמן..."
-                            } else {
-                                "✨ תזמון אוטומטי"
-                            },
-                            BtnKind::Ai,
-                            p,
-                            12.0,
-                            Thickness::xy(11.0, 6.0),
-                            !st.busy_auto_timing,
-                            || Action::StudioRunAutoTiming,
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "⏱ סמן בית הבא",
-                            BtnKind::Gold,
-                            p,
-                            12.5,
-                            Thickness::xy(12.0, 6.0),
-                            !st.verses.is_empty(),
-                            || Action::StudioTapSync,
-                            ctx,
-                        ),
-                        app_button_sized(
-                            "⏮",
-                            BtnKind::Secondary,
-                            p,
-                            13.0,
-                            Thickness::xy(10.0, 6.0),
-                            true,
-                            || Action::StudioRewind,
-                            ctx,
-                        ),
-                        app_button_sized(
-                            if st.is_playing {
-                                "⏸ השהה"
-                            } else {
-                                "▶ נגן"
-                            },
-                            BtnKind::Primary,
-                            p,
-                            12.5,
-                            Thickness::xy(14.0, 6.0),
-                            true,
-                            || Action::StudioTogglePlay,
-                            ctx,
-                        ),
-                    )),
-            )),
-    );
-
-    let mut children: Vec<View> = vec![preview_card.into()];
-
-    // Optional Audio Cut Card
-    if st.cut_enabled {
-        let cut_card = card(
-            p,
-            Thickness::uniform(12.0),
-            StackPanel::new()
-                .orientation(Orientation::Vertical)
-                .spacing(8.0)
-                .children((
-                    rtl_text(
-                        &format!(
-                            "✂ חיתוך אודיו: {} — {} (אורך: {})",
-                            format_mm_ss_tenths(st.cut.from),
-                            format_mm_ss_tenths(st.cut.effective_to(st.duration)),
-                            format_mm_ss_tenths(
-                                (st.cut.effective_to(st.duration) - st.cut.from).max(0.0)
-                            )
-                        ),
-                        13.5,
-                        FontWeight::SEMI_BOLD,
-                        p.gold,
-                    ),
-                    StackPanel::new()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(6.0)
-                        .horizontal_alignment(HorizontalAlignment::Right)
-                        .children((
-                            app_button_sized(
-                                "שחזר מלא",
-                                BtnKind::Ghost,
-                                p,
-                                12.0,
-                                Thickness::xy(9.0, 5.0),
-                                st.has_existing_full_audio,
-                                || Action::StudioRestoreFullAudio,
-                                ctx,
-                            ),
-                            app_button_sized(
-                                "החל חיתוך",
-                                BtnKind::Danger,
-                                p,
-                                12.0,
-                                Thickness::xy(11.0, 5.0),
-                                true,
-                                || Action::StudioApplyCut,
-                                ctx,
-                            ),
-                            app_button_sized(
-                                "סוף כאן",
-                                BtnKind::Secondary,
-                                p,
-                                12.0,
-                                Thickness::xy(9.0, 5.0),
-                                true,
-                                || Action::StudioMarkCutToNow,
-                                ctx,
-                            ),
-                            app_button_sized(
-                                "התחלה כאן",
-                                BtnKind::Secondary,
-                                p,
-                                12.0,
-                                Thickness::xy(9.0, 5.0),
-                                true,
-                                || Action::StudioMarkCutFromNow,
-                                ctx,
-                            ),
-                        )),
-                )),
+        !st.busy_auto_timing,
+        || Action::StudioRunAutoTiming,
+        ctx,
+    )
+    .into()];
+    if st.pending_transcript.is_some() {
+        timing_btns.push(
+            btn_sm(
+                "בדיקת תמלול",
+                Some(IconName::Check),
+                BtnKind::Secondary,
+                p,
+                true,
+                || Action::StudioOpenTranscriptReview,
+                ctx,
+            )
+            .into(),
         );
-        children.push(cut_card.into());
     }
 
-    // 2. Verses & Timing Card
+    let step5_header = Grid::new()
+        .columns([GridLength::Auto, GridLength::STAR])
+        .children((
+            StackPanel::new()
+                .grid_column(0)
+                .orientation(Orientation::Horizontal)
+                .spacing(6.0)
+                .children(timing_btns),
+            step_heading("5", "תזמון ותצוגה מקדימה", p).grid_column(1),
+        ));
+
+    // .transport box matching style.css (dark slate bg, 2px border, pill orange tap-button)
+    let tap_enabled = !st.verses.is_empty();
+    let tap_overrides = button_overrides(
+        p.tap_bg,
+        p.tap_hover,
+        p.tap_fg,
+        RgbColor::transparent(),
+        RgbColor::transparent(),
+        24.0,
+        p,
+    );
+    let tap_fg_eff = if tap_enabled { p.tap_fg } else { p.disabled_fg };
+    let sender_tap = ctx.sender();
+    let tap_button = Button::new()
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .background(if tap_enabled {
+            p.tap_bg.to_reactor()
+        } else {
+            p.disabled_bg.to_reactor()
+        })
+        .padding(Thickness::xy(18.0, 11.0))
+        .resource_overrides(tap_overrides)
+        .is_enabled(tap_enabled)
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(10.0)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((
+                    Border::new()
+                        .background(Color::argb(46, 255, 255, 255))
+                        .border_brush(Color::argb(90, 255, 255, 255))
+                        .border_thickness(Thickness::uniform(1.0))
+                        .corner_radius(CornerRadius::uniform(5.0))
+                        .padding(Thickness::xy(7.0, 2.0))
+                        .content(
+                            TextBlock::new()
+                                .text("רווח")
+                                .font_family(FONT_UI)
+                                .font_size(11.5)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(tap_fg_eff.to_reactor()),
+                        ),
+                    TextBlock::new()
+                        .text("סמן תחילת בית הבא")
+                        .font_family(FONT_UI)
+                        .font_size(14.5)
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .foreground(tap_fg_eff.to_reactor()),
+                    lucide_icon(IconName::Zap, 16.0, tap_fg_eff),
+                )),
+        )
+        .on_click(move || {
+            let _ = sender_tap.send(Action::StudioTapSync);
+        });
+
+    let transport = Border::new()
+        .background(p.transport_bg.to_reactor())
+        .border_brush(p.border.to_reactor())
+        .border_thickness(Thickness::uniform(if p.is_original { 2.0 } else { 1.0 }))
+        .corner_radius(CornerRadius::uniform(14.0))
+        .padding(Thickness::uniform(14.0))
+        .content(
+            StackPanel::new()
+                .orientation(Orientation::Vertical)
+                .spacing(12.0)
+                .children((
+                    Grid::new()
+                        .columns([
+                            GridLength::Auto,
+                            GridLength::Auto,
+                            GridLength::STAR,
+                            GridLength::Auto,
+                            GridLength::Auto,
+                        ])
+                        .column_spacing(8.0)
+                        .children((
+                            icon_only_btn(
+                                if st.is_playing {
+                                    IconName::Pause
+                                } else {
+                                    IconName::Play
+                                },
+                                BtnKind::Primary,
+                                36.0,
+                                16.0,
+                                p,
+                                true,
+                                || Action::StudioTogglePlay,
+                                ctx,
+                            )
+                            .grid_column(0),
+                            icon_only_btn(
+                                IconName::Restart,
+                                BtnKind::Secondary,
+                                36.0,
+                                15.0,
+                                p,
+                                true,
+                                || Action::StudioRewind,
+                                ctx,
+                            )
+                            .grid_column(1),
+                            Slider::new()
+                                .grid_column(2)
+                                .minimum(0.0)
+                                .maximum(st.duration.max(1.0))
+                                .value(st.current_time.clamp(0.0, st.duration.max(1.0)))
+                                .step_frequency(0.1)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .on_value_changed(ctx.callback(Action::StudioSeek)),
+                            TextBlock::new()
+                                .grid_column(3)
+                                .text(format!(
+                                    "{} / {}",
+                                    format_mm_ss_tenths(st.current_time),
+                                    format_mm_ss_tenths(st.duration)
+                                ))
+                                .font_family(FONT_MONO)
+                                .font_size(12.0)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .foreground(if p.is_original {
+                                    p.primary.to_reactor()
+                                } else {
+                                    p.text_secondary.to_reactor()
+                                })
+                                .vertical_alignment(VerticalAlignment::Center),
+                            icon_only_btn(
+                                IconName::Scissors,
+                                if st.cut_enabled {
+                                    BtnKind::Gold
+                                } else {
+                                    BtnKind::Ghost
+                                },
+                                34.0,
+                                15.0,
+                                p,
+                                st.duration > 0.0,
+                                || Action::StudioToggleCut,
+                                ctx,
+                            )
+                            .grid_column(4),
+                        )),
+                    tap_button,
+                )),
+        );
+
+    let mut left_children: Vec<View> = vec![step5_header.into(), transport.into()];
+
+    if st.cut_enabled {
+        left_children.push(
+            Border::new()
+                .background(p.surface_muted.to_reactor())
+                .border_brush(p.warning_border.to_reactor())
+                .border_thickness(Thickness::uniform(1.0))
+                .corner_radius(CornerRadius::uniform(10.0))
+                .padding(Thickness::uniform(12.0))
+                .content(
+                    StackPanel::new()
+                        .orientation(Orientation::Vertical)
+                        .spacing(8.0)
+                        .children((
+                            rtl_text(
+                                &format!(
+                                    "חיתוך השיר: {} — {} (אורך: {})",
+                                    format_mm_ss_tenths(st.cut.from),
+                                    format_mm_ss_tenths(st.cut.effective_to(st.duration)),
+                                    format_mm_ss_tenths(
+                                        (st.cut.effective_to(st.duration) - st.cut.from).max(0.0)
+                                    )
+                                ),
+                                13.0,
+                                FontWeight::SEMI_BOLD,
+                                p.gold,
+                            ),
+                            StackPanel::new()
+                                .orientation(Orientation::Horizontal)
+                                .spacing(6.0)
+                                .horizontal_alignment(HorizontalAlignment::Right)
+                                .children((
+                                    btn_sm(
+                                        "שחזר מלא",
+                                        Some(IconName::Restart),
+                                        BtnKind::Ghost,
+                                        p,
+                                        st.has_existing_full_audio,
+                                        || Action::StudioRestoreFullAudio,
+                                        ctx,
+                                    ),
+                                    btn_sm(
+                                        "החל חיתוך",
+                                        Some(IconName::Check),
+                                        BtnKind::Danger,
+                                        p,
+                                        true,
+                                        || Action::StudioApplyCut,
+                                        ctx,
+                                    ),
+                                    btn_sm(
+                                        "חתוך סוף מכאן",
+                                        Some(IconName::Scissors),
+                                        BtnKind::Secondary,
+                                        p,
+                                        true,
+                                        || Action::StudioMarkCutToNow,
+                                        ctx,
+                                    ),
+                                    btn_sm(
+                                        "חתוך התחלה עד כאן",
+                                        Some(IconName::Scissors),
+                                        BtnKind::Secondary,
+                                        p,
+                                        true,
+                                        || Action::StudioMarkCutFromNow,
+                                        ctx,
+                                    ),
+                                )),
+                        )),
+                )
+                .into(),
+        );
+    }
+
+    // Live Stage Mini-Preview (exact 16:9 StageSlideRenderer)
+    left_children.push(
+        StackPanel::new()
+            .orientation(Orientation::Vertical)
+            .spacing(6.0)
+            .children((
+                rtl_text(
+                    "תצוגה מקדימה",
+                    12.5,
+                    FontWeight::SEMI_BOLD,
+                    p.text_secondary,
+                ),
+                stage_image_frame(
+                    st.preview_bmp.as_ref(),
+                    "המילים יופיעו כאן בזמן אמת...",
+                    250.0,
+                    p,
+                ),
+            ))
+            .into(),
+    );
+
+    // Verses & timings list
     let mut verse_views: Vec<View> = Vec::new();
     for (idx, v) in st.verses.iter().enumerate() {
         let is_active = st.active_verse == Some(idx);
         let is_selected = st.selected_verse == Some(idx);
+        let is_timed = v.start_time.is_some();
         let ts_label = v
             .start_time
             .map(format_mm_ss_tenths)
             .unwrap_or_else(|| "--:--".into());
 
-        let border_col = if is_active {
-            p.primary
-        } else if is_selected {
-            p.gold
+        let (item_bg, item_border, badge_bg, badge_fg) = if is_active && p.is_original {
+            (
+                RgbColor::rgba(0xf5, 0x9e, 0x0b, 22),
+                p.gold,
+                p.gold,
+                p.on_primary,
+            )
+        } else if is_active {
+            (p.surface_raised, p.primary, p.primary, p.on_primary)
+        } else if is_timed && p.is_original {
+            (p.surface_muted, p.success, p.success, p.on_primary)
         } else {
-            p.border
+            (p.surface_muted, p.border, p.fill, p.text_secondary)
         };
 
         let mut row_items: Vec<View> = vec![
@@ -1646,30 +2171,29 @@ fn render_studio_left_column(
                         .orientation(Orientation::Horizontal)
                         .spacing(4.0)
                         .children((
-                            app_button_sized(
-                                "✕",
+                            icon_only_btn(
+                                IconName::X,
                                 BtnKind::Ghost,
+                                28.0,
+                                12.0,
                                 p,
-                                11.0,
-                                Thickness::xy(6.0, 4.0),
                                 true,
                                 move || Action::StudioRemoveVerse(idx),
                                 ctx,
                             ),
-                            app_button_sized(
+                            btn_sm(
                                 if is_selected {
                                     "סגור מילים"
                                 } else {
                                     "מילים"
                                 },
+                                None,
                                 if is_selected {
                                     BtnKind::Gold
                                 } else {
                                     BtnKind::Ghost
                                 },
                                 p,
-                                11.0,
-                                Thickness::xy(7.0, 4.0),
                                 true,
                                 move || {
                                     Action::StudioSelectVerse(if is_selected {
@@ -1680,49 +2204,47 @@ fn render_studio_left_column(
                                 },
                                 ctx,
                             ),
-                            app_button_sized(
+                            btn_sm(
                                 "+0.2s",
+                                None,
                                 BtnKind::Ghost,
                                 p,
-                                11.0,
-                                Thickness::xy(6.0, 4.0),
-                                v.start_time.is_some(),
+                                is_timed,
                                 move || Action::StudioNudgeVerse {
                                     verse_idx: idx,
                                     delta: 0.2,
                                 },
                                 ctx,
                             ),
-                            app_button_sized(
+                            btn_sm(
                                 "-0.2s",
+                                None,
                                 BtnKind::Ghost,
                                 p,
-                                11.0,
-                                Thickness::xy(6.0, 4.0),
-                                v.start_time.is_some(),
+                                is_timed,
                                 move || Action::StudioNudgeVerse {
                                     verse_idx: idx,
                                     delta: -0.2,
                                 },
                                 ctx,
                             ),
-                            app_button_sized(
-                                "⏱",
+                            icon_only_btn(
+                                IconName::Clock,
                                 BtnKind::Secondary,
+                                28.0,
+                                13.0,
                                 p,
-                                11.5,
-                                Thickness::xy(7.0, 4.0),
                                 true,
                                 move || Action::StudioStampVerse(idx),
                                 ctx,
                             ),
-                            app_button_sized(
-                                "▶",
+                            icon_only_btn(
+                                IconName::Play,
                                 BtnKind::Secondary,
+                                28.0,
+                                12.0,
                                 p,
-                                11.5,
-                                Thickness::xy(7.0, 4.0),
-                                v.start_time.is_some(),
+                                is_timed,
                                 move || Action::StudioJumpToVerse(idx),
                                 ctx,
                             ),
@@ -1732,27 +2254,46 @@ fn render_studio_left_column(
                         .orientation(Orientation::Horizontal)
                         .spacing(8.0)
                         .horizontal_alignment(HorizontalAlignment::Right)
+                        .vertical_alignment(VerticalAlignment::Center)
                         .children((
-                            pill_badge(&ts_label, p.fill, p.primary, p.border),
-                            TextBlock::new()
-                                .text(format!("#{}", idx + 1))
-                                .font_family(FONT_MONO)
-                                .font_size(12.0)
-                                .foreground(p.text_muted.to_reactor())
-                                .vertical_alignment(VerticalAlignment::Center),
+                            meta_chip(
+                                &ts_label,
+                                None,
+                                p.fill,
+                                if p.is_original {
+                                    p.primary
+                                } else {
+                                    p.text_secondary
+                                },
+                                RgbColor::transparent(),
+                            ),
+                            Border::new()
+                                .width(24.0)
+                                .height(24.0)
+                                .corner_radius(CornerRadius::uniform(12.0))
+                                .background(badge_bg.to_reactor())
+                                .content(
+                                    TextBlock::new()
+                                        .text(format!("{}", idx + 1))
+                                        .font_family(FONT_MONO)
+                                        .font_size(11.5)
+                                        .font_weight(FontWeight::BOLD)
+                                        .foreground(badge_fg.to_reactor())
+                                        .horizontal_alignment(HorizontalAlignment::Center)
+                                        .vertical_alignment(VerticalAlignment::Center),
+                                ),
                         )),
                 ))
                 .into(),
             rtl_text(v.text(), 13.5, FontWeight::NORMAL, p.text).into(),
         ];
 
-        // Word-level timing fine-tuner when verse is expanded
         if is_selected {
             let words = flat_words(v);
             if words.is_empty() {
                 row_items.push(
                     rtl_text(
-                        "אין תזמון ברמת מילה לבית זה — הפעל תזמון אוטומטי לתזמון מילים.",
+                        "אין תזמון ברמת מילה לבית זה — הפעל תזמון מילים אוטומטי.",
                         12.0,
                         FontWeight::NORMAL,
                         p.text_muted,
@@ -1773,12 +2314,11 @@ fn render_studio_left_column(
                                     .orientation(Orientation::Horizontal)
                                     .spacing(4.0)
                                     .children((
-                                        app_button_sized(
+                                        btn_sm(
                                             "+0.1",
+                                            None,
                                             BtnKind::Ghost,
                                             p,
-                                            10.5,
-                                            Thickness::xy(6.0, 3.0),
                                             true,
                                             move || Action::StudioNudgeWord {
                                                 verse_idx: idx,
@@ -1787,12 +2327,11 @@ fn render_studio_left_column(
                                             },
                                             ctx,
                                         ),
-                                        app_button_sized(
+                                        btn_sm(
                                             "-0.1",
+                                            None,
                                             BtnKind::Ghost,
                                             p,
-                                            10.5,
-                                            Thickness::xy(6.0, 3.0),
                                             true,
                                             move || Action::StudioNudgeWord {
                                                 verse_idx: idx,
@@ -1801,7 +2340,7 @@ fn render_studio_left_column(
                                             },
                                             ctx,
                                         ),
-                                        pill_badge(&wt, p.surface, p.text_secondary, p.border),
+                                        meta_chip(&wt, None, p.surface, p.text_secondary, p.border),
                                     )),
                                 rtl_text(&fw.text, 12.5, FontWeight::SEMI_BOLD, p.text_soft)
                                     .grid_column(1)
@@ -1812,7 +2351,7 @@ fn render_studio_left_column(
                 }
                 row_items.push(
                     Border::new()
-                        .background(p.surface_muted.to_reactor())
+                        .background(p.surface.to_reactor())
                         .border_brush(p.border.to_reactor())
                         .border_thickness(Thickness::uniform(1.0))
                         .corner_radius(CornerRadius::uniform(8.0))
@@ -1830,19 +2369,11 @@ fn render_studio_left_column(
 
         verse_views.push(
             Border::new()
-                .background(if is_active {
-                    p.surface_raised.to_reactor()
-                } else {
-                    p.fill.to_reactor()
-                })
-                .border_brush(border_col.to_reactor())
-                .border_thickness(Thickness::uniform(if is_active || is_selected {
-                    1.5
-                } else {
-                    1.0
-                }))
+                .background(item_bg.to_reactor())
+                .border_brush(item_border.to_reactor())
+                .border_thickness(Thickness::uniform(if is_active { 1.5 } else { 1.0 }))
                 .corner_radius(CornerRadius::uniform(10.0))
-                .padding(Thickness::uniform(10.0))
+                .padding(Thickness::uniform(11.0))
                 .content(
                     StackPanel::new()
                         .orientation(Orientation::Vertical)
@@ -1853,32 +2384,29 @@ fn render_studio_left_column(
         );
     }
 
-    let verses_card = card(
-        p,
-        Thickness::uniform(14.0),
+    left_children.push(
         StackPanel::new()
             .orientation(Orientation::Vertical)
-            .spacing(10.0)
+            .spacing(8.0)
             .children((
                 Grid::new()
                     .columns([GridLength::Auto, GridLength::STAR])
                     .children((
-                        app_button_sized(
-                            "+ הוסף בית",
-                            BtnKind::Secondary,
+                        btn_sm(
+                            "הוסף בית",
+                            Some(IconName::Plus),
+                            BtnKind::Ghost,
                             p,
-                            12.0,
-                            Thickness::xy(10.0, 5.0),
                             true,
                             || Action::StudioAddVerse,
                             ctx,
                         )
                         .grid_column(0),
                         rtl_text(
-                            &format!("⏱ בתים ותזמון ({})", st.verses.len()),
-                            15.0,
-                            FontWeight::BOLD,
-                            p.text,
+                            &format!("בתים ותזמונים ({})", st.verses.len()),
+                            13.0,
+                            FontWeight::SEMI_BOLD,
+                            p.text_secondary,
                         )
                         .grid_column(1)
                         .vertical_alignment(VerticalAlignment::Center),
@@ -1887,25 +2415,63 @@ fn render_studio_left_column(
                     .orientation(Orientation::Vertical)
                     .spacing(8.0)
                     .children(verse_views),
-            )),
+            ))
+            .into(),
     );
-    children.push(verses_card.into());
 
     StackPanel::new()
         .orientation(Orientation::Vertical)
-        .spacing(14.0)
-        .margin(Thickness::new(0.0, 0.0, 0.0, 24.0))
-        .children(children)
+        .spacing(16.0)
+        .margin(Thickness::new(0.0, 0.0, 0.0, 12.0))
+        .children(left_children)
 }
 
 // ---------------------------------------------------------------------------
-// Setlist / Performances Tab
+// TAB 3: Setlist / Performance Builder (matches #tab-setlist + 3 export tiles)
 // ---------------------------------------------------------------------------
 
 fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
     let sl = &model.setlist;
 
-    // Top bar: performance switcher + actions
+    let editing_id_del = sl.editing_id.clone();
+    let editing_name_del = sl.name.clone();
+
+    let mut header_actions: Vec<View> = vec![btn_text(
+        "הופעה חדשה",
+        Some(IconName::Plus),
+        BtnKind::Primary,
+        p,
+        || Action::SetlistNew,
+        ctx,
+    )
+    .into()];
+    if let Some(pid) = editing_id_del {
+        header_actions.push(
+            btn_text(
+                "מחק הופעה",
+                Some(IconName::Trash),
+                BtnKind::Danger,
+                p,
+                move || {
+                    Action::OpenConfirmDelete(DeleteTarget::Performance {
+                        id: pid.clone(),
+                        name: editing_name_del.clone(),
+                    })
+                },
+                ctx,
+            )
+            .into(),
+        );
+    }
+
+    let hdr = page_header(
+        "עריכת הופעה",
+        "בחר הופעה או צור חדשה, סדר את השירים מהספרייה, וייצא מצגת, סרטון או במה חיה.",
+        header_actions,
+        p,
+    );
+
+    // Performance selector pills
     let mut perf_pills: Vec<View> = Vec::new();
     for perf in &sl.performances {
         let id = perf
@@ -1920,16 +2486,15 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
             .to_string();
         let active = sl.editing_id.as_deref() == Some(id.as_str());
         perf_pills.push(
-            app_button_sized(
+            btn_sm(
                 &name,
+                None,
                 if active {
                     BtnKind::Primary
                 } else {
                     BtnKind::Secondary
                 },
                 p,
-                12.5,
-                Thickness::xy(12.0, 6.0),
                 true,
                 move || Action::SetlistSelect(id.clone()),
                 ctx,
@@ -1938,102 +2503,10 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
         );
     }
 
-    let editing_id_pptx = sl.editing_id.clone();
-    let editing_id_mp4 = sl.editing_id.clone();
-    let editing_id_del = sl.editing_id.clone();
-    let editing_name_del = sl.name.clone();
-
-    let mut top_actions: Vec<View> = vec![
-        app_button(
-            "+ הופעה חדשה",
-            BtnKind::Secondary,
-            p,
-            || Action::SetlistNew,
-            ctx,
-        )
-        .into(),
-        app_button(
-            "🎤 הפעל הופעה",
-            BtnKind::Gold,
-            p,
-            || Action::StartStageSetlist,
-            ctx,
-        )
-        .into(),
-    ];
-    if let Some(pid) = editing_id_pptx {
-        top_actions.push(
-            app_button_sized(
-                "PPTX",
-                BtnKind::Secondary,
-                p,
-                12.5,
-                Thickness::xy(10.0, 6.0),
-                true,
-                move || Action::OpenPptxExport(ExportTarget::Performance(pid.clone())),
-                ctx,
-            )
-            .into(),
-        );
-    }
-    if let Some(pid) = editing_id_mp4 {
-        top_actions.push(
-            app_button_sized(
-                "MP4",
-                BtnKind::Secondary,
-                p,
-                12.5,
-                Thickness::xy(10.0, 6.0),
-                true,
-                move || Action::OpenVideoExport(ExportTarget::Performance(pid.clone())),
-                ctx,
-            )
-            .into(),
-        );
-    }
-    if let Some(pid) = editing_id_del {
-        top_actions.push(
-            app_button_sized(
-                "🗑 מחק",
-                BtnKind::Danger,
-                p,
-                12.5,
-                Thickness::xy(10.0, 6.0),
-                true,
-                move || {
-                    Action::OpenConfirmDelete(DeleteTarget::Performance {
-                        id: pid.clone(),
-                        name: editing_name_del.clone(),
-                    })
-                },
-                ctx,
-            )
-            .into(),
-        );
-    }
-
-    let top_bar = Grid::new()
-        .columns([GridLength::Auto, GridLength::STAR])
-        .column_spacing(12.0)
-        .margin(Thickness::new(0.0, 0.0, 0.0, 14.0))
-        .children((
-            StackPanel::new()
-                .grid_column(0)
-                .orientation(Orientation::Horizontal)
-                .spacing(6.0)
-                .children(top_actions),
-            StackPanel::new()
-                .grid_column(1)
-                .orientation(Orientation::Horizontal)
-                .spacing(6.0)
-                .horizontal_alignment(HorizontalAlignment::Right)
-                .children(perf_pills),
-        ));
-
-    // Right column: Performance metadata + ordered songs
-    let total_dur = model.setlist_total_duration();
-    let mut setlist_rows: Vec<View> = Vec::new();
+    // Right panel (3fr): performance details + queue + 3-tile export grid
     let total_songs = sl.song_ids.len();
+    let total_dur = model.setlist_total_duration();
+    let mut queue_rows: Vec<View> = Vec::new();
     for (idx, sid) in sl.song_ids.iter().enumerate() {
         let song = model.songs_by_id.get(sid);
         let title = song.map(|s| s.title()).unwrap_or("(שיר שנמחק)");
@@ -2049,23 +2522,32 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
 
         let mut meta: Vec<View> = Vec::new();
         if !dur_lbl.is_empty() {
-            meta.push(pill_badge(&dur_lbl, p.surface, p.text_secondary, p.border).into());
+            meta.push(
+                meta_chip(
+                    &dur_lbl,
+                    None,
+                    p.surface,
+                    p.text_secondary,
+                    RgbColor::transparent(),
+                )
+                .into(),
+            );
         }
         if let Some(b) = bpm_lbl {
-            meta.push(pill_badge(&b, p.warning_soft, p.gold, p.warning_border).into());
+            meta.push(meta_chip(&b, None, p.bpm_bg, p.bpm_fg, RgbColor::transparent()).into());
         }
 
-        setlist_rows.push(
+        queue_rows.push(
             Border::new()
-                .background(p.fill.to_reactor())
+                .background(p.surface_muted.to_reactor())
                 .border_brush(p.border.to_reactor())
                 .border_thickness(Thickness::uniform(1.0))
                 .corner_radius(CornerRadius::uniform(10.0))
-                .padding(Thickness::xy(12.0, 8.0))
+                .padding(Thickness::xy(12.0, 10.0))
                 .content(
                     Grid::new()
                         .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
-                        .column_spacing(10.0)
+                        .column_spacing(12.0)
                         .children((
                             StackPanel::new()
                                 .grid_column(0)
@@ -2073,32 +2555,32 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
                                 .spacing(4.0)
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .children((
-                                    app_button_sized(
-                                        "✕",
+                                    icon_only_btn(
+                                        IconName::Trash,
                                         BtnKind::Danger,
+                                        28.0,
+                                        13.0,
                                         p,
-                                        11.0,
-                                        Thickness::xy(7.0, 4.0),
                                         true,
                                         move || Action::SetlistRemoveSong(idx),
                                         ctx,
                                     ),
-                                    app_button_sized(
-                                        "▼",
+                                    icon_only_btn(
+                                        IconName::Down,
                                         BtnKind::Ghost,
+                                        28.0,
+                                        13.0,
                                         p,
-                                        11.0,
-                                        Thickness::xy(7.0, 4.0),
                                         idx + 1 < total_songs,
                                         move || Action::SetlistMoveSong { idx, delta: 1 },
                                         ctx,
                                     ),
-                                    app_button_sized(
-                                        "▲",
+                                    icon_only_btn(
+                                        IconName::Up,
                                         BtnKind::Ghost,
+                                        28.0,
+                                        13.0,
                                         p,
-                                        11.0,
-                                        Thickness::xy(7.0, 4.0),
                                         idx > 0,
                                         move || Action::SetlistMoveSong { idx, delta: -1 },
                                         ctx,
@@ -2107,26 +2589,44 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
                             StackPanel::new()
                                 .grid_column(1)
                                 .orientation(Orientation::Vertical)
+                                .spacing(2.0)
+                                .vertical_alignment(VerticalAlignment::Center)
                                 .children((
-                                    rtl_text(title, 14.5, FontWeight::BOLD, p.text),
-                                    rtl_text(artist, 12.0, FontWeight::NORMAL, p.text_secondary),
+                                    TextBlock::new()
+                                        .text(title)
+                                        .font_family(FONT_UI)
+                                        .font_size(14.5)
+                                        .font_weight(FontWeight::SEMI_BOLD)
+                                        .foreground(p.text.to_reactor())
+                                        .text_alignment(TextAlignment::Right)
+                                        .text_trimming(TextTrimming::CharacterEllipsis)
+                                        .max_lines(1),
+                                    TextBlock::new()
+                                        .text(artist)
+                                        .font_family(FONT_UI)
+                                        .font_size(12.5)
+                                        .foreground(p.artist_text.to_reactor())
+                                        .text_alignment(TextAlignment::Right)
+                                        .text_trimming(TextTrimming::CharacterEllipsis)
+                                        .max_lines(1),
                                 )),
                             StackPanel::new()
                                 .grid_column(2)
                                 .orientation(Orientation::Horizontal)
-                                .spacing(6.0)
+                                .spacing(8.0)
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .children((
                                     StackPanel::new()
                                         .orientation(Orientation::Horizontal)
-                                        .spacing(4.0)
+                                        .spacing(5.0)
                                         .children(meta),
                                     TextBlock::new()
-                                        .text(format!("{}.", idx + 1))
+                                        .text(format!("{}", idx + 1))
                                         .font_family(FONT_MONO)
                                         .font_size(13.0)
                                         .font_weight(FontWeight::BOLD)
-                                        .foreground(p.primary.to_reactor()),
+                                        .foreground(p.primary.to_reactor())
+                                        .vertical_alignment(VerticalAlignment::Center),
                                 )),
                         )),
                 )
@@ -2134,75 +2634,269 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
         );
     }
 
-    let right_editor = ScrollViewer::new()
-        .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
-        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-        .content(card(
-            p,
-            Thickness::uniform(16.0),
-            StackPanel::new()
-                .orientation(Orientation::Vertical)
-                .spacing(12.0)
+    // Iconic 3-tile export & launch grid (.export-grid in index.html & style.css!)
+    let export_tile = |title: &'static str,
+                       desc: &'static str,
+                       icon: IconName,
+                       bg: RgbColor,
+                       hover: RgbColor,
+                       fg: RgbColor,
+                       desc_fg: RgbColor,
+                       border: RgbColor,
+                       icon_box_bg: RgbColor,
+                       enabled: bool,
+                       on_click: Box<dyn Fn() -> Action + 'static>| {
+        let overrides = button_overrides(bg, hover, fg, border, border, 12.0, p);
+        let sender = ctx.sender();
+        Button::new()
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .background(bg.to_reactor())
+            .padding(Thickness::uniform(14.0))
+            .resource_overrides(overrides)
+            .is_enabled(enabled)
+            .content(
+                StackPanel::new()
+                    .orientation(Orientation::Vertical)
+                    .spacing(6.0)
+                    .horizontal_alignment(HorizontalAlignment::Right)
+                    .children((
+                        Border::new()
+                            .width(34.0)
+                            .height(34.0)
+                            .corner_radius(CornerRadius::uniform(8.0))
+                            .background(icon_box_bg.to_reactor())
+                            .horizontal_alignment(HorizontalAlignment::Right)
+                            .content(
+                                lucide_icon(icon, 17.0, fg)
+                                    .horizontal_alignment(HorizontalAlignment::Center)
+                                    .vertical_alignment(VerticalAlignment::Center),
+                            ),
+                        rtl_text(title, 14.0, FontWeight::BOLD, fg),
+                        rtl_text(desc, 11.5, FontWeight::NORMAL, desc_fg),
+                    )),
+            )
+            .on_click(move || {
+                let _ = sender.send(on_click());
+            })
+    };
+
+    let pid_pptx = sl.editing_id.clone();
+    let pid_mp4 = sl.editing_id.clone();
+
+    let tile_pptx = export_tile(
+        "מצגת PowerPoint",
+        "קובץ .pptx עם שמע",
+        IconName::Slides,
+        if p.is_original { p.gold } else { p.fill },
+        if p.is_original {
+            p.gold_hover
+        } else {
+            p.surface_hover
+        },
+        if p.is_original { p.on_primary } else { p.text },
+        if p.is_original {
+            RgbColor::rgba(0x0b, 0x0f, 0x19, 185)
+        } else {
+            p.text_secondary
+        },
+        if p.is_original { p.gold } else { p.border },
+        if p.is_original {
+            RgbColor::rgba(0xff, 0xff, 0xff, 55)
+        } else {
+            p.surface
+        },
+        pid_pptx.is_some() && total_songs > 0,
+        Box::new(move || {
+            Action::OpenPptxExport(ExportTarget::Performance(
+                pid_pptx.clone().unwrap_or_default(),
+            ))
+        }),
+    );
+
+    let tile_mp4 = export_tile(
+        "סרטון קריוקי",
+        "קובץ .mp4 של כל ההופעה",
+        IconName::Video,
+        p.export_video_bg,
+        p.export_video_hover,
+        p.export_video_fg,
+        if p.is_original {
+            RgbColor::rgba(0xff, 0xff, 0xff, 195)
+        } else {
+            p.text_secondary
+        },
+        if p.is_original {
+            RgbColor::transparent()
+        } else {
+            p.border
+        },
+        if p.is_original {
+            RgbColor::rgba(0xff, 0xff, 0xff, 46)
+        } else {
+            p.surface
+        },
+        pid_mp4.is_some() && total_songs > 0,
+        Box::new(move || {
+            Action::OpenVideoExport(ExportTarget::Performance(
+                pid_mp4.clone().unwrap_or_default(),
+            ))
+        }),
+    );
+
+    let tile_stage = export_tile(
+        "מצב במה חי",
+        "מסך מלא עם מוזיקה",
+        IconName::Screen,
+        if p.is_original {
+            RgbColor::rgba(0x38, 0xbd, 0xf8, 16)
+        } else {
+            p.primary
+        },
+        if p.is_original {
+            RgbColor::rgba(0x38, 0xbd, 0xf8, 36)
+        } else {
+            p.primary_hover
+        },
+        if p.is_original {
+            p.primary
+        } else {
+            p.on_primary
+        },
+        if p.is_original {
+            p.text_secondary
+        } else {
+            p.on_primary
+        },
+        p.primary,
+        if p.is_original {
+            RgbColor::rgba(0x38, 0xbd, 0xf8, 36)
+        } else {
+            RgbColor::rgba(0xff, 0xff, 0xff, 40)
+        },
+        total_songs > 0,
+        Box::new(|| Action::StartStageSetlist),
+    );
+
+    let export_grid = StackPanel::new()
+        .orientation(Orientation::Vertical)
+        .spacing(8.0)
+        .margin(Thickness::new(0.0, 12.0, 0.0, 0.0))
+        .children((
+            rtl_text(
+                "ייצוא והפעלה",
+                12.5,
+                FontWeight::SEMI_BOLD,
+                p.text_secondary,
+            ),
+            Grid::new()
+                .columns([GridLength::STAR, GridLength::STAR, GridLength::STAR])
+                .column_spacing(10.0)
                 .children((
-                    Grid::new()
-                        .columns([GridLength::Auto, GridLength::STAR])
-                        .children((
-                            app_button_sized(
-                                "מיון לפי BPM",
-                                BtnKind::Secondary,
-                                p,
-                                12.0,
-                                Thickness::xy(10.0, 5.0),
-                                total_songs > 1,
-                                || Action::SetlistSortByBpm,
-                                ctx,
-                            )
-                            .grid_column(0),
-                            rtl_text(
-                                &format!(
-                                    "רשימת ההופעה ({total_songs} שירים · {})",
-                                    format_minutes_he(total_dur)
-                                ),
-                                16.0,
-                                FontWeight::BOLD,
-                                p.text,
-                            )
-                            .grid_column(1)
-                            .vertical_alignment(VerticalAlignment::Center),
-                        )),
-                    Grid::new()
-                        .columns([GridLength::Star(0.7), GridLength::Star(1.3)])
-                        .column_spacing(10.0)
-                        .children((
+                    tile_stage.grid_column(0),
+                    tile_mp4.grid_column(1),
+                    tile_pptx.grid_column(2),
+                )),
+        ));
+
+    let right_panel = panel(
+        p,
+        Thickness::uniform(22.0),
+        Grid::new()
+            .rows([
+                GridLength::Auto,
+                GridLength::Auto,
+                GridLength::STAR,
+                GridLength::Auto,
+            ])
+            .row_spacing(14.0)
+            .children((
+                Grid::new()
+                    .grid_row(0)
+                    .columns([GridLength::Star(0.7), GridLength::Star(1.3)])
+                    .column_spacing(12.0)
+                    .children((
+                        labeled_field(
+                            "תאריך",
                             rtl_textbox(
                                 &sl.date,
-                                "תאריך (למשל 2026-06-15)",
+                                "DD/MM/YYYY",
                                 p,
-                                false,
+                                true,
                                 false,
                                 Action::SetlistSetDate,
                                 ctx,
-                            )
-                            .grid_column(0),
+                            ),
+                            p,
+                        )
+                        .grid_column(0),
+                        labeled_field(
+                            "שם ההופעה / האירוע",
                             rtl_textbox(
                                 &sl.name,
-                                "שם ההופעה",
+                                "למשל: ערב שירי ארץ ישראל",
                                 p,
                                 false,
                                 false,
                                 Action::SetlistSetName,
                                 ctx,
-                            )
-                            .grid_column(1),
-                        )),
-                    StackPanel::new()
-                        .orientation(Orientation::Vertical)
-                        .spacing(8.0)
-                        .children(setlist_rows),
-                )),
-        ));
+                            ),
+                            p,
+                        )
+                        .grid_column(1),
+                    )),
+                Grid::new()
+                    .grid_row(1)
+                    .columns([GridLength::Auto, GridLength::STAR])
+                    .children((
+                        btn_sm(
+                            "סדר לפי BPM",
+                            Some(IconName::Activity),
+                            BtnKind::Ghost,
+                            p,
+                            total_songs > 1,
+                            || Action::SetlistSortByBpm,
+                            ctx,
+                        )
+                        .grid_column(0),
+                        StackPanel::new()
+                            .grid_column(1)
+                            .orientation(Orientation::Horizontal)
+                            .spacing(10.0)
+                            .horizontal_alignment(HorizontalAlignment::Right)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .children((
+                                meta_chip(
+                                    &format_minutes_he(total_dur),
+                                    Some(IconName::Clock),
+                                    p.fill,
+                                    p.text_secondary,
+                                    RgbColor::transparent(),
+                                ),
+                                rtl_text(
+                                    &format!("{total_songs} שירים"),
+                                    13.5,
+                                    FontWeight::SEMI_BOLD,
+                                    p.text,
+                                )
+                                .vertical_alignment(VerticalAlignment::Center),
+                            )),
+                    )),
+                ScrollViewer::new()
+                    .grid_row(2)
+                    .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                    .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                    .content(
+                        StackPanel::new()
+                            .orientation(Orientation::Vertical)
+                            .spacing(8.0)
+                            .children(queue_rows),
+                    ),
+                export_grid.grid_row(3),
+            )),
+    );
 
-    // Left column: Searchable library picker
+    // Left panel (2fr): Available songs from library
     let q = sl.picker_search.trim().to_lowercase();
     let mut picker_rows: Vec<View> = Vec::new();
     for song in &model.songs {
@@ -2215,22 +2909,21 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
         let sid = song.id.clone();
         picker_rows.push(
             Border::new()
-                .background(p.fill.to_reactor())
+                .background(p.surface_muted.to_reactor())
                 .border_brush(p.border.to_reactor())
                 .border_thickness(Thickness::uniform(1.0))
-                .corner_radius(CornerRadius::uniform(8.0))
-                .padding(Thickness::xy(10.0, 7.0))
+                .corner_radius(CornerRadius::uniform(10.0))
+                .padding(Thickness::xy(12.0, 9.0))
                 .content(
                     Grid::new()
                         .columns([GridLength::Auto, GridLength::STAR])
-                        .column_spacing(8.0)
+                        .column_spacing(10.0)
                         .children((
-                            app_button_sized(
-                                "+ הוסף",
-                                BtnKind::Primary,
+                            btn_sm(
+                                "הוסף",
+                                Some(IconName::Plus),
+                                BtnKind::Secondary,
                                 p,
-                                12.0,
-                                Thickness::xy(10.0, 4.0),
                                 true,
                                 move || Action::SetlistAddSong(sid.clone()),
                                 ctx,
@@ -2239,14 +2932,26 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
                             StackPanel::new()
                                 .grid_column(1)
                                 .orientation(Orientation::Vertical)
+                                .spacing(2.0)
+                                .vertical_alignment(VerticalAlignment::Center)
                                 .children((
-                                    rtl_text(song.title(), 13.5, FontWeight::SEMI_BOLD, p.text),
-                                    rtl_text(
-                                        song.artist(),
-                                        11.5,
-                                        FontWeight::NORMAL,
-                                        p.text_secondary,
-                                    ),
+                                    TextBlock::new()
+                                        .text(song.title())
+                                        .font_family(FONT_UI)
+                                        .font_size(14.0)
+                                        .font_weight(FontWeight::SEMI_BOLD)
+                                        .foreground(p.text.to_reactor())
+                                        .text_alignment(TextAlignment::Right)
+                                        .text_trimming(TextTrimming::CharacterEllipsis)
+                                        .max_lines(1),
+                                    TextBlock::new()
+                                        .text(song.artist())
+                                        .font_family(FONT_UI)
+                                        .font_size(12.0)
+                                        .foreground(p.artist_text.to_reactor())
+                                        .text_alignment(TextAlignment::Right)
+                                        .text_trimming(TextTrimming::CharacterEllipsis)
+                                        .max_lines(1),
                                 )),
                         )),
                 )
@@ -2254,17 +2959,23 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
         );
     }
 
-    let left_picker = card(
+    let left_panel = panel(
         p,
-        Thickness::uniform(16.0),
+        Thickness::uniform(22.0),
         Grid::new()
             .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
-            .row_spacing(10.0)
+            .row_spacing(12.0)
             .children((
-                rtl_text("הוסף שירים מהספרייה", 15.0, FontWeight::BOLD, p.text).grid_row(0),
+                rtl_text(
+                    "הוספה מהספרייה",
+                    16.0,
+                    FontWeight::SEMI_BOLD,
+                    p.panel_title_text,
+                )
+                .grid_row(0),
                 rtl_textbox(
                     &sl.picker_search,
-                    "סנן שירים...",
+                    "סינון שירים",
                     p,
                     false,
                     false,
@@ -2279,21 +2990,28 @@ fn render_setlist_tab(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongA
                     .content(
                         StackPanel::new()
                             .orientation(Orientation::Vertical)
-                            .spacing(6.0)
+                            .spacing(8.0)
                             .children(picker_rows),
                     ),
             )),
     );
 
     Grid::new()
-        .rows([GridLength::Auto, GridLength::STAR])
+        .rows([GridLength::Auto, GridLength::Auto, GridLength::STAR])
         .children((
-            top_bar.grid_row(0),
-            Grid::new()
+            hdr.grid_row(0),
+            StackPanel::new()
                 .grid_row(1)
-                .columns([GridLength::Star(0.85), GridLength::Star(1.25)])
-                .column_spacing(16.0)
-                .children((left_picker.grid_column(0), right_editor.grid_column(1))),
+                .orientation(Orientation::Horizontal)
+                .spacing(6.0)
+                .horizontal_alignment(HorizontalAlignment::Right)
+                .margin(Thickness::new(0.0, 0.0, 0.0, 14.0))
+                .children(perf_pills),
+            Grid::new()
+                .grid_row(2)
+                .columns([GridLength::Star(2.0), GridLength::Star(3.0)])
+                .column_spacing(20.0)
+                .children((left_panel.grid_column(0), right_panel.grid_column(1))),
         ))
         .into()
 }
@@ -2308,6 +3026,7 @@ fn render_live_stage(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
         .current_song()
         .map(|s| s.title())
         .unwrap_or("Sing-Along Stage");
+    let song_artist = st.current_song().map(|s| s.artist()).unwrap_or("");
     let count_badge = if st.songs.len() > 1 {
         format!("{} / {}", st.song_index + 1, st.songs.len())
     } else {
@@ -2331,19 +3050,19 @@ fn render_live_stage(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
             .into()
     };
 
-    // Floating translucent control dock at bottom
     let dock = Border::new()
-        .background(Color::argb(215, 11, 15, 25))
-        .border_brush(Color::argb(70, 255, 255, 255))
+        .background(Color::argb(220, 11, 15, 25))
+        .border_brush(Color::argb(65, 255, 255, 255))
         .border_thickness(Thickness::uniform(1.0))
-        .corner_radius(CornerRadius::uniform(14.0))
-        .padding(Thickness::xy(18.0, 10.0))
-        .margin(Thickness::new(24.0, 0.0, 24.0, 20.0))
+        .corner_radius(CornerRadius::uniform(16.0))
+        .padding(Thickness::xy(20.0, 12.0))
+        .margin(Thickness::new(28.0, 0.0, 28.0, 22.0))
+        .max_width(1040.0)
         .vertical_alignment(VerticalAlignment::Bottom)
         .content(
             StackPanel::new()
                 .orientation(Orientation::Vertical)
-                .spacing(8.0)
+                .spacing(10.0)
                 .children((
                     Grid::new()
                         .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
@@ -2377,13 +3096,11 @@ fn render_live_stage(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
                             StackPanel::new()
                                 .grid_column(0)
                                 .orientation(Orientation::Horizontal)
-                                .spacing(6.0)
-                                .children((app_button_sized(
-                                    "✕ יציאה (Esc)",
+                                .children((btn_sm(
+                                    "יציאה (Esc)",
+                                    Some(IconName::X),
                                     BtnKind::Danger,
                                     p,
-                                    12.5,
-                                    Thickness::xy(12.0, 6.0),
                                     true,
                                     || Action::StageExit,
                                     ctx,
@@ -2394,56 +3111,54 @@ fn render_live_stage(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
                                 .spacing(8.0)
                                 .horizontal_alignment(HorizontalAlignment::Center)
                                 .children((
-                                    app_button_sized(
-                                        "⏭ שיר הבא",
+                                    icon_only_btn(
+                                        IconName::Next,
                                         BtnKind::Secondary,
+                                        36.0,
+                                        15.0,
                                         p,
-                                        12.0,
-                                        Thickness::xy(10.0, 6.0),
                                         st.song_index + 1 < st.songs.len(),
                                         || Action::StageStepSong(1),
                                         ctx,
                                     ),
-                                    app_button_sized(
+                                    btn_sm(
                                         "בית הבא",
+                                        None,
                                         BtnKind::Ghost,
                                         p,
-                                        12.0,
-                                        Thickness::xy(9.0, 6.0),
                                         !st.is_video_song,
                                         || Action::StageStepVerse(1),
                                         ctx,
                                     ),
-                                    app_button_sized(
+                                    icon_only_btn(
                                         if st.is_playing {
-                                            "⏸ השהה"
+                                            IconName::Pause
                                         } else {
-                                            "▶ נגן"
+                                            IconName::Play
                                         },
-                                        BtnKind::Primary,
+                                        BtnKind::Gold,
+                                        44.0,
+                                        18.0,
                                         p,
-                                        13.5,
-                                        Thickness::xy(18.0, 7.0),
                                         true,
                                         || Action::StageTogglePlay,
                                         ctx,
                                     ),
-                                    app_button_sized(
+                                    btn_sm(
                                         "בית קודם",
+                                        None,
                                         BtnKind::Ghost,
                                         p,
-                                        12.0,
-                                        Thickness::xy(9.0, 6.0),
                                         !st.is_video_song,
                                         || Action::StageStepVerse(-1),
                                         ctx,
                                     ),
-                                    app_button_sized(
-                                        "⏮ שיר קודם",
+                                    icon_only_btn(
+                                        IconName::Prev,
                                         BtnKind::Secondary,
+                                        36.0,
+                                        15.0,
                                         p,
-                                        12.0,
-                                        Thickness::xy(10.0, 6.0),
                                         st.song_index > 0,
                                         || Action::StageStepSong(-1),
                                         ctx,
@@ -2451,22 +3166,27 @@ fn render_live_stage(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
                                 )),
                             StackPanel::new()
                                 .grid_column(2)
-                                .orientation(Orientation::Horizontal)
-                                .spacing(8.0)
+                                .orientation(Orientation::Vertical)
                                 .horizontal_alignment(HorizontalAlignment::Right)
                                 .vertical_alignment(VerticalAlignment::Center)
                                 .children((
                                     TextBlock::new()
-                                        .text(count_badge)
-                                        .font_family(FONT_MONO)
-                                        .font_size(12.5)
-                                        .foreground(Color::rgb(56, 189, 248)),
-                                    TextBlock::new()
-                                        .text(song_title)
+                                        .text(if count_badge.is_empty() {
+                                            song_title.to_string()
+                                        } else {
+                                            format!("{song_title} ({count_badge})")
+                                        })
                                         .font_family(FONT_UI)
-                                        .font_size(14.5)
+                                        .font_size(14.0)
                                         .font_weight(FontWeight::BOLD)
-                                        .foreground(Color::rgb(249, 250, 251)),
+                                        .foreground(Color::rgb(249, 250, 251))
+                                        .text_alignment(TextAlignment::Right),
+                                    TextBlock::new()
+                                        .text(song_artist)
+                                        .font_family(FONT_UI)
+                                        .font_size(12.0)
+                                        .foreground(p.artist_text.to_reactor())
+                                        .text_alignment(TextAlignment::Right),
                                 )),
                         )),
                 )),
@@ -2494,7 +3214,7 @@ fn modal_shell(
         .border_brush(p.border_strong.to_reactor())
         .border_thickness(Thickness::uniform(1.0))
         .corner_radius(CornerRadius::uniform(14.0))
-        .padding(Thickness::uniform(20.0))
+        .padding(Thickness::uniform(22.0))
         .width(width)
         .max_height(740.0)
         .horizontal_alignment(HorizontalAlignment::Center)
@@ -2502,18 +3222,18 @@ fn modal_shell(
         .content(
             Grid::new()
                 .rows([GridLength::Auto, GridLength::STAR])
-                .row_spacing(14.0)
+                .row_spacing(16.0)
                 .children((
                     Grid::new()
                         .grid_row(0)
                         .columns([GridLength::Auto, GridLength::STAR])
                         .children((
-                            app_button_sized(
-                                "✕",
+                            icon_only_btn(
+                                IconName::X,
                                 BtnKind::Ghost,
+                                32.0,
+                                15.0,
                                 p,
-                                13.0,
-                                Thickness::xy(9.0, 4.0),
                                 true,
                                 || Action::CloseModal,
                                 ctx,
@@ -2563,13 +3283,19 @@ fn render_quick_preview_modal(
     let title = pv
         .song
         .as_ref()
-        .map(|s| format!("תצוגה מקדימה — {}", s.title()))
+        .map(|s| s.title().to_string())
         .unwrap_or_else(|| "תצוגה מקדימה".into());
+    let artist = pv
+        .song
+        .as_ref()
+        .map(|s| s.artist().to_string())
+        .unwrap_or_default();
 
     let body = StackPanel::new()
         .orientation(Orientation::Vertical)
         .spacing(12.0)
         .children((
+            rtl_text(&artist, 13.5, FontWeight::MEDIUM, p.artist_text),
             stage_image_frame(pv.frame_bmp.as_ref(), "טוען תצוגה מקדימה...", 360.0, p),
             Grid::new()
                 .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
@@ -2602,20 +3328,22 @@ fn render_quick_preview_modal(
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button("סגור", BtnKind::Ghost, p, || Action::CloseModal, ctx),
-                    app_button(
-                        "🎤 מסך מלא מיידי",
+                    btn_text("סגור", None, BtnKind::Ghost, p, || Action::CloseModal, ctx),
+                    btn_text(
+                        "מסך מלא",
+                        Some(IconName::Screen),
                         BtnKind::Gold,
                         p,
                         || Action::PreviewToFullscreen,
                         ctx,
                     ),
-                    app_button(
-                        if pv.is_playing {
-                            "⏸ השהה"
+                    btn_text(
+                        if pv.is_playing { "השהה" } else { "נגן" },
+                        Some(if pv.is_playing {
+                            IconName::Pause
                         } else {
-                            "▶ נגן"
-                        },
+                            IconName::Play
+                        }),
                         BtnKind::Primary,
                         p,
                         || Action::PreviewTogglePlay,
@@ -2624,7 +3352,7 @@ fn render_quick_preview_modal(
                 )),
         ));
 
-    modal_shell(&title, 720.0, p, body, ctx)
+    modal_shell(&title, 740.0, p, body, ctx)
 }
 
 fn render_video_import_modal(
@@ -2636,7 +3364,7 @@ fn render_video_import_modal(
     let source_input: View = if vi.mode_youtube {
         rtl_textbox(
             &vi.youtube_url,
-            "https://youtube.com/watch?v=...",
+            "https://www.youtube.com/watch?v=...",
             p,
             true,
             false,
@@ -2647,7 +3375,7 @@ fn render_video_import_modal(
     } else {
         StackPanel::new()
             .orientation(Orientation::Horizontal)
-            .spacing(8.0)
+            .spacing(10.0)
             .horizontal_alignment(HorizontalAlignment::Right)
             .children((
                 rtl_text(
@@ -2659,9 +3387,11 @@ fn render_video_import_modal(
                     13.0,
                     FontWeight::NORMAL,
                     p.text_secondary,
-                ),
-                app_button(
-                    "📁 בחר קובץ MP4",
+                )
+                .vertical_alignment(VerticalAlignment::Center),
+                btn_text(
+                    "בחר קובץ MP4",
+                    Some(IconName::Upload),
                     BtnKind::Secondary,
                     p,
                     || Action::VideoImportPickLocalFile,
@@ -2680,47 +3410,59 @@ fn render_video_import_modal(
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button(
+                    btn_sm(
                         "קובץ מהמחשב",
+                        Some(IconName::Upload),
                         if !vi.mode_youtube {
                             BtnKind::Primary
                         } else {
                             BtnKind::Secondary
                         },
                         p,
+                        true,
                         || Action::VideoImportSetModeYoutube(false),
                         ctx,
                     ),
-                    app_button(
+                    btn_sm(
                         "מיוטיוב",
+                        Some(IconName::Youtube),
                         if vi.mode_youtube {
                             BtnKind::Primary
                         } else {
                             BtnKind::Secondary
                         },
                         p,
+                        true,
                         || Action::VideoImportSetModeYoutube(true),
                         ctx,
                     ),
                 )),
             source_input,
-            rtl_textbox(
-                &vi.title,
-                "שם השיר (אופציונלי ליוטיוב)",
+            labeled_field(
+                "שם השיר",
+                rtl_textbox(
+                    &vi.title,
+                    "אופציונלי ליוטיוב",
+                    p,
+                    false,
+                    false,
+                    Action::VideoImportSetTitle,
+                    ctx,
+                ),
                 p,
-                false,
-                false,
-                Action::VideoImportSetTitle,
-                ctx,
             ),
-            rtl_textbox(
-                &vi.artist,
+            labeled_field(
                 "שם האמן",
+                rtl_textbox(
+                    &vi.artist,
+                    "",
+                    p,
+                    false,
+                    false,
+                    Action::VideoImportSetArtist,
+                    ctx,
+                ),
                 p,
-                false,
-                false,
-                Action::VideoImportSetArtist,
-                ctx,
             ),
             rtl_text(&vi.status, 12.5, FontWeight::NORMAL, p.text_secondary),
             StackPanel::new()
@@ -2728,17 +3470,19 @@ fn render_video_import_modal(
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button("ביטול", BtnKind::Ghost, p, || Action::CloseModal, ctx),
-                    app_button_sized(
+                    btn_text("ביטול", None, BtnKind::Ghost, p, || Action::CloseModal, ctx),
+                    btn_styled(
                         if vi.busy {
                             "מייבא..."
                         } else {
-                            "ייבא וידאו"
+                            "ייבא סרטון"
                         },
+                        Some(IconName::Film),
                         BtnKind::Primary,
                         p,
                         13.5,
-                        Thickness::xy(16.0, 7.0),
+                        Thickness::xy(16.0, 8.0),
+                        9.0,
                         !vi.busy,
                         || Action::VideoImportSubmit,
                         ctx,
@@ -2746,7 +3490,7 @@ fn render_video_import_modal(
                 )),
         ));
 
-    modal_shell("🎬 ייבוא שיר וידאו", 520.0, p, body, ctx)
+    modal_shell("ייבוא סרטון קריוקי", 520.0, p, body, ctx)
 }
 
 fn render_csv_import_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
@@ -2782,9 +3526,11 @@ fn render_csv_import_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingA
                         13.0,
                         FontWeight::SEMI_BOLD,
                         p.text_soft,
-                    ),
-                    app_button(
-                        "📁 בחר CSV",
+                    )
+                    .vertical_alignment(VerticalAlignment::Center),
+                    btn_text(
+                        "בחר קובץ CSV",
+                        Some(IconName::Upload),
                         BtnKind::Secondary,
                         p,
                         || Action::CsvImportPickFile,
@@ -2806,17 +3552,19 @@ fn render_csv_import_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingA
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button("סגור", BtnKind::Ghost, p, || Action::CloseModal, ctx),
-                    app_button_sized(
+                    btn_text("סגור", None, BtnKind::Ghost, p, || Action::CloseModal, ctx),
+                    btn_styled(
                         if ci.busy {
                             "מייבא..."
                         } else {
                             "התחל ייבוא"
                         },
+                        Some(IconName::Table),
                         BtnKind::Primary,
                         p,
                         13.5,
-                        Thickness::xy(16.0, 7.0),
+                        Thickness::xy(16.0, 8.0),
+                        9.0,
                         !ci.busy && ci.file_path.is_some(),
                         || Action::CsvImportStart,
                         ctx,
@@ -2824,17 +3572,18 @@ fn render_csv_import_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingA
                 )),
         ));
 
-    modal_shell("📄 ייבוא שירים מ-CSV", 540.0, p, body, ctx)
+    modal_shell("ייבוא רשימה מ-CSV", 540.0, p, body, ctx)
 }
 
 fn render_pptx_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
     let pm = &model.pptx_modal;
     let mut actions: Vec<View> =
-        vec![app_button("סגור", BtnKind::Ghost, p, || Action::CloseModal, ctx).into()];
+        vec![btn_text("סגור", None, BtnKind::Ghost, p, || Action::CloseModal, ctx).into()];
     if let Some(out) = pm.last_output.clone() {
         actions.push(
-            app_button(
+            btn_text(
                 "פתח בתיקייה",
+                Some(IconName::Download),
                 BtnKind::Secondary,
                 p,
                 move || Action::RevealExport(out.clone()),
@@ -2844,16 +3593,18 @@ fn render_pptx_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
         );
     }
     actions.push(
-        app_button_sized(
+        btn_styled(
             if pm.busy {
                 "מייצא..."
             } else {
                 "ייצא PowerPoint"
             },
-            BtnKind::Primary,
+            Some(IconName::Slides),
+            BtnKind::Gold,
             p,
             13.5,
-            Thickness::xy(16.0, 7.0),
+            Thickness::xy(16.0, 8.0),
+            9.0,
             !pm.busy,
             || Action::PptxRunExport,
             ctx,
@@ -2898,7 +3649,7 @@ fn render_pptx_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongAp
                     .children(actions),
             ));
 
-    modal_shell("📊 ייצוא מצגת PowerPoint", 480.0, p, body, ctx)
+    modal_shell("ייצוא מצגת PowerPoint", 480.0, p, body, ctx)
 }
 
 fn render_video_export_modal(
@@ -2909,16 +3660,15 @@ fn render_video_export_modal(
     let ve = &model.video_export;
     let fps_btn = |fps: f64| {
         let active = (ve.fps - fps).abs() < 0.5;
-        app_button_sized(
+        btn_sm(
             &format!("{} FPS", fps as i32),
+            None,
             if active {
                 BtnKind::Primary
             } else {
                 BtnKind::Secondary
             },
             p,
-            12.5,
-            Thickness::xy(12.0, 6.0),
             !ve.busy,
             move || Action::VideoExportSetFps(fps),
             ctx,
@@ -2926,11 +3676,12 @@ fn render_video_export_modal(
     };
 
     let mut actions: Vec<View> =
-        vec![app_button("סגור", BtnKind::Ghost, p, || Action::CloseModal, ctx).into()];
+        vec![btn_text("סגור", None, BtnKind::Ghost, p, || Action::CloseModal, ctx).into()];
     if let Some(out) = ve.last_output.clone() {
         actions.push(
-            app_button(
+            btn_text(
                 "פתח בתיקייה",
+                Some(IconName::Download),
                 BtnKind::Secondary,
                 p,
                 move || Action::RevealExport(out.clone()),
@@ -2940,16 +3691,18 @@ fn render_video_export_modal(
         );
     }
     actions.push(
-        app_button_sized(
+        btn_styled(
             if ve.busy {
                 "מרנדר..."
             } else {
                 "ייצא MP4"
             },
+            Some(IconName::Video),
             BtnKind::Primary,
             p,
             13.5,
-            Thickness::xy(16.0, 7.0),
+            Thickness::xy(16.0, 8.0),
+            9.0,
             !ve.busy,
             || Action::VideoExportRun,
             ctx,
@@ -2979,7 +3732,7 @@ fn render_video_export_modal(
                 .children(actions),
         ));
 
-    modal_shell("🎬 ייצוא וידאו MP4", 500.0, p, body, ctx)
+    modal_shell("ייצוא סרטון קריוקי MP4", 500.0, p, body, ctx)
 }
 
 fn render_youtube_search_modal(
@@ -2989,30 +3742,29 @@ fn render_youtube_search_modal(
 ) -> View {
     let ys = &model.youtube_search;
     let title = match ys.target {
-        SearchTarget::Karaoke => "✨ חיפוש קריוקי ביוטיוב",
-        SearchTarget::Singer => "🎤 חיפוש הקלטת זמר ביוטיוב",
+        SearchTarget::Karaoke => "חיפוש גרסת קריוקי ביוטיוב",
+        SearchTarget::Singer => "חיפוש הקליפ המקורי ביוטיוב",
     };
 
     let mut result_views: Vec<View> = Vec::new();
     for (idx, pick) in ys.results.iter().enumerate() {
         result_views.push(
             Border::new()
-                .background(p.fill.to_reactor())
+                .background(p.surface_muted.to_reactor())
                 .border_brush(p.border.to_reactor())
                 .border_thickness(Thickness::uniform(1.0))
-                .corner_radius(CornerRadius::uniform(8.0))
-                .padding(Thickness::uniform(10.0))
+                .corner_radius(CornerRadius::uniform(10.0))
+                .padding(Thickness::uniform(11.0))
                 .content(
                     Grid::new()
                         .columns([GridLength::Auto, GridLength::STAR])
                         .column_spacing(10.0)
                         .children((
-                            app_button_sized(
+                            btn_sm(
                                 "בחר והורד",
+                                Some(IconName::Download),
                                 BtnKind::Primary,
                                 p,
-                                12.0,
-                                Thickness::xy(10.0, 5.0),
                                 true,
                                 move || Action::YoutubeSearchPick(idx),
                                 ctx,
@@ -3021,11 +3773,12 @@ fn render_youtube_search_modal(
                             StackPanel::new()
                                 .grid_column(1)
                                 .orientation(Orientation::Vertical)
+                                .spacing(2.0)
                                 .children((
                                     rtl_text(&pick.title, 13.5, FontWeight::SEMI_BOLD, p.text),
                                     rtl_text(
                                         &format!("{} · {}", pick.channel, pick.duration),
-                                        11.5,
+                                        12.0,
                                         FontWeight::NORMAL,
                                         p.text_secondary,
                                     ),
@@ -3044,12 +3797,11 @@ fn render_youtube_search_modal(
                 .columns([GridLength::Auto, GridLength::STAR])
                 .column_spacing(8.0)
                 .children((
-                    app_button_sized(
+                    btn_sm(
                         if ys.busy { "מחפש..." } else { "חפש" },
-                        BtnKind::Primary,
+                        Some(IconName::Search),
+                        BtnKind::Ai,
                         p,
-                        12.5,
-                        Thickness::xy(14.0, 6.0),
                         !ys.busy,
                         || Action::YoutubeSearchRun,
                         ctx,
@@ -3057,7 +3809,7 @@ fn render_youtube_search_modal(
                     .grid_column(0),
                     rtl_textbox(
                         &ys.extra_query,
-                        "הערה נוספת לחיפוש (למשל סולם נמוך / אקוסטי)...",
+                        "בקשה מיוחדת (למשל: acoustic)",
                         p,
                         false,
                         false,
@@ -3134,9 +3886,10 @@ fn render_color_picker_modal(
                     .spacing(8.0)
                     .horizontal_alignment(HorizontalAlignment::Right)
                     .children((
-                        app_button("ביטול", BtnKind::Ghost, p, || Action::CloseModal, ctx),
-                        app_button(
+                        btn_text("ביטול", None, BtnKind::Ghost, p, || Action::CloseModal, ctx),
+                        btn_text(
                             "החל צבע",
+                            Some(IconName::Check),
                             BtnKind::Primary,
                             p,
                             || Action::ColorPickerApply,
@@ -3146,7 +3899,7 @@ fn render_color_picker_modal(
             ));
 
     modal_shell(
-        &format!("🎨 בחירת {}", cp.field.label_he()),
+        &format!("בחירת {}", cp.field.label_he()),
         460.0,
         p,
         body,
@@ -3176,7 +3929,7 @@ fn render_transcript_review_modal(
                 .background(if differs {
                     p.warning_soft.to_reactor()
                 } else {
-                    p.fill.to_reactor()
+                    p.surface_muted.to_reactor()
                 })
                 .border_brush(if differs {
                     p.warning_border.to_reactor()
@@ -3191,12 +3944,11 @@ fn render_transcript_review_modal(
                         .columns([GridLength::Auto, GridLength::STAR])
                         .column_spacing(8.0)
                         .children((
-                            app_button_sized(
+                            btn_sm(
                                 &heard_lbl,
+                                None,
                                 BtnKind::Secondary,
                                 p,
-                                11.5,
-                                Thickness::xy(9.0, 4.0),
                                 !entry.heard.is_empty(),
                                 move || Action::ReviewUseHeard(idx),
                                 ctx,
@@ -3226,16 +3978,15 @@ fn render_transcript_review_modal(
                 .orientation(Orientation::Horizontal)
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
-                .children((app_button_sized(
+                .children((btn_sm(
                     if tr.filter_changed_only {
                         "הצג את כל המילים"
                     } else {
                         "הצג רק הבדלים"
                     },
+                    None,
                     BtnKind::Secondary,
                     p,
-                    12.0,
-                    Thickness::xy(10.0, 5.0),
                     true,
                     || Action::ReviewToggleChangedOnly,
                     ctx,
@@ -3255,9 +4006,10 @@ fn render_transcript_review_modal(
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button("ביטול", BtnKind::Ghost, p, || Action::CloseModal, ctx),
-                    app_button(
+                    btn_text("ביטול", None, BtnKind::Ghost, p, || Action::CloseModal, ctx),
+                    btn_text(
                         "החל תיקונים",
+                        Some(IconName::Check),
                         BtnKind::Primary,
                         p,
                         || Action::ReviewApply,
@@ -3266,7 +4018,7 @@ fn render_transcript_review_modal(
                 )),
         ));
 
-    modal_shell("🔍 בדיקת תמלול ומילים", 620.0, p, body, ctx)
+    modal_shell("בדיקת תמלול ומילים", 620.0, p, body, ctx)
 }
 
 fn render_confirm_delete_modal(
@@ -3275,9 +4027,7 @@ fn render_confirm_delete_modal(
     ctx: &ViewContext<SingAlongApp>,
 ) -> View {
     let prompt = match &model.confirm_delete {
-        Some(DeleteTarget::Song { title, .. }) => {
-            format!("למחוק לצמיתות את השיר \"{title}\"?")
-        }
+        Some(DeleteTarget::Song { title, .. }) => format!("למחוק לצמיתות את השיר \"{title}\"?"),
         Some(DeleteTarget::Performance { name, .. }) => {
             format!("למחוק לצמיתות את ההופעה \"{name}\"?")
         }
@@ -3294,8 +4044,22 @@ fn render_confirm_delete_modal(
                 .spacing(8.0)
                 .horizontal_alignment(HorizontalAlignment::Right)
                 .children((
-                    app_button("ביטול", BtnKind::Secondary, p, || Action::CloseModal, ctx),
-                    app_button("🗑 מחק", BtnKind::Danger, p, || Action::ConfirmDelete, ctx),
+                    btn_text(
+                        "ביטול",
+                        None,
+                        BtnKind::Secondary,
+                        p,
+                        || Action::CloseModal,
+                        ctx,
+                    ),
+                    btn_text(
+                        "מחק",
+                        Some(IconName::Trash),
+                        BtnKind::Danger,
+                        p,
+                        || Action::ConfirmDelete,
+                        ctx,
+                    ),
                 )),
         ));
 
@@ -3305,9 +4069,9 @@ fn render_confirm_delete_modal(
 fn render_settings_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
     let paths = crate::config::paths();
     let key_status = if model.api_key_configured() {
-        "✓ מוגדר ומוכן לשימוש"
+        "מוגדר ומוכן לשימוש"
     } else {
-        "✕ לא מוגדר (הוסף GEMINI_API_KEY בקובץ .env)"
+        "לא מוגדר (הוסף GEMINI_API_KEY בקובץ .env)"
     };
     let body = StackPanel::new()
         .orientation(Orientation::Vertical)
@@ -3338,8 +4102,9 @@ fn render_settings_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlo
             StackPanel::new()
                 .orientation(Orientation::Horizontal)
                 .horizontal_alignment(HorizontalAlignment::Right)
-                .children((app_button(
+                .children((btn_text(
                     "סגור",
+                    None,
                     BtnKind::Primary,
                     p,
                     || Action::CloseModal,
@@ -3347,7 +4112,7 @@ fn render_settings_modal(model: &AppModel, p: Palette, ctx: &ViewContext<SingAlo
                 ),)),
         ));
 
-    modal_shell("⚙ הגדרות ומצב מערכת", 520.0, p, body, ctx)
+    modal_shell("הגדרות ומצב מערכת", 520.0, p, body, ctx)
 }
 
 fn render_shortcuts_modal(p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
@@ -3365,7 +4130,7 @@ fn render_shortcuts_modal(p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
                 .columns([GridLength::Auto, GridLength::STAR])
                 .column_spacing(12.0)
                 .children((
-                    pill_badge(k, p.fill, p.primary, p.border).grid_column(0),
+                    meta_chip(k, None, p.fill, p.primary, p.border).grid_column(0),
                     rtl_text(desc, 13.5, FontWeight::NORMAL, p.text_soft)
                         .grid_column(1)
                         .vertical_alignment(VerticalAlignment::Center),
@@ -3378,8 +4143,9 @@ fn render_shortcuts_modal(p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
             .orientation(Orientation::Horizontal)
             .horizontal_alignment(HorizontalAlignment::Right)
             .margin(Thickness::new(0.0, 8.0, 0.0, 0.0))
-            .children((app_button(
+            .children((btn_text(
                 "הבנתי",
+                None,
                 BtnKind::Primary,
                 p,
                 || Action::CloseModal,
@@ -3389,7 +4155,7 @@ fn render_shortcuts_modal(p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
     );
 
     modal_shell(
-        "⌨ קיצורי מקלדת",
+        "קיצורי מקלדת",
         460.0,
         p,
         StackPanel::new()
@@ -3401,18 +4167,18 @@ fn render_shortcuts_modal(p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
 }
 
 fn render_toast(msg: &str, kind: &str, p: Palette, ctx: &ViewContext<SingAlongApp>) -> View {
-    let (bg, border, fg) = match kind {
-        "success" => (p.surface_raised, p.success, p.success),
-        "error" => (p.surface_raised, p.danger, p.danger),
-        _ => (p.surface_raised, p.primary, p.text),
+    let accent = match kind {
+        "success" => p.success,
+        "error" => p.danger,
+        _ => p.primary,
     };
     let sender = ctx.sender();
     Border::new()
-        .background(bg.to_reactor())
-        .border_brush(border.to_reactor())
-        .border_thickness(Thickness::uniform(1.5))
+        .background(p.surface_raised.to_reactor())
+        .border_brush(accent.to_reactor())
+        .border_thickness(Thickness::new(1.0, 1.0, 4.0, 1.0))
         .corner_radius(CornerRadius::uniform(10.0))
-        .padding(Thickness::xy(18.0, 10.0))
+        .padding(Thickness::xy(18.0, 11.0))
         .margin(Thickness::new(0.0, 0.0, 0.0, 24.0))
         .horizontal_alignment(HorizontalAlignment::Center)
         .vertical_alignment(VerticalAlignment::Bottom)
@@ -3426,7 +4192,7 @@ fn render_toast(msg: &str, kind: &str, p: Palette, ctx: &ViewContext<SingAlongAp
                 .font_family(FONT_UI)
                 .font_size(13.5)
                 .font_weight(FontWeight::SEMI_BOLD)
-                .foreground(fg.to_reactor()),
+                .foreground(p.text.to_reactor()),
         )
         .into()
 }
