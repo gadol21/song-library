@@ -76,7 +76,7 @@ function applyTimelineZoom(preservePlayheadCenter = true): void {
   const playRatio = dur > 0 ? Math.max(0, Math.min(1, (audio.currentTime || 0) / dur)) : 0;
 
   content.style.width = `${zoom * 100}%`;
-  $("timeline-zoom-label").textContent = `${zoom}×`;
+  $("timeline-zoom-label").textContent = `${Math.round(zoom * 100)}%`;
   $("btn-timeline-zoom-out").disabled = timelineZoomIdx <= 0;
   $("btn-timeline-zoom-in").disabled = timelineZoomIdx >= ZOOM_STEPS.length - 1;
 

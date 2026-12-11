@@ -70,6 +70,9 @@
       <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
       <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+      <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></symbol>
+      <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></symbol>
     </defs>
   </svg>
 
@@ -814,6 +817,7 @@
               </button>
               <div class="time-display" id="audio-time-display" dir="ltr">00:00.0 / 00:00.0</div>
               <div class="playback-speed" id="studio-speed" role="group" aria-label="מהירות השמעה" title="מהירות השמעה">
+                <span class="daw-speed-icon" aria-hidden="true"><svg class="icon"><use href="#i-gauge"/></svg></span>
                 <button type="button" class="speed-btn active" data-speed="1" aria-pressed="true">1×</button>
                 <button type="button" class="speed-btn" data-speed="1.5" aria-pressed="false">1.5×</button>
                 <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
@@ -822,13 +826,13 @@
             </div>
 
             <div class="daw-transport-group daw-transport-actions">
-              <div class="daw-zoom-group" role="group" aria-label="זום ציר זמן">
+              <div class="daw-zoom-group" role="group" aria-label="זום ציר זמן" title="זום ציר זמן (Ctrl + גלגלת)">
                 <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-out" title="הקטן ציר זמן">
-                  <svg class="icon"><use href="#i-minus"/></svg>
+                  <svg class="icon"><use href="#i-zoom-out"/></svg>
                 </button>
-                <span class="daw-zoom-val" id="timeline-zoom-label" dir="ltr">1×</span>
+                <span class="daw-zoom-val" id="timeline-zoom-label" dir="ltr">100%</span>
                 <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-in" title="הגדל ציר זמן">
-                  <svg class="icon"><use href="#i-plus"/></svg>
+                  <svg class="icon"><use href="#i-zoom-in"/></svg>
                 </button>
               </div>
               <div class="daw-ai-timing-wrap">

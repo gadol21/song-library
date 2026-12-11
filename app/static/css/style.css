@@ -8973,6 +8973,21 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   animation: pulse 1.8s ease-in-out infinite;
 }
 
+.daw-speed-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.42rem;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border);
+  align-self: stretch;
+}
+
+.daw-speed-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .daw-zoom-group {
   display: inline-flex;
   align-items: center;
@@ -8983,11 +8998,17 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   border: 1px solid var(--border);
 }
 
+.daw-zoom-group .icon-btn .icon {
+  width: 15px;
+  height: 15px;
+}
+
 .daw-zoom-val {
-  min-width: 2.1rem;
+  min-width: 2.75rem;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--text-secondary);
 }
