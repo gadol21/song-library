@@ -159,6 +159,8 @@ function recordPaneWanted(): boolean {
     studio.audioMode === "two_versions" &&
     session === null &&
     $("tab-studio").classList.contains("active") &&
+    !$("studio-drawer").hidden &&
+    !$("drawer-pane-audio").hidden &&
     $("singer-record-tab").classList.contains("active")
   );
 }
@@ -1076,6 +1078,8 @@ export function setupSingerRecording(): void {
   for (const tab of document.querySelectorAll<HTMLElement>("#source-singer .source-tab"))
     tab.addEventListener("click", () => window.setTimeout(syncMonitor, 0));
   new MutationObserver(syncMonitor).observe($("tab-studio"), { attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(syncMonitor).observe($("studio-drawer"), { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(syncMonitor).observe($("drawer-pane-audio"), { attributes: true, attributeFilter: ["hidden"] });
   navigator.mediaDevices?.addEventListener?.("devicechange", () => {
     if (monitor) void refreshMicList(monitor.stream);
   });

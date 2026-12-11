@@ -4,7 +4,10 @@ import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
 import { flushPendingPitch } from "./studio-pitch.ts";
+import { refitStagePreview } from "./studio-preview.ts";
 import { flushSongSave, resetStudio } from "./studio-song.ts";
+import { renderVersesList } from "./studio-verses.ts";
+import { drawWaveform } from "./studio-waveform.ts";
 import { flushStudioSessionTelemetry } from "./telemetry.ts";
 
 export function setupNavigation(): void {
@@ -35,7 +38,13 @@ export function switchTab(tabId: TabId): void {
   if (prevTab === "studio" && tabId !== "studio") {
     flushStudioSessionTelemetry(false);
   }
-  if (tabId === "library") {
+  if (tabId === "studio") {
+    requestAnimationFrame(() => {
+      refitStagePreview();
+      renderVersesList();
+      drawWaveform(true);
+    });
+  } else if (tabId === "library") {
     void flushPendingPitch()
       .then(() => flushSongSave())
       .then(() => loadSongs());

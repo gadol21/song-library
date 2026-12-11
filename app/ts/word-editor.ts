@@ -1,6 +1,5 @@
-import { $, icon } from "./dom.ts";
+import { $ } from "./dom.ts";
 import { textDirection } from "./format.ts";
-import { SafeHtml, html } from "./html.ts";
 import { studio } from "./state.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
@@ -13,7 +12,7 @@ import { WORD_STEP, clearWordsFrom, setWordStart, verseHasWords, verseWords } fr
 import type { VerseWithWords } from "./words.ts";
 
 // The word editor of the studio's verse list: one verse's words open for editing, one of them selected.
-// The word timing itself is in words.ts; this is the selection, the keys and the markup.
+// The word timing itself is in words.ts; this is the selection and keyboard shortcuts.
 
 export interface SelectedWordContext {
   verse: VerseWithWords;
@@ -132,7 +131,7 @@ export function handleWordKey(e: KeyboardEvent): boolean {
   if (!ctx) return false;
   // A focused button elsewhere on the page keeps its own Enter/Space behavior
   const target = e.target as Element;
-  if (target.closest && target.closest("button") && !target.closest("#verses-list")) return false;
+  if (target.closest && target.closest("button") && !target.closest("#verses-list, #timeline-word-strip")) return false;
   const audio = $("studio-audio");
   const rtl = textDirection(ctx.verse.text) === "rtl";
   let handled = true;
@@ -150,34 +149,4 @@ export function handleWordKey(e: KeyboardEvent): boolean {
   } else handled = false;
   if (handled) e.preventDefault();
   return handled;
-}
-
-export function wordEditorHtml(verse: VerseWithWords): SafeHtml {
-  const ctx = selectedWordContext();
-  const sel = ctx && ctx.verse === verse ? ctx : null;
-  const dir = textDirection(verse.text);
-  const lines = verse.lines.map(
-    (line, li) => html`
-    <div class="word-line" dir="${dir}">${line.words.map(
-      (w, wi) => html`
-      <button type="button" class="word-chip${sel && sel.ref.li === li && sel.ref.wi === wi ? " selected" : ""}" data-li="${li}" data-wi="${wi}" data-start="${w.start_time}">
-        <span>${w.text}</span><small>${w.start_time.toFixed(2)}</small>
-      </button>`,
-    )}
-    </div>`,
-  );
-  const toolbar = sel
-    ? html`
-    <div class="word-toolbar">
-      <strong dir="auto">${sel.ref.word.text}</strong>
-      <span class="verse-time-badge">${sel.ref.word.start_time.toFixed(2)}</span>
-      <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${-WORD_STEP}" title="הקדם ב-0.05 שניות">−0.05</button>
-      <button type="button" class="mini-btn" data-word-act="nudge" data-delta="${WORD_STEP}" title="אחר ב-0.05 שניות">+0.05</button>
-      <button type="button" class="mini-btn" data-word-act="stamp" title="קבע את המילה לזמן הנוכחי ועבור למילה הבאה">${icon("timer")}<span>כעת</span></button>
-      <button type="button" class="mini-btn" data-word-act="clear" title="נקה את הזמן של המילה ושל המילים שאחריה, כדי לתזמן אותן שוב ברווח">${icon("eraser")}<span>נקה מכאן</span></button>
-      <button type="button" class="mini-btn" data-word-act="play" title="נגן מהמילה הזו">${icon("play")}<span>מכאן</span></button>
-    </div>
-    <small class="word-hint">מקשים: <kbd>→</kbd> <kbd>←</kbd> בוחרים מילה · <kbd>,</kbd> <kbd>.</kbd> מזיזים ב-0.05 שנ' · <kbd>Enter</kbd> קובע לזמן הנוכחי · <kbd>רווח</kbd> מנגן ועוצר</small>`
-    : html`<small class="word-hint">בחר מילה כדי לכוון את התזמון שלה. כל מילה נצבעת כשהיא מתחילה להישמע.</small>`;
-  return html`<div class="word-editor">${lines}${toolbar}</div>`;
 }

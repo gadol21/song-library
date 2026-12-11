@@ -2,6 +2,7 @@
 // pause so typing does not redraw the list on every key.
 import { renderVersesList } from "./studio-verses.ts";
 import { updateLivePreview } from "./studio-preview.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { $ } from "./dom.ts";
 import { studio } from "./state.ts";
 import type { Verse } from "./types.ts";
@@ -43,6 +44,7 @@ export function syncVersesFromLyrics(): void {
     $("verse-count-badge").innerText = `זוהו ${verses.length} בתים`;
     renderVersesList();
     updateLivePreview($("studio-audio").currentTime);
+    updateStudioRailStatus();
   }
   onSynced?.();
 }

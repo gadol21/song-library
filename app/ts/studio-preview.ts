@@ -4,6 +4,7 @@ import { formatTime, textDirection } from "./format.ts";
 import { SafeHtml, html, joinHtml, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { effectiveTextColor } from "./studio-theme.ts";
+import { updateTimelinePlayhead } from "./studio-verses.ts";
 import type { Line, Verse, WordRef } from "./types.ts";
 import { activeVerseIndex, isVerseTimed } from "./verses.ts";
 import { selectedWordContext } from "./word-editor.ts";
@@ -92,23 +93,6 @@ function renderPreviewWords(box: HTMLElement, verse: VerseWithWords, curTime: nu
   renderWordFill(box, verse, curTime, previewWords, (ref) => !!sel && sel.verse === verse && sel.ref.li === ref.li && sel.ref.wi === ref.wi);
 }
 
-// Mark the words of the open verse editor that have started (and the one being sung now)
-function updateWordChips(curTime: number): void {
-  if (studio.expandedVerseId === null) return;
-  const verse = studio.verses.find((v) => v.id === studio.expandedVerseId);
-  if (!verse || !verseHasWords(verse)) return;
-  const chips = document.querySelectorAll<HTMLElement>(`#verse-row-${verse.id} .word-chip`);
-  let current = -1;
-  const untapped = firstUntappedWord(verse);
-  chips.forEach((chip, i) => {
-    if (i < untapped && curTime >= Number(chip.dataset.start)) current = i;
-  });
-  chips.forEach((chip, i) => {
-    chip.classList.toggle("sung", i <= current);
-    chip.classList.toggle("now", i === current);
-  });
-}
-
 let previewFrame: number | null = null;
 export function startPreviewLoop(): void {
   const audio = $("studio-audio");
@@ -145,6 +129,12 @@ function fitPreviewLyrics(box: HTMLElement, lyrics: HTMLElement): void {
   }
 }
 
+/** Forces refitting the stage preview text (e.g. after toggling the slide-over drawer or switching tabs) */
+export function refitStagePreview(): void {
+  fittedKey = "";
+  fitPreviewLyrics($("stage-preview-box"), $("stage-preview-text"));
+}
+
 export function updateLivePreview(curTime: number): void {
   updateLivePreviewContent(curTime);
   fitPreviewLyrics($("stage-preview-box"), $("stage-preview-text"));
@@ -158,7 +148,7 @@ function updateLivePreviewContent(curTime: number): void {
   const previewLyrics = $("stage-preview-text");
   const previewNext = $("stage-preview-next");
   $("stage-preview-box").style.setProperty("--prev-highlight", previewHighlightColor());
-  updateWordChips(curTime);
+  updateTimelinePlayhead(curTime);
 
   if (!studio.verses || studio.verses.length === 0) {
     setPreviewText(previewLyrics, "המילים יופיעו כאן בזמן אמת...");

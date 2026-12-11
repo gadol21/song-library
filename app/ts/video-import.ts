@@ -7,9 +7,11 @@ import { clampPitchSemitones } from "./pitch.ts";
 import { studio } from "./state.ts";
 import { findVersion, updateAiLyricsButton } from "./studio-ai.ts";
 import { setKaraoke, showSourceTab } from "./studio-audio.ts";
+import { syncInitialStudioDrawer } from "./studio-drawer.ts";
 import { renderStudioHidot } from "./studio-hidot.ts";
 import { resetStudioHistory } from "./studio-history.ts";
 import { applyPitchNow, updatePitchUi } from "./studio-pitch.ts";
+import { updateLivePreview } from "./studio-preview.ts";
 import { flushSongSave, resetStudio, setSongSaveStatus, updateStudioDeleteUi } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { JobStatus, Song } from "./types.ts";
@@ -237,6 +239,8 @@ export async function convertVideoSong(song: Song): Promise<void> {
   updateConvertBanner();
   setSongSaveStatus("converting");
   resetStudioHistory();
+  syncInitialStudioDrawer();
+  updateLivePreview(0);
   switchTab("studio");
   showToast("השמע של הסרטון נטען כגרסת הקריוקי. הוסף גרסה עם זמר ומילים.", "info");
 }

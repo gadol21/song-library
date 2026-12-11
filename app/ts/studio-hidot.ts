@@ -3,6 +3,7 @@ import { $, $one, icon } from "./dom.ts";
 import { ensurePngOrJpeg, hidaImageUrl, hidaLabelAndBody, newHidaId } from "./hidot.ts";
 import { html, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -108,6 +109,7 @@ function bindImageDropzone(zone: HTMLElement, hida: Hida, side: "q" | "a"): void
 function updateHidotBadge(): void {
   const n = studio.hidot.length;
   $("hidot-count-badge").textContent = n === 1 ? "חידה אחת" : `${n} חידות`;
+  updateStudioRailStatus();
 }
 
 export function renderStudioHidot(): void {

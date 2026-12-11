@@ -15,6 +15,7 @@ import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -137,6 +138,7 @@ export function updateSongThemeUi(): void {
     box.classList.add("theme-ai");
     box.style.backgroundImage = `url("${studio.background.url}")`;
   }
+  updateStudioRailStatus();
 }
 
 // Picking a color anywhere on the screen. The eyedropper of the native color popup does nothing in the desktop

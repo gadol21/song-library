@@ -33,6 +33,7 @@ import {
   updateTimingLock,
 } from "./studio-audio.ts";
 import { cutToSave } from "./studio-cut.ts";
+import { openStudioDrawer } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
@@ -355,14 +356,16 @@ async function runAiTiming(
         ? "התזמון מבוסס על התאמה ישירה למילים (Forced Alignment) לאחר שרוב המילים תוזמנו בהצלחה."
         : "התזמון מבוסס על תמלול של גרסת הזמר.";
     const switchHint =
-      studio.timingVersions?.forced_alignment && studio.timingVersions?.scribe ? " אפשר להחליף בכל רגע בין ההתאמה הישירה לתמלול (Scribe) בסרגל שמעל הנגן." : "";
+      studio.timingVersions?.forced_alignment && studio.timingVersions?.scribe
+        ? " אפשר להחליף בכל רגע בין ההתאמה הישירה לתמלול (Scribe) בסרגל שמעל התצוגה המקדימה."
+        : "";
 
     showAiResult(html`
       <p class="result-status success">${icon("check-circle")} תוזמנו ${timed} מתוך ${sentTexts.length} בתים</p>
       ${renderForcedAlignmentQuality(edited ? undefined : data.forced_alignment_quality)}
       ${renderAiWarnings(notes)}
       ${renderSuggestedRepeats(repeats)}
-      <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים עם ‎-0.5s / +0.5s‎ לפי הצורך. כדי לכוון מילה אחת, פתח את הבית בכפתור "מילים".</p>
+      <p class="ai-note">${sourceNote}${switchHint} כל מילה מודגשת ${WORD_LEAD_SECONDS} שניות לפני שהזמר שר אותה. מומלץ להאזין ולכוון בתים בגרירה או עם ‎-0.5 / +0.5‎ לפי הצורך. כדי לכוון מילה אחת, לחץ עליה בסרגל המילים שמעל ציר הזמן.</p>
       ${usageBlock}
     `);
   } catch (err) {
@@ -437,14 +440,17 @@ export function setupAutoTiming(): void {
 /** Says why the words cannot be timed yet (and shows it), or that they can */
 function timingPrerequisitesMissing(): boolean {
   if (!studioHasSinger()) {
-    showToast("חסרה גרסה עם זמר. הוסף אותה בחלק של השמע.", "error");
+    openStudioDrawer("audio");
+    showToast("חסרה גרסה עם זמר. הוסף אותה במגירת השמע.", "error");
     return true;
   }
   if (studio.singerRecorded && studio.recordingStale) {
+    openStudioDrawer("audio");
     showToast("ההקלטה נעשתה על גרסת קריוקי אחרת. הקלט שוב על הגרסה הנוכחית.", "error");
     return true;
   }
   if (studio.audioMode === "two_versions" && !studioHasKaraoke()) {
+    openStudioDrawer("audio");
     showToast('חסרה גרסת קריוקי. הוסף אותה, או עבור ל"גרסת זמר בלבד".', "error");
     return true;
   }
@@ -454,6 +460,7 @@ function timingPrerequisitesMissing(): boolean {
 async function autoTimeWords(skipConfirm = false): Promise<void> {
   syncVersesFromLyrics(); // apply any edit still waiting for the delay
   if (studio.verses.length === 0) {
+    openStudioDrawer("lyrics");
     showToast("נא להוסיף מילים לפני התזמון האוטומטי", "error");
     return;
   }
@@ -585,7 +592,7 @@ export async function retimeVerseWithAi(verse: Verse): Promise<void> {
       updateLivePreview(audio.currentTime);
       recordStudioChange();
       scheduleSongSave(true);
-      notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בכפתור "מילים".`);
+      notes.push(`בית ${idx + 1} תוזמן מחדש (${formatTime(verse.start_time!)}). אפשר להאזין ולכוון מילים בסרגל המילים שמעל ציר הזמן.`);
     }
     if (data.transcript) {
       studio.transcript = data.transcript;

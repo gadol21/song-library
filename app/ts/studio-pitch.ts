@@ -3,6 +3,7 @@ import { $ } from "./dom.ts";
 import { MAX_PITCH_SEMITONES, MIN_PITCH_SEMITONES, clampPitchSemitones, formatPitchLabel, formatPitchShort, stepPitchSemitones } from "./pitch.ts";
 import { app, studio } from "./state.ts";
 import { loadStudioAudioFromUrl, studioHasKaraoke, studioHasPlayableAudio, studioPlaysSinger } from "./studio-audio.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { flushSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -155,6 +156,7 @@ export function updatePitchUi(): void {
     canAdjust: studio.videoSongMode && !!studio.song?.id && !!studio.song.has_video,
     blockedReason: "",
   });
+  updateStudioRailStatus();
 }
 
 /** Persists (or previews, for unsaved conversions) the current `studio.pitchSemitones` on the karaoke media. */

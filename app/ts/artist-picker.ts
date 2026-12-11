@@ -25,6 +25,7 @@ interface PickerConfig {
   artistId: "song-artist" | "import-artist";
   containerId: "song-artist-suggestions" | "import-artist-suggestions";
   isNewSong: () => boolean;
+  popover?: boolean;
   onSelect?: () => void;
 }
 
@@ -132,6 +133,11 @@ function createArtistPicker(config: PickerConfig): PickerHandle {
     );
   }
 
+  function isPopoverActiveFocus(): boolean {
+    const active = document.activeElement;
+    return active === titleInput || active === artistInput || (active !== null && container.contains(active));
+  }
+
   async function runLookup(title: string): Promise<void> {
     const trimmed = title.trim();
     const key = normalizeLookupKey(trimmed);
@@ -140,6 +146,7 @@ function createArtistPicker(config: PickerConfig): PickerHandle {
       return;
     }
     if (dismissedKey && dismissedKey === key) return;
+    if (config.popover && !isPopoverActiveFocus()) return;
 
     currentKey = key;
     currentTitle = trimmed;
@@ -175,6 +182,11 @@ function createArtistPicker(config: PickerConfig): PickerHandle {
       if (seq !== requestSeq) return;
       const list = Array.isArray(data.artists) ? data.artists.filter((a) => a && typeof a.artist === "string" && a.artist.trim()) : [];
       cacheSet(key, list);
+      if (config.popover && !isPopoverActiveFocus()) {
+        state = "idle";
+        render();
+        return;
+      }
       suggestions = list;
       state = list.length > 0 ? "results" : "empty";
       render();
@@ -272,8 +284,33 @@ function createArtistPicker(config: PickerConfig): PickerHandle {
     artistInput.value = chosen;
     artistInput.dispatchEvent(new Event("input", { bubbles: true }));
     if (config.onSelect) config.onSelect();
+    if (config.popover) {
+      state = "idle";
+    }
     render();
   });
+
+  if (config.popover) {
+    const hidePopover = () => {
+      cancelPending();
+      if (state === "idle") return;
+      state = "idle";
+      render();
+    };
+    document.addEventListener("pointerdown", (e) => {
+      const target = e.target as Node | null;
+      if (target && (container.contains(target) || target === titleInput || target === artistInput)) return;
+      hidePopover();
+    });
+    for (const input of [titleInput, artistInput]) {
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && state !== "idle") {
+          e.stopPropagation();
+          hidePopover();
+        }
+      });
+    }
+  }
 
   return { reset };
 }
@@ -287,6 +324,7 @@ export function setupArtistPickers(): void {
     artistId: "song-artist",
     containerId: "song-artist-suggestions",
     isNewSong: () => !studio.song,
+    popover: true,
     onSelect: () => updateLivePreview($("studio-audio").currentTime),
   });
   importPicker = createArtistPicker({
