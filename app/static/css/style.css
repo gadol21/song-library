@@ -7889,10 +7889,12 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   color: var(--text);
   font-family: inherit;
   min-width: 0;
+  text-overflow: ellipsis;
   transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
 .studio-inline-input:placeholder-shown {
+  direction: rtl;
   border-color: color-mix(in srgb, var(--border) 65%, transparent);
   background: color-mix(in srgb, var(--fill) 45%, transparent);
 }
@@ -7915,7 +7917,7 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
 }
 
 .studio-inline-title {
-  width: clamp(160px, 19vw, 250px);
+  width: clamp(160px, 21vw, 280px);
   flex: 1 1 160px;
   font-size: 0.98rem;
   font-weight: 700;
