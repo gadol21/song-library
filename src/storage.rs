@@ -128,6 +128,27 @@ pub fn save_background(song_id: &str, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+fn remove_background_files(folder: &Path) -> std::io::Result<bool> {
+    let mut removed = false;
+    for name in [BACKGROUND_FILE_JPG, BACKGROUND_FILE] {
+        let path = folder.join(name);
+        if path.exists() {
+            std::fs::remove_file(path)?;
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+/// Remove a song's stored AI background (`background.jpg` / `background.png`), if any.
+pub fn delete_background(song_id: &str) -> std::io::Result<()> {
+    let folder = paths().songs.join(song_id);
+    if remove_background_files(&folder)? {
+        let _refresh = RefreshOnDrop(song_id.to_string());
+    }
+    Ok(())
+}
+
 /// The song's raw speech-to-text response (with the shift that was used to move it onto the karaoke timeline)
 pub const TRANSCRIPT_FILE: &str = "transcript.json";
 
@@ -1099,6 +1120,21 @@ mod tests {
             .map(|e| file_name(&e.path()))
             .collect();
         assert_eq!(names, vec!["song.json"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remove_background_files_cleans_jpg_and_png() {
+        let dir = std::env::temp_dir().join(format!("sing-bg-remove-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!remove_background_files(&dir).unwrap());
+        std::fs::write(dir.join(BACKGROUND_FILE_JPG), b"jpg").unwrap();
+        std::fs::write(dir.join(BACKGROUND_FILE), b"png").unwrap();
+        assert!(existing_background_file(&dir).is_some());
+        assert!(remove_background_files(&dir).unwrap());
+        assert!(existing_background_file(&dir).is_none());
+        assert!(!remove_background_files(&dir).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -17,6 +17,7 @@ export const app = {
 export interface StudioBackground {
   url: string;
   base64?: string;
+  mimeType?: string;
   textColor: string | null;
 }
 

@@ -2,6 +2,7 @@
 // timings, theme/colors/background, audio mode, manual cut edges), updates the Undo/Redo toolbar buttons, and
 // handles Ctrl/Cmd+Z and Ctrl/Cmd+Y / Ctrl/Cmd+Shift+Z shortcuts.
 
+import { BackgroundHistoryCache, bytesToBase64, normalizeImageMime } from "./background-history.ts";
 import { $ } from "./dom.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { UndoHistory, matchHistoryShortcut } from "./history.ts";
@@ -45,13 +46,10 @@ export interface StudioSnapshot {
   background: StudioBackground | null;
 }
 
-/** Maps a saved server background URL back to its in-session base64 PNG so undoing across generated backgrounds restores the file on disk */
-const savedBgBase64ByUrl = new Map<string, string>();
-
-function backgroundKey(bg: StudioBackground | null): string | null {
-  if (!bg) return null;
-  return bg.base64 ? `b64:${bg.base64}` : `url:${bg.url}`;
-}
+/** Maps saved server background URLs back to their bytes so undoing across generated backgrounds restores the file on disk */
+const bgCache = new BackgroundHistoryCache();
+const pendingBgFetches = new Map<string, Promise<boolean>>();
+let bgCacheSession = 0;
 
 function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
   return {
@@ -72,7 +70,9 @@ function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
     colors: { ...s.colors },
     textBg: s.textBg,
     brightness: s.brightness,
-    background: s.background ? { url: s.background.url, base64: s.background.base64, textColor: s.background.textColor } : null,
+    background: s.background
+      ? { url: s.background.url, base64: s.background.base64, mimeType: s.background.mimeType, textColor: s.background.textColor }
+      : null,
   };
 }
 
@@ -101,7 +101,7 @@ function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
   for (const key of COLOR_KEYS) {
     if (a.colors[key] !== b.colors[key]) return false;
   }
-  if (backgroundKey(a.background) !== backgroundKey(b.background) || (a.background?.textColor ?? null) !== (b.background?.textColor ?? null)) {
+  if (!bgCache.equal(a.background, b.background)) {
     return false;
   }
   return JSON.stringify(a.verses) === JSON.stringify(b.verses) && JSON.stringify(a.hidot) === JSON.stringify(b.hidot);
@@ -113,8 +113,6 @@ const studioHistory = new UndoHistory<StudioSnapshot>({
 });
 
 function captureStudioSnapshot(): StudioSnapshot {
-  const bg = studio.background;
-  const bgWithBase64 = bg ? { url: bg.url, base64: bg.base64 ?? savedBgBase64ByUrl.get(bg.url), textColor: bg.textColor } : null;
   return {
     title: $("song-title").value,
     artist: $("song-artist").value,
@@ -133,7 +131,7 @@ function captureStudioSnapshot(): StudioSnapshot {
     colors: studio.colors,
     textBg: studio.textBg,
     brightness: studio.brightness,
-    background: bgWithBase64,
+    background: bgCache.resolve(studio.background),
   };
 }
 
@@ -146,7 +144,9 @@ export function updateStudioHistoryButtons(): void {
 
 /** Resets studio undo/redo history to the current state (when opening, resetting, or after a server-side audio cut) */
 export function resetStudioHistory(): void {
-  savedBgBase64ByUrl.clear();
+  bgCacheSession++;
+  bgCache.clear();
+  pendingBgFetches.clear();
   studioHistory.reset(captureStudioSnapshot());
   updateStudioHistoryButtons();
 }
@@ -162,9 +162,43 @@ export function syncStudioHistoryPresent(): void {
   studioHistory.updatePresent(captureStudioSnapshot());
 }
 
-/** Remembers the base64 of a newly saved AI background URL so undo/redo can restore it without spurious steps */
-export function rememberSavedStudioBackground(savedUrl: string, base64: string): void {
-  savedBgBase64ByUrl.set(savedUrl, base64);
+/** Remembers the base64 + MIME type of a saved AI background URL so undo/redo can restore it without spurious steps */
+export function rememberSavedStudioBackground(savedUrl: string, base64: string, mimeType = "image/png"): void {
+  bgCache.remember(savedUrl, base64, mimeType);
+}
+
+/**
+ * Fetches and caches a server-stored background image before a newly generated image overwrites it on disk,
+ * so pressing Undo can restore the previous image both in the preview and on disk.
+ */
+export function ensureStudioBackgroundCached(bg: StudioBackground | null = studio.background): Promise<boolean> {
+  if (!bg) return Promise.resolve(false);
+  if (bg.base64) return Promise.resolve(true);
+  if (bgCache.has(bg.url)) return Promise.resolve(true);
+  if (!bg.url || bg.url.startsWith("data:")) return Promise.resolve(false);
+  const existing = pendingBgFetches.get(bg.url);
+  if (existing) return existing;
+
+  const url = bg.url;
+  const session = bgCacheSession;
+  const run = (async () => {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return false;
+      const mimeType = normalizeImageMime(res.headers.get("content-type"));
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.length === 0 || session !== bgCacheSession) return false;
+      bgCache.remember(url, bytesToBase64(bytes), mimeType);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  pendingBgFetches.set(url, run);
+  void run.finally(() => {
+    if (pendingBgFetches.get(url) === run) pendingBgFetches.delete(url);
+  });
+  return run;
 }
 
 function preserveValidWordSelection(): void {
@@ -214,22 +248,10 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   studio.textBg = snap.textBg;
   studio.brightness = snap.brightness;
 
-  // Only replace studio.background when the background image actually changed so we do not re-upload an unchanged PNG
-  const bgChanged =
-    backgroundKey(snap.background) !== backgroundKey(prev?.background ?? null) ||
-    (snap.background?.textColor ?? null) !== (prev?.background?.textColor ?? null);
+  // Only replace studio.background when the background image actually changed so we do not re-upload an unchanged image
+  const bgChanged = !bgCache.equal(snap.background, prev?.background ?? null);
   if (bgChanged) {
-    if (!snap.background) {
-      studio.background = null;
-    } else if (snap.background.base64) {
-      studio.background = {
-        url: `data:image/png;base64,${snap.background.base64}`,
-        base64: snap.background.base64,
-        textColor: snap.background.textColor,
-      };
-    } else {
-      studio.background = { url: snap.background.url, textColor: snap.background.textColor };
-    }
+    studio.background = bgCache.toRestored(snap.background);
   }
 
   preserveValidWordSelection();
@@ -245,7 +267,8 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   void refreshForcedAlignmentReview();
   if (pitchChanged) {
     schedulePitchApply();
-  } else {
+  }
+  if (!pitchChanged || bgChanged) {
     scheduleSongSave();
   }
   updateStudioHistoryButtons();
