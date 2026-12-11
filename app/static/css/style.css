@@ -8405,6 +8405,8 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   display: flex;
   flex-direction: column;
   z-index: 12;
+  container-type: inline-size;
+  container-name: daw-dock;
 }
 
 .studio-daw-dock[hidden] {
@@ -8892,15 +8894,15 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   display: none;
 }
 
-/* Row C: Slim Bottom Transport Bar */
+/* Row C: Slim Bottom Transport Bar — playback controls dead-center, secondary manual tap & AI on the sides */
 .daw-transport {
   height: 54px;
   padding: 0 1.1rem;
   border-top: 1px solid var(--border);
   background: var(--surface);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
 }
 
@@ -8911,18 +8913,64 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   min-width: 0;
 }
 
+.daw-transport-secondary {
+  justify-self: start;
+}
+
+.daw-transport-playback {
+  justify-self: center;
+  gap: 0.65rem;
+}
+
+.daw-transport-actions {
+  justify-self: end;
+}
+
 .daw-play-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
 }
 
 .daw-tap-btn {
   width: auto;
-  min-width: 186px;
-  height: 36px;
-  padding: 0 1.15rem;
-  font-size: 0.88rem;
-  border-radius: 999px;
+  height: 32px;
+  padding: 0 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.daw-tap-btn .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.daw-tap-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--primary);
+  transform: none;
+  box-shadow: none;
+}
+
+.daw-tap-btn kbd {
+  background: var(--fill);
+  color: var(--text-muted);
+  border-color: var(--border);
+  font-size: 0.68rem;
+  padding: 0.06rem 0.35rem;
+}
+
+.daw-tap-btn.pulsing {
+  border-color: var(--primary);
+  color: var(--text);
+  animation: pulse 1.8s ease-in-out infinite;
 }
 
 .daw-zoom-group {
@@ -8962,22 +9010,74 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   display: none;
 }
 
-/* Original theme DAW accents */
+/* Original theme DAW accents: play button is the center focal point; manual tap stays understated */
+[data-theme="original"] .daw-play-btn {
+  box-shadow: 0 2px 14px rgba(56, 189, 248, 0.38);
+}
+
+[data-theme="original"] .daw-play-btn:hover {
+  box-shadow: 0 4px 18px rgba(56, 189, 248, 0.52);
+}
+
 [data-theme="original"] .daw-tap-btn {
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: 0 2px 14px rgba(56, 189, 248, 0.35);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  box-shadow: none;
 }
 
 [data-theme="original"] .daw-tap-btn:hover {
-  background: var(--primary-hover);
-  box-shadow: 0 4px 18px rgba(56, 189, 248, 0.5);
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--primary);
+  transform: none;
+  box-shadow: none;
 }
 
 [data-theme="original"] .daw-tap-btn kbd {
-  background: rgba(11, 15, 25, 0.22);
-  color: var(--on-primary);
-  border-color: rgba(11, 15, 25, 0.3);
+  background: var(--fill);
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+[data-theme="original"] .daw-tap-btn.pulsing {
+  border-color: var(--primary);
+  color: var(--text);
+  animation-name: pulse;
+}
+
+@container daw-dock (max-width: 1180px) {
+  .daw-ai-hint {
+    display: none;
+  }
+}
+
+@container daw-dock (max-width: 960px) {
+  .daw-transport {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 0.85rem;
+    gap: 0.5rem;
+  }
+}
+
+@container daw-dock (max-width: 860px) {
+  .daw-transport {
+    height: auto;
+    padding: 0.5rem 0.75rem;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.45rem 0.75rem;
+  }
+
+  .daw-transport-playback {
+    order: -1;
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 /* Responsive fallback for narrow windows */
@@ -8995,17 +9095,6 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
     inset-inline-start: 68px;
     width: min(360px, calc(100% - 68px));
     box-shadow: var(--shadow-lg);
-  }
-
-  .daw-transport {
-    height: auto;
-    padding: 0.5rem 0.75rem;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
-  .daw-ai-hint {
-    display: none;
   }
 }
 
