@@ -16,7 +16,7 @@ import { html, setHtml } from "./html.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
 import { updateStudioRailStatus } from "./studio-drawer.ts";
-import { recordStudioChange } from "./studio-history.ts";
+import { ensureStudioBackgroundCached, recordStudioChange } from "./studio-history.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, SongTheme } from "./types.ts";
@@ -327,8 +327,9 @@ export function maybeAutoGenerateBackground(params: { title: string; artist: str
       autoBackgroundAbort = null;
       autoBackgroundBusy = false;
       if (shouldApplyAutoBackground({ theme: studio.theme, hasBackground: !!studio.background })) {
+        const mimeType = data.mime_type || "image/png";
         studio.theme = "ai";
-        studio.background = { url: `data:${data.mime_type || "image/png"};base64,${data.png_base64}`, base64: data.png_base64, textColor };
+        studio.background = { url: `data:${mimeType};base64,${data.png_base64}`, base64: data.png_base64, mimeType, textColor };
         updateSongThemeUi();
         recordStudioChange();
         scheduleSongSave(true);
@@ -358,6 +359,8 @@ async function generateBackgroundWithAi(): Promise<void> {
 
   const seq = ++backgroundGenerationSeq;
   const textColor = effectiveTextColor();
+  // Snapshot any existing server-stored background bytes before the new image overwrites disk
+  const cacheExisting = ensureStudioBackgroundCached(studio.background);
 
   setAiDialogText(AI_DIALOG_BACKGROUND);
   showAiProgress(`יוצר רקע לשיר "${title}"...`);
@@ -371,9 +374,11 @@ async function generateBackgroundWithAi(): Promise<void> {
     });
     if (!res.ok) throw new Error(await errorDetail(res, "יצירת הרקע נכשלה"));
     const data = await res.json();
+    await cacheExisting;
     if (seq !== backgroundGenerationSeq) return;
 
-    studio.background = { url: `data:${data.mime_type || "image/png"};base64,${data.png_base64}`, base64: data.png_base64, textColor };
+    const mimeType = data.mime_type || "image/png";
+    studio.background = { url: `data:${mimeType};base64,${data.png_base64}`, base64: data.png_base64, mimeType, textColor };
     updateSongThemeUi();
     recordStudioChange();
     scheduleSongSave(true);

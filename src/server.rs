@@ -210,6 +210,7 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         None => None,
     };
+    let remove_background = form.text("remove_background") == "1";
     // The raw transcript of the last automatic timing (JSON text), stored beside the song
     let transcript = match form
         .fields
@@ -393,6 +394,8 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
         if let Some(png) = &background_png {
             storage::save_background(&saved.id, png)?;
+        } else if remove_background {
+            storage::delete_background(&saved.id)?;
         }
         let has_timed_verses = saved.verses.iter().any(|v| v.start_time.is_some());
         if let Some(t) = &transcript {
@@ -404,9 +407,7 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
             // The heard times are moved onto the karaoke timeline, which now starts later
             storage::shift_transcript(&saved.id, -plan.cut_from)?;
         }
-        if storage::background_path(&saved.id).exists() {
-            saved.has_background = Some(true);
-        }
+        saved.has_background = Some(storage::background_path(&saved.id).exists());
         saved.has_transcript = Some(storage::transcript_path(&saved.id).exists());
         // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
         if saved.bpm.is_not_detected() && saved.has_audio() {
@@ -1091,7 +1092,11 @@ async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
         Some("jpg" | "jpeg") => "image/jpeg",
         _ => "image/png",
     };
-    file_response(&path, media_type, None, &headers).await
+    let mut response = file_response(&path, media_type, None, &headers).await?;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(response)
 }
 
 async fn song_hida_image(
