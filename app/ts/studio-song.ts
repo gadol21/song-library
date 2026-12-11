@@ -22,7 +22,7 @@ import {
   updateAudioUi,
 } from "./studio-audio.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
-import { rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
+import { ensureStudioBackgroundCached, rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
 import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
@@ -284,6 +284,8 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   const sentTranscript = studio.transcript;
   const sentBackground = studio.background;
   const sentBackgroundBase64 = sentBackground?.base64 ?? null;
+  const sentBackgroundMime = sentBackground?.mimeType ?? "image/png";
+  const removeBackground = !sentBackground && !!studio.song?.has_background;
   const sentPitch = clampPitchSemitones(studio.pitchSemitones);
   cancelPendingPitchTimer();
   const sentHidaImages = new Map<string, File>();
@@ -311,6 +313,8 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   }
   if (sentBackgroundBase64) {
     formData.append("background_png", sentBackgroundBase64);
+  } else if (removeBackground) {
+    formData.append("remove_background", "1");
   }
   if (sentTranscript) {
     formData.append("transcript_json", JSON.stringify(sentTranscript));
@@ -416,9 +420,10 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
     // Only swap the background URL once a newly generated image has landed on disk (avoids flickering on other edits)
     if (sentBackground && sentBackgroundBase64 && studio.background === sentBackground && saved.has_background) {
       const savedUrl = `/api/songs/${encodeURIComponent(saved.id)}/background?v=${Date.now()}`;
-      rememberSavedStudioBackground(savedUrl, sentBackgroundBase64);
+      rememberSavedStudioBackground(savedUrl, sentBackgroundBase64, sentBackgroundMime);
       studio.background = {
         url: savedUrl,
+        mimeType: sentBackgroundMime,
         textColor: saved.background_text_color || sentBackground.textColor || null,
       };
       updateSongThemeUi();
@@ -558,6 +563,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   void refreshForcedAlignmentReview(true);
   setSongSaveStatus("saved");
   resetStudioHistory();
+  if (studio.background) void ensureStudioBackgroundCached(studio.background);
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
 }
