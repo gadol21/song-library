@@ -109,14 +109,15 @@ export function resolveFocusedVerse(): Verse | null {
   return studio.verses[studio.nextUntimedIndex] ?? studio.verses[0] ?? null;
 }
 
-function focusVerse(verse: Verse, seekIfPaused: boolean): void {
+function focusVerse(verse: Verse, seek: boolean): void {
   studio.expandedVerseId = verse.id;
   if (studio.selectedWord && studio.selectedWord.verseId !== verse.id) {
     studio.selectedWord = null;
   }
   const audio = $("studio-audio");
-  if (seekIfPaused && audio.paused && isVerseTimed(verse)) {
+  if (seek && isVerseTimed(verse)) {
     audio.currentTime = verse.start_time!;
+    updateTimelinePlayhead(audio.currentTime);
   }
   for (const item of cachedBlockEls) {
     item.el.classList.toggle("selected", item.verseId === verse.id);

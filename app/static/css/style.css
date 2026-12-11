@@ -8312,6 +8312,8 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   overflow: hidden;
   padding: 0.9rem 1.35rem;
   background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--primary) 6%, transparent), transparent 68%);
+  container-type: inline-size;
+  container-name: studio-hero;
 }
 
 .studio-stage-workspace {
@@ -8331,7 +8333,7 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
-  max-width: 960px;
+  max-width: 1060px;
   width: 100%;
   margin: 0 auto;
 }
@@ -8340,8 +8342,64 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   display: none;
 }
 
-.studio-banners-stack .timing-lock-banner,
-.studio-banners-stack .timing-source-bar,
+.studio-timing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem 0.75rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 0.4rem 0.75rem;
+  background: var(--bg-soft, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.studio-timing-bar:has(#timing-lock-banner:not([hidden])) {
+  border-color: var(--primary);
+  background: var(--surface-muted);
+}
+
+.studio-timing-bar .timing-source-bar,
+.studio-timing-bar .timing-lock-banner {
+  margin-bottom: 0;
+  padding: 0;
+  padding-inline-start: 0.75rem;
+  border: none;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.84rem;
+}
+
+.studio-timing-bar .timing-source-bar {
+  gap: 0.45rem 0.65rem;
+}
+
+.studio-timing-bar .timing-lock-banner {
+  gap: 0.55rem;
+}
+
+.studio-timing-bar .timing-source-note {
+  margin-inline-start: 0.15rem;
+}
+
+@container studio-hero (max-width: 920px) {
+  .studio-timing-bar .timing-source-note {
+    display: none;
+  }
+}
+
+@container studio-hero (max-width: 700px) {
+  .studio-timing-bar .timing-source-bar,
+  .studio-timing-bar .timing-lock-banner {
+    border-inline-start: none;
+    padding-inline-start: 0;
+  }
+}
+
 .studio-banners-stack .transcript-banner,
 .studio-banners-stack .studio-timing-error {
   margin-bottom: 0;
@@ -9069,13 +9127,7 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   animation-name: pulse;
 }
 
-@container daw-dock (max-width: 1180px) {
-  .daw-ai-hint {
-    display: none;
-  }
-}
-
-@container daw-dock (max-width: 960px) {
+@container daw-dock (max-width: 780px) {
   .daw-transport {
     display: flex;
     justify-content: space-between;
@@ -9085,7 +9137,7 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
   }
 }
 
-@container daw-dock (max-width: 860px) {
+@container daw-dock (max-width: 680px) {
   .daw-transport {
     height: auto;
     padding: 0.5rem 0.75rem;

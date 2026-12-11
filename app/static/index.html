@@ -730,21 +730,32 @@
             <!-- Regular Song Hero Stage + Contextual Status Banners -->
             <div class="studio-stage-workspace" id="studio-stage-workspace">
               <div class="studio-banners-stack">
-                <!-- Shown while timing controls are locked until automatic timing runs -->
-                <div class="timing-lock-banner" id="timing-lock-banner" hidden>
-                  <span>קודם לחץ על "תזמון מילים אוטומטי" כדי לסנכרן את השיר</span>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
-                </div>
-
-                <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
-                <div class="timing-source-bar" id="timing-source-bar" hidden>
-                  <span class="timing-source-label">גרסת תזמון:</span>
-                  <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
-                    <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
-                    <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+                <!-- Unified Automatic Timing & Timing-Version Bar above the stage -->
+                <div class="studio-timing-bar" id="studio-timing-bar">
+                  <div class="daw-ai-timing-wrap">
+                    <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
+                      <svg class="icon"><use href="#i-sparkles"/></svg>
+                      <span>תזמון מילים אוטומטי</span>
+                    </button>
+                    <small class="ai-timing-hint daw-ai-hint" id="ai-timing-hint"></small>
                   </div>
-                  <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
-                  <small class="timing-source-note" id="timing-source-note"></small>
+
+                  <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
+                  <div class="timing-source-bar" id="timing-source-bar" hidden>
+                    <span class="timing-source-label">גרסת תזמון:</span>
+                    <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
+                      <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
+                      <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+                    </div>
+                    <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
+                    <small class="timing-source-note" id="timing-source-note"></small>
+                  </div>
+
+                  <!-- Shown while timing controls are locked until automatic timing runs -->
+                  <div class="timing-lock-banner" id="timing-lock-banner" hidden>
+                    <span>לחץ על "תזמון מילים אוטומטי" כדי לסנכרן את השיר</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
+                  </div>
                 </div>
 
                 <!-- The transcript heard words that differ from the lyrics -->
@@ -797,7 +808,7 @@
             </div>
           </div>
 
-          <!-- Row C: Slim Bottom Transport & AI Bar -->
+          <!-- Row C: Slim Bottom Transport Bar -->
           <div class="daw-transport">
             <div class="daw-transport-group daw-transport-secondary">
               <button class="tap-button daw-tap-btn" id="btn-tap-sync" title="תזמון ידני בלחיצה או במקש רווח">
@@ -834,13 +845,6 @@
                 <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-in" title="הגדל ציר זמן">
                   <svg class="icon"><use href="#i-zoom-in"/></svg>
                 </button>
-              </div>
-              <div class="daw-ai-timing-wrap">
-                <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
-                  <svg class="icon"><use href="#i-sparkles"/></svg>
-                  <span>תזמון מילים אוטומטי</span>
-                </button>
-                <small class="ai-timing-hint daw-ai-hint" id="ai-timing-hint"></small>
               </div>
             </div>
           </div>
