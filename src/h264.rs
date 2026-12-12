@@ -296,6 +296,10 @@ fn copy_plane(src: &[u8], stride: usize, width: usize, height: usize) -> Vec<u8>
 
 impl FrameReader {
     pub fn open(path: &Path) -> Result<FrameReader, String> {
+        Self::open_at(path, None)
+    }
+
+    fn open_at(path: &Path, seek_to: Option<f64>) -> Result<FrameReader, String> {
         let movie = mp4::read_movie(path).map_err(|e| e.to_string())?;
         let track: &Track = movie
             .tracks
@@ -306,16 +310,34 @@ impl FrameReader {
         let scale = track.timescale.max(1) as f64;
         // Decode times accumulate the sample durations; the shown time adds each sample's composition offset
         let mut decode = 0i64;
-        let mut times: Vec<f64> = Vec::with_capacity(track.samples.len());
+        let mut raw_times: Vec<f64> = Vec::with_capacity(track.samples.len());
         for s in &track.samples {
-            times.push((decode + s.cts as i64) as f64 / scale);
+            raw_times.push((decode + s.cts as i64) as f64 / scale);
             decode += s.duration as i64;
         }
-        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let first = times.first().copied().unwrap_or(0.0);
-        for t in times.iter_mut() {
+        let first = raw_times
+            .iter()
+            .copied()
+            .min_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+            .unwrap_or(0.0);
+        for t in raw_times.iter_mut() {
             *t -= first;
         }
+        // When seeking to a target time for a single poster frame, jump to the last sync sample at or before `at`
+        // if the track has an explicit keyframe index (not every sample marked sync).
+        let start = match seek_to {
+            Some(at) if at > 0.0 && track.samples.iter().any(|s| !s.sync) => track
+                .samples
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(i, s)| s.sync && raw_times[*i] <= at)
+                .map(|(i, _)| i)
+                .unwrap_or(0),
+            _ => 0,
+        };
+        let mut times: Vec<f64> = raw_times[start..].to_vec();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let decoder_config = openh264::decoder::DecoderConfig::new()
             .flush_after_decode(openh264::decoder::Flush::NoFlush);
         let decoder = openh264::decoder::Decoder::with_api_config(
@@ -326,7 +348,7 @@ impl FrameReader {
         Ok(FrameReader {
             file: File::open(path).map_err(|e| e.to_string())?,
             samples: track.samples.clone(),
-            next_sample: 0,
+            next_sample: start,
             nal_length_size: config.nal_length_size,
             decoder,
             times,
@@ -606,19 +628,25 @@ pub fn fit_to_canvas(frame: &SourceFrame, out_w: usize, out_h: usize) -> Vec<u8>
 }
 
 /// A picture from the video as a PNG (the first one shown at or after `at` seconds), 960x540 with black bars when the shape
-/// differs: the face of the video on a PowerPoint slide before and after it plays.
+/// differs: the face of the video on a PowerPoint slide before and after it plays, and the thumbnail for video custom slides.
 pub fn poster_png(path: &Path, at: f64) -> Result<Vec<u8>, String> {
     const W: usize = 960;
     const H: usize = 540;
-    let mut reader = FrameReader::open(path)?;
-    let mut chosen: Option<SourceFrame> = None;
-    while let Some(frame) = reader.next_frame()? {
-        let reached = frame.time >= at;
-        chosen = Some(frame);
-        if reached {
-            break;
+    let pick_frame = |mut reader: FrameReader| -> Result<Option<SourceFrame>, String> {
+        let mut chosen: Option<SourceFrame> = None;
+        while let Some(frame) = reader.next_frame()? {
+            let reached = frame.time >= at;
+            chosen = Some(frame);
+            if reached {
+                break;
+            }
         }
-    }
+        Ok(chosen)
+    };
+    let chosen = match pick_frame(FrameReader::open_at(path, Some(at))?)? {
+        Some(frame) => Some(frame),
+        None => pick_frame(FrameReader::open(path)?)?,
+    };
     let frame = chosen.ok_or("בסרטון אין תמונות")?;
     let yuv = fit_to_canvas(&frame, W, H);
     let (y_plane, rest) = yuv.split_at(W * H);
@@ -790,6 +818,22 @@ mod tests {
         assert_eq!(canvas.len(), 1280 * 1080 * 3 / 2);
         assert_eq!(canvas[0], 16);
         assert!(canvas[540 * 1280 + 640] > 100);
+
+        // poster_png at midpoint (0.2s = frame 5: left half ~115, right half ~175) yields a 960x540 PNG
+        let mid_png = poster_png(&path, info.duration * 0.5).unwrap();
+        let (pw, ph) = crate::background::image_dimensions(&mid_png).unwrap();
+        assert_eq!((pw, ph), (960, 540));
+        let decoder = png::Decoder::new(std::io::Cursor::new(&mid_png));
+        let mut png_reader = decoder.read_info().unwrap();
+        let mut rgb = vec![0u8; png_reader.output_buffer_size().unwrap()];
+        png_reader.next_frame(&mut rgb).unwrap();
+        let left_r = rgb[(270 * 960 + 200) * 3];
+        let right_r = rgb[(270 * 960 + 760) * 3];
+        assert!(right_r > left_r + 35, "left={left_r} right={right_r}");
+        assert!(
+            (80..=155).contains(&left_r),
+            "unexpected mid brightness left={left_r}"
+        );
     }
 
     #[test]

@@ -1195,6 +1195,15 @@ async fn slide_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiRes
     file_response(&path, "video/mp4", None, &headers).await
 }
 
+async fn slide_thumbnail(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let slide = slides::get_slide(&id).ok_or_else(|| not_found("Slide not found"))?;
+    let path = tokio::task::spawn_blocking(move || slides::ensure_video_thumbnail(&slide))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(|_| not_found("Slide thumbnail not found"))?;
+    file_response(&path, "image/png", None, &headers).await
+}
+
 async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     let path = storage::transcript_path(&id);
     if !path.exists() {
@@ -2894,6 +2903,7 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/slides/{id}/image", get(slide_image))
         .route("/api/slides/{id}/audio", get(slide_audio))
         .route("/api/slides/{id}/video", get(slide_video))
+        .route("/api/slides/{id}/thumbnail", get(slide_thumbnail))
         .route("/api/songs/{id}/transcript", get(song_transcript))
         .route(
             "/api/songs/{id}/forced-alignment-review",

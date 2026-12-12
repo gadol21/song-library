@@ -1610,6 +1610,12 @@
           <span class="file-picker-name" id="cs-video-name" data-placeholder="בחר קובץ MP4…">בחר קובץ MP4…</span>
         </label>
         <small class="audio-option-help" id="cs-video-status"></small>
+        <button type="button" class="cs-video-thumb-wrap" id="cs-video-thumb-wrap" title="לחץ לצפייה בסרטון" hidden>
+          <img id="cs-video-thumb" alt="">
+          <span class="slide-hover-preview-play" aria-hidden="true">
+            <svg class="icon"><use href="#i-play"/></svg>
+          </span>
+        </button>
       </div>
 
       <div class="form-group" id="cs-media-end-group" hidden>
@@ -1678,7 +1684,15 @@
 
   <!-- Floating enlarged thumbnail preview on hover -->
   <div id="slide-hover-preview" class="slide-hover-preview" hidden aria-hidden="true">
-    <img id="slide-hover-preview-img" alt="">
+    <div class="slide-hover-preview-frame">
+      <img id="slide-hover-preview-img" alt="">
+      <div id="slide-hover-preview-badge" class="slide-hover-preview-badge" hidden>
+        <span class="slide-hover-preview-play">
+          <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+        </span>
+        <span id="slide-hover-preview-duration" class="slide-hover-preview-duration" hidden></span>
+      </div>
+    </div>
   </div>
 
   <!-- Quick New Hida Modal (opened from performance setlist song rows) -->

@@ -7088,6 +7088,7 @@ body.picking-color * {
 
 /* Custom Slides Picker & Badges */
 .slide-thumb {
+  position: relative;
   width: 44px;
   height: 30px;
   border-radius: 5px;
@@ -7110,6 +7111,36 @@ body.picking-color * {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.slide-thumb-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.28);
+  color: #fff;
+  pointer-events: none;
+  transition: background-color 0.15s ease;
+}
+
+.slide-thumb-play .icon {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  stroke: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+}
+
+.slide-thumb-sm .slide-thumb-play .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.slide-thumb.is-clickable:hover .slide-thumb-play,
+.slide-thumb.is-clickable:focus-visible .slide-thumb-play {
+  background: rgba(15, 23, 42, 0.42);
 }
 
 .slide-badges-row {
@@ -7845,6 +7876,13 @@ body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
   display: none;
 }
 
+.slide-hover-preview-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .slide-hover-preview img {
   display: block;
   max-width: 286px;
@@ -7854,6 +7892,104 @@ body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
   border-radius: 7px;
   object-fit: contain;
   background: var(--fill);
+}
+
+.slide-hover-preview-badge {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  border-radius: 7px;
+}
+
+.slide-hover-preview-badge[hidden] {
+  display: none;
+}
+
+.slide-hover-preview-play {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.slide-hover-preview-play .icon {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: none;
+  margin-inline-start: 2px;
+}
+
+.slide-hover-preview-duration {
+  position: absolute;
+  bottom: 7px;
+  left: 7px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.8);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.slide-hover-preview-duration[hidden] {
+  display: none;
+}
+
+.cs-video-thumb-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.55rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0f172a;
+  cursor: pointer;
+  max-width: 240px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.cs-video-thumb-wrap[hidden] {
+  display: none;
+}
+
+.cs-video-thumb-wrap:hover,
+.cs-video-thumb-wrap:focus-visible {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+  outline: none;
+}
+
+.cs-video-thumb-wrap img {
+  display: block;
+  width: 100%;
+  max-height: 135px;
+  object-fit: cover;
+}
+
+.cs-video-thumb-wrap .slide-hover-preview-play {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+}
+
+.cs-video-thumb-wrap:hover .slide-hover-preview-play {
+  background: rgba(15, 23, 42, 0.88);
+  transform: scale(1.06);
 }
 
 @keyframes slideHoverIn {

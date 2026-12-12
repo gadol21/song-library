@@ -1,10 +1,12 @@
 //! Reusable custom slides (intro, about-me, picture/caption, audio, video) and performance item resolution.
 //!
-//! Stored on disk under `DATA_DIR/slides/<id>/`: `slide.json` plus optional `image.<ext>`, `audio.<ext>`, `video.mp4`.
+//! Stored on disk under `DATA_DIR/slides/<id>/`: `slide.json` plus optional `image.<ext>`, `audio.<ext>`, `video.mp4`,
+//! and cached video poster `thumbnail.png`.
 //! Performance JSON files store an ordered `items[]` array mixing songs (with optional hida overrides) and custom
 //! slides (with optional `link_next` grouping), while keeping `song_ids[]` in sync for backward compatibility.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -96,6 +98,11 @@ pub fn default_media_end_for_kind(kind: &str) -> &'static str {
     }
 }
 
+/// Timestamp (in seconds) sampled for a video custom slide's poster/thumbnail frame (midpoint of the clip).
+pub fn video_thumbnail_timestamp(duration: f64) -> f64 {
+    duration.max(0.0) * 0.5
+}
+
 impl CustomSlide {
     pub fn to_value(&self) -> Value {
         serde_json::to_value(self).unwrap_or(Value::Null)
@@ -124,6 +131,11 @@ impl CustomSlide {
     pub fn video_file(&self) -> Option<PathBuf> {
         let name = self.video_filename.as_deref()?;
         let p = paths().slides.join(&self.id).join(name);
+        p.exists().then_some(p)
+    }
+
+    pub fn thumbnail_file(&self) -> Option<PathBuf> {
+        let p = paths().slides.join(&self.id).join("thumbnail.png");
         p.exists().then_some(p)
     }
 }
@@ -206,8 +218,11 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let name = format!(".{}.{}.tmp", file_name(path), std::process::id());
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".{}.{}.{}.tmp", file_name(path), std::process::id(), seq);
     let temp = path.with_file_name(name);
     if let Err(e) = std::fs::write(&temp, bytes) {
         let _ = std::fs::remove_file(&temp);
@@ -385,8 +400,10 @@ pub fn save_slide(mut slide: CustomSlide, upload: SlideMediaUpload) -> Result<Cu
         for old in prefix_files(&folder, "video.") {
             let _ = std::fs::remove_file(old);
         }
+        let _ = std::fs::remove_file(folder.join("thumbnail.png"));
     }
     if let Some((bytes, _)) = upload.video {
+        let _ = std::fs::remove_file(folder.join("thumbnail.png"));
         let target = folder.join("video.mp4");
         write_atomic(&target, &bytes).map_err(|e| e.to_string())?;
         for old in prefix_files(&folder, "video.") {
@@ -415,10 +432,47 @@ pub fn save_slide(mut slide: CustomSlide, upload: SlideMediaUpload) -> Result<Cu
         None
     };
 
+    if slide.kind == "video" && slide.has_video && !folder.join("thumbnail.png").exists() {
+        let _ = ensure_video_thumbnail(&slide);
+    }
+
     slide.updated_at = Some(py::time_now());
     let json = py::json_pretty(&slide.to_value());
     write_atomic(&folder.join("slide.json"), json.as_bytes()).map_err(|e| e.to_string())?;
     Ok(slide)
+}
+
+/// Return the cached `thumbnail.png` for a video slide, generating it from `video.mp4` on demand if missing.
+pub fn ensure_video_thumbnail(slide: &CustomSlide) -> Result<PathBuf, String> {
+    let folder = paths().slides.join(&slide.id);
+    ensure_video_thumbnail_in(&folder, slide)
+}
+
+fn ensure_video_thumbnail_in(folder: &Path, slide: &CustomSlide) -> Result<PathBuf, String> {
+    if slide.kind != "video" {
+        return Err("Slide is not a video".into());
+    }
+    let thumb_path = folder.join("thumbnail.png");
+    if thumb_path.exists() {
+        return Ok(thumb_path);
+    }
+    let video_name = slide
+        .video_filename
+        .as_deref()
+        .ok_or("Slide video not found")?;
+    let video_path = folder.join(video_name);
+    if !video_path.exists() {
+        return Err("Slide video not found".into());
+    }
+    let duration = match slide.duration {
+        Some(d) if d > 0.0 => d,
+        _ => crate::h264::probe(&video_path)
+            .map(|i| i.duration)
+            .unwrap_or(0.0),
+    };
+    let png = crate::h264::poster_png(&video_path, video_thumbnail_timestamp(duration))?;
+    write_atomic(&thumb_path, &png).map_err(|e| e.to_string())?;
+    Ok(thumb_path)
 }
 
 fn normalize_img_ext(ext: &str, bytes: &[u8]) -> String {
@@ -753,5 +807,79 @@ mod tests {
         let image_default: CustomSlide =
             serde_json::from_value(json!({ "title": "Welcome", "kind": "image" })).unwrap();
         assert!(image_default.loops_media());
+    }
+
+    #[test]
+    fn video_thumbnail_timestamp_picks_midpoint() {
+        assert_eq!(video_thumbnail_timestamp(0.0), 0.0);
+        assert_eq!(video_thumbnail_timestamp(-5.0), 0.0);
+        assert_eq!(video_thumbnail_timestamp(10.0), 5.0);
+        assert_eq!(video_thumbnail_timestamp(120.0), 60.0);
+    }
+
+    #[test]
+    fn ensure_video_thumbnail_generates_and_caches_png() {
+        use crate::mp4;
+        use crate::video::{VideoEncoder, OUTPUT_H, OUTPUT_W};
+
+        let dir = tempfile::tempdir().unwrap();
+        let video_path = dir.path().join("video.mp4");
+
+        let mut encoder = VideoEncoder::new(6, false).unwrap();
+        let mut samples = Vec::new();
+        for n in 0..6usize {
+            let mut yuv = vec![128u8; OUTPUT_W * OUTPUT_H * 3 / 2];
+            yuv[..OUTPUT_W * OUTPUT_H].fill(50 + (n as u8) * 25);
+            let (data, sync) = encoder.encode(&yuv).unwrap();
+            samples.push(mp4::OutSample {
+                data,
+                duration: 100,
+                cts: 0,
+                sync,
+            });
+        }
+        let track = mp4::OutTrack {
+            handler: *b"vide",
+            timescale: 1000,
+            sample_entry: mp4::avc1_entry(
+                OUTPUT_W as u16,
+                OUTPUT_H as u16,
+                &encoder.sps,
+                &encoder.pps,
+            ),
+            width: OUTPUT_W as u32,
+            height: OUTPUT_H as u32,
+            edits: Vec::new(),
+            samples,
+        };
+        mp4::write_movie(&video_path, &[track]).unwrap();
+
+        let slide = CustomSlide {
+            id: "vid-1".into(),
+            title: "Clip".into(),
+            kind: "video".into(),
+            has_video: true,
+            video_filename: Some("video.mp4".into()),
+            duration: Some(0.6),
+            ..Default::default()
+        };
+
+        // First call generates thumbnail.png
+        let thumb_path = ensure_video_thumbnail_in(dir.path(), &slide).unwrap();
+        assert_eq!(thumb_path, dir.path().join("thumbnail.png"));
+        let png = std::fs::read(&thumb_path).unwrap();
+        assert_eq!(background::image_dimensions(&png).unwrap(), (960, 540));
+
+        // Second call returns cached thumbnail without needing video.mp4
+        std::fs::remove_file(&video_path).unwrap();
+        let cached = ensure_video_thumbnail_in(dir.path(), &slide).unwrap();
+        assert_eq!(cached, thumb_path);
+
+        // Non-video slides are rejected
+        let img_slide = CustomSlide {
+            kind: "image".into(),
+            ..slide
+        };
+        assert!(ensure_video_thumbnail_in(dir.path(), &img_slide).is_err());
     }
 }
