@@ -14,7 +14,7 @@ import { $, $one, icon } from "./dom.ts";
 import { setupDragInsert, setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
-import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
+import { dmyToIso, formatClock, formatTime, isoToDmy } from "./format.ts";
 import { openNewHidaModal } from "./hida-modal.ts";
 import { defaultHidaDifficultyForPerf, hidaSummaryText, resolveHida } from "./hidot.ts";
 import { UndoHistory, matchHistoryShortcut } from "./history.ts";
@@ -22,6 +22,7 @@ import { html, setHtml } from "./html.ts";
 import {
   canLinkNext,
   defaultAutoIncludeItems,
+  formatSlideTotalDuration,
   insertItemAtGroup,
   normalizePerformanceItems,
   orderItemsByBpm,
@@ -32,9 +33,11 @@ import {
   reorderGroup,
   searchPerformances,
   searchSongs,
+  slideDurationSeconds,
   sortPerformances,
   toggleLinkNext,
   totalMinutes,
+  totalSlideSeconds,
 } from "./performances.ts";
 import { analyzeSongTiming } from "./song-readiness.ts";
 import { isVideoSong } from "./songs.ts";
@@ -714,18 +717,31 @@ export function renderSetlistQueue(): void {
 
   // Only show items that exist in songs/slides libraries
   const selectedSongs: Song[] = [];
-  let slideCount = 0;
+  const selectedSlides: CustomSlide[] = [];
   for (const it of items) {
     if (it.type === "song") {
       const s = songsMap.get(it.song_id);
       if (s) selectedSongs.push(s);
-    } else if (slidesMap.has(it.slide_id)) {
-      slideCount++;
+    } else {
+      const sl = slidesMap.get(it.slide_id);
+      if (sl) selectedSlides.push(sl);
     }
   }
+  const slideCount = selectedSlides.length;
+  const songsTotalSec = selectedSongs.reduce((sum, s) => sum + (s.duration || 0), 0);
+  const slideTotalSec = totalSlideSeconds(selectedSlides);
+  const hasSlideTime = slideTotalSec > 0;
 
   $("perf-count").innerText = slideCount > 0 ? `${selectedSongs.length} (+${slideCount} שקופיות)` : String(selectedSongs.length);
   $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
+  $("perf-duration-stat").title = songsTotalSec > 0 ? `זמן שירים: ${formatClock(songsTotalSec)}` : "זמן שירים";
+  $("perf-duration-songs-label").hidden = !hasSlideTime;
+  $("perf-slide-duration-sep").hidden = !hasSlideTime;
+  $("perf-slide-duration-stat").hidden = !hasSlideTime;
+  if (hasSlideTime) {
+    $("perf-slide-duration").innerText = formatSlideTotalDuration(slideTotalSec);
+    $("perf-slide-duration-stat").title = `זמן שקופיות: ${formatClock(slideTotalSec)}`;
+  }
 
   if (items.length === 0) {
     setHtml(container, html`<div class="list-empty">הרשימה ריקה. גרור או הוסף שירים ושקופיות מותאמות מהפאנל משמאל.</div>`);
@@ -792,7 +808,7 @@ export function renderSetlistQueue(): void {
             ${isVideoSong(song) ? videoBadge : ""}
           </div>
           <div class="row-hida-cell">${buildHidaSelectHtml(song, it, perfLevel)}</div>
-          <span class="time-display">${formatTime(song.duration || 0).split(".")[0]}</span>
+          <span class="time-display" dir="ltr">${formatTime(song.duration || 0).split(".")[0]}</span>
           <div class="row-actions">
             ${songTimingErrorChip(song)}
             ${bpmBadgeHtml(song)}
@@ -844,6 +860,16 @@ export function renderSetlistQueue(): void {
         rowsCol.appendChild(row);
       } else {
         const slide: CustomSlide | undefined = slidesMap.get(it.slide_id);
+        const slideDur = slideDurationSeconds(slide);
+        const hasMediaDuration = !!(slide && typeof slide.duration === "number" && Number.isFinite(slide.duration) && slide.duration > 0);
+        const slideDurText = slideDur !== null ? formatTime(slideDur).split(".")[0]! : "—";
+        const slideDurTitle = hasMediaDuration
+          ? slide!.kind === "video"
+            ? "אורך הסרטון"
+            : "אורך השמע"
+          : slideDur !== null
+            ? "משך הצגה בייצוא MP4"
+            : "שקופית סטטית (ללא משך מוגדר)";
         const row = document.createElement("div");
         row.className = "row-item queue-slide-row";
         setHtml(
@@ -868,6 +894,7 @@ export function renderSetlistQueue(): void {
                 : ""
             }
           </div>
+          <span class="time-display${slideDur === null ? " time-display-empty" : ""}" dir="ltr" title="${slideDurTitle}">${slideDurText}</span>
           <div class="row-actions">
             ${slide ? html`<button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-slide" title="ערוך שקופית">${icon("edit")}</button>` : ""}
             <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-remove" title="הסר מההופעה">${icon("x")}</button>
