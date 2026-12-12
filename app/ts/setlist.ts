@@ -11,7 +11,7 @@ import {
   slideImageUrl,
 } from "./custom-slides.ts";
 import { $, $one, icon } from "./dom.ts";
-import { setupDragReorder } from "./drag-reorder.ts";
+import { setupDragInsert, setupDragReorder } from "./drag-reorder.ts";
 import { askPptxOptions, askVideoOptions, deliverDownload, postVideoExport } from "./exports.ts";
 import type { ExportResult } from "./exports.ts";
 import { dmyToIso, formatTime, isoToDmy } from "./format.ts";
@@ -22,6 +22,7 @@ import { html, setHtml } from "./html.ts";
 import {
   canLinkNext,
   defaultAutoIncludeItems,
+  insertItemAtGroup,
   normalizePerformanceItems,
   orderItemsByBpm,
   performanceColors,
@@ -47,7 +48,25 @@ import type { CustomSlide, HidaLevel, Performance, PerformanceItem, Song } from 
 // The setlist tab: saved performances, reusable custom slides, interleaved queue with linked groups and per-song hida overrides.
 let isDraggingQueue = false;
 let pendingQueueRender = false;
+let pendingAvailableSongsRender = false;
 let activePickerTab: "songs" | "slides" = "songs";
+
+type PickerDragPayload = { type: "song"; id: string; title: string } | { type: "slide"; id: string; title: string };
+
+function setDraggingSetlist(dragging: boolean): void {
+  if (dragging) hideSlideHoverPreview();
+  isDraggingQueue = dragging;
+  if (!dragging) {
+    if (pendingQueueRender) {
+      pendingQueueRender = false;
+      renderSetlistQueue();
+    }
+    if (pendingAvailableSongsRender) {
+      pendingAvailableSongsRender = false;
+      renderSetlistAvailableSongs();
+    }
+  }
+}
 
 function songTimingErrorChip(song: Song) {
   const timing = analyzeSongTiming(song);
@@ -373,13 +392,68 @@ export function setupSetlist(): void {
       }
     },
     onCancel: () => renderSetlistQueue(),
-    onDraggingChange: (dragging) => {
-      isDraggingQueue = dragging;
-      if (!dragging && pendingQueueRender) {
-        pendingQueueRender = false;
-        renderSetlistQueue();
+    onDraggingChange: setDraggingSetlist,
+  });
+
+  // Drag-and-drop inserts a song or custom slide from the picker into a specific slot in the performance queue
+  setupDragInsert<PickerDragPayload>($("perf-songs-list"), {
+    sourceContainers: [$("setlist-available-songs"), $("setlist-available-slides")],
+    sourceItemSelector: ".row-item.is-draggable",
+    sourceHandleSelector: ".picker-drag-handle",
+    targetItemSelector: ".queue-group",
+    getPayload: (row) => {
+      if (row.dataset.dragType === "song" && row.dataset.songId) {
+        const song = app.songs.find((s) => s.id === row.dataset.songId);
+        return song ? { type: "song", id: song.id, title: song.title } : null;
       }
+      if (row.dataset.dragType === "slide" && row.dataset.slideId) {
+        const slide = app.slides.find((s) => s.id === row.dataset.slideId);
+        return slide ? { type: "slide", id: slide.id, title: slide.title } : null;
+      }
+      return null;
     },
+    createPlaceholder: (payload) => {
+      const placeholder = document.createElement("div");
+      placeholder.className = "queue-group is-insert-placeholder";
+      placeholder.setAttribute("aria-hidden", "true");
+      setHtml(
+        placeholder,
+        html`
+        <div class="queue-group-rows">
+          <div class="row-item insert-placeholder-row">
+            <span class="row-num"></span>
+            <div class="row-main">
+              <span class="row-title">${payload.title}</span>
+              ${payload.type === "slide" ? html`<span class="mini-badge mini-badge-slide">שקופית</span>` : ""}
+            </div>
+            <span class="insert-placeholder-hint">שחרר כאן</span>
+          </div>
+        </div>
+      `,
+      );
+      return placeholder;
+    },
+    onLiveTargetChange: (groups) => {
+      let n = 0;
+      groups.forEach((groupEl) => {
+        groupEl.querySelectorAll<HTMLElement>(".row-num").forEach((numEl) => {
+          n++;
+          numEl.textContent = String(n);
+        });
+      });
+    },
+    onDrop: (payload, targetGroupIdx) => {
+      const newItem: PerformanceItem = payload.type === "song" ? { type: "song", song_id: payload.id } : { type: "slide", slide_id: payload.id };
+      insertItemAtGroup(currentItems(), newItem, targetGroupIdx);
+      syncSongIdsFromItems();
+      renderHidaLevelBar();
+      renderSetlistQueue();
+      renderPickerPanel();
+      recordPerformanceChange();
+      schedulePerformanceSave();
+      showToast(payload.type === "song" ? `נוסף להופעה: ${payload.title}` : `נוספה שקופית להופעה: ${payload.title}`, "info");
+    },
+    onDraggingChange: setDraggingSetlist,
   });
 }
 
@@ -508,6 +582,10 @@ async function editSongFromSetlist(song: Song): Promise<void> {
 }
 
 export function renderSetlistAvailableSongs(): void {
+  if (isDraggingQueue) {
+    pendingAvailableSongsRender = true;
+    return;
+  }
   const container = document.getElementById("setlist-available-songs");
   if (!container) return;
   const prevScrollTop = container.scrollTop;
@@ -521,11 +599,14 @@ export function renderSetlistAvailableSongs(): void {
     const hidaCount = song.hidot?.length || 0;
 
     const item = document.createElement("div");
-    item.className = isAdded ? "row-item is-added" : "row-item";
+    item.className = isAdded ? "row-item is-draggable is-added" : "row-item is-draggable";
+    item.dataset.dragType = "song";
+    item.dataset.songId = song.id;
 
     setHtml(
       item,
       html`
+      <span class="drag-handle picker-drag-handle" aria-hidden="true" title="גרור להופעה">${icon("grip")}</span>
       <div class="row-main">
         <div class="row-title" title="${song.title}">${song.title}${isVideoSong(song) ? videoBadge : ""}${hidaCount > 0 ? html`<span class="mini-badge mini-badge-hida" title="${hidaCount} חידות">${icon("help")} ${hidaCount}</span>` : ""}</div>
         ${song.artist ? html`<div class="row-sub" title="${song.artist}">${song.artist}</div>` : ""}
@@ -647,7 +728,7 @@ export function renderSetlistQueue(): void {
   $("perf-duration").innerText = `${totalMinutes(selectedSongs)} דק'`;
 
   if (items.length === 0) {
-    setHtml(container, html`<div class="list-empty">הרשימה ריקה. הוסף שירים או שקופיות מותאמות מהפאנל משמאל.</div>`);
+    setHtml(container, html`<div class="list-empty">הרשימה ריקה. גרור או הוסף שירים ושקופיות מותאמות מהפאנל משמאל.</div>`);
     return;
   }
 

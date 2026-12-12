@@ -295,6 +295,7 @@ export function attachSlideHoverPreview(thumbEl: HTMLElement, slide: CustomSlide
   const url = slideImageUrl(slide);
   thumbEl.addEventListener("pointerenter", (e) => {
     if (e.pointerType === "touch") return;
+    if (document.body.classList.contains("is-dragging-setlist")) return;
     if (document.querySelector(".modal-overlay.active")) return;
     const popup = $("slide-hover-preview");
     const img = $("slide-hover-preview-img");
@@ -528,6 +529,7 @@ export function setupCustomSlides(onChanged: () => void): void {
 export function renderAvailableSlides(search: string, addedIds: ReadonlySet<string>, onAdd: (slide: CustomSlide) => void): void {
   hideSlideHoverPreview();
   const container = $("setlist-available-slides");
+  const prevScrollTop = container.scrollTop;
   const needle = search.trim().toLowerCase();
   const filtered = app.slides.filter((s) => !needle || s.title.toLowerCase().includes(needle) || (s.text || "").toLowerCase().includes(needle));
   container.innerHTML = "";
@@ -544,7 +546,9 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
   for (const slide of filtered) {
     const isAdded = addedIds.has(slide.id);
     const item = document.createElement("div");
-    item.className = isAdded ? "row-item row-slide-avail is-added" : "row-item row-slide-avail";
+    item.className = isAdded ? "row-item row-slide-avail is-draggable is-added" : "row-item row-slide-avail is-draggable";
+    item.dataset.dragType = "slide";
+    item.dataset.slideId = slide.id;
 
     const badges = [
       slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
@@ -560,10 +564,11 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     setHtml(
       item,
       html`
+      <span class="drag-handle picker-drag-handle" aria-hidden="true" title="גרור להופעה">${icon("grip")}</span>
       <div class="slide-thumb">
         ${
           slide.has_image && slide.kind === "image"
-            ? html`<img src="${slideImageUrl(slide)}" alt="">`
+            ? html`<img src="${slideImageUrl(slide)}" alt="" draggable="false">`
             : icon(slide.kind === "video" ? "video" : slide.kind === "text" ? "text" : "image")
         }
       </div>
@@ -591,4 +596,5 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
     container.appendChild(item);
   }
+  container.scrollTop = prevScrollTop;
 }

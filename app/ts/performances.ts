@@ -61,6 +61,12 @@ export function dropIndexForY(y: number, otherCenters: readonly number[]): numbe
   return index;
 }
 
+/** Whether a point `(x, y)` lies within a non-empty rectangular drop target. */
+export function isPointInRect(x: number, y: number, rect: { left: number; right: number; top: number; bottom: number }): boolean {
+  if (rect.right <= rect.left || rect.bottom <= rect.top) return false;
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
 /**
  * Vertical auto-scroll speed (px/s) while dragging near or past the top/bottom edges of a scrollable list.
  * Negative scrolls up, positive scrolls down, 0 means inside the stationary middle zone.
@@ -211,6 +217,28 @@ export function reorderGroup(items: PerformanceItem[], fromGroupIdx: number, toG
   sanitizeLinks(flattened);
   items.splice(0, items.length, ...flattened);
   return true;
+}
+
+/**
+ * Insert a new unlinked song or slide before linked group `groupIndex` (or at the end when `groupIndex >= groups.length`).
+ * Returns the flat index where the item was inserted.
+ */
+export function insertItemAtGroup(items: PerformanceItem[], item: PerformanceItem, groupIndex: number): number {
+  const groups = performanceGroups(items);
+  const clean: PerformanceItem =
+    item.type === "slide"
+      ? { type: "slide", slide_id: item.slide_id }
+      : {
+          type: "song",
+          song_id: item.song_id,
+          ...(item.hida_mode && item.hida_mode !== "inherit" ? { hida_mode: item.hida_mode } : {}),
+          ...(item.hida_mode === "specific" && item.hida_id ? { hida_id: item.hida_id } : {}),
+        };
+  const clampedGroup = Math.max(0, Math.min(groups.length, Math.trunc(groupIndex)));
+  const insertIdx = clampedGroup >= groups.length ? items.length : groups[clampedGroup]!.start;
+  items.splice(insertIdx, 0, clean);
+  sanitizeLinks(items);
+  return insertIdx;
 }
 
 /** Remove `items[index]` safely without accidentally merging two neighboring songs into one linked group. */

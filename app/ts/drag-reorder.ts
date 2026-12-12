@@ -1,6 +1,7 @@
-import { autoScrollSpeed, dropIndexForY } from "./performances.ts";
+import { autoScrollSpeed, dropIndexForY, isPointInRect } from "./performances.ts";
 
-// Pointer-based drag-to-reorder for a vertically scrollable list, with continuous auto-scrolling near/past the edges.
+// Pointer-based drag-to-reorder and cross-list drag-to-insert for vertically scrollable lists,
+// with live placeholders, FLIP transitions, and continuous auto-scrolling near edges.
 
 export interface DragReorderOptions {
   /** Direct-child selector for draggable rows inside the container */
@@ -16,6 +17,31 @@ export interface DragReorderOptions {
   /** Called when a drag is cancelled after it had already moved rows in the DOM */
   onCancel?: () => void;
   /** Called when an active drag starts or finishes (lets background renders wait until drop) */
+  onDraggingChange?: (dragging: boolean) => void;
+}
+
+export interface DragInsertOptions<T> {
+  /** Source containers holding draggable items */
+  sourceContainers: HTMLElement[];
+  /** Selector for draggable rows inside each source container */
+  sourceItemSelector: string;
+  /** Optional grip handle inside a source row (allows touch dragging even on scrollable lists) */
+  sourceHandleSelector?: string;
+  /** Interactive controls inside a source row that should never initiate a drag */
+  ignoreSelector?: string;
+  /** Direct-child selector for existing rows inside the target container */
+  targetItemSelector: string;
+  /** Extract the payload for a source row; return null to disallow dragging it */
+  getPayload: (sourceRow: HTMLElement) => T | null;
+  /** Create the placeholder element inserted into the target container while hovering over it */
+  createPlaceholder: (payload: T, sourceRow: HTMLElement) => HTMLElement;
+  /** Optional custom ghost element creator (defaults to cloning the source row) */
+  createGhost?: (payload: T, sourceRow: HTMLElement) => HTMLElement;
+  /** Called whenever the placeholder appears, moves, or disappears in the target list */
+  onLiveTargetChange?: (targetRows: HTMLElement[], placeholder: HTMLElement | null, targetIndex: number | null) => void;
+  /** Called when dropped inside the target container at `targetIndex` */
+  onDrop: (payload: T, targetIndex: number) => void;
+  /** Called when an active drag starts or finishes (lets background renders wait until drop/cancel) */
   onDraggingChange?: (dragging: boolean) => void;
 }
 
@@ -36,6 +62,26 @@ interface ActiveDrag {
   scrollRemainder: number;
 }
 
+interface ActiveInsertDrag<T> {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  pointerX: number;
+  pointerY: number;
+  sourceRow: HTMLElement;
+  payload: T;
+  started: boolean;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  ghost: HTMLElement | null;
+  placeholder: HTMLElement | null;
+  overTarget: boolean;
+  targetIndex: number | null;
+  rafId: number;
+  lastFrame: number;
+  scrollRemainder: number;
+}
+
 const DRAG_THRESHOLD_PX = 4;
 
 function canScrollInDirection(el: HTMLElement, speed: number): boolean {
@@ -43,6 +89,93 @@ function canScrollInDirection(el: HTMLElement, speed: number): boolean {
   if (speed < 0) return el.scrollTop > 0;
   if (speed > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 0.5;
   return false;
+}
+
+function rowVerticalCenters(container: HTMLElement, rows: readonly HTMLElement[], listRect: DOMRect): number[] {
+  return rows.map((r) => {
+    // Use transform-invariant offsetTop when container is the offsetParent so FLIP transitions never skew hit-testing
+    if (r.offsetParent === container) {
+      const top = listRect.top + container.clientTop + r.offsetTop - container.scrollTop;
+      return top + r.offsetHeight / 2;
+    }
+    const rRect = r.getBoundingClientRect();
+    return rRect.top + rRect.height / 2;
+  });
+}
+
+function captureTops(rows: readonly HTMLElement[]): Map<HTMLElement, number> | null {
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  return reducedMotion ? null : new Map(rows.map((r) => [r, r.getBoundingClientRect().top]));
+}
+
+function animateFlip(container: HTMLElement, rows: readonly HTMLElement[], beforeTop: Map<HTMLElement, number> | null): void {
+  if (!beforeTop || rows.length === 0) return;
+  for (const r of rows) {
+    r.style.transition = "none";
+    r.style.transform = "";
+  }
+  const shifted: HTMLElement[] = [];
+  for (const r of rows) {
+    const prev = beforeTop.get(r);
+    if (prev === undefined) continue;
+    const dy = prev - r.getBoundingClientRect().top;
+    if (Math.abs(dy) >= 1) {
+      r.style.transform = `translateY(${dy}px)`;
+      shifted.push(r);
+    }
+  }
+  if (shifted.length > 0) {
+    void container.offsetHeight;
+    for (const r of shifted) {
+      r.style.transition = "transform 150ms cubic-bezier(0.2, 0, 0, 1)";
+      r.style.transform = "";
+    }
+  }
+}
+
+function applyContainerAutoScroll(container: HTMLElement, pointerY: number, dt: number, state: { scrollRemainder: number }): boolean {
+  const listRect = container.getBoundingClientRect();
+  const speed = autoScrollSpeed(pointerY, listRect.top, listRect.bottom);
+  if (speed !== 0 && canScrollInDirection(container, speed)) {
+    const delta = speed * dt + state.scrollRemainder;
+    const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
+    state.scrollRemainder = delta - step;
+    if (step !== 0) {
+      const before = container.scrollTop;
+      container.scrollTop += step;
+      return container.scrollTop !== before;
+    }
+    return false;
+  }
+
+  // On very short windows the parent panel itself may scroll when the list has hit its limit
+  const panel = container.closest<HTMLElement>(".panel");
+  if (panel && panel !== container) {
+    const panelRect = panel.getBoundingClientRect();
+    const panelSpeed = autoScrollSpeed(pointerY, panelRect.top, panelRect.bottom);
+    if (panelSpeed !== 0 && canScrollInDirection(panel, panelSpeed)) {
+      const delta = panelSpeed * dt + state.scrollRemainder;
+      const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
+      state.scrollRemainder = delta - step;
+      if (step !== 0) {
+        const before = panel.scrollTop;
+        panel.scrollTop += step;
+        return panel.scrollTop !== before;
+      }
+    }
+  }
+
+  state.scrollRemainder = 0;
+  return false;
+}
+
+function suppressNextClick(): void {
+  const block = (ev: MouseEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  };
+  window.addEventListener("click", block, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", block, { capture: true }), 0);
 }
 
 export function setupDragReorder(container: HTMLElement, options: DragReorderOptions): void {
@@ -106,86 +239,19 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     // Clamp the comparison Y to the visible list bounds so dragging past the edge tracks the visible edge item while scrolling
     const effectiveY = Math.max(listRect.top, Math.min(listRect.bottom, drag.pointerY));
     const otherRows = getRows().filter((r) => r !== drag.row);
-    const otherCenters = otherRows.map((r) => {
-      // Use transform-invariant offsetTop when container is the offsetParent so FLIP transitions never skew hit-testing
-      if (r.offsetParent === container) {
-        const top = listRect.top + container.clientTop + r.offsetTop - container.scrollTop;
-        return top + r.offsetHeight / 2;
-      }
-      const rRect = r.getBoundingClientRect();
-      return rRect.top + rRect.height / 2;
-    });
+    const otherCenters = rowVerticalCenters(container, otherRows, listRect);
     const targetIndex = dropIndexForY(effectiveY, otherCenters);
 
     if (targetIndex !== drag.currentIndex) {
-      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-      const beforeTop = reducedMotion ? null : new Map(otherRows.map((r) => [r, r.getBoundingClientRect().top]));
-
+      const beforeTop = captureTops(otherRows);
       const scrollTop = container.scrollTop;
       const refNode = otherRows[targetIndex] ?? null;
       container.insertBefore(drag.row, refNode);
       container.scrollTop = scrollTop;
       drag.currentIndex = targetIndex;
       if (drag.ghost) options.onLiveOrderChange?.(getRows(), drag.ghost, drag.currentIndex);
-
-      if (beforeTop) {
-        for (const r of otherRows) {
-          r.style.transition = "none";
-          r.style.transform = "";
-        }
-        const shifted: HTMLElement[] = [];
-        for (const r of otherRows) {
-          const dy = beforeTop.get(r)! - r.getBoundingClientRect().top;
-          if (Math.abs(dy) >= 1) {
-            r.style.transform = `translateY(${dy}px)`;
-            shifted.push(r);
-          }
-        }
-        if (shifted.length > 0) {
-          void container.offsetHeight;
-          for (const r of shifted) {
-            r.style.transition = "transform 150ms cubic-bezier(0.2, 0, 0, 1)";
-            r.style.transform = "";
-          }
-        }
-      }
+      animateFlip(container, otherRows, beforeTop);
     }
-  };
-
-  const applyAutoScroll = (drag: ActiveDrag, dt: number): boolean => {
-    const listRect = container.getBoundingClientRect();
-    const speed = autoScrollSpeed(drag.pointerY, listRect.top, listRect.bottom);
-    if (speed !== 0 && canScrollInDirection(container, speed)) {
-      const delta = speed * dt + drag.scrollRemainder;
-      const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
-      drag.scrollRemainder = delta - step;
-      if (step !== 0) {
-        const before = container.scrollTop;
-        container.scrollTop += step;
-        return container.scrollTop !== before;
-      }
-      return false;
-    }
-
-    // On very short windows the parent panel itself may scroll when the list has hit its limit
-    const panel = container.closest<HTMLElement>(".panel");
-    if (panel && panel !== container) {
-      const panelRect = panel.getBoundingClientRect();
-      const panelSpeed = autoScrollSpeed(drag.pointerY, panelRect.top, panelRect.bottom);
-      if (panelSpeed !== 0 && canScrollInDirection(panel, panelSpeed)) {
-        const delta = panelSpeed * dt + drag.scrollRemainder;
-        const step = delta > 0 ? Math.floor(delta) : Math.ceil(delta);
-        drag.scrollRemainder = delta - step;
-        if (step !== 0) {
-          const before = panel.scrollTop;
-          panel.scrollTop += step;
-          return panel.scrollTop !== before;
-        }
-      }
-    }
-
-    drag.scrollRemainder = 0;
-    return false;
   };
 
   const scrollTick = (now: number): void => {
@@ -193,7 +259,7 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     const dt = active.lastFrame ? Math.min(0.05, (now - active.lastFrame) / 1000) : 0;
     active.lastFrame = now;
 
-    if (dt > 0 && applyAutoScroll(active, dt)) {
+    if (dt > 0 && applyContainerAutoScroll(container, active.pointerY, dt, active)) {
       updatePosition(active);
     }
     active.rafId = requestAnimationFrame(scrollTick);
@@ -319,4 +385,236 @@ export function setupDragReorder(container: HTMLElement, options: DragReorderOpt
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onBlur);
   });
+}
+
+export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragInsertOptions<T>): void {
+  const ignoreSelector = options.ignoreSelector ?? "button, a, input, select, textarea";
+  let active: ActiveInsertDrag<T> | null = null;
+
+  const getTargetRows = (exclude?: HTMLElement | null): HTMLElement[] =>
+    Array.from(targetContainer.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && child !== exclude && child.matches(options.targetItemSelector),
+    );
+
+  const getTargetRowsIncludingPlaceholder = (placeholder: HTMLElement | null): HTMLElement[] =>
+    Array.from(targetContainer.children).filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && (child === placeholder || child.matches(options.targetItemSelector)),
+    );
+
+  const startDrag = (drag: ActiveInsertDrag<T>): void => {
+    drag.started = true;
+    options.onDraggingChange?.(true);
+
+    const rect = drag.sourceRow.getBoundingClientRect();
+
+    const ghost = options.createGhost ? options.createGhost(drag.payload, drag.sourceRow) : (drag.sourceRow.cloneNode(true) as HTMLElement);
+    ghost.classList.add("is-drag-ghost", "is-picker-drag-ghost", "is-outside-target");
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.position = "fixed";
+    ghost.style.margin = "0";
+    ghost.style.zIndex = "1000";
+    ghost.style.pointerEvents = "none";
+    document.body.appendChild(ghost);
+
+    const ghostRect = ghost.getBoundingClientRect();
+    const isRtl = getComputedStyle(drag.sourceRow).direction === "rtl";
+    const rawOffsetX = isRtl ? ghostRect.width - (rect.right - drag.startX) : drag.startX - rect.left;
+    drag.grabOffsetX = Math.max(16, Math.min(Math.max(16, ghostRect.width - 16), rawOffsetX));
+    drag.grabOffsetY = Math.max(8, Math.min(Math.max(8, ghostRect.height - 8), drag.startY - rect.top));
+    ghost.style.left = `${drag.pointerX - drag.grabOffsetX}px`;
+    ghost.style.top = `${drag.pointerY - drag.grabOffsetY}px`;
+    drag.ghost = ghost;
+
+    drag.placeholder = options.createPlaceholder(drag.payload, drag.sourceRow);
+    drag.sourceRow.classList.add("is-drag-source");
+    targetContainer.classList.add("is-drop-ready");
+    document.body.classList.add("is-dragging-setlist");
+
+    drag.lastFrame = 0;
+    drag.scrollRemainder = 0;
+    drag.rafId = requestAnimationFrame(scrollTick);
+  };
+
+  const updatePosition = (drag: ActiveInsertDrag<T>): void => {
+    if (drag.ghost) {
+      drag.ghost.style.left = `${drag.pointerX - drag.grabOffsetX}px`;
+      drag.ghost.style.top = `${drag.pointerY - drag.grabOffsetY}px`;
+    }
+
+    const listRect = targetContainer.getBoundingClientRect();
+    const overTarget = isPointInRect(drag.pointerX, drag.pointerY, listRect);
+    targetContainer.classList.toggle("is-drop-active", overTarget);
+    drag.ghost?.classList.toggle("is-outside-target", !overTarget);
+
+    const otherRows = getTargetRows(drag.placeholder);
+
+    if (overTarget && drag.placeholder) {
+      const otherCenters = rowVerticalCenters(targetContainer, otherRows, listRect);
+      const nextIndex = dropIndexForY(drag.pointerY, otherCenters);
+
+      if (!drag.overTarget || nextIndex !== drag.targetIndex) {
+        const beforeTop = captureTops(otherRows);
+        const scrollTop = targetContainer.scrollTop;
+        const refNode = otherRows[nextIndex] ?? null;
+        targetContainer.insertBefore(drag.placeholder, refNode);
+        targetContainer.scrollTop = scrollTop;
+        drag.overTarget = true;
+        drag.targetIndex = nextIndex;
+        options.onLiveTargetChange?.(getTargetRowsIncludingPlaceholder(drag.placeholder), drag.placeholder, nextIndex);
+        animateFlip(targetContainer, otherRows, beforeTop);
+      }
+    } else if (drag.overTarget) {
+      const beforeTop = captureTops(otherRows);
+      const scrollTop = targetContainer.scrollTop;
+      drag.placeholder?.remove();
+      targetContainer.scrollTop = scrollTop;
+      drag.overTarget = false;
+      drag.targetIndex = null;
+      drag.scrollRemainder = 0;
+      options.onLiveTargetChange?.(otherRows, null, null);
+      animateFlip(targetContainer, otherRows, beforeTop);
+    }
+  };
+
+  const scrollTick = (now: number): void => {
+    if (!active || !active.started) return;
+    const dt = active.lastFrame ? Math.min(0.05, (now - active.lastFrame) / 1000) : 0;
+    active.lastFrame = now;
+
+    if (dt > 0 && active.overTarget && applyContainerAutoScroll(targetContainer, active.pointerY, dt, active)) {
+      updatePosition(active);
+    }
+    active.rafId = requestAnimationFrame(scrollTick);
+  };
+
+  const cleanup = (drag: ActiveInsertDrag<T>): void => {
+    cancelAnimationFrame(drag.rafId);
+    drag.ghost?.remove();
+    drag.placeholder?.remove();
+    drag.sourceRow.classList.remove("is-drag-source");
+    targetContainer.classList.remove("is-drop-ready", "is-drop-active");
+    document.body.classList.remove("is-dragging-setlist");
+    for (const r of getTargetRows()) {
+      r.style.transition = "";
+      r.style.transform = "";
+    }
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("blur", onBlur);
+    active = null;
+  };
+
+  const finish = (commit: boolean): void => {
+    if (!active) return;
+    const drag = active;
+    const { started, overTarget, targetIndex, payload } = drag;
+
+    if (started) suppressNextClick();
+    cleanup(drag);
+
+    if (started) {
+      if (commit && overTarget && targetIndex !== null) {
+        options.onDraggingChange?.(false);
+        options.onDrop(payload, targetIndex);
+      } else {
+        options.onLiveTargetChange?.(getTargetRows(), null, null);
+        options.onDraggingChange?.(false);
+      }
+    }
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    active.pointerX = e.clientX;
+    active.pointerY = e.clientY;
+    if (!active.started) {
+      if (Math.hypot(e.clientX - active.startX, e.clientY - active.startY) < DRAG_THRESHOLD_PX) return;
+      startDrag(active);
+    }
+    e.preventDefault();
+    updatePosition(active);
+  };
+
+  const onPointerUp = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    active.pointerX = e.clientX;
+    active.pointerY = e.clientY;
+    if (active.started) updatePosition(active);
+    finish(true);
+  };
+
+  const onPointerCancel = (e: PointerEvent): void => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    finish(false);
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key === "Escape" && active) {
+      if (active.started) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      finish(false);
+    }
+  };
+
+  const onBlur = (): void => {
+    if (active) finish(false);
+  };
+
+  for (const sourceContainer of options.sourceContainers) {
+    sourceContainer.addEventListener("dragstart", (e: DragEvent) => {
+      const target = e.target as Element | null;
+      if (target?.closest(options.sourceItemSelector)) {
+        e.preventDefault();
+      }
+    });
+
+    sourceContainer.addEventListener("pointerdown", (e: PointerEvent) => {
+      if (active) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const target = e.target as Element | null;
+      if (!target) return;
+
+      const row = target.closest<HTMLElement>(options.sourceItemSelector);
+      if (!row || row.parentElement !== sourceContainer) return;
+
+      const onHandle = !!(options.sourceHandleSelector && target.closest(options.sourceHandleSelector));
+      if (!onHandle) {
+        if (target.closest(ignoreSelector)) return;
+        if (e.pointerType === "touch") return;
+      }
+
+      const payload = options.getPayload(row);
+      if (payload === null) return;
+
+      active = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        pointerX: e.clientX,
+        pointerY: e.clientY,
+        sourceRow: row,
+        payload,
+        started: false,
+        grabOffsetX: 0,
+        grabOffsetY: 0,
+        ghost: null,
+        placeholder: null,
+        overTarget: false,
+        targetIndex: null,
+        rafId: 0,
+        lastFrame: 0,
+        scrollRemainder: 0,
+      };
+
+      window.addEventListener("pointermove", onPointerMove, { passive: false });
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerCancel);
+      window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("blur", onBlur);
+    });
+  }
 }
