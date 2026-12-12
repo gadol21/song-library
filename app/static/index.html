@@ -66,6 +66,13 @@
       <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
       <symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
       <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+      <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></symbol>
+      <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></symbol>
     </defs>
   </svg>
 
@@ -162,52 +169,75 @@
       </div>
     </section>
 
-    <!-- TAB 2: TAP-TO-SYNC STUDIO -->
+    <!-- TAB 2: TAP-TO-SYNC DAW STUDIO -->
     <section id="tab-studio" class="tab-pane">
-      <div class="page-header">
-        <div class="perf-editor-head">
-          <button type="button" class="btn btn-secondary" id="btn-studio-back-perf" hidden title="חזרה לעריכת ההופעה">
+      <!-- Slim single-row Studio Topbar: inline song title & artist, save state, undo/redo, overflow menu, Save -->
+      <div class="studio-topbar">
+        <div class="studio-topbar-start">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-studio-back-perf" hidden title="חזרה לעריכת ההופעה">
             <svg class="icon"><use href="#i-arrow-right"/></svg>
             <span>חזרה להופעה</span>
           </button>
-          <div>
-            <h1 class="page-title">אולפן תזמון</h1>
-            <p class="page-subtitle">טען שמע, הדבק מילים, נגן את השיר והקש <kbd>רווח</kbd> בתחילת כל מילה.</p>
+          <div class="studio-title-group">
+            <div class="studio-inline-fields">
+              <input type="text" id="song-title" class="studio-inline-input studio-inline-title" placeholder="שם השיר" aria-label="שם השיר" dir="auto">
+              <span class="studio-inline-sep" aria-hidden="true">—</span>
+              <input type="text" id="song-artist" class="studio-inline-input studio-inline-artist" placeholder="אמן / מבצע" aria-label="אמן / מבצע" dir="auto">
+            </div>
+            <div id="song-artist-suggestions" class="artist-suggestions studio-artist-popover" hidden></div>
           </div>
-        </div>
-        <div class="page-actions">
           <span id="studio-save-status" class="studio-save-status"></span>
-          <div class="history-actions" role="group" aria-label="ביטול ושחזור פעולות">
-            <button type="button" class="history-btn" id="btn-studio-undo" disabled title="בטל (Ctrl+Z)">
+        </div>
+
+        <div class="studio-topbar-end">
+          <div class="history-actions studio-history-compact" role="group" aria-label="ביטול ושחזור פעולות">
+            <button type="button" class="history-btn" id="btn-studio-undo" disabled title="בטל (Ctrl+Z)" aria-label="בטל">
               <svg class="icon"><use href="#i-undo"/></svg>
-              <span>בטל</span>
             </button>
-            <button type="button" class="history-btn" id="btn-studio-redo" disabled title="בצע שוב (Ctrl+Y)">
+            <button type="button" class="history-btn" id="btn-studio-redo" disabled title="בצע שוב (Ctrl+Y)" aria-label="בצע שוב">
               <svg class="icon"><use href="#i-redo"/></svg>
-              <span>בצע שוב</span>
             </button>
           </div>
-          <button class="btn btn-ghost" id="btn-studio-reset">
-            <svg class="icon"><use href="#i-restart"/></svg>
-            <span>איפוס</span>
-          </button>
-          <button type="button" class="btn btn-danger" id="btn-delete-song" title="מחק שיר זה מהספרייה" hidden>
-            <svg class="icon"><use href="#i-trash"/></svg>
-            <span>מחק שיר</span>
-          </button>
-          <button class="btn btn-secondary" id="btn-studio-export-video" title="שמור וייצא כסרטון וידאו MP4">
-            <svg class="icon"><use href="#i-video"/></svg>
-            <span>ייצוא וידאו</span>
-          </button>
-          <button class="btn btn-primary" id="btn-save-song">
+          <div class="studio-more-wrap">
+            <button type="button" class="icon-btn" id="btn-studio-more" aria-haspopup="true" aria-expanded="false" title="פעולות נוספות">
+              <svg class="icon"><use href="#i-more"/></svg>
+            </button>
+            <div class="menu studio-more-menu" id="studio-more-menu" role="menu" hidden>
+              <button type="button" class="menu-item" role="menuitem" id="btn-studio-export-video" title="שמור וייצא כסרטון וידאו MP4">
+                <svg class="icon"><use href="#i-video"/></svg>
+                <span class="menu-item-text">ייצוא וידאו (MP4)</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-review-transcript" hidden title="השוואת מה שהתמלול שמע למילים שכתבת, ותיקון מילים בלי לשנות את הזמנים">
+                <svg class="icon"><use href="#i-check"/></svg>
+                <span class="menu-item-text">בדיקת תמלול</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-review-alignment" hidden title="בדיקת איכות ההתאמה הישירה מילה אחר מילה והשוואה מול התמלול">
+                <svg class="icon"><use href="#i-check"/></svg>
+                <span class="menu-item-text">בדיקת התאמה אוטומטית</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-clear-timings">
+                <svg class="icon"><use href="#i-eraser"/></svg>
+                <span class="menu-item-text">נקה את כל התזמונים</span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-studio-reset">
+                <svg class="icon"><use href="#i-restart"/></svg>
+                <span class="menu-item-text">איפוס (שיר חדש)</span>
+              </button>
+              <button type="button" class="menu-item menu-item-danger" role="menuitem" id="btn-delete-song" title="מחק שיר זה מהספרייה" hidden>
+                <svg class="icon"><use href="#i-trash"/></svg>
+                <span class="menu-item-text">מחק שיר</span>
+              </button>
+            </div>
+          </div>
+          <button class="btn btn-primary btn-sm studio-save-btn" id="btn-save-song">
             <svg class="icon"><use href="#i-save"/></svg>
-            <span>שמור בספרייה</span>
+            <span>שמור</span>
           </button>
         </div>
       </div>
 
       <!-- An imported karaoke video being turned into a song of this app -->
-      <div class="convert-banner" id="convert-banner" hidden>
+      <div class="convert-banner studio-convert-banner" id="convert-banner" hidden>
         <svg class="icon"><use href="#i-sync"/></svg>
         <div>
           <strong>ממירים סרטון קריוקי לגרסה של האפליקציה</strong>
@@ -216,588 +246,611 @@
         <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-convert">ביטול ההמרה</button>
       </div>
 
-      <div class="studio-layout">
-        <!-- Song details & lyrics -->
-        <div class="panel">
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step">1</span>
-              <h2 class="panel-title">פרטי השיר</h2>
-            </div>
-          </div>
+      <!-- Main DAW Studio Shell: fills the remaining viewport with zero outer scroll -->
+      <div class="studio-daw-shell" id="studio-daw-shell">
+        <div class="studio-daw-upper">
+          <!-- Right-edge Vertical Icon Rail (RTL inline-start) -->
+          <nav class="studio-rail" id="studio-rail" aria-label="כלי עריכת שיר">
+            <button type="button" class="studio-rail-btn" id="rail-btn-audio" data-drawer="audio" aria-pressed="false" title="שמע והקלטה">
+              <span class="rail-status-dot" id="rail-dot-audio" hidden></span>
+              <svg class="icon"><use href="#i-music"/></svg>
+              <span>שמע</span>
+            </button>
+            <button type="button" class="studio-rail-btn" id="rail-btn-lyrics" data-drawer="lyrics" aria-pressed="false" title="מילות השיר">
+              <span class="rail-status-dot" id="rail-dot-lyrics" hidden></span>
+              <svg class="icon"><use href="#i-text"/></svg>
+              <span>מילים</span>
+            </button>
+            <button type="button" class="studio-rail-btn" id="rail-btn-theme" data-drawer="theme" aria-pressed="false" title="עיצוב השיר וצבעים">
+              <span class="rail-status-dot" id="rail-dot-theme" hidden></span>
+              <svg class="icon"><use href="#i-palette"/></svg>
+              <span>עיצוב</span>
+            </button>
+            <button type="button" class="studio-rail-btn" id="rail-btn-hidot" data-drawer="hidot" aria-pressed="false" title="חידות לקהל">
+              <span class="rail-badge" id="rail-badge-hidot" hidden></span>
+              <svg class="icon"><use href="#i-help"/></svg>
+              <span>חידות</span>
+            </button>
+            <button type="button" class="studio-rail-btn" id="rail-btn-tools" data-drawer="tools" aria-pressed="false" title="טון וחיתוך שמע">
+              <span class="rail-status-dot" id="rail-dot-tools" hidden></span>
+              <svg class="icon"><use href="#i-sliders"/></svg>
+              <span>כלים</span>
+            </button>
+          </nav>
 
-          <div class="form-grid">
-            <div class="form-group">
-              <label class="form-label" for="song-title">שם השיר</label>
-              <input type="text" id="song-title" class="form-input" placeholder="למשל: עוד לא תמו כל פלאייך">
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="song-artist">אמן / מבצע</label>
-              <input type="text" id="song-artist" class="form-input" placeholder="למשל: רמי קלינשטיין">
-            </div>
-          </div>
-          <div id="song-artist-suggestions" class="artist-suggestions" hidden></div>
-
-          <div id="studio-regular-sections">
-          <div class="divider"></div>
-
-          <!-- The song's audio: a karaoke version and a version with the singer, or the singer version alone -->
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step">2</span>
-              <h2 class="panel-title">שמע</h2>
-            </div>
-          </div>
-
-          <div id="audio-section">
-            <div class="mode-options" id="audio-mode-options" role="radiogroup" aria-label="סוג השמע">
-              <label class="mode-card">
-                <input type="radio" name="audio-mode" value="singer_only" checked>
-                <span class="mode-name"><svg class="icon"><use href="#i-mic"/></svg><span>גרסת זמר בלבד</span></span>
-                <small>האפליקציה מסירה את השירה ויוצרת בעצמה את גרסת הקריוקי.</small>
-              </label>
-              <label class="mode-card">
-                <input type="radio" name="audio-mode" value="two_versions">
-                <span class="mode-name"><svg class="icon"><use href="#i-music"/></svg><span>שתי גרסאות</span></span>
-                <small>גרסת קריוקי (בלי שירה) וגרסה עם הזמר. תזמון המילים נעשה לפי גרסת הזמר.</small>
-              </label>
-            </div>
-
-            <!-- Karaoke version (two-versions mode) -->
-            <div class="source-box" id="source-karaoke">
-              <div class="source-head">
-                <span class="source-title"><svg class="icon"><use href="#i-music"/></svg><span>גרסת קריוקי</span> <small>(בלי שירה)</small></span>
-                <span class="source-status" id="karaoke-status"></span>
-              </div>
-              <div class="source-tabs" role="tablist">
-                <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
-                <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
-                <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
-              </div>
-              <div class="source-pane" data-pane="file">
-                <label class="file-picker">
-                  <input type="file" id="karaoke-file" accept="audio/*">
-                  <svg class="icon"><use href="#i-upload"/></svg>
-                  <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
-                </label>
-              </div>
-              <div class="source-pane" data-pane="link" hidden>
-                <div class="input-group">
-                  <div class="input-with-icon">
-                    <svg class="icon"><use href="#i-link"/></svg>
-                    <input type="url" id="karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-                  </div>
-                  <button type="button" class="btn btn-secondary" id="btn-karaoke-url">
-                    <svg class="icon"><use href="#i-download"/></svg>
-                    <span>הורד והמר ל-MP3</span>
-                  </button>
-                </div>
-              </div>
-              <div class="source-pane" data-pane="search" hidden>
-                <div class="input-group">
-                  <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
-                    <svg class="icon"><use href="#i-search"/></svg>
-                    <span>מצא גרסת קריוקי</span>
-                  </button>
-                </div>
-                <small class="audio-option-help" id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
-                <small class="audio-option-help">נבחר הסרטון עם הכי הרבה צפיות מבין אלה ש"קריוקי" בשמם. מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
-              </div>
-            </div>
-
-            <!-- Version with the singer -->
-            <div class="source-box" id="source-singer">
-              <div class="source-head">
-                <span class="source-title"><svg class="icon"><use href="#i-mic"/></svg><span>גרסה עם זמר</span> <small id="singer-subtitle">(משמשת לתזמון המילים)</small></span>
-                <span class="source-status" id="singer-status"></span>
-              </div>
-              <div class="source-tabs" role="tablist">
-                <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
-                <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
-                <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
-                <button type="button" class="source-tab" role="tab" data-pane="record" id="singer-record-tab"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה</span></button>
-              </div>
-              <div class="source-pane" data-pane="file">
-                <label class="file-picker">
-                  <input type="file" id="singer-file" accept="audio/*">
-                  <svg class="icon"><use href="#i-upload"/></svg>
-                  <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
-                </label>
-              </div>
-              <div class="source-pane" data-pane="link" hidden>
-                <div class="input-group">
-                  <div class="input-with-icon">
-                    <svg class="icon"><use href="#i-link"/></svg>
-                    <input type="url" id="singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
-                  </div>
-                  <button type="button" class="btn btn-secondary" id="btn-singer-url">
-                    <svg class="icon"><use href="#i-download"/></svg>
-                    <span>הורד והמר ל-MP3</span>
-                  </button>
-                </div>
-              </div>
-              <div class="source-pane" data-pane="search" hidden>
-                <div class="input-group">
-                  <input type="text" id="singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
-                  <button type="button" class="btn btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
-                    <svg class="icon"><use href="#i-search"/></svg>
-                    <span>מצא את הקליפ המקורי</span>
-                  </button>
-                </div>
-                <small class="audio-option-help" id="ai-singer-hint">יש למלא שם שיר ושם אמן</small>
-                <small class="audio-option-help">נבחר הסרטון של האמן עם הכי הרבה צפיות (לא קריוקי, לא קאבר ולא הופעה חיה). מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
-              </div>
-              <!-- Sing along with the karaoke version: the recording is timed on the karaoke's own timeline -->
-              <div class="source-pane" data-pane="record" hidden>
-                <small class="audio-option-help" id="record-hint">בחר קודם גרסת קריוקי.</small>
-                <small class="audio-option-help">הקריוקי יושמע ואתה שר איתו. ההקלטה מתומללת ומשמשת לתזמון המילים, ולכן אין צורך להתאים אותה לגרסה אחרת. מומלץ להשתמש באוזניות, כדי שהמיקרופון לא יקלוט את הקריוקי.</small>
-                <!-- The microphone and its level, live as soon as this tab is open, so the right one is chosen before recording -->
-                <div class="record-mic">
-                  <label class="form-label" for="record-mic-select">מיקרופון</label>
-                  <select id="record-mic-select" class="form-select"></select>
-                  <div class="progress" id="record-level"><div class="progress-bar" id="record-level-bar"></div></div>
-                  <small class="derive-status" id="record-level-text"></small>
-                </div>
-                <div class="record-row">
-                  <button type="button" class="btn btn-secondary" id="btn-record" disabled>
-                    <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
-                    <span id="record-label">הקלט</span>
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-record-undo" hidden title="שחזר את ההקלטה הקודמת לפני התיקון">
-                    <svg class="icon"><use href="#i-restart"/></svg>
-                    <span>בטל תיקון</span>
-                  </button>
-                  <small class="derive-status" id="record-status"></small>
-                </div>
-                <label class="record-trim" id="record-trim-row" hidden>
-                  <input type="checkbox" id="record-trim" checked>
-                  <span id="record-trim-label"></span>
-                </label>
-                <div class="record-preview-box" id="record-preview-box" hidden>
-                  <div class="record-preview-head">
-                    <span class="record-preview-title">האזנה להקלטה</span>
-                    <label class="record-mix-toggle">
-                      <input type="checkbox" id="record-preview-mix" checked>
-                      <span>השמע עם קריוקי</span>
-                    </label>
-                  </div>
-                  <audio id="record-preview" controls></audio>
-                  <audio id="record-preview-karaoke" hidden></audio>
-                </div>
-                <div class="record-slice-box" id="record-slice-box" hidden>
-                  <div class="record-slice-head">
-                    <span class="record-slice-title"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה מחדש של קטע</span></span>
-                    <small class="derive-status" id="record-slice-status"></small>
-                  </div>
-                  <div class="record-slice-track" id="record-slice-track" title="לחץ כדי לדלג לנקודה בשיר">
-                    <div class="record-slice-preroll" id="record-slice-preroll" hidden></div>
-                    <div class="record-slice-range" id="record-slice-range" hidden></div>
-                    <div class="record-slice-playhead" id="record-slice-playhead"></div>
-                  </div>
-                  <div class="record-slice-row">
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-start" title="קבע את תחילת הקטע להקלטה מחדש לפי מיקום הנגן">
-                      <svg class="icon"><use href="#i-timer"/></svg><span>קבע התחלה מכאן</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-end" title="קבע את סוף הקטע (לא חובה — בלי סוף ההקלטה נמשכת עד עצירה)">
-                      <svg class="icon"><use href="#i-clock"/></svg><span>קבע סוף מכאן (לא חובה)</span>
-                    </button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-clear" hidden>
-                      <svg class="icon"><use href="#i-x"/></svg><span>נקה</span>
-                    </button>
-                    <button type="button" class="btn btn-primary btn-sm" id="btn-record-slice" disabled>
-                      <svg class="icon"><use href="#i-mic"/></svg><span id="record-slice-btn-label">הקלט קטע</span>
-                    </button>
-                  </div>
-                  <small class="audio-option-help">עצור את הנגן רגע לפני הקטע שרוצים לתקן ולחץ "קבע התחלה". לפני תחילת ההקלטה יושמע הקריוקי בלבד ל-4 שניות כהקדמה.</small>
-                </div>
-              </div>
-
-              <!-- Singer-only mode: the karaoke version is made from this recording -->
-              <div class="derive-box" id="derive-box" hidden>
-                <div class="derive-row">
-                  <div class="derive-text">
-                    <strong><svg class="icon"><use href="#i-scissors"/></svg><span>גרסת הקריוקי</span></strong>
-                    <small id="derive-hint">האפליקציה מסירה את השירה מההקלטה ושומרת את מה שנשאר. זה לוקח כדקה-שתיים (בפעם הראשונה גם הורדה חד-פעמית של כ-330MB).</small>
-                  </div>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-derive-karaoke">
-                    <svg class="icon"><use href="#i-scissors"/></svg>
-                    <span>הסר שירה</span>
-                  </button>
-                </div>
-                <div class="progress" id="derive-progress" hidden><div class="progress-bar" id="derive-progress-bar"></div></div>
-                <small class="derive-status" id="derive-status"></small>
-              </div>
-            </div>
-          </div>
-
-          <div class="divider"></div>
-
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step">3</span>
-              <h2 class="panel-title">מילים</h2>
-            </div>
-            <!-- AI lyrics search (needs both title and artist) -->
-            <div class="ai-lyrics-wrap">
-              <small id="ai-lyrics-hint">יש למלא שם שיר ואמן</small>
-              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
-                <span>מצא מילים</span>
-                <span class="ai-badge">AI</span>
+          <!-- Dismissible Slide-Over Drawer -->
+          <aside class="studio-drawer" id="studio-drawer" hidden aria-label="מגירת עריכה">
+            <div class="studio-drawer-head">
+              <h2 class="studio-drawer-title" id="studio-drawer-title">שמע</h2>
+              <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost" id="btn-drawer-close" title="סגור מגירה (Esc)" aria-label="סגור מגירה">
+                <svg class="icon"><use href="#i-x"/></svg>
               </button>
             </div>
-          </div>
 
-          <div class="form-group form-group-last">
-            <textarea id="song-raw-lyrics" class="form-textarea" dir="auto" aria-label="מילות השיר" placeholder="הדבק כאן את מילות השיר. שורה ריקה מפרידה בין בתים.
+            <div class="studio-drawer-body">
+              <div id="studio-regular-sections">
+                <!-- Drawer Pane: Audio -->
+                <div class="studio-drawer-pane" id="drawer-pane-audio" data-drawer-pane="audio" hidden>
+                  <div id="audio-section">
+                    <div class="mode-options" id="audio-mode-options" role="radiogroup" aria-label="סוג השמע">
+                      <label class="mode-card">
+                        <input type="radio" name="audio-mode" value="singer_only" checked>
+                        <span class="mode-name"><svg class="icon"><use href="#i-mic"/></svg><span>גרסת זמר בלבד</span></span>
+                        <small>האפליקציה מסירה את השירה ויוצרת בעצמה את גרסת הקריוקי.</small>
+                      </label>
+                      <label class="mode-card">
+                        <input type="radio" name="audio-mode" value="two_versions">
+                        <span class="mode-name"><svg class="icon"><use href="#i-music"/></svg><span>שתי גרסאות</span></span>
+                        <small>גרסת קריוקי (בלי שירה) וגרסה עם הזמר. תזמון המילים נעשה לפי גרסת הזמר.</small>
+                      </label>
+                    </div>
+
+                    <!-- Karaoke version (two-versions mode) -->
+                    <div class="source-box" id="source-karaoke">
+                      <div class="source-head">
+                        <span class="source-title"><svg class="icon"><use href="#i-music"/></svg><span>גרסת קריוקי</span> <small>(בלי שירה)</small></span>
+                        <span class="source-status" id="karaoke-status"></span>
+                      </div>
+                      <div class="source-tabs" role="tablist">
+                        <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                        <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                        <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
+                      </div>
+                      <div class="source-pane" data-pane="file">
+                        <label class="file-picker">
+                          <input type="file" id="karaoke-file" accept="audio/*">
+                          <svg class="icon"><use href="#i-upload"/></svg>
+                          <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                        </label>
+                      </div>
+                      <div class="source-pane" data-pane="link" hidden>
+                        <div class="input-group">
+                          <div class="input-with-icon">
+                            <svg class="icon"><use href="#i-link"/></svg>
+                            <input type="url" id="karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                          </div>
+                          <button type="button" class="btn btn-secondary" id="btn-karaoke-url">
+                            <svg class="icon"><use href="#i-download"/></svg>
+                            <span>הורד והמר ל-MP3</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="source-pane" data-pane="search" hidden>
+                        <div class="input-group">
+                          <input type="text" id="karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                          <button type="button" class="btn btn-ai" id="btn-ai-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
+                            <svg class="icon"><use href="#i-search"/></svg>
+                            <span>מצא גרסת קריוקי</span>
+                          </button>
+                        </div>
+                        <small class="audio-option-help" id="ai-karaoke-hint">יש למלא שם שיר ושם אמן</small>
+                        <small class="audio-option-help">נבחר הסרטון עם הכי הרבה צפיות מבין אלה ש"קריוקי" בשמם. מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
+                      </div>
+                    </div>
+
+                    <!-- Version with the singer -->
+                    <div class="source-box" id="source-singer">
+                      <div class="source-head">
+                        <span class="source-title"><svg class="icon"><use href="#i-mic"/></svg><span>גרסה עם זמר</span> <small id="singer-subtitle">(משמשת לתזמון המילים)</small></span>
+                        <span class="source-status" id="singer-status"></span>
+                      </div>
+                      <div class="source-tabs" role="tablist">
+                        <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                        <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                        <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
+                        <button type="button" class="source-tab" role="tab" data-pane="record" id="singer-record-tab"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה</span></button>
+                      </div>
+                      <div class="source-pane" data-pane="file">
+                        <label class="file-picker">
+                          <input type="file" id="singer-file" accept="audio/*">
+                          <svg class="icon"><use href="#i-upload"/></svg>
+                          <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                        </label>
+                      </div>
+                      <div class="source-pane" data-pane="link" hidden>
+                        <div class="input-group">
+                          <div class="input-with-icon">
+                            <svg class="icon"><use href="#i-link"/></svg>
+                            <input type="url" id="singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                          </div>
+                          <button type="button" class="btn btn-secondary" id="btn-singer-url">
+                            <svg class="icon"><use href="#i-download"/></svg>
+                            <span>הורד והמר ל-MP3</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="source-pane" data-pane="search" hidden>
+                        <div class="input-group">
+                          <input type="text" id="singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                          <button type="button" class="btn btn-ai" id="btn-ai-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
+                            <svg class="icon"><use href="#i-search"/></svg>
+                            <span>מצא את הקליפ המקורי</span>
+                          </button>
+                        </div>
+                        <small class="audio-option-help" id="ai-singer-hint">יש למלא שם שיר ושם אמן</small>
+                        <small class="audio-option-help">נבחר הסרטון של האמן עם הכי הרבה צפיות (לא קריוקי, לא קאבר ולא הופעה חיה). מילים שתכתוב כאן נוספות לחיפוש, וסרטונים שיש בשמם יועדפו. למשל: acoustic.</small>
+                      </div>
+                      <!-- Sing along with the karaoke version: the recording is timed on the karaoke's own timeline -->
+                      <div class="source-pane" data-pane="record" hidden>
+                        <small class="audio-option-help" id="record-hint">בחר קודם גרסת קריוקי.</small>
+                        <small class="audio-option-help">הקריוקי יושמע ואתה שר איתו. ההקלטה מתומללת ומשמשת לתזמון המילים, ולכן אין צורך להתאים אותה לגרסה אחרת. מומלץ להשתמש באוזניות, כדי שהמיקרופון לא יקלוט את הקריוקי.</small>
+                        <div class="record-mic">
+                          <label class="form-label" for="record-mic-select">מיקרופון</label>
+                          <select id="record-mic-select" class="form-select"></select>
+                          <div class="progress" id="record-level"><div class="progress-bar" id="record-level-bar"></div></div>
+                          <small class="derive-status" id="record-level-text"></small>
+                        </div>
+                        <div class="record-row">
+                          <button type="button" class="btn btn-secondary" id="btn-record" disabled>
+                            <svg class="icon" id="record-icon"><use href="#i-mic"/></svg>
+                            <span id="record-label">הקלט</span>
+                          </button>
+                          <button type="button" class="btn btn-secondary btn-sm" id="btn-record-undo" hidden title="שחזר את ההקלטה הקודמת לפני התיקון">
+                            <svg class="icon"><use href="#i-restart"/></svg>
+                            <span>בטל תיקון</span>
+                          </button>
+                          <small class="derive-status" id="record-status"></small>
+                        </div>
+                        <label class="record-trim" id="record-trim-row" hidden>
+                          <input type="checkbox" id="record-trim" checked>
+                          <span id="record-trim-label"></span>
+                        </label>
+                        <div class="record-preview-box" id="record-preview-box" hidden>
+                          <div class="record-preview-head">
+                            <span class="record-preview-title">האזנה להקלטה</span>
+                            <label class="record-mix-toggle">
+                              <input type="checkbox" id="record-preview-mix" checked>
+                              <span>השמע עם קריוקי</span>
+                            </label>
+                          </div>
+                          <audio id="record-preview" controls></audio>
+                          <audio id="record-preview-karaoke" hidden></audio>
+                        </div>
+                        <div class="record-slice-box" id="record-slice-box" hidden>
+                          <div class="record-slice-head">
+                            <span class="record-slice-title"><svg class="icon"><use href="#i-mic"/></svg><span>הקלטה מחדש של קטע</span></span>
+                            <small class="derive-status" id="record-slice-status"></small>
+                          </div>
+                          <div class="record-slice-track" id="record-slice-track" title="לחץ כדי לדלג לנקודה בשיר">
+                            <div class="record-slice-preroll" id="record-slice-preroll" hidden></div>
+                            <div class="record-slice-range" id="record-slice-range" hidden></div>
+                            <div class="record-slice-playhead" id="record-slice-playhead"></div>
+                          </div>
+                          <div class="record-slice-row">
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-start" title="קבע את תחילת הקטע להקלטה מחדש לפי מיקום הנגן">
+                              <svg class="icon"><use href="#i-timer"/></svg><span>קבע התחלה מכאן</span>
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-end" title="קבע את סוף הקטע (לא חובה — בלי סוף ההקלטה נמשכת עד עצירה)">
+                              <svg class="icon"><use href="#i-clock"/></svg><span>קבע סוף מכאן (לא חובה)</span>
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm" id="btn-slice-clear" hidden>
+                              <svg class="icon"><use href="#i-x"/></svg><span>נקה</span>
+                            </button>
+                            <button type="button" class="btn btn-primary btn-sm" id="btn-record-slice" disabled>
+                              <svg class="icon"><use href="#i-mic"/></svg><span id="record-slice-btn-label">הקלט קטע</span>
+                            </button>
+                          </div>
+                          <small class="audio-option-help">עצור את הנגן רגע לפני הקטע שרוצים לתקן ולחץ "קבע התחלה". לפני תחילת ההקלטה יושמע הקריוקי בלבד ל-4 שניות כהקדמה.</small>
+                        </div>
+                      </div>
+
+                      <!-- Singer-only mode: the karaoke version is made from this recording -->
+                      <div class="derive-box" id="derive-box" hidden>
+                        <div class="derive-row">
+                          <div class="derive-text">
+                            <strong><svg class="icon"><use href="#i-scissors"/></svg><span>גרסת הקריוקי</span></strong>
+                            <small id="derive-hint">האפליקציה מסירה את השירה מההקלטה ושומרת את מה שנשאר. זה לוקח כדקה-שתיים (בפעם הראשונה גם הורדה חד-פעמית של כ-330MB).</small>
+                          </div>
+                          <button type="button" class="btn btn-secondary btn-sm" id="btn-derive-karaoke">
+                            <svg class="icon"><use href="#i-scissors"/></svg>
+                            <span>הסר שירה</span>
+                          </button>
+                        </div>
+                        <div class="progress" id="derive-progress" hidden><div class="progress-bar" id="derive-progress-bar"></div></div>
+                        <small class="derive-status" id="derive-status"></small>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Drawer Pane: Lyrics -->
+                <div class="studio-drawer-pane studio-drawer-pane-lyrics" id="drawer-pane-lyrics" data-drawer-pane="lyrics" hidden>
+                  <div class="drawer-pane-toolbar">
+                    <span class="chip" id="verse-count-badge">זוהו 0 בתים</span>
+                    <div class="ai-lyrics-wrap">
+                      <small id="ai-lyrics-hint">יש למלא שם שיר ואמן</small>
+                      <button type="button" class="btn btn-sm btn-ai" id="btn-ai-lyrics" disabled title="חיפוש מילים באמצעות בינה מלאכותית">
+                        <svg class="icon"><use href="#i-sparkles"/></svg>
+                        <span>מצא מילים</span>
+                        <span class="ai-badge">AI</span>
+                      </button>
+                    </div>
+                  </div>
+                  <textarea id="song-raw-lyrics" class="form-textarea drawer-lyrics-textarea" dir="auto" aria-label="מילות השיר" placeholder="הדבק כאן את מילות השיר. שורה ריקה מפרידה בין בתים.
 
 ארצנו הקטנטונת, ארצנו היפה
 מולדת בלי כותונת, מולדת יחפה
 
 קבליני אל שירייך, כלה יפהפיה
 פתחי לי שערייך, אבוא בם אודה יה"></textarea>
-            <div class="field-footer">
-              <span class="chip" id="verse-count-badge">זוהו 0 בתים</span>
-              <span>שורה ריקה = בית חדש. עריכה שומרת את התזמון של בתים שלא השתנו.</span>
-            </div>
-          </div>
-
-          <div class="divider"></div>
-
-          <!-- The song's look: background of its slides and video -->
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step">4</span>
-              <h2 class="panel-title">עיצוב השיר</h2>
-              <span class="form-hint">מצגת וסרטון</span>
-            </div>
-          </div>
-
-          <div class="theme-options" id="theme-options" role="radiogroup" aria-label="עיצוב השיר">
-            <label class="theme-card">
-              <input type="radio" name="song-theme" value="blank" checked>
-              <span class="theme-swatch theme-blank"></span>
-              <span class="theme-name">חלק</span>
-              <small>צבע רקע אחיד</small>
-            </label>
-            <label class="theme-card">
-              <input type="radio" name="song-theme" value="aurora">
-              <span class="theme-swatch theme-aurora"></span>
-              <span class="theme-name">Aurora Glow</span>
-              <small>זוהר צבעוני בפינות</small>
-            </label>
-            <label class="theme-card">
-              <input type="radio" name="song-theme" value="spotlight">
-              <span class="theme-swatch theme-spotlight"></span>
-              <span class="theme-name">Spotlight Stage</span>
-              <small>זרקור על במה חשוכה</small>
-            </label>
-            <label class="theme-card" id="theme-card-ai">
-              <input type="radio" name="song-theme" value="ai">
-              <span class="theme-swatch theme-ai">
-                <svg class="icon" id="theme-ai-icon"><use href="#i-sparkles"/></svg>
-                <span class="ai-spinner-inline theme-ai-spinner" id="theme-ai-spinner" hidden aria-hidden="true"></span>
-              </span>
-              <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
-              <small id="theme-ai-subtitle">תמונה שנוצרת לפי השיר</small>
-            </label>
-          </div>
-
-          <!-- Colors: which ones matter depends on the chosen theme -->
-          <div class="color-settings" id="color-settings">
-            <label class="color-field" data-themes="blank aurora spotlight">
-              <input type="color" id="song-bg-color" value="#0b1120">
-              <span id="song-bg-color-label">צבע רקע</span>
-            </label>
-            <label class="color-field color-field-range" data-themes="spotlight">
-              <span>בהירות הבמה</span>
-              <input type="range" id="song-stage-brightness" class="range" min="0" max="200" step="5" value="45">
-              <output id="song-stage-brightness-value">45%</output>
-            </label>
-            <label class="color-field" data-themes="spotlight">
-              <input type="color" id="song-light-color" value="#38bdf8">
-              <span>צבע האור</span>
-            </label>
-            <label class="color-field" data-themes="blank aurora spotlight ai">
-              <input type="color" id="song-text-color" value="#1e293b">
-              <span>צבע מילים</span>
-            </label>
-            <label class="color-field" data-themes="aurora">
-              <input type="color" id="song-glow-color" value="#38bdf8">
-              <span>צבע הזוהר</span>
-            </label>
-            <label class="color-field" data-themes="blank aurora spotlight ai">
-              <input type="color" id="song-title-color" value="#38bdf8">
-              <span>צבע כותרת</span>
-            </label>
-            <label class="color-field" data-themes="blank aurora spotlight ai">
-              <input type="checkbox" id="song-text-bg-on">
-              <input type="color" id="song-text-bg-color" value="#000000" disabled>
-              <span>רקע לטקסט (שקוף כברירת מחדל)</span>
-            </label>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-colors" hidden>
-              <svg class="icon"><use href="#i-restart"/></svg>
-              <span>ברירת מחדל</span>
-            </button>
-            <small id="color-settings-hint"></small>
-          </div>
-
-          <div class="ai-background-status" id="ai-background-status" hidden>
-            <span class="ai-spinner-inline" aria-hidden="true"></span>
-            <span>יוצר רקע מותאם למילים ברקע...</span>
-          </div>
-
-          <div class="ai-background-box" id="ai-background-box" hidden>
-            <div class="input-group">
-              <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
-              <button type="button" class="btn btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
-                <svg class="icon" id="btn-ai-background-icon"><use href="#i-sparkles"/></svg>
-                <span class="ai-spinner-inline" id="btn-ai-background-spinner" hidden aria-hidden="true"></span>
-                <span id="btn-ai-background-text">צור רקע</span>
-                <span class="ai-badge">AI</span>
-              </button>
-            </div>
-            <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
-            <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר אוטומטית עם השיר.</small>
-            <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
-            <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
-          </div>
-          </div>
-
-          <div class="divider"></div>
-
-          <!-- Audience questions ("hidot") attached to this song -->
-          <div class="studio-hidot-section" id="studio-hidot-section">
-            <div class="panel-header">
-              <div class="panel-heading">
-                <span class="step" id="hidot-step-num">5</span>
-                <h2 class="panel-title">חידות לקהל</h2>
-                <span class="chip" id="hidot-count-badge">0 חידות</span>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-add-hida">
-                <svg class="icon"><use href="#i-plus"/></svg>
-                <span>הוסף חידה</span>
-              </button>
-            </div>
-            <small class="audio-option-help">כל חידה מוצגת כשתי שקופיות (שאלה ואז תשובה) לפני השיר בהופעה. אפשר להוסיף מספר חידות קלות וקשות ולצרף תמונה בהעלאה, גרירה או הדבקה (Ctrl+V).</small>
-            <div id="studio-hidot-list" class="hidot-editor-list"></div>
-          </div>
-
-          <!-- Hidden audio element for timing -->
-          <audio id="studio-audio" preload="auto"></audio>
-        </div>
-
-        <!-- Simplified right panel when editing an imported karaoke video song -->
-        <div class="panel studio-video-panel" id="studio-video-panel" hidden>
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step"><svg class="icon"><use href="#i-video"/></svg></span>
-              <h2 class="panel-title">סרטון קריוקי מיובא</h2>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-video-to-convert" title="הפוך לגרסה של האפליקציה עם מילים ותזמון">
-              <svg class="icon"><use href="#i-sync"/></svg>
-              <span>המר לגרסה עם מילים</span>
-            </button>
-          </div>
-          <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך כאן את שם השיר, האמן והחידות לקהל.</p>
-          <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
-
-          <!-- Pitch shift (key transposition) for imported karaoke video -->
-          <div class="audio-tools-bar" id="video-pitch-box">
-            <div class="audio-tools-row">
-              <div class="audio-tools-group">
-                <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב. השינוי חל גם בהופעה, במצגת ובייצוא וידאו.">
-                  <svg class="icon"><use href="#i-music"/></svg>
-                  <span>טון הקריוקי:</span>
-                </span>
-                <div class="pitch-seg" role="group" aria-label="שינוי טון סרטון הקריוקי">
-                  <button type="button" class="pitch-seg-btn" id="btn-video-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
-                    <svg class="icon"><use href="#i-minus"/></svg>
-                  </button>
-                  <span class="pitch-seg-val" id="video-pitch-value" dir="ltr">מקורי</span>
-                  <button type="button" class="pitch-seg-btn" id="btn-video-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
-                    <svg class="icon"><use href="#i-plus"/></svg>
-                  </button>
+                  <small class="audio-option-help">שורה ריקה = בית חדש. עריכה שומרת את התזמון של בתים שלא השתנו.</small>
                 </div>
-                <span class="pitch-busy" id="video-pitch-busy" hidden aria-live="polite">
-                  <span class="ai-spinner-inline" aria-hidden="true"></span>
-                  <span>מעבד...</span>
-                </span>
-                <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-video-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
-                  <svg class="icon"><use href="#i-restart"/></svg>
+
+                <!-- Drawer Pane: Theme / Stage Design -->
+                <div class="studio-drawer-pane" id="drawer-pane-theme" data-drawer-pane="theme" hidden>
+                  <div class="theme-options" id="theme-options" role="radiogroup" aria-label="עיצוב השיר">
+                    <label class="theme-card">
+                      <input type="radio" name="song-theme" value="blank" checked>
+                      <span class="theme-swatch theme-blank"></span>
+                      <span class="theme-name">חלק</span>
+                      <small>צבע רקע אחיד</small>
+                    </label>
+                    <label class="theme-card">
+                      <input type="radio" name="song-theme" value="aurora">
+                      <span class="theme-swatch theme-aurora"></span>
+                      <span class="theme-name">Aurora Glow</span>
+                      <small>זוהר צבעוני בפינות</small>
+                    </label>
+                    <label class="theme-card">
+                      <input type="radio" name="song-theme" value="spotlight">
+                      <span class="theme-swatch theme-spotlight"></span>
+                      <span class="theme-name">Spotlight Stage</span>
+                      <small>זרקור על במה חשוכה</small>
+                    </label>
+                    <label class="theme-card" id="theme-card-ai">
+                      <input type="radio" name="song-theme" value="ai">
+                      <span class="theme-swatch theme-ai">
+                        <svg class="icon" id="theme-ai-icon"><use href="#i-sparkles"/></svg>
+                        <span class="ai-spinner-inline theme-ai-spinner" id="theme-ai-spinner" hidden aria-hidden="true"></span>
+                      </span>
+                      <span class="theme-name">רקע מותאם <span class="ai-badge">AI</span></span>
+                      <small id="theme-ai-subtitle">תמונה שנוצרת לפי השיר</small>
+                    </label>
+                  </div>
+
+                  <!-- Colors: which ones matter depends on the chosen theme -->
+                  <div class="color-settings" id="color-settings">
+                    <label class="color-field" data-themes="blank aurora spotlight">
+                      <input type="color" id="song-bg-color" value="#0b1120">
+                      <span id="song-bg-color-label">צבע רקע</span>
+                    </label>
+                    <label class="color-field color-field-range" data-themes="spotlight">
+                      <span>בהירות הבמה</span>
+                      <input type="range" id="song-stage-brightness" class="range" min="0" max="200" step="5" value="45">
+                      <output id="song-stage-brightness-value">45%</output>
+                    </label>
+                    <label class="color-field" data-themes="spotlight">
+                      <input type="color" id="song-light-color" value="#38bdf8">
+                      <span>צבע האור</span>
+                    </label>
+                    <label class="color-field" data-themes="blank aurora spotlight ai">
+                      <input type="color" id="song-text-color" value="#1e293b">
+                      <span>צבע מילים</span>
+                    </label>
+                    <label class="color-field" data-themes="aurora">
+                      <input type="color" id="song-glow-color" value="#38bdf8">
+                      <span>צבע הזוהר</span>
+                    </label>
+                    <label class="color-field" data-themes="blank aurora spotlight ai">
+                      <input type="color" id="song-title-color" value="#38bdf8">
+                      <span>צבע כותרת</span>
+                    </label>
+                    <label class="color-field" data-themes="blank aurora spotlight ai">
+                      <input type="checkbox" id="song-text-bg-on">
+                      <input type="color" id="song-text-bg-color" value="#000000" disabled>
+                      <span>רקע לטקסט (שקוף כברירת מחדל)</span>
+                    </label>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-colors" hidden>
+                      <svg class="icon"><use href="#i-restart"/></svg>
+                      <span>ברירת מחדל</span>
+                    </button>
+                    <small id="color-settings-hint"></small>
+                  </div>
+
+                  <div class="ai-background-status" id="ai-background-status" hidden>
+                    <span class="ai-spinner-inline" aria-hidden="true"></span>
+                    <span>יוצר רקע מותאם למילים ברקע...</span>
+                  </div>
+
+                  <div class="ai-background-box" id="ai-background-box" hidden>
+                    <div class="input-group">
+                      <input type="text" id="theme-prompt" class="form-input" placeholder="הנחיות נוספות לתמונה (לא חובה), למשל: חוף ים בשקיעה">
+                      <button type="button" class="btn btn-ai" id="btn-ai-background" disabled title="יצירת רקע באמצעות בינה מלאכותית">
+                        <svg class="icon" id="btn-ai-background-icon"><use href="#i-sparkles"/></svg>
+                        <span class="ai-spinner-inline" id="btn-ai-background-spinner" hidden aria-hidden="true"></span>
+                        <span id="btn-ai-background-text">צור רקע</span>
+                        <span class="ai-badge">AI</span>
+                      </button>
+                    </div>
+                    <small class="audio-option-help" id="ai-background-hint">יש למלא שם שיר ומילים</small>
+                    <small class="audio-option-help">הבינה המלאכותית מקבלת את שם השיר, האמן והמילים, ויוצרת תמונה עם מרכז רגוע שמנוגד לצבע המילים. הרקע נשמר אוטומטית עם השיר.</small>
+                    <small class="audio-option-help ai-background-warning" id="ai-background-warning" hidden></small>
+                    <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
+                  </div>
+                </div>
+
+                <!-- Drawer Pane: Audio Tools (Pitch & Manual Cut) -->
+                <div class="studio-drawer-pane" id="drawer-pane-tools" data-drawer-pane="tools" hidden>
+                  <div class="audio-tools-bar studio-drawer-tools" id="audio-tools-bar" hidden>
+                    <div class="audio-tools-row studio-drawer-tools-col">
+                      <!-- Pitch shift (key transposition) for the karaoke version -->
+                      <div class="audio-tools-group studio-tool-card" id="pitch-box">
+                        <div class="studio-tool-head">
+                          <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב או את תזמון המילים.">
+                            <svg class="icon"><use href="#i-music"/></svg>
+                            <span>שינוי טון הקריוקי</span>
+                          </span>
+                          <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
+                            <svg class="icon"><use href="#i-restart"/></svg>
+                          </button>
+                        </div>
+                        <div class="studio-tool-controls">
+                          <div class="pitch-seg" role="group" aria-label="שינוי טון הקריוקי">
+                            <button type="button" class="pitch-seg-btn" id="btn-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
+                              <svg class="icon"><use href="#i-minus"/></svg>
+                            </button>
+                            <span class="pitch-seg-val" id="pitch-value" dir="ltr">מקורי</span>
+                            <button type="button" class="pitch-seg-btn" id="btn-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
+                              <svg class="icon"><use href="#i-plus"/></svg>
+                            </button>
+                          </div>
+                          <span class="pitch-busy" id="pitch-busy" hidden aria-live="polite">
+                            <span class="ai-spinner-inline" aria-hidden="true"></span>
+                            <span>מעבד...</span>
+                          </span>
+                        </div>
+                        <small class="audio-option-help">חצאי טון (±6) בלי לשנות קצב או תזמון מילים.</small>
+                        <small class="audio-tools-note derive-status" id="pitch-status" hidden></small>
+                      </div>
+
+                      <!-- Manual start/end audio cut -->
+                      <div class="audio-tools-group studio-tool-card" id="cut-box">
+                        <div class="studio-tool-head">
+                          <span class="audio-tools-label" id="cut-hint" title="עצור את הנגן במקום הרצוי ולחץ, ואז לחץ &quot;החל חיתוך&quot;. זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.">
+                            <svg class="icon"><use href="#i-scissors"/></svg>
+                            <span>חיתוך התחלה / סוף</span>
+                          </span>
+                        </div>
+                        <div class="studio-tool-controls">
+                          <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">התחלה עד כאן</button>
+                          <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">סוף מכאן</button>
+                        </div>
+                        <small class="audio-option-help">מקם את הסמן על ציר הזמן ולחץ כדי לחתוך התחלה או סוף. הגרסה המלאה נשמרת בגיבוי.</small>
+
+                        <!-- Shown only while a start/end cut is pending application -->
+                        <div class="audio-tools-sub cut-pending" id="cut-pending" hidden>
+                          <div class="cut-track" id="cut-track"><div class="cut-keep" id="cut-keep"></div></div>
+                          <div class="cut-pending-row">
+                            <small class="derive-status" id="cut-status"></small>
+                            <div class="cut-pending-actions">
+                              <button type="button" class="btn btn-primary btn-xs" id="btn-cut-apply">
+                                <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
+                              </button>
+                              <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-clear">
+                                <svg class="icon"><use href="#i-x"/></svg><span>בטל</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <small class="audio-tools-note derive-status" id="cut-warn" hidden></small>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="drawer-tools-empty" id="drawer-tools-empty">
+                    טען קובץ שמע במגירת "שמע" כדי לשנות טון או לחתוך התחלה וסוף.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Drawer Pane: Audience Questions ("hidot") — works for both regular and imported video songs -->
+              <div class="studio-drawer-pane" id="drawer-pane-hidot" data-drawer-pane="hidot" hidden>
+                <div class="studio-hidot-section" id="studio-hidot-section">
+                  <div class="drawer-pane-toolbar">
+                    <span class="chip" id="hidot-count-badge">0 חידות</span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-add-hida">
+                      <svg class="icon"><use href="#i-plus"/></svg>
+                      <span>הוסף חידה</span>
+                    </button>
+                  </div>
+                  <small class="audio-option-help">כל חידה מוצגת כשתי שקופיות (שאלה ואז תשובה) לפני השיר בהופעה. אפשר לצרף תמונה בהעלאה, גרירה או הדבקה (Ctrl+V).</small>
+                  <div id="studio-hidot-list" class="hidot-editor-list"></div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- CENTER HERO STAGE AREA -->
+          <div class="studio-hero-area">
+            <!-- Simplified hero when editing an imported karaoke video song -->
+            <div class="panel studio-video-panel" id="studio-video-panel" hidden>
+              <div class="panel-header">
+                <div class="panel-heading">
+                  <span class="step"><svg class="icon"><use href="#i-video"/></svg></span>
+                  <h2 class="panel-title">סרטון קריוקי מיובא</h2>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-video-to-convert" title="הפוך לגרסה של האפליקציה עם מילים ותזמון">
+                  <svg class="icon"><use href="#i-sync"/></svg>
+                  <span>המר לגרסה עם מילים</span>
                 </button>
               </div>
-              <small class="audio-tools-inline-hint">חצאי טון (±6), חל גם בהופעה ובייצוא</small>
+              <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך את שם השיר, האמן, הטון והחידות לקהל.</p>
+              <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
+
+              <!-- Pitch shift (key transposition) for imported karaoke video -->
+              <div class="audio-tools-bar" id="video-pitch-box">
+                <div class="audio-tools-row">
+                  <div class="audio-tools-group">
+                    <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב. השינוי חל גם בהופעה, במצגת ובייצוא וידאו.">
+                      <svg class="icon"><use href="#i-music"/></svg>
+                      <span>טון הקריוקי:</span>
+                    </span>
+                    <div class="pitch-seg" role="group" aria-label="שינוי טון סרטון הקריוקי">
+                      <button type="button" class="pitch-seg-btn" id="btn-video-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
+                        <svg class="icon"><use href="#i-minus"/></svg>
+                      </button>
+                      <span class="pitch-seg-val" id="video-pitch-value" dir="ltr">מקורי</span>
+                      <button type="button" class="pitch-seg-btn" id="btn-video-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
+                        <svg class="icon"><use href="#i-plus"/></svg>
+                      </button>
+                    </div>
+                    <span class="pitch-busy" id="video-pitch-busy" hidden aria-live="polite">
+                      <span class="ai-spinner-inline" aria-hidden="true"></span>
+                      <span>מעבד...</span>
+                    </span>
+                    <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-video-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
+                      <svg class="icon"><use href="#i-restart"/></svg>
+                    </button>
+                  </div>
+                  <small class="audio-tools-inline-hint">חצאי טון (±6), חל גם בהופעה ובייצוא</small>
+                </div>
+                <small class="audio-tools-note derive-status" id="video-pitch-status" hidden></small>
+              </div>
             </div>
-            <small class="audio-tools-note derive-status" id="video-pitch-status" hidden></small>
+
+            <!-- Regular Song Hero Stage + Contextual Status Banners -->
+            <div class="studio-stage-workspace" id="studio-stage-workspace">
+              <div class="studio-banners-stack">
+                <!-- Unified Automatic Timing & Timing-Version Bar above the stage -->
+                <div class="studio-timing-bar" id="studio-timing-bar">
+                  <div class="daw-ai-timing-wrap">
+                    <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
+                      <svg class="icon"><use href="#i-sparkles"/></svg>
+                      <span>תזמון מילים אוטומטי</span>
+                    </button>
+                    <small class="ai-timing-hint daw-ai-hint" id="ai-timing-hint"></small>
+                  </div>
+
+                  <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
+                  <div class="timing-source-bar" id="timing-source-bar" hidden>
+                    <span class="timing-source-label">גרסת תזמון:</span>
+                    <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
+                      <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
+                      <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+                    </div>
+                    <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
+                    <small class="timing-source-note" id="timing-source-note"></small>
+                  </div>
+
+                  <!-- Shown while timing controls are locked until automatic timing runs -->
+                  <div class="timing-lock-banner" id="timing-lock-banner" hidden>
+                    <span>לחץ על "תזמון מילים אוטומטי" כדי לסנכרן את השיר</span>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
+                  </div>
+                </div>
+
+                <!-- The transcript heard words that differ from the lyrics -->
+                <div class="transcript-banner" id="transcript-banner" hidden>
+                  <p id="transcript-banner-text"></p>
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-banner-review">בדיקת התמלול</button>
+                </div>
+
+                <!-- Partially broken timing warning -->
+                <div class="studio-timing-error" id="studio-timing-error" role="alert" hidden></div>
+              </div>
+
+              <!-- HERO 16:9 Live Stage Preview -->
+              <div class="studio-hero-stage-wrap">
+                <div class="stage-preview studio-hero-stage" id="stage-preview-box">
+                  <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
+                  <div class="stage-preview-lyrics" id="stage-preview-text">המילים יופיעו כאן בזמן אמת...</div>
+                  <div class="stage-preview-next" id="stage-preview-next"></div>
+                  <div class="stage-preview-bg-loading" id="stage-preview-bg-loading" hidden>
+                    <span class="ai-spinner-inline" aria-hidden="true"></span>
+                    <span>יוצר רקע...</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Timing & live preview -->
-        <div class="panel studio-right" id="studio-right-panel">
-          <div class="panel-header">
-            <div class="panel-heading">
-              <span class="step">6</span>
-              <h2 class="panel-title">תזמון ותצוגה מקדימה</h2>
-            </div>
+        <!-- FULL-WIDTH BOTTOM DAW TIMELINE DOCK -->
+        <div class="studio-daw-dock" id="studio-right-panel">
+          <!-- Row A: Focused Verse & Clickable Word Chips Strip -->
+          <div class="daw-word-strip" id="timeline-word-strip" aria-label="מילות הבית הפעיל">
+            <!-- Dynamically rendered -->
+          </div>
 
-            <!-- Automatic timing of the words, from the version with the singer -->
-            <div class="ai-timing-wrap">
-              <button type="button" class="btn btn-sm btn-ai" id="btn-ai-timing" title="תמלול גרסת הזמר ותזמון כל מילה בשיר">
-                <svg class="icon"><use href="#i-sparkles"/></svg>
-                <span>תזמון מילים אוטומטי</span>
-              </button>
-              <small class="ai-timing-hint" id="ai-timing-hint"></small>
-              <button type="button" class="btn btn-sm" id="btn-review-transcript" hidden title="השוואת מה שהתמלול שמע למילים שכתבת, ותיקון מילים בלי לשנות את הזמנים">
-                <svg class="icon"><use href="#i-check"/></svg>
-                <span>בדיקת תמלול</span>
-              </button>
-              <button type="button" class="btn btn-sm" id="btn-review-alignment" hidden title="בדיקת איכות ההתאמה הישירה מילה אחר מילה והשוואה מול התמלול">
-                <svg class="icon"><use href="#i-check"/></svg>
-                <span>בדיקת התאמה אוטומטית</span>
-              </button>
+          <!-- Row B: Visual Timeline (Ruler + Draggable Colored Verse Blocks + Waveform + Playhead) -->
+          <div class="daw-timeline-viewport" id="timeline-viewport" dir="ltr">
+            <div class="daw-timeline-track-content" id="timeline-track-content">
+              <div class="daw-ruler" id="timeline-ruler" title="לחץ או גרור לניווט בשיר"></div>
+              <div class="daw-verses-lane" id="verses-list" aria-label="בתים על ציר הזמן"></div>
+              <div class="daw-wave-lane" id="timeline-wave-lane" title="לחץ או גרור לניווט בשיר">
+                <canvas id="timeline-waveform-canvas"></canvas>
+                <div class="daw-cut-mask daw-cut-mask-start" id="timeline-cut-mask-start" hidden></div>
+                <div class="daw-cut-mask daw-cut-mask-end" id="timeline-cut-mask-end" hidden></div>
+              </div>
+              <div class="daw-playhead" id="timeline-playhead" aria-hidden="true">
+                <div class="daw-playhead-cap"></div>
+              </div>
+              <div class="daw-drag-tooltip" id="timeline-drag-tooltip" hidden></div>
             </div>
           </div>
 
-          <!-- Shown while the panel is locked until the automatic timing has run -->
-          <div class="timing-lock-banner" id="timing-lock-banner" hidden>
-            <span>קודם לחץ על "תזמון מילים אוטומטי"</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-timing-unlock">תזמון ידני</button>
-          </div>
-
-          <!-- Switch between Forced Alignment and Scribe v2 timings when both ran -->
-          <div class="timing-source-bar" id="timing-source-bar" hidden>
-            <span class="timing-source-label">גרסת תזמון:</span>
-            <div class="timing-source-group" role="group" aria-label="בחירת גרסת תזמון">
-              <button type="button" class="timing-source-btn" id="btn-source-forced" data-timing-source="forced_alignment" aria-pressed="false">התאמה ישירה</button>
-              <button type="button" class="timing-source-btn" id="btn-source-scribe" data-timing-source="scribe" aria-pressed="false">תמלול (Scribe)</button>
+          <!-- Row C: Slim Bottom Transport Bar -->
+          <div class="daw-transport">
+            <div class="daw-transport-group daw-transport-secondary">
+              <button class="tap-button daw-tap-btn" id="btn-tap-sync" title="תזמון ידני בלחיצה בזמן הנגינה">
+                <svg class="icon"><use href="#i-zap"/></svg>
+                <span>סמן תחילת מילה</span>
+              </button>
             </div>
-            <span class="timing-quality-pill" id="timing-quality-pill" hidden></span>
-            <small class="timing-source-note" id="timing-source-note"></small>
-          </div>
 
-          <!-- The transcript heard words that differ from the lyrics -->
-          <div class="transcript-banner" id="transcript-banner" hidden>
-            <p id="transcript-banner-text"></p>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-banner-review">בדיקת התמלול</button>
-          </div>
-
-          <!-- Transport -->
-          <div class="transport">
-            <div class="transport-row">
-              <button class="icon-btn icon-btn-lg icon-btn-dark" id="btn-play-pause" title="נגן / השהה">
+            <div class="daw-transport-group daw-transport-playback">
+              <button class="icon-btn icon-btn-lg icon-btn-dark daw-play-btn" id="btn-play-pause" title="נגן / השהה (רווח)">
                 <svg class="icon" id="play-icon"><use href="#i-play"/></svg>
                 <span class="sr-only" id="play-text">נגן</span>
               </button>
-              <button class="icon-btn" id="btn-stop" title="חזרה להתחלה">
+              <button class="icon-btn icon-btn-sm" id="btn-stop" title="חזרה להתחלה">
                 <svg class="icon"><use href="#i-restart"/></svg>
               </button>
-              <input type="range" id="audio-scrubber" class="range" min="0" max="100" value="0" step="0.1" aria-label="מיקום בשיר">
-              <div class="time-display" id="audio-time-display">00:00.0 / 00:00.0</div>
+              <div class="time-display" id="audio-time-display" dir="ltr">00:00.0 / 00:00.0</div>
               <div class="playback-speed" id="studio-speed" role="group" aria-label="מהירות השמעה" title="מהירות השמעה">
+                <span class="daw-speed-icon" aria-hidden="true"><svg class="icon"><use href="#i-gauge"/></svg></span>
                 <button type="button" class="speed-btn active" data-speed="1" aria-pressed="true">1×</button>
                 <button type="button" class="speed-btn" data-speed="1.5" aria-pressed="false">1.5×</button>
                 <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
               </div>
+              <input type="range" id="audio-scrubber" class="sr-only" min="0" max="100" value="0" step="0.1" aria-label="מיקום בשיר">
             </div>
 
-            <button class="tap-button" id="btn-tap-sync">
-              <svg class="icon"><use href="#i-zap"/></svg>
-              <span>סמן תחילת מילה</span>
-              <kbd>רווח</kbd>
-            </button>
-          </div>
-
-          <!-- Compact audio tools strip: karaoke pitch shift + start/end audio cut -->
-          <div class="audio-tools-bar" id="audio-tools-bar" hidden>
-            <div class="audio-tools-row">
-              <!-- Pitch shift (key transposition) for the karaoke version (two-versions & vocal-removed singer-only) -->
-              <div class="audio-tools-group" id="pitch-box">
-                <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) בלי לשנות את הקצב או את תזמון המילים.">
-                  <svg class="icon"><use href="#i-music"/></svg>
-                  <span>טון:</span>
-                </span>
-                <div class="pitch-seg" role="group" aria-label="שינוי טון הקריוקי">
-                  <button type="button" class="pitch-seg-btn" id="btn-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
-                    <svg class="icon"><use href="#i-minus"/></svg>
-                  </button>
-                  <span class="pitch-seg-val" id="pitch-value" dir="ltr">מקורי</span>
-                  <button type="button" class="pitch-seg-btn" id="btn-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
-                    <svg class="icon"><use href="#i-plus"/></svg>
-                  </button>
-                </div>
-                <span class="pitch-busy" id="pitch-busy" hidden aria-live="polite">
-                  <span class="ai-spinner-inline" aria-hidden="true"></span>
-                  <span>מעבד...</span>
-                </span>
-                <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-pitch-reset" title="איפוס למקורי" aria-label="איפוס למקורי" hidden>
-                  <svg class="icon"><use href="#i-restart"/></svg>
+            <div class="daw-transport-group daw-transport-actions">
+              <div class="daw-zoom-group" role="group" aria-label="זום ציר זמן" title="זום ציר זמן (Ctrl + גלגלת)">
+                <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-out" title="הקטן ציר זמן">
+                  <svg class="icon"><use href="#i-zoom-out"/></svg>
+                </button>
+                <span class="daw-zoom-val" id="timeline-zoom-label" dir="ltr">100%</span>
+                <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-in" title="הגדל ציר זמן">
+                  <svg class="icon"><use href="#i-zoom-in"/></svg>
                 </button>
               </div>
-
-              <span class="audio-tools-sep" aria-hidden="true"></span>
-
-              <!-- Cutting the start and/or the end off the song's audio (applied on demand or explicit save, never mid-autosave) -->
-              <div class="audio-tools-group" id="cut-box">
-                <span class="audio-tools-label" id="cut-hint" title="עצור את הנגן במקום הרצוי ולחץ, ואז לחץ &quot;החל חיתוך&quot;. זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.">
-                  <svg class="icon"><use href="#i-scissors"/></svg>
-                  <span>חיתוך:</span>
-                </span>
-                <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">התחלה עד כאן</button>
-                <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">סוף מכאן</button>
-              </div>
-            </div>
-
-            <!-- Shown only while a start/end cut is pending application -->
-            <div class="audio-tools-sub cut-pending" id="cut-pending" hidden>
-              <div class="cut-track" id="cut-track"><div class="cut-keep" id="cut-keep"></div></div>
-              <div class="cut-pending-row">
-                <small class="derive-status" id="cut-status"></small>
-                <div class="cut-pending-actions">
-                  <button type="button" class="btn btn-primary btn-xs" id="btn-cut-apply">
-                    <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-clear">
-                    <svg class="icon"><use href="#i-x"/></svg><span>בטל</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <small class="audio-tools-note derive-status" id="cut-warn" hidden></small>
-            <small class="audio-tools-note derive-status" id="pitch-status" hidden></small>
-          </div>
-
-          <!-- Live Stage Mini-Preview -->
-          <div class="studio-preview-wrap">
-            <div class="section-label">תצוגה מקדימה</div>
-            <div class="stage-preview" id="stage-preview-box">
-              <div class="stage-preview-title" id="stage-preview-title">שם השיר יופיע כאן</div>
-              <div class="stage-preview-lyrics" id="stage-preview-text">המילים יופיעו כאן בזמן אמת...</div>
-              <div class="stage-preview-next" id="stage-preview-next"></div>
-              <div class="stage-preview-bg-loading" id="stage-preview-bg-loading" hidden>
-                <span class="ai-spinner-inline" aria-hidden="true"></span>
-                <span>יוצר רקע...</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Verses & timings -->
-          <div class="studio-verses-wrap">
-            <div class="list-header">
-              <span class="section-label">בתים ותזמונים</span>
-              <button class="btn btn-ghost btn-sm" id="btn-clear-timings">
-                <svg class="icon"><use href="#i-eraser"/></svg>
-                <span>נקה תזמונים</span>
-              </button>
-            </div>
-            <div class="studio-timing-error" id="studio-timing-error" role="alert" hidden></div>
-            <div id="verses-list" class="list">
-              <!-- Dynamically populated -->
             </div>
           </div>
         </div>
+
+        <!-- Hidden audio element for timing -->
+        <audio id="studio-audio" preload="auto"></audio>
       </div>
     </section>
 

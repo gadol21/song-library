@@ -6,9 +6,10 @@ import { setupPlaybackSpeed } from "./playback-speed.ts";
 import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
+import { setDrawerLayoutListener, setupStudioDrawer } from "./studio-drawer.ts";
 import { flushPendingPitch, setupAudioPitch } from "./studio-pitch.ts";
 import { isRecording, setupSingerRecording } from "./studio-recording.ts";
-import { startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
+import { refitStagePreview, startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { setupStudioHidot } from "./studio-hidot.ts";
 import { recordStudioChange, setupStudioHistory, syncStudioHistoryPresent } from "./studio-history.ts";
 import {
@@ -21,7 +22,8 @@ import {
   setupVideoSongStudioConvert,
   updateStudioDeleteUi,
 } from "./studio-song.ts";
-import { renderVersesList } from "./studio-verses.ts";
+import { renderVersesList, setupStudioTimeline, updateTimelinePlayhead } from "./studio-verses.ts";
+import { drawWaveform, setupStudioWaveform } from "./studio-waveform.ts";
 import { flushStudioSessionTelemetry, noteManualVerseEdit, noteManualWordEdit, noteVerseCleared } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import { scheduleVerseSync } from "./verse-sync.ts";
@@ -31,7 +33,7 @@ import { round2 } from "./format.ts";
 import { isVerseTimed } from "./verses.ts";
 import type { Verse } from "./types.ts";
 
-// The studio tab: playing the song while the verses are timed by tapping.
+// The studio tab: playing the song while the verses are timed by tapping or dragging on the DAW timeline.
 
 export function setupStudio(): void {
   const audio = $("studio-audio");
@@ -48,11 +50,21 @@ export function setupStudio(): void {
   });
   for (const id of ["song-title", "song-artist", "theme-prompt"] as const) {
     $(id).addEventListener("input", () => {
+      if (id === "song-title" || id === "song-artist") {
+        updateLivePreview(audio.currentTime);
+      }
       recordStudioChange(id);
       scheduleSongSave();
     });
   }
 
+  setupStudioDrawer();
+  setupStudioWaveform();
+  setupStudioTimeline();
+  setDrawerLayoutListener(() => {
+    refitStagePreview();
+    drawWaveform(true);
+  });
   setupAudioSources();
   setupSingerRecording();
   setupAudioCut();
@@ -80,35 +92,55 @@ export function setupStudio(): void {
     $("btn-stop").blur();
     audio.pause();
     audio.currentTime = 0;
+    updateLivePreview(0);
   });
 
-  // Tap-to-Sync: Big Button Click
+  // Tap-to-Sync: Button Click
   tapBtn.addEventListener("click", () => {
     tapBtn.blur();
     recordTapTimestamp();
   });
 
-  // Tap-to-Sync: Spacebar listener
+  // Studio keyboard shortcuts: Spacebar always toggles Play/Pause; word-editor keys apply when a word is selected
   window.addEventListener("keydown", (e) => {
-    if (app.activeTab !== "studio" || studio.timingNeeded || isRecording() || $("record-modal").classList.contains("active")) return;
-    // Don't trigger if user is typing in an input or textarea
+    if (app.activeTab !== "studio" || studio.videoSongMode || isRecording() || document.querySelector(".modal-overlay.active, #fullscreen-stage.active")) {
+      return;
+    }
+    // Don't trigger if user is typing in an input, textarea, select, or contenteditable
     const target = e.target as HTMLElement;
-    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
-
-    // With a word selected the keys edit that word (Space plays/pauses instead of tapping a verse start)
-    if (handleWordKey(e)) return;
+    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
 
     if (e.code === "Space") {
       e.preventDefault();
-      recordTapTimestamp();
+      if (e.repeat) return;
+      if (target.tagName === "BUTTON") target.blur();
+      if (audio.paused) {
+        void audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+      return;
     }
+
+    if (studio.timingNeeded) return;
+
+    // With a word selected the keys edit that word
+    handleWordKey(e);
   });
 
   // A button that still has the focus (after a click or Tab) would also be activated by the Space key's release
   window.addEventListener("keyup", (e) => {
-    if (app.activeTab !== "studio" || e.code !== "Space") return;
+    if (
+      app.activeTab !== "studio" ||
+      studio.videoSongMode ||
+      isRecording() ||
+      e.code !== "Space" ||
+      document.querySelector(".modal-overlay.active, #fullscreen-stage.active")
+    ) {
+      return;
+    }
     const target = e.target as HTMLElement;
-    if (target.tagName === "BUTTON" && !target.closest("#verses-list")) e.preventDefault();
+    if (target.tagName === "BUTTON") e.preventDefault();
   });
 
   // Audio Events
@@ -137,6 +169,8 @@ export function setupStudio(): void {
 
   audio.addEventListener("loadedmetadata", () => {
     $("audio-time-display").innerText = `00:00.0 / ${formatTime(audio.duration)}`;
+    renderVersesList();
+    updateTimelinePlayhead(audio.currentTime);
     // If an immediate autosave ran right after uploading audio before metadata loaded, update the stored duration
     if (studio.song && !(studio.song.duration && studio.song.duration > 0) && Number.isFinite(audio.duration) && audio.duration > 0) {
       scheduleSongSave();
@@ -146,6 +180,7 @@ export function setupStudio(): void {
   scrubber.addEventListener("input", () => {
     if (audio.duration) {
       audio.currentTime = (Number(scrubber.value) / 100) * audio.duration;
+      updateLivePreview(audio.currentTime);
     }
   });
 
@@ -158,6 +193,8 @@ export function setupStudio(): void {
     });
     studio.nextUntimedIndex = 0;
     studio.tapProgress = null;
+    studio.selectedWord = null;
+    studio.expandedVerseId = null;
     if (timedCount > 0) noteVerseCleared(timedCount);
     renderVersesList();
     updateLivePreview(audio.currentTime);
@@ -275,14 +312,15 @@ function recordTapTimestamp(): void {
     studio.tapProgress = null;
     finishTappedVerse(verse);
   }
+  studio.expandedVerseId = verse.id;
   renderVersesList();
   updateLivePreview(curTime);
   recordStudioChange();
   scheduleSongSave();
 
-  // Scroll to active verse in list
+  // Keep the active verse block visible when zoomed in
   const activeEl = document.getElementById(`verse-row-${verse.id}`);
   if (activeEl) {
-    activeEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }
 }

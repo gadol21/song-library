@@ -22,12 +22,13 @@ import {
   updateAudioUi,
 } from "./studio-audio.ts";
 import { clearCut, cutToSave } from "./studio-cut.ts";
+import { openStudioDrawer, syncInitialStudioDrawer, updateStudioRailForVideoMode, updateStudioRailStatus } from "./studio-drawer.ts";
 import { ensureStudioBackgroundCached, rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
 import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
-import { renderVersesList } from "./studio-verses.ts";
+import { renderVersesList, resetTimelineZoom } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
 import { noteAutosaveError, noteStudioDirty, resetStudioSessionTelemetry } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
@@ -82,9 +83,10 @@ export function cancelPendingSongSave(): void {
 export function updateVideoSongStudioMode(): void {
   const vm = studio.videoSongMode;
   $("studio-regular-sections").hidden = vm;
+  $("studio-stage-workspace").hidden = vm;
   $("studio-right-panel").hidden = vm;
   $("studio-video-panel").hidden = !vm;
-  $("hidot-step-num").textContent = vm ? "2" : "5";
+  updateStudioRailForVideoMode();
   const preview = $("studio-video-preview");
   if (vm && studio.song?.id) {
     const src = `/api/songs/${encodeURIComponent(studio.song.id)}/video?v=${Math.floor(studio.song.updated_at || 0)}`;
@@ -171,22 +173,27 @@ export function saveSongNow(): Promise<Song | null> {
 function songIsReadyToSave(title: string): boolean {
   if (!title) {
     showToast("נא להזין שם שיר", "error");
+    $("song-title").focus();
     return false;
   }
   if (studio.videoSongMode) return true;
   if (studio.verses.length === 0) {
+    openStudioDrawer("lyrics");
     showToast("נא לפצל את המילים לבתים", "error");
     return false;
   }
   if (studio.theme === "ai" && !studio.background) {
+    openStudioDrawer("theme");
     showToast("בחרת רקע AI. צור רקע, או בחר עיצוב אחר.", "error");
     return false;
   }
   if (studio.audioMode === "singer_only" && studioHasSinger() && !studioHasKaraoke()) {
-    showToast('יש לך גרסת זמר אבל עוד לא נוצרה גרסת קריוקי. לחץ "הסר שירה" בחלק של השמע.', "error");
+    openStudioDrawer("audio");
+    showToast('יש לך גרסת זמר אבל עוד לא נוצרה גרסת קריוקי. לחץ "הסר שירה" במגירת השמע.', "error");
     return false;
   }
   if (studio.audioMode === "singer_only" && studio.karaokeStale) {
+    openStudioDrawer("audio");
     showToast('גרסת הקריוקי נוצרה מהקלטה קודמת. לחץ "הסר שירה מחדש" לפני השמירה.', "error");
     return false;
   }
@@ -519,6 +526,8 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   if (studio.videoSongMode) {
     setSongSaveStatus("saved");
     resetStudioHistory();
+    syncInitialStudioDrawer();
+    updateStudioRailStatus();
     switchTab("studio");
     showToast(`נטען סרטון הקריוקי: ${song.title}`, "info");
     return;
@@ -552,6 +561,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   studio.nextUntimedIndex = studio.verses.length;
   studio.timingNeeded = !studio.verses.some(isVerseTimed); // a saved song that was timed before stays open
   $("verse-count-badge").innerText = `זוהו ${studio.verses.length} בתים`;
+  resetTimelineZoom();
   renderVersesList();
 
   // The version keeps the browser from replaying an earlier copy of the audio after it was changed (cut or replaced)
@@ -564,6 +574,8 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   setSongSaveStatus("saved");
   resetStudioHistory();
   if (studio.background) void ensureStudioBackgroundCached(studio.background);
+  syncInitialStudioDrawer();
+  updateStudioRailStatus();
   switchTab("studio");
   showToast(`נטען השיר: ${song.title}`, "info");
 }
@@ -604,6 +616,8 @@ export function resetStudio(): void {
   studio.timingNeeded = true;
   forgetRemovedVerses();
   studio.nextUntimedIndex = 0;
+  studio.expandedVerseId = null;
+  studio.selectedWord = null;
   studio.tapProgress = null;
   $("song-title").value = "";
   $("song-artist").value = "";
@@ -627,6 +641,7 @@ export function resetStudio(): void {
   updateSongThemeUi();
   $("verse-count-badge").innerText = "זוהו 0 בתים";
   resetStudioAudioPlayer();
+  resetTimelineZoom();
   renderVersesList();
   updateLivePreview(0); // empty again, like the verse list
   updateAudioUi();
@@ -634,4 +649,6 @@ export function resetStudio(): void {
   void refreshForcedAlignmentReview(true);
   setSongSaveStatus("new");
   resetStudioHistory();
+  syncInitialStudioDrawer();
+  updateStudioRailStatus();
 }

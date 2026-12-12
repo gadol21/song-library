@@ -204,8 +204,12 @@ export function ensureStudioBackgroundCached(bg: StudioBackground | null = studi
 function preserveValidWordSelection(): void {
   if (studio.expandedVerseId !== null) {
     const verse = studio.verses.find((v) => v.id === studio.expandedVerseId);
-    if (!verse || !verseHasWords(verse)) {
+    if (!verse) {
       studio.expandedVerseId = null;
+      studio.selectedWord = null;
+      return;
+    }
+    if (!verseHasWords(verse)) {
       studio.selectedWord = null;
       return;
     }

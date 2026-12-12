@@ -6,10 +6,12 @@ import { html, raw, setHtml } from "./html.ts";
 import { studio } from "./state.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { clearCut, cutToSave, updateCutUi } from "./studio-cut.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
+import { loadWaveformForSrc } from "./studio-waveform.ts";
 import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
@@ -43,10 +45,12 @@ function setStudioAudioSrc(src: string, track: PlayingTrack, isObjectUrl = false
     audio.load();
     $("audio-time-display").innerText = "00:00.0 / 00:00.0";
     $("audio-scrubber").value = "0";
+    loadWaveformForSrc("");
     return;
   }
   audio.src = src;
   audio.load();
+  loadWaveformForSrc(src);
 }
 
 export function resetStudioAudioPlayer(): void {
@@ -172,18 +176,17 @@ export function updateAudioUi(): void {
   updatePitchUi();
   updateTimingHint();
   updateTimingLock();
+  updateStudioRailStatus();
 }
 
-const TIMING_LOCKED_SELECTORS = ".studio-right #btn-tap-sync, .studio-right > .studio-preview-wrap, .studio-right > .studio-verses-wrap";
-
-/** Locks (greys out) the timing controls while the words still have to be timed automatically (keeping playback and cutting open) */
+/** Locks (greys out) the timing controls while the words still have to be timed automatically (keeping playback, waveform scrubbing, empty-state lyrics CTA, and tools open) */
 export function updateTimingLock(): void {
   const locked = studio.timingNeeded;
-  $("btn-timing-unlock").closest(".studio-right")?.classList.toggle("timing-locked", locked);
+  $("studio-daw-shell").classList.toggle("timing-locked", locked);
   $("timing-lock-banner").hidden = !locked;
-  for (const el of document.querySelectorAll<HTMLElement>(TIMING_LOCKED_SELECTORS)) {
-    el.inert = locked; // also stops keyboard focus
-  }
+  $("btn-tap-sync").inert = locked;
+  $("verses-list").inert = locked;
+  $("timeline-word-strip").inert = locked && studio.verses.length > 0;
 }
 
 /** The words need timing again (new song, or the audio they were timed on changed) */
@@ -192,12 +195,13 @@ export function requireTiming(): void {
   updateTimingLock();
 }
 
-// The line under the automatic-timing button: what it still needs, or that it is ready
+// The line next to the automatic-timing button: what it still needs, or that it is ready
 export function updateTimingHint(): void {
   const hint = timingHint(audioFacts());
   const element = $("ai-timing-hint");
   element.textContent = hint.text;
-  element.className = `ai-timing-hint ${hint.kind}`;
+  element.className = `ai-timing-hint daw-ai-hint ${hint.kind}`;
+  $("btn-ai-timing").title = hint.text || "תמלול גרסת הזמר ותזמון כל מילה בשיר";
 }
 
 export function setKaraoke(file: File, url: string | null, derived = false): void {

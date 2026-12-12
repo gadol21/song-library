@@ -67,7 +67,7 @@ export function refreshWordTimes(verse: VerseWithWords): void {
   });
   const last = all[all.length - 1]!.word;
   verse.start_time = all[0]!.word.start_time;
-  if (!(typeof verse.end_time === "number" && verse.end_time >= last.start_time + 0.1)) {
+  if (!(typeof verse.end_time === "number" && verse.end_time >= round2(last.start_time + 0.1))) {
     verse.end_time = round2(last.start_time + 0.8);
   }
 }

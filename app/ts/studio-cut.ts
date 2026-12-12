@@ -3,8 +3,10 @@ import { $ } from "./dom.ts";
 import { formatClock } from "./format.ts";
 import { studio } from "./state.ts";
 import { studioHasPlayableAudio } from "./studio-audio.ts";
+import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
+import { updateWaveformCutMasks } from "./studio-waveform.ts";
 import { showToast } from "./toast.ts";
 import { isVerseTimed } from "./verses.ts";
 
@@ -32,6 +34,7 @@ export function updateCutUi(): void {
   $("cut-box").hidden = !visible;
   $("audio-tools-bar").hidden = $("pitch-box").hidden && $("cut-box").hidden;
   const cut = known ? effectiveCut(studio.cut, duration) : null;
+  updateWaveformCutMasks(cut, known ? duration : 0);
   const pendingRecordingCut =
     studio.recordingTrimSeconds !== null &&
     studio.recordingTrimSeconds !== studio.recordingTrimApplied &&
@@ -57,6 +60,7 @@ export function updateCutUi(): void {
       warn.className = "audio-tools-note derive-status";
       warn.hidden = true;
     }
+    updateStudioRailStatus();
     return;
   }
   warn.textContent = "";
@@ -68,6 +72,7 @@ export function updateCutUi(): void {
   keep.style.width = `${((shares.end - shares.start) * 100).toFixed(2)}%`;
   status.textContent = `יישמר ${formatClock(cut.from)} עד ${formatClock(cut.to ?? duration)} (${formatClock(keptSeconds(cut, duration))} מתוך ${formatClock(duration)})`;
   status.className = "derive-status ok";
+  updateStudioRailStatus();
 }
 
 function setEdge(edge: "from" | "to"): void {
