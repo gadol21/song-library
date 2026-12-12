@@ -7172,6 +7172,7 @@ body.picking-color * {
 
 body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
@@ -7285,46 +7286,68 @@ body.is-dragging-setlist #perf-songs-list > .queue-link-seam {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 18px;
-  margin: -3px 0;
+  height: 0;
   position: relative;
-  z-index: 2;
+  z-index: 3;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.list-queue > .queue-link-seam {
+  margin: -0.125rem 0;
+  padding-inline-start: 26px;
+}
+
+.queue-group-rows > .queue-link-seam {
+  margin: 1px 0;
 }
 
 .queue-link-btn {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.22rem;
-  padding: 1px 8px;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border-radius: 999px;
-  border: 1px dashed var(--border-strong);
+  border: 1px solid var(--border-hover);
   background: var(--surface);
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 0.68rem;
+  color: var(--text-secondary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
   cursor: pointer;
-  opacity: 0.55;
-  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.queue-link-seam:hover .queue-link-btn,
-.queue-link-btn:focus-visible,
-.queue-link-btn.active {
-  opacity: 1;
-}
-
-.queue-link-btn:hover {
+.queue-link-btn:hover,
+.queue-link-btn:focus-visible {
   border-color: var(--focus);
-  color: var(--text);
+  background: var(--surface-raised);
+  color: var(--focus);
+  transform: scale(1.12);
+}
+
+.queue-link-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .queue-link-btn.active {
-  border-style: solid;
   border-color: var(--focus);
   background: var(--focus);
-  color: #ffffff;
-  font-weight: 600;
-  padding: 2px 6px;
+  color: var(--on-primary);
+}
+
+.queue-link-btn.active:hover,
+.queue-link-btn.active:focus-visible {
+  background: var(--focus);
+  color: var(--on-primary);
+  filter: brightness(1.08);
 }
 
 .queue-link-btn .icon {

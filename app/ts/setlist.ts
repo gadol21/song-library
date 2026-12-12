@@ -690,7 +690,7 @@ function createLinkConnector(linked: boolean, onToggle: () => void): HTMLElement
     wrap,
     html`<button type="button" class="queue-link-btn${linked ? " active" : ""}" aria-label="${linked ? "נתק חיבור" : "חבר לשורה הבאה"}" title="${
       linked ? "נתק חיבור (השקופית לא תזוז יותר יחד בסידור וגרירה)" : "חבר לשורה הבאה (יזוזו יחד בגרירה ובסידור לפי BPM)"
-    }">${icon("link")}${linked ? "" : html`<span>חבר</span>`}</button>`,
+    }">${icon("link")}</button>`,
   );
   $one(".queue-link-btn", wrap).addEventListener("click", (e) => {
     e.stopPropagation();
