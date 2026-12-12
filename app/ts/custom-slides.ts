@@ -16,7 +16,12 @@ let removeImageFlag = false;
 let removeAudioFlag = false;
 let removeVideoFlag = false;
 let savingSlide = false;
+let mediaEndTouched = false;
 let onSlidesMutated: (() => void) | null = null;
+
+export function defaultMediaEndForKind(kind: CustomSlideKind): SlideMediaEnd {
+  return kind === "video" ? "advance" : "loop";
+}
 
 export function slideImageUrl(slide: Pick<CustomSlide, "id" | "updated_at">): string {
   return `/api/slides/${encodeURIComponent(slide.id)}/image?v=${Math.floor(slide.updated_at || 0)}`;
@@ -61,7 +66,8 @@ function selectedKind(): CustomSlideKind {
 
 function selectedMediaEnd(): SlideMediaEnd {
   const checked = document.querySelector<HTMLInputElement>('input[name="cs-media-end"]:checked');
-  return checked?.value === "advance" ? "advance" : "loop";
+  if (checked?.value === "advance" || checked?.value === "loop") return checked.value;
+  return defaultMediaEndForKind(selectedKind());
 }
 
 function setRadio(name: string, value: string): void {
@@ -80,6 +86,10 @@ function hasVideoNow(): boolean {
   if (pendingVideo) return true;
   if (removeVideoFlag) return false;
   return !!editingSlide?.has_video;
+}
+
+function syncSaveButtonState(): void {
+  $("cs-save").disabled = savingSlide || !$("cs-title").value.trim();
 }
 
 function syncModalVisibility(): void {
@@ -122,6 +132,7 @@ function syncModalVisibility(): void {
     videoOn && !pendingVideo && editingSlide?.duration ? `סרטון שמור (${formatTime(editingSlide.duration).split(".")[0]})` : "";
 
   $("cs-auto-order-wrap").hidden = !$("cs-auto-include").checked;
+  syncSaveButtonState();
 }
 
 function showSlideError(msg: string): void {
@@ -137,8 +148,10 @@ export function openCustomSlideModal(slide: CustomSlide | null = null): void {
   $("cs-modal-title").textContent = slide ? `עריכת שקופית: ${slide.title}` : "שקופית מותאמת חדשה";
   $("cs-title").value = slide?.title || "";
   $("cs-text").value = slide?.text || "";
-  setRadio("cs-kind", slide?.kind || "image");
-  setRadio("cs-media-end", slide?.media_end || "loop");
+  const kind = slide?.kind || "image";
+  setRadio("cs-kind", kind);
+  mediaEndTouched = !!(slide && (slide.has_audio || slide.kind === "video"));
+  setRadio("cs-media-end", slide?.media_end || defaultMediaEndForKind(kind));
   $("cs-auto-include").checked = !!slide?.auto_include;
   $("cs-auto-order").value = String(slide ? slide.auto_order || 0 : app.slides.filter((s) => s.auto_include).length + 1);
   $("cs-mp4-duration").value = slide?.mp4_duration ? String(slide.mp4_duration) : "";
@@ -226,7 +239,7 @@ async function saveCustomSlideFromModal(): Promise<void> {
   if (removeVideoFlag) form.append("remove_video", "1");
 
   savingSlide = true;
-  $("cs-save").disabled = true;
+  syncSaveButtonState();
   showSlideError("");
   try {
     const res = await fetch("/api/slides", { method: "POST", body: form });
@@ -237,12 +250,12 @@ async function saveCustomSlideFromModal(): Promise<void> {
     else app.slides.push(saved);
     await loadCustomSlides();
     savingSlide = false;
-    $("cs-save").disabled = false;
+    syncSaveButtonState();
     closeCustomSlideModal();
     showToast(`השקופית "${saved.title}" נשמרה`, "success");
   } catch (err) {
     savingSlide = false;
-    $("cs-save").disabled = false;
+    syncSaveButtonState();
     showSlideError(err instanceof Error ? err.message : "שגיאה בשמירת השקופית");
   }
 }
@@ -295,6 +308,7 @@ export function attachSlideHoverPreview(thumbEl: HTMLElement, slide: CustomSlide
   const url = slideImageUrl(slide);
   thumbEl.addEventListener("pointerenter", (e) => {
     if (e.pointerType === "touch") return;
+    if (document.body.classList.contains("is-dragging-setlist")) return;
     if (document.querySelector(".modal-overlay.active")) return;
     const popup = $("slide-hover-preview");
     const img = $("slide-hover-preview-img");
@@ -450,8 +464,19 @@ export function setupCustomSlides(onChanged: () => void): void {
   window.addEventListener("scroll", hideSlideHoverPreview, { capture: true, passive: true });
   window.addEventListener("blur", hideSlideHoverPreview);
 
+  $("cs-title").addEventListener("input", syncSaveButtonState);
   document.querySelectorAll<HTMLInputElement>('input[name="cs-kind"]').forEach((r) => {
-    r.addEventListener("change", syncModalVisibility);
+    r.addEventListener("change", () => {
+      if (!mediaEndTouched) {
+        setRadio("cs-media-end", defaultMediaEndForKind(selectedKind()));
+      }
+      syncModalVisibility();
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>('input[name="cs-media-end"]').forEach((r) => {
+    r.addEventListener("change", () => {
+      mediaEndTouched = true;
+    });
   });
   $("cs-auto-include").addEventListener("change", syncModalVisibility);
 
@@ -528,6 +553,7 @@ export function setupCustomSlides(onChanged: () => void): void {
 export function renderAvailableSlides(search: string, addedIds: ReadonlySet<string>, onAdd: (slide: CustomSlide) => void): void {
   hideSlideHoverPreview();
   const container = $("setlist-available-slides");
+  const prevScrollTop = container.scrollTop;
   const needle = search.trim().toLowerCase();
   const filtered = app.slides.filter((s) => !needle || s.title.toLowerCase().includes(needle) || (s.text || "").toLowerCase().includes(needle));
   container.innerHTML = "";
@@ -544,7 +570,9 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
   for (const slide of filtered) {
     const isAdded = addedIds.has(slide.id);
     const item = document.createElement("div");
-    item.className = isAdded ? "row-item row-slide-avail is-added" : "row-item row-slide-avail";
+    item.className = isAdded ? "row-item row-slide-avail is-draggable is-added" : "row-item row-slide-avail is-draggable";
+    item.dataset.dragType = "slide";
+    item.dataset.slideId = slide.id;
 
     const badges = [
       slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
@@ -560,10 +588,11 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     setHtml(
       item,
       html`
+      <span class="drag-handle picker-drag-handle" aria-hidden="true" title="גרור להופעה">${icon("grip")}</span>
       <div class="slide-thumb">
         ${
           slide.has_image && slide.kind === "image"
-            ? html`<img src="${slideImageUrl(slide)}" alt="">`
+            ? html`<img src="${slideImageUrl(slide)}" alt="" draggable="false">`
             : icon(slide.kind === "video" ? "video" : slide.kind === "text" ? "text" : "image")
         }
       </div>
@@ -591,4 +620,5 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
     container.appendChild(item);
   }
+  container.scrollTop = prevScrollTop;
 }

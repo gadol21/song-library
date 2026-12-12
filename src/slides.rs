@@ -52,7 +52,7 @@ pub struct CustomSlide {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// End behavior for audio-on-image or video slides in PPTX & Live Stage: "loop" or "advance"
-    #[serde(default = "default_media_end")]
+    #[serde(default)]
     pub media_end: String,
     /// Automatically inserted at the start of every new performance
     #[serde(default)]
@@ -88,8 +88,12 @@ fn default_kind() -> String {
     "image".into()
 }
 
-fn default_media_end() -> String {
-    "loop".into()
+pub fn default_media_end_for_kind(kind: &str) -> &'static str {
+    if kind == "video" {
+        "advance"
+    } else {
+        "loop"
+    }
 }
 
 impl CustomSlide {
@@ -98,7 +102,11 @@ impl CustomSlide {
     }
 
     pub fn loops_media(&self) -> bool {
-        self.media_end != "advance"
+        match self.media_end.as_str() {
+            "loop" => true,
+            "advance" => false,
+            _ => self.kind != "video",
+        }
     }
 
     pub fn image_file(&self) -> Option<PathBuf> {
@@ -217,6 +225,9 @@ fn hydrate_slide(folder: &Path, mut slide: CustomSlide) -> CustomSlide {
     if slide.id.is_empty() {
         slide.id = id;
     }
+    if !matches!(slide.media_end.as_str(), "loop" | "advance") {
+        slide.media_end = default_media_end_for_kind(&slide.kind).into();
+    }
     let img = prefix_files(folder, "image.").into_iter().next();
     slide.has_image = img.is_some();
     slide.image_filename = img.map(|p| file_name(&p));
@@ -306,7 +317,7 @@ pub fn save_slide(mut slide: CustomSlide, upload: SlideMediaUpload) -> Result<Cu
         slide.kind = "image".into();
     }
     if !matches!(slide.media_end.as_str(), "loop" | "advance") {
-        slide.media_end = "loop".into();
+        slide.media_end = default_media_end_for_kind(&slide.kind).into();
     }
     if slide.id.is_empty() {
         slide.id = unused_slide_id(&slide.title);
@@ -721,5 +732,26 @@ mod tests {
             song.hidot[0].effective_answer_image(),
             Some("hida-q1-q.png")
         );
+    }
+
+    #[test]
+    fn media_end_defaults_to_advance_for_video_and_loop_for_others() {
+        assert_eq!(default_media_end_for_kind("video"), "advance");
+        assert_eq!(default_media_end_for_kind("image"), "loop");
+        assert_eq!(default_media_end_for_kind("text"), "loop");
+
+        let video_default: CustomSlide =
+            serde_json::from_value(json!({ "title": "Intro", "kind": "video" })).unwrap();
+        assert!(!video_default.loops_media());
+
+        let video_loop: CustomSlide = serde_json::from_value(
+            json!({ "title": "Intro", "kind": "video", "media_end": "loop" }),
+        )
+        .unwrap();
+        assert!(video_loop.loops_media());
+
+        let image_default: CustomSlide =
+            serde_json::from_value(json!({ "title": "Welcome", "kind": "image" })).unwrap();
+        assert!(image_default.loops_media());
     }
 }
