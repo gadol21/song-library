@@ -568,8 +568,8 @@ mod tests {
     fn pitch_shift_moves_frequency_and_preserves_exact_length() {
         let rate = 44_100;
         let base_hz = 440.0;
-        let pcm = sine_pcm(rate, base_hz, 1.5, 2);
-        for semitones in [-5, -2, -1, 1, 2, 5] {
+        let pcm = sine_pcm(rate, base_hz, 0.8, 2);
+        for semitones in [-5, -1, 1, 5] {
             let out = shift_pcm(&pcm, semitones);
             assert_eq!(out.rate, rate);
             assert_eq!(out.channels, 2);

@@ -33,6 +33,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - uses: actions/cache@v6
+        id: node-modules
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-modules-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules.outputs.cache-hit == 'true'
+        run: if (Test-Path node_modules/.package-lock.json) { (Get-Item node_modules/.package-lock.json).LastWriteTimeUtc = [DateTime]::UtcNow }
+      - if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets -- -D warnings
 
@@ -44,6 +53,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - uses: actions/cache@v6
+        id: node-modules
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-modules-${{ hashFiles('package-lock.json') }}
+      - if: steps.node-modules.outputs.cache-hit == 'true'
+        run: if (Test-Path node_modules/.package-lock.json) { (Get-Item node_modules/.package-lock.json).LastWriteTimeUtc = [DateTime]::UtcNow }
+      - if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --lib
 

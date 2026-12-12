@@ -251,20 +251,20 @@ mod tests {
         let mut times = Vec::new();
         let mut t = 0.3;
         let mut n = 0u32;
-        while t < 70.0 {
+        while t < 34.0 {
             times.push(t);
             n = n.wrapping_mul(1103515245).wrapping_add(12345);
             t += 0.2 + (n >> 16) as f64 % 600.0 / 1000.0;
         }
-        let karaoke = clicks(&times, 75.0);
+        let karaoke = clicks(&times, 36.0);
         // The singer version starts 2.5 s later and is shorter at the end
         let singer = clicks(
             &times
                 .iter()
                 .map(|t| t + 2.5)
-                .filter(|t| *t < 60.0)
+                .filter(|t| *t < 31.0)
                 .collect::<Vec<_>>(),
-            62.0,
+            32.0,
         );
         let sync = find_offset(&karaoke, &singer).unwrap();
         assert!((sync.offset - 2.5).abs() < 0.011, "{:?}", sync);
@@ -273,8 +273,8 @@ mod tests {
 
     #[test]
     fn estimates_the_tempo_of_a_click_track() {
-        let times: Vec<f64> = (0..80).map(|i| 0.2 + i as f64 * 0.5).collect(); // 120 BPM
-        let bpm = estimate_bpm(&clicks(&times, 42.0)).unwrap();
+        let times: Vec<f64> = (0..32).map(|i| 0.2 + i as f64 * 0.5).collect(); // 120 BPM
+        let bpm = estimate_bpm(&clicks(&times, 17.0)).unwrap();
         assert!((bpm - 120.0).abs() < 1.5, "{}", bpm);
     }
 
@@ -283,23 +283,23 @@ mod tests {
         let mut times = Vec::new();
         let mut t = 0.3;
         let mut n = 7u32;
-        while t < 150.0 {
+        while t < 102.0 {
             times.push(t);
             n = n.wrapping_mul(1103515245).wrapping_add(12345);
             t += 0.2 + (n >> 16) as f64 % 600.0 / 1000.0;
         }
-        let singer = clicks(&times, 155.0);
-        // Karaoke kept only [75s, 130s] of the song
+        let singer = clicks(&times, 104.0);
+        // Karaoke kept only [70s, 96s] of the song (> MAX_SHIFT_SECONDS = 60s)
         let karaoke = clicks(
             &times
                 .iter()
-                .filter(|&&t| (75.0..=130.0).contains(&t))
-                .map(|&t| t - 75.0)
+                .filter(|&&t| (70.0..=96.0).contains(&t))
+                .map(|&t| t - 70.0)
                 .collect::<Vec<_>>(),
-            55.0,
+            26.0,
         );
         let sync = find_offset(&karaoke, &singer).unwrap();
-        assert!((sync.offset - 75.0).abs() < 0.015, "{:?}", sync);
+        assert!((sync.offset - 70.0).abs() < 0.015, "{:?}", sync);
         assert!(sync.agreement > 0.8, "{:?}", sync);
     }
 

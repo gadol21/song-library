@@ -2798,11 +2798,12 @@ mod tests {
         assert_eq!(green(&frames[0]), 0);
         assert!(green(&frames[1]) > 0 && green(&frames[2]) > green(&frames[1]));
         // The incremental YUV pictures equal a full conversion, going forward and then back again
+        let full_yuv: Vec<Vec<u8>> = frames.iter().map(to_yuv420).collect();
         let mut yuv_cache = ScreenCache::default();
         for i in (0..plan.count()).chain((0..plan.count()).rev()) {
             let yuv = plan.render_yuv(i, &backdrop, &mut yuv_cache).unwrap();
             assert!(
-                yuv == to_yuv420(&frames[i]),
+                yuv == full_yuv[i],
                 "yuv of screen {i} differs from a full conversion"
             );
         }
@@ -2861,8 +2862,13 @@ mod tests {
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
             Style: ActiveVerse,Arial,70,&H00FFFFFF,&H0000FF00,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,1,3,2,5,50,50,0,1\n\n[Events]\n\
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n".to_string();
-        for n in 0..40 {
-            script += &format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}Hello there world\\Nsecond line\n", format_ass_time(n as f64 * 0.04), format_ass_time((n + 1) as f64 * 0.04), n as f64 * 0.37);
+        // Cover plain frame, repeated partial updates on one glyph, glyph boundary, word space,
+        // multi-glyph jump, line 1 -> line 2 transition, and full verse completion.
+        for (n, hl) in [0.0, 0.37, 0.74, 1.11, 5.4, 8.8, 16.3, 16.9, 26.0]
+            .into_iter()
+            .enumerate()
+        {
+            script += &format!("Dialogue: 1,{},{},ActiveVerse,,0,0,0,,{{\\hl {:.3}}}Hello there world\\Nsecond line\n", format_ass_time(n as f64 * 0.04), format_ass_time((n + 1) as f64 * 0.04), hl);
         }
         let plan = ScreenPlan::new(&script);
         let backdrop = Frame::new((10, 20, 30));

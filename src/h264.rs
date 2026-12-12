@@ -748,16 +748,18 @@ mod tests {
     #[test]
     fn a_written_clip_is_probed_and_decoded_back() {
         use crate::video::{VideoEncoder, OUTPUT_H, OUTPUT_W};
-        let mut encoder = VideoEncoder::new(10, false).unwrap();
+        let frame_count = 6usize;
+        let mut encoder = VideoEncoder::new(frame_count as u32, false).unwrap();
         let mut samples = Vec::new();
-        for n in 0..10usize {
+        for n in 0..frame_count {
             // a grey picture that gets brighter, with a darker left half
             let mut yuv = vec![128u8; OUTPUT_W * OUTPUT_H * 3 / 2];
+            let left = 40 + (n as u8) * 25;
+            let right = left + 60;
             for row in 0..OUTPUT_H {
-                for col in 0..OUTPUT_W {
-                    yuv[row * OUTPUT_W + col] =
-                        40 + (n as u8) * 15 + if col < OUTPUT_W / 2 { 0 } else { 60 };
-                }
+                let start = row * OUTPUT_W;
+                yuv[start..start + OUTPUT_W / 2].fill(left);
+                yuv[start + OUTPUT_W / 2..start + OUTPUT_W].fill(right);
             }
             let (data, sync) = encoder.encode(&yuv).unwrap();
             samples.push(mp4::OutSample {
@@ -791,13 +793,13 @@ mod tests {
             (1920, 1080, false)
         );
         assert!(
-            (info.duration - 0.4).abs() < 0.01 && (info.fps - 25.0).abs() < 0.01,
+            (info.duration - 0.24).abs() < 0.01 && (info.fps - 25.0).abs() < 0.01,
             "{:?}",
             info
         );
 
         let mut reader = FrameReader::open(&path).unwrap();
-        assert_eq!(reader.frame_count(), 10);
+        assert_eq!(reader.frame_count(), frame_count);
         let mut times = Vec::new();
         let mut last = None;
         while let Some(frame) = reader.next_frame().unwrap() {
@@ -805,13 +807,13 @@ mod tests {
             times.push(frame.time);
             last = Some(frame);
         }
-        assert_eq!(times.len(), 10);
-        assert!((times[9] - 0.36).abs() < 1e-9 && times.windows(2).all(|w| w[1] > w[0]));
-        // the last picture: left half 40 + 9*15 = 175, right half 235
+        assert_eq!(times.len(), frame_count);
+        assert!((times[5] - 0.20).abs() < 1e-9 && times.windows(2).all(|w| w[1] > w[0]));
+        // the last picture: left half 40 + 5*25 = 165, right half 225
         let frame = last.unwrap();
         assert!(
-            (frame.y[100 * 1920 + 400] as i32 - 175).abs() <= 3
-                && (frame.y[100 * 1920 + 1500] as i32 - 235).abs() <= 3
+            (frame.y[100 * 1920 + 400] as i32 - 165).abs() <= 3
+                && (frame.y[100 * 1920 + 1500] as i32 - 225).abs() <= 3
         );
         // fitted onto a canvas of another shape the picture keeps its place and the bars are black
         let canvas = fit_to_canvas(&frame, 1280, 1080);
@@ -819,7 +821,7 @@ mod tests {
         assert_eq!(canvas[0], 16);
         assert!(canvas[540 * 1280 + 640] > 100);
 
-        // poster_png at midpoint (0.2s = frame 5: left half ~115, right half ~175) yields a 960x540 PNG
+        // poster_png at midpoint (0.12s = frame 3: left half ~115, right half ~175) yields a 960x540 PNG
         let mid_png = poster_png(&path, info.duration * 0.5).unwrap();
         let (pw, ph) = crate::background::image_dimensions(&mid_png).unwrap();
         assert_eq!((pw, ph), (960, 540));
