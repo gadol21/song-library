@@ -2227,7 +2227,13 @@ fn custom_slide_xml(
         let info =
             crate::h264::probe(&video_path).map_err(|e| format!("{}: {}", slide.title, e))?;
         let data = std::fs::read(&video_path).map_err(|e| e.to_string())?;
-        let poster = crate::h264::poster_png(&video_path, (info.duration * 0.1).min(10.0))?;
+        let poster = match slide.thumbnail_file().and_then(|p| std::fs::read(p).ok()) {
+            Some(bytes) => bytes,
+            None => crate::h264::poster_png(
+                &video_path,
+                crate::slides::video_thumbnail_timestamp(info.duration),
+            )?,
+        };
         let video_name = next_media_name("video", ".mp4", media);
         media.push(Media {
             name: video_name.clone(),

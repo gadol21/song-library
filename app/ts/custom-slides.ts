@@ -35,6 +35,27 @@ export function slideVideoUrl(slide: Pick<CustomSlide, "id" | "updated_at">): st
   return `/api/slides/${encodeURIComponent(slide.id)}/video?v=${Math.floor(slide.updated_at || 0)}`;
 }
 
+export function slideThumbnailUrl(slide: Pick<CustomSlide, "id" | "updated_at">): string {
+  return `/api/slides/${encodeURIComponent(slide.id)}/thumbnail?v=${Math.floor(slide.updated_at || 0)}`;
+}
+
+/** Thumbnail URL used for both inline row thumbs and enlarged hover popups (image slides and video slides). */
+export function slidePreviewThumbUrl(slide: Pick<CustomSlide, "id" | "kind" | "has_image" | "has_video" | "updated_at">): string | null {
+  if (slide.kind === "image" && slide.has_image) return slideImageUrl(slide);
+  if (slide.kind === "video" && slide.has_video) return slideThumbnailUrl(slide);
+  return null;
+}
+
+export function slideThumbInnerHtml(slide: CustomSlide | undefined) {
+  if (slide?.kind === "image" && slide.has_image) {
+    return html`<img src="${slideImageUrl(slide)}" alt="" draggable="false">`;
+  }
+  if (slide?.kind === "video" && slide.has_video) {
+    return html`<img src="${slideThumbnailUrl(slide)}" alt="" draggable="false"><span class="slide-thumb-play" aria-hidden="true">${icon("play")}</span>`;
+  }
+  return icon(slide?.kind === "video" ? "video" : slide?.kind === "text" ? "text" : "image");
+}
+
 export async function loadCustomSlides(): Promise<void> {
   try {
     const res = await fetch("/api/slides");
@@ -121,7 +142,7 @@ function syncModalVisibility(): void {
       : $("cs-audio-name").dataset.placeholder!;
   $("cs-audio-status").textContent = audioOn && !pendingAudio && editingSlide?.duration ? `שמע שמור (${formatTime(editingSlide.duration).split(".")[0]})` : "";
 
-  // Video status
+  // Video status & saved thumbnail preview
   const videoOn = hasVideoNow();
   $("cs-video-name").textContent = pendingVideo
     ? pendingVideo.name
@@ -130,6 +151,19 @@ function syncModalVisibility(): void {
       : $("cs-video-name").dataset.placeholder!;
   $("cs-video-status").textContent =
     videoOn && !pendingVideo && editingSlide?.duration ? `סרטון שמור (${formatTime(editingSlide.duration).split(".")[0]})` : "";
+  const savedVideoThumb =
+    !pendingVideo && !removeVideoFlag && editingSlide?.kind === "video" && editingSlide.has_video ? slideThumbnailUrl(editingSlide) : null;
+  const videoThumbWrap = $("cs-video-thumb-wrap");
+  const videoThumb = $("cs-video-thumb");
+  if (savedVideoThumb) {
+    videoThumbWrap.hidden = false;
+    if (videoThumb.getAttribute("src") !== savedVideoThumb) {
+      videoThumb.src = savedVideoThumb;
+    }
+  } else {
+    videoThumbWrap.hidden = true;
+    videoThumb.removeAttribute("src");
+  }
 
   $("cs-auto-order-wrap").hidden = !$("cs-auto-include").checked;
   syncSaveButtonState();
@@ -304,21 +338,45 @@ export function hideSlideHoverPreview(): void {
 }
 
 export function attachSlideHoverPreview(thumbEl: HTMLElement, slide: CustomSlide): void {
-  if (!slide.has_image || slide.kind !== "image") return;
-  const url = slideImageUrl(slide);
+  const url = slidePreviewThumbUrl(slide);
+  if (!url) return;
+  const thumbImg = thumbEl.querySelector("img");
+  if (thumbImg && slide.kind === "video") {
+    thumbImg.addEventListener("error", () => {
+      thumbEl.dataset.thumbFailed = "1";
+      setHtml(thumbEl, icon("video"));
+      if (hoverPreviewAnchor === thumbEl) hideSlideHoverPreview();
+    });
+  }
   thumbEl.addEventListener("pointerenter", (e) => {
     if (e.pointerType === "touch") return;
+    if (thumbEl.dataset.thumbFailed === "1") return;
     if (document.body.classList.contains("is-dragging-setlist")) return;
     if (document.querySelector(".modal-overlay.active")) return;
     const popup = $("slide-hover-preview");
     const img = $("slide-hover-preview-img");
+    const badge = $("slide-hover-preview-badge");
+    const durationEl = $("slide-hover-preview-duration");
     hoverPreviewAnchor = thumbEl;
     const reposition = () => {
       if (hoverPreviewAnchor === thumbEl && !popup.hidden) positionHoverPreview(thumbEl);
     };
     img.onload = reposition;
+    img.onerror = () => {
+      if (hoverPreviewAnchor === thumbEl) hideSlideHoverPreview();
+    };
     if (img.getAttribute("src") !== url) {
       img.src = url;
+    }
+    const isVideo = slide.kind === "video";
+    popup.classList.toggle("is-video", isVideo);
+    badge.hidden = !isVideo;
+    if (isVideo) {
+      const dur = slide.duration ? formatTime(slide.duration).split(".")[0] : "";
+      durationEl.textContent = dur;
+      durationEl.hidden = !dur;
+    } else {
+      durationEl.hidden = true;
     }
     popup.hidden = false;
     positionHoverPreview(thumbEl);
@@ -336,7 +394,7 @@ export function bindSlidePreviewTrigger(el: HTMLElement, slide: CustomSlide): vo
   el.setAttribute("role", "button");
   el.setAttribute("tabindex", "0");
   if (!el.getAttribute("title")) {
-    el.setAttribute("title", "לחץ לתצוגה מקדימה");
+    el.setAttribute("title", slide.kind === "video" ? "לחץ לצפייה בסרטון" : "לחץ לתצוגה מקדימה");
   }
   el.addEventListener("click", () => openSlidePreviewModal(slide));
   el.addEventListener("keydown", (e) => {
@@ -375,6 +433,7 @@ export function openSlidePreviewModal(slide: CustomSlide): void {
   // Reset any previous media
   video.pause();
   video.removeAttribute("src");
+  video.removeAttribute("poster");
   video.load();
   video.hidden = true;
   audio.pause();
@@ -387,37 +446,41 @@ export function openSlidePreviewModal(slide: CustomSlide): void {
     stage.innerHTML = "";
     video.hidden = false;
     video.loop = slide.media_end === "loop";
+    video.poster = slideThumbnailUrl(slide);
     video.src = slideVideoUrl(slide);
+    modal.classList.add("active");
+    video.play().catch(() => {});
+    return;
+  }
+
+  stage.hidden = false;
+  const text = (slide.text || "").trim();
+  const imgUrl = slide.has_image && slide.kind === "image" ? slideImageUrl(slide) : null;
+  if (imgUrl && !text) {
+    setHtml(
+      stage,
+      html`
+      <div class="sp-image-only">
+        <img class="sp-image" src="${imgUrl}" alt="${slide.title}">
+      </div>
+    `,
+    );
   } else {
-    stage.hidden = false;
-    const text = (slide.text || "").trim();
-    const imgUrl = slide.has_image && slide.kind === "image" ? slideImageUrl(slide) : null;
-    if (imgUrl && !text) {
-      setHtml(
-        stage,
-        html`
-        <div class="sp-image-only">
-          <img class="sp-image" src="${imgUrl}" alt="${slide.title}">
-        </div>
-      `,
-      );
-    } else {
-      const dir = textDirection(text || slide.title);
-      setHtml(
-        stage,
-        html`
-        <div class="sp-card${imgUrl ? " has-image" : ""}" dir="${dir}">
-          <div class="sp-card-text">${text || slide.title}</div>
-          ${imgUrl ? html`<div class="sp-card-img-wrap"><img class="sp-image" src="${imgUrl}" alt="${slide.title}"></div>` : ""}
-        </div>
-      `,
-      );
-    }
-    if (slide.has_audio) {
-      audioWrap.hidden = false;
-      audio.loop = slide.media_end === "loop";
-      audio.src = slideAudioUrl(slide);
-    }
+    const dir = textDirection(text || slide.title);
+    setHtml(
+      stage,
+      html`
+      <div class="sp-card${imgUrl ? " has-image" : ""}" dir="${dir}">
+        <div class="sp-card-text">${text || slide.title}</div>
+        ${imgUrl ? html`<div class="sp-card-img-wrap"><img class="sp-image" src="${imgUrl}" alt="${slide.title}"></div>` : ""}
+      </div>
+    `,
+    );
+  }
+  if (slide.has_audio) {
+    audioWrap.hidden = false;
+    audio.loop = slide.media_end === "loop";
+    audio.src = slideAudioUrl(slide);
   }
 
   modal.classList.add("active");
@@ -430,6 +493,7 @@ export function closeSlidePreviewModal(): void {
   const video = $("sp-video");
   video.pause();
   video.removeAttribute("src");
+  video.removeAttribute("poster");
   video.load();
   const audio = $("sp-audio");
   audio.pause();
@@ -539,13 +603,21 @@ export function setupCustomSlides(onChanged: () => void): void {
     syncModalVisibility();
   });
 
-  // Video picker
+  // Video picker & saved thumbnail preview
   $("cs-video-file").addEventListener("change", () => {
     const f = $("cs-video-file").files?.[0];
     if (f) {
       pendingVideo = f;
       removeVideoFlag = false;
       syncModalVisibility();
+    }
+  });
+  $("cs-video-thumb").addEventListener("error", () => {
+    $("cs-video-thumb-wrap").hidden = true;
+  });
+  $("cs-video-thumb-wrap").addEventListener("click", () => {
+    if (editingSlide && editingSlide.kind === "video" && editingSlide.has_video) {
+      openSlidePreviewModal(editingSlide);
     }
   });
 }
@@ -590,11 +662,7 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
       html`
       <span class="drag-handle picker-drag-handle" aria-hidden="true" title="גרור להופעה">${icon("grip")}</span>
       <div class="slide-thumb">
-        ${
-          slide.has_image && slide.kind === "image"
-            ? html`<img src="${slideImageUrl(slide)}" alt="" draggable="false">`
-            : icon(slide.kind === "video" ? "video" : slide.kind === "text" ? "text" : "image")
-        }
+        ${slideThumbInnerHtml(slide)}
       </div>
       <div class="row-main">
         <div class="row-title" title="${slide.title}">${slide.title}</div>

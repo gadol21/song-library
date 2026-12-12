@@ -8,7 +8,7 @@ import {
   openCustomSlideModal,
   renderAvailableSlides,
   setupCustomSlides,
-  slideImageUrl,
+  slideThumbInnerHtml,
 } from "./custom-slides.ts";
 import { $, $one, icon } from "./dom.ts";
 import { setupDragInsert, setupDragReorder } from "./drag-reorder.ts";
@@ -851,11 +851,7 @@ export function renderSetlistQueue(): void {
           html`
           <span class="row-num">${displayNum}</span>
           <div class="slide-thumb slide-thumb-sm">
-            ${
-              slide?.has_image && slide.kind === "image"
-                ? html`<img src="${slideImageUrl(slide)}" alt="">`
-                : icon(slide?.kind === "video" ? "video" : slide?.kind === "text" ? "text" : "image")
-            }
+            ${slideThumbInnerHtml(slide)}
           </div>
           <div class="row-main">
             <span class="row-title" title="${slide ? slide.title : "שקופית חסרה"}">${slide ? slide.title : "שקופית שנמחקה"}</span>
