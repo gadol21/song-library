@@ -4622,7 +4622,6 @@ body.is-dragging-setlist * {
   padding: 0.7rem 1.25rem;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 1.5rem;
   transition: opacity 0.3s ease;
   z-index: 10000;
@@ -4637,9 +4636,11 @@ body.is-dragging-setlist * {
   opacity: 1;
 }
 
+/* Fixed width so changing song/slide titles never shifts the transport buttons */
 .fs-track-info {
-  min-width: 160px;
-  max-width: 240px;
+  flex: 0 0 220px;
+  width: 220px;
+  min-width: 0;
   text-align: start;
 }
 
@@ -4647,6 +4648,8 @@ body.is-dragging-setlist * {
   font-weight: 600;
   color: #fff;
   font-size: 0.92rem;
+  line-height: 1.35;
+  min-height: 1.35em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4654,6 +4657,8 @@ body.is-dragging-setlist * {
 
 .fs-dock-artist {
   font-size: 0.8rem;
+  line-height: 1.35;
+  min-height: 1.35em;
   color: rgba(255, 255, 255, 0.55);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4664,6 +4669,7 @@ body.is-dragging-setlist * {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  flex-shrink: 0;
   direction: ltr;
 }
 
@@ -4702,9 +4708,14 @@ body.is-dragging-setlist * {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  flex: 1;
-  max-width: 520px;
+  flex: 1 1 0;
+  min-width: 0;
   direction: ltr;
+}
+
+.fs-timeline-container .range {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .fs-time {
@@ -4712,12 +4723,16 @@ body.is-dragging-setlist * {
   font-variant-numeric: tabular-nums;
   font-size: 0.8rem;
   color: rgba(255, 255, 255, 0.6);
+  flex-shrink: 0;
+  min-width: 5ch;
+  text-align: center;
 }
 
 .fs-toggles {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  flex-shrink: 0;
 }
 
 .fs-pill-btn {
@@ -5535,6 +5550,34 @@ body.is-dragging-setlist * {
   .export-actions .section-label { display: none; }
 }
 
+@media (max-width: 1020px) {
+  .fs-player-dock {
+    gap: 1rem;
+    padding: 0.65rem 1rem;
+  }
+
+  .fs-track-info {
+    flex-basis: 160px;
+    width: 160px;
+  }
+}
+
+@media (max-width: 860px) {
+  .fs-player-dock {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    justify-content: center;
+  }
+
+  .fs-track-info {
+    display: none;
+  }
+
+  .fs-timeline-container {
+    flex: 1 1 200px;
+  }
+}
+
 @media (max-width: 760px) {
   .header-container {
     height: auto;
@@ -5593,13 +5636,6 @@ body.is-dragging-setlist * {
     flex: 1 1 140px;
   }
 
-  .fs-player-dock {
-    flex-wrap: wrap;
-    gap: 0.6rem;
-    justify-content: center;
-  }
-
-  .fs-track-info,
   .fs-footer {
     display: none;
   }
