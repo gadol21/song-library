@@ -5,6 +5,7 @@ import {
   canLinkNext,
   defaultAutoIncludeItems,
   dropIndexForY,
+  formatSlideTotalDuration,
   moveItem,
   normalizePerformanceItems,
   orderByBpm,
@@ -16,9 +17,11 @@ import {
   reorderItem,
   searchPerformances,
   searchSongs,
+  slideDurationSeconds,
   sortPerformances,
   toggleLinkNext,
   totalMinutes,
+  totalSlideSeconds,
 } from "./performances.ts";
 import type { CustomSlide, Performance, PerformanceItem, Song } from "./types.ts";
 
@@ -245,4 +248,39 @@ test("normalizePerformanceItems falls back to legacy song_ids and autoInclude so
     { type: "slide", slide_id: "s1" },
     { type: "slide", slide_id: "s2" },
   ]);
+});
+
+test("slideDurationSeconds prefers probed media duration, falls back to mp4_duration, else null", () => {
+  assert.equal(slideDurationSeconds(undefined), null);
+  assert.equal(slideDurationSeconds(null), null);
+  assert.equal(slideDurationSeconds({ duration: null, mp4_duration: null }), null);
+  assert.equal(slideDurationSeconds({ duration: 0, mp4_duration: 0 }), null);
+  assert.equal(slideDurationSeconds({ duration: 42.5, mp4_duration: 10 }), 42.5);
+  assert.equal(slideDurationSeconds({ duration: null, mp4_duration: 15 }), 15);
+  assert.equal(slideDurationSeconds({ duration: 0, mp4_duration: 15 }), 15);
+});
+
+test("totalSlideSeconds sums only slides with an effective duration", () => {
+  assert.equal(totalSlideSeconds([]), 0);
+  assert.equal(
+    totalSlideSeconds([
+      { duration: 30, mp4_duration: null },
+      { duration: null, mp4_duration: null },
+      { duration: null, mp4_duration: 12 },
+    ]),
+    42,
+  );
+});
+
+test("formatSlideTotalDuration formats seconds under a minute and whole minutes from 1 min on", () => {
+  assert.equal(formatSlideTotalDuration(0), "");
+  assert.equal(formatSlideTotalDuration(-5), "");
+  assert.equal(formatSlideTotalDuration(NaN), "");
+  assert.equal(formatSlideTotalDuration(0.4), "1 שנ'");
+  assert.equal(formatSlideTotalDuration(45), "45 שנ'");
+  assert.equal(formatSlideTotalDuration(59.4), "59 שנ'");
+  assert.equal(formatSlideTotalDuration(59.6), "1 דק'");
+  assert.equal(formatSlideTotalDuration(60), "1 דק'");
+  assert.equal(formatSlideTotalDuration(90), "2 דק'");
+  assert.equal(formatSlideTotalDuration(180), "3 דק'");
 });

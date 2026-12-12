@@ -88,6 +88,39 @@ export function totalMinutes(songs: readonly Pick<Song, "duration">[]): number {
   return Math.round(songs.reduce((sum, s) => sum + (s.duration || 0), 0) / 60);
 }
 
+/**
+ * Effective duration of a custom slide in seconds: probed audio/video length when present,
+ * falling back to the optional `mp4_duration` override, or `null` for static slides.
+ */
+export function slideDurationSeconds(slide: Pick<CustomSlide, "duration" | "mp4_duration"> | null | undefined): number | null {
+  if (!slide) return null;
+  if (typeof slide.duration === "number" && Number.isFinite(slide.duration) && slide.duration > 0) {
+    return slide.duration;
+  }
+  if (typeof slide.mp4_duration === "number" && Number.isFinite(slide.mp4_duration) && slide.mp4_duration > 0) {
+    return slide.mp4_duration;
+  }
+  return null;
+}
+
+/** Sum of effective durations (seconds) across the given slides, ignoring static slides without one */
+export function totalSlideSeconds(slides: readonly Pick<CustomSlide, "duration" | "mp4_duration">[]): number {
+  let sum = 0;
+  for (const s of slides) {
+    const d = slideDurationSeconds(s);
+    if (d !== null) sum += d;
+  }
+  return sum;
+}
+
+/** Format a total slide duration for the performance header (seconds under 1 min, whole minutes from 1 min on; empty when 0) */
+export function formatSlideTotalDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const rounded = Math.max(1, Math.round(seconds));
+  if (rounded < 60) return `${rounded} שנ'`;
+  return `${Math.round(rounded / 60)} דק'`;
+}
+
 // ---------------------------------------------------------------- interleaved performance items & linked groups
 
 /** Read `perf.items` if present, or synthesize items from legacy `perf.song_ids`. */
