@@ -95,41 +95,52 @@ export function setupStudio(): void {
     updateLivePreview(0);
   });
 
-  // Tap-to-Sync: Big Button Click
+  // Tap-to-Sync: Button Click
   tapBtn.addEventListener("click", () => {
     tapBtn.blur();
     recordTapTimestamp();
   });
 
-  // Tap-to-Sync: Spacebar listener
+  // Studio keyboard shortcuts: Spacebar always toggles Play/Pause; word-editor keys apply when a word is selected
   window.addEventListener("keydown", (e) => {
-    if (
-      app.activeTab !== "studio" ||
-      studio.videoSongMode ||
-      studio.timingNeeded ||
-      isRecording() ||
-      document.querySelector(".modal-overlay.active, #fullscreen-stage.active")
-    ) {
+    if (app.activeTab !== "studio" || studio.videoSongMode || isRecording() || document.querySelector(".modal-overlay.active, #fullscreen-stage.active")) {
       return;
     }
-    // Don't trigger if user is typing in an input, textarea, or select
+    // Don't trigger if user is typing in an input, textarea, select, or contenteditable
     const target = e.target as HTMLElement;
-    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
-
-    // With a word selected the keys edit that word (Space plays/pauses instead of tapping a verse start)
-    if (handleWordKey(e)) return;
+    if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
 
     if (e.code === "Space") {
       e.preventDefault();
-      recordTapTimestamp();
+      if (e.repeat) return;
+      if (target.tagName === "BUTTON") target.blur();
+      if (audio.paused) {
+        void audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+      return;
     }
+
+    if (studio.timingNeeded) return;
+
+    // With a word selected the keys edit that word
+    handleWordKey(e);
   });
 
   // A button that still has the focus (after a click or Tab) would also be activated by the Space key's release
   window.addEventListener("keyup", (e) => {
-    if (app.activeTab !== "studio" || e.code !== "Space") return;
+    if (
+      app.activeTab !== "studio" ||
+      studio.videoSongMode ||
+      isRecording() ||
+      e.code !== "Space" ||
+      document.querySelector(".modal-overlay.active, #fullscreen-stage.active")
+    ) {
+      return;
+    }
     const target = e.target as HTMLElement;
-    if (target.tagName === "BUTTON" && !target.closest("#verses-list, #timeline-word-strip")) e.preventDefault();
+    if (target.tagName === "BUTTON") e.preventDefault();
   });
 
   // Audio Events

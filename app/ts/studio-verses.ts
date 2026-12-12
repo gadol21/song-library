@@ -447,7 +447,7 @@ export function renderVersesList(): void {
     const msg =
       studio.verses.length === 0
         ? "הוסף מילים במגירת המילים כדי להתחיל לתזמן על ציר הזמן"
-        : 'לחץ "תזמון מילים אוטומטי" או הקש [רווח] במהלך הנגינה — הבתים יופיעו כאן כבלוקים';
+        : 'לחץ "תזמון מילים אוטומטי" או על "סמן תחילת מילה" במהלך הנגינה — הבתים יופיעו כאן כבלוקים';
     setHtml(container, html`<div class="daw-lane-empty" dir="rtl">${msg}</div>`);
   } else {
     for (const block of blocks) {

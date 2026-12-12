@@ -161,7 +161,7 @@ function updateLivePreviewContent(curTime: number): void {
   if (!firstTimed) {
     const firstV = studio.verses[0]!;
     setPreviewText(previewLyrics, firstV.text, textDirection(firstV.text));
-    setPreviewText(previewNext, "הקש [רווח] כדי לסמן את תחילת הבית הראשון");
+    setPreviewText(previewNext, 'לחץ על "סמן תחילת מילה" כדי לסמן את תחילת הבית הראשון');
     return;
   }
 
@@ -189,7 +189,7 @@ function updateLivePreviewContent(curTime: number): void {
       const nextV: Verse = studio.verses[activeIndex + 1]!;
       const firstLine = nextV.text.split("\n")[0];
       const isNextTimed = nextV.start_time !== null && nextV.start_time !== undefined;
-      const timeTag = isNextTimed ? `[${formatTime(nextV.start_time!)}]` : "(הבא לתזמון - הקש רווח)";
+      const timeTag = isNextTimed ? `[${formatTime(nextV.start_time!)}]` : "(ממתין לתזמון)";
       setPreviewText(previewNext, `הבא ${timeTag}: ${firstLine}`);
     } else {
       setPreviewText(previewNext, "סוף השיר");

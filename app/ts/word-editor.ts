@@ -69,7 +69,7 @@ export function stampSelectedWord(): void {
   scheduleSongSave();
 }
 
-// Forget one verse's timing so that Space times it again (the verses around it keep theirs)
+// Forget one verse's timing so manual tapping can time it again (the verses around it keep theirs)
 export function clearVerseTiming(verse: Verse): void {
   verse.start_time = null;
   verse.end_time = null;
@@ -82,10 +82,10 @@ export function clearVerseTiming(verse: Verse): void {
   afterWordEdit(false);
   recordStudioChange();
   scheduleSongSave();
-  showToast(`התזמון של בית ${studio.nextUntimedIndex + 1} נוקה. הקש רווח כדי לתזמן אותו שוב`, "info");
+  showToast(`התזמון של בית ${studio.nextUntimedIndex + 1} נוקה. לחץ על "סמן תחילת מילה" כדי לתזמן אותו שוב`, "info");
 }
 
-// Forget the selected word's time and the times of the words after it: Space times them again, starting with this word
+// Forget the selected word's time and the times of the words after it so manual tapping can time them again
 export function retimeFromSelectedWord(): void {
   const ctx = selectedWordContext();
   if (!ctx) return;
@@ -103,7 +103,7 @@ export function retimeFromSelectedWord(): void {
   afterWordEdit(false);
   recordStudioChange();
   scheduleSongSave();
-  showToast("הזמנים של המילה הזו ושל המילים שאחריה נוקו. הקש רווח כדי לתזמן אותן שוב", "info");
+  showToast('הזמנים של המילה הזו ושל המילים שאחריה נוקו. לחץ על "סמן תחילת מילה" כדי לתזמן אותן שוב', "info");
 }
 
 function moveWordSelection(step: number): void {
