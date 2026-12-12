@@ -5,6 +5,8 @@ import {
   canLinkNext,
   defaultAutoIncludeItems,
   dropIndexForY,
+  insertItemAtGroup,
+  isPointInRect,
   moveItem,
   normalizePerformanceItems,
   orderByBpm,
@@ -245,4 +247,43 @@ test("normalizePerformanceItems falls back to legacy song_ids and autoInclude so
     { type: "slide", slide_id: "s1" },
     { type: "slide", slide_id: "s2" },
   ]);
+});
+
+test("isPointInRect matches points inside or on edges of a non-empty rect and rejects outside or collapsed rects", () => {
+  const rect = { left: 100, right: 300, top: 50, bottom: 250 };
+  assert.ok(isPointInRect(200, 150, rect));
+  assert.ok(isPointInRect(100, 50, rect));
+  assert.ok(isPointInRect(300, 250, rect));
+  assert.ok(!isPointInRect(99, 150, rect));
+  assert.ok(!isPointInRect(301, 150, rect));
+  assert.ok(!isPointInRect(200, 49, rect));
+  assert.ok(!isPointInRect(200, 251, rect));
+  assert.ok(!isPointInRect(100, 50, { left: 100, right: 100, top: 50, bottom: 250 }));
+  assert.ok(!isPointInRect(200, 50, { left: 100, right: 300, top: 50, bottom: 50 }));
+});
+
+test("insertItemAtGroup inserts songs and slides at group boundaries without breaking linked groups", () => {
+  const items: PerformanceItem[] = [];
+  assert.equal(insertItemAtGroup(items, { type: "song", song_id: "a" }, 0), 0);
+  assert.equal(insertItemAtGroup(items, { type: "slide", slide_id: "intro", link_next: true }, 0), 0);
+  // Newly inserted item is stripped of link_next
+  assert.equal(items[0]!.link_next, undefined);
+  // Link intro + song a into group 0
+  assert.ok(toggleLinkNext(items, 0));
+  assert.equal(insertItemAtGroup(items, { type: "song", song_id: "b" }, 1), 2);
+  // Groups are now: [0: intro+a], [1: b]
+  // Insert slide between group 0 and group 1 -> flat index 2
+  assert.equal(insertItemAtGroup(items, { type: "slide", slide_id: "mid" }, 1), 2);
+  // Insert song before group 0 (clamps negative index) -> flat index 0
+  assert.equal(insertItemAtGroup(items, { type: "song", song_id: "first" }, -2), 0);
+  // Insert slide after last group (clamps large index) -> flat index end
+  assert.equal(insertItemAtGroup(items, { type: "slide", slide_id: "outro" }, 99), 5);
+  assert.deepEqual(
+    items.map((it) => (it.type === "song" ? it.song_id : it.slide_id)),
+    ["first", "intro", "a", "mid", "b", "outro"],
+  );
+  // Linked group (intro + a) stayed intact at indices 1..2
+  assert.equal(items[0]!.link_next, undefined);
+  assert.equal(items[1]!.link_next, true);
+  assert.equal(items[2]!.link_next, undefined);
 });

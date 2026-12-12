@@ -3534,6 +3534,84 @@ body.is-dragging-setlist * {
   cursor: grabbing !important;
 }
 
+#setlist-available-songs .row-item.is-draggable,
+#setlist-available-slides .row-item.is-draggable {
+  cursor: grab;
+  user-select: none;
+}
+
+.picker-drag-handle {
+  width: 16px;
+}
+
+.row-item.is-drag-source {
+  opacity: 0.45;
+  border-style: dashed;
+}
+
+.row-item.is-drag-ghost.is-picker-drag-ghost {
+  width: max-content;
+  min-width: 160px;
+  max-width: min(320px, 75vw);
+  padding: 0.35rem 0.6rem;
+  background: var(--surface-raised);
+  opacity: 1;
+  box-shadow: var(--shadow-lg);
+}
+
+.row-item.is-drag-ghost.is-picker-drag-ghost .row-main {
+  display: block;
+}
+
+.row-item.is-drag-ghost.is-picker-drag-ghost .row-actions {
+  display: none;
+}
+
+.row-item.is-drag-ghost.is-picker-drag-ghost.is-outside-target {
+  opacity: 0.72;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+#perf-songs-list.is-drop-ready {
+  outline: 1.5px dashed var(--border-hover);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+#perf-songs-list.is-drop-active {
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+#perf-songs-list.is-drop-active > .list-empty {
+  display: none;
+}
+
+.queue-group.is-insert-placeholder {
+  pointer-events: none;
+}
+
+.queue-group.is-insert-placeholder .insert-placeholder-row {
+  background: var(--surface-muted);
+  border: 1.5px dashed var(--primary);
+  color: var(--text-secondary);
+}
+
+.queue-group.is-insert-placeholder .row-title {
+  color: var(--text);
+  opacity: 0.85;
+}
+
+.insert-placeholder-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
 /* Live stage preview (a dark "screen" by design: it shows the output) */
 .stage-preview {
   background: #0b1120;
@@ -5426,10 +5504,16 @@ body.is-dragging-setlist * {
 }
 
 [data-theme="original"] .row-item.is-drag-placeholder,
-[data-theme="original"] .queue-group.is-drag-placeholder {
+[data-theme="original"] .queue-group.is-drag-placeholder,
+[data-theme="original"] .queue-group.is-insert-placeholder .insert-placeholder-row {
   border-color: var(--primary);
   outline-color: var(--primary);
   background: rgba(56, 189, 248, 0.08);
+}
+
+[data-theme="original"] #perf-songs-list.is-drop-active {
+  outline-color: var(--primary);
+  background: rgba(56, 189, 248, 0.05);
 }
 
 /* ==================== RESPONSIVE ==================== */
