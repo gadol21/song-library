@@ -4,6 +4,7 @@ import { DEFAULT_PERF_COLORS } from "./colors.ts";
 import {
   attachSlideHoverPreview,
   bindSlidePreviewTrigger,
+  createSlideAutoReorderSession,
   hideSlideHoverPreview,
   openCustomSlideModal,
   renderAvailableSlides,
@@ -52,6 +53,7 @@ import type { CustomSlide, HidaLevel, Performance, PerformanceItem, Song } from 
 let isDraggingQueue = false;
 let pendingQueueRender = false;
 let pendingAvailableSongsRender = false;
+let pendingAvailableSlidesRender = false;
 let activePickerTab: "songs" | "slides" = "songs";
 
 type PickerDragPayload = { type: "song"; id: string; title: string } | { type: "slide"; id: string; title: string };
@@ -67,6 +69,10 @@ function setDraggingSetlist(dragging: boolean): void {
     if (pendingAvailableSongsRender) {
       pendingAvailableSongsRender = false;
       renderSetlistAvailableSongs();
+    }
+    if (pendingAvailableSlidesRender) {
+      pendingAvailableSlidesRender = false;
+      if (activePickerTab === "slides") renderPickerPanel();
     }
   }
 }
@@ -184,6 +190,10 @@ export function renderPickerPanel(): void {
   if (activePickerTab === "songs") {
     renderSetlistAvailableSongs();
   } else {
+    if (isDraggingQueue) {
+      pendingAvailableSlidesRender = true;
+      return;
+    }
     const addedSlideIds = new Set(
       currentItems()
         .filter((it): it is Extract<PerformanceItem, { type: "slide" }> => it.type === "slide")
@@ -435,6 +445,10 @@ export function setupSetlist(): void {
       `,
       );
       return placeholder;
+    },
+    createLocalSession: (payload, sourceRow, sourceContainer) => {
+      if (payload.type !== "slide" || sourceContainer.id !== "setlist-available-slides") return null;
+      return createSlideAutoReorderSession(payload.id, payload.title, sourceRow, sourceContainer);
     },
     onLiveTargetChange: (groups) => {
       let n = 0;

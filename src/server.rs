@@ -1163,6 +1163,28 @@ async fn delete_slide(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct SlideAutoOrderRequest {
+    #[serde(default)]
+    unpinned_ids: Vec<String>,
+    #[serde(default)]
+    pinned_ids: Vec<String>,
+}
+
+async fn update_slide_auto_order(
+    Json(req): Json<SlideAutoOrderRequest>,
+) -> ApiResult<Json<Value>> {
+    let list = tokio::task::spawn_blocking(move || {
+        slides::update_auto_order(&req.unpinned_ids, &req.pinned_ids)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .map_err(internal)?;
+    Ok(Json(Value::Array(
+        list.iter().map(slides::CustomSlide::to_value).collect(),
+    )))
+}
+
 async fn slide_image(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     let path = slides::get_slide(&id)
         .and_then(|s| s.image_file())
@@ -2899,6 +2921,7 @@ pub fn router(extra: Option<Router>) -> Router {
             get(song_hida_image),
         )
         .route("/api/slides", get(list_slides).post(save_slide))
+        .route("/api/slides/auto-order", put(update_slide_auto_order))
         .route("/api/slides/{id}", get(get_slide).delete(delete_slide))
         .route("/api/slides/{id}/image", get(slide_image))
         .route("/api/slides/{id}/audio", get(slide_audio))

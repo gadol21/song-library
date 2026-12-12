@@ -3616,6 +3616,143 @@ body.is-dragging-setlist * {
   flex-shrink: 0;
 }
 
+/* Split Auto-Add & Other Custom Slides Sections */
+#setlist-available-slides {
+  gap: 0.85rem;
+}
+
+.slides-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.slides-section-auto {
+  padding: 0.65rem;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.slides-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-inline: 0.15rem;
+}
+
+.slides-section-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.01em;
+}
+
+.slides-section-auto .slides-section-title {
+  color: var(--success);
+}
+
+.slides-section-hint {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.slides-remove-hint {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--danger);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.slides-section-other.is-drop-remove-active .slides-remove-hint {
+  opacity: 1;
+}
+
+.slides-drop-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  border-radius: var(--radius);
+  transition: background-color 120ms ease, outline-color 120ms ease;
+}
+
+.slides-drop-zone.is-drop-active {
+  outline: 1.5px dashed var(--primary);
+  outline-offset: 2px;
+  background: var(--fill);
+}
+
+.slides-drop-zone-other.is-drop-remove-active {
+  outline: 1.5px dashed var(--danger);
+  outline-offset: 2px;
+  background: var(--danger-soft, rgba(239, 68, 68, 0.06));
+}
+
+.slides-pin-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0.1rem;
+  user-select: none;
+}
+
+.slides-pin-divider::before,
+.slides-pin-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1.5px dashed var(--border-strong);
+}
+
+.slides-pin-divider-label {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+#setlist-available-slides.is-reordering-slides .slides-pin-divider::before,
+#setlist-available-slides.is-reordering-slides .slides-pin-divider::after {
+  border-top-color: var(--primary);
+}
+
+#setlist-available-slides.is-reordering-slides .slides-pin-divider-label {
+  color: var(--primary);
+}
+
+.slides-zone-empty {
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  font-size: 0.76rem;
+  color: var(--text-tertiary);
+  text-align: center;
+  background: var(--surface);
+}
+
+.slides-zone-empty-pinned {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.74rem;
+}
+
+.slides-zone-empty[hidden] {
+  display: none;
+}
+
+.row-item.slide-reorder-placeholder {
+  pointer-events: none;
+  background: var(--surface);
+  border: 1.5px dashed var(--primary);
+  color: var(--text-secondary);
+}
+
+.row-item.slide-reorder-placeholder .row-title {
+  color: var(--text);
+  opacity: 0.85;
+}
+
 /* Live stage preview (a dark "screen" by design: it shows the output) */
 .stage-preview {
   background: #0b1120;
@@ -5524,6 +5661,7 @@ body.is-dragging-setlist * {
 }
 
 [data-theme="original"] .row-item.is-drag-placeholder,
+[data-theme="original"] .row-item.slide-reorder-placeholder,
 [data-theme="original"] .queue-group.is-drag-placeholder,
 [data-theme="original"] .queue-group.is-insert-placeholder .insert-placeholder-row {
   border-color: var(--primary);
@@ -5531,7 +5669,8 @@ body.is-dragging-setlist * {
   background: rgba(56, 189, 248, 0.08);
 }
 
-[data-theme="original"] #perf-songs-list.is-drop-active {
+[data-theme="original"] #perf-songs-list.is-drop-active,
+[data-theme="original"] .slides-drop-zone.is-drop-active {
   outline-color: var(--primary);
   background: rgba(56, 189, 248, 0.05);
 }

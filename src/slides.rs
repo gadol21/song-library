@@ -59,7 +59,10 @@ pub struct CustomSlide {
     /// Automatically inserted at the start of every new performance
     #[serde(default)]
     pub auto_include: bool,
-    /// Ordering among auto-included slides (smaller appears first)
+    /// When auto_include is true, keeps this slide pinned at the end of the opening slides
+    #[serde(default)]
+    pub auto_pin_end: bool,
+    /// Ordering among auto-included slides within its pin group (smaller appears first)
     #[serde(default)]
     pub auto_order: i64,
     /// Optional MP4 duration override (seconds); when None, uses audio/video duration or the export default
@@ -267,6 +270,50 @@ pub fn get_slide(id: &str) -> Option<CustomSlide> {
     Some(hydrate_slide(&folder, slide))
 }
 
+/// Sort custom slides: auto-included unpinned (by auto_order), then auto-included pinned at end
+/// (by auto_order), then non-auto slides alphabetically by title.
+pub fn sort_slides(slides: &mut [CustomSlide]) {
+    slides.sort_by(|a, b| {
+        b.auto_include
+            .cmp(&a.auto_include)
+            .then_with(|| {
+                if a.auto_include && b.auto_include {
+                    a.auto_pin_end
+                        .cmp(&b.auto_pin_end)
+                        .then_with(|| a.auto_order.cmp(&b.auto_order))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| py::lower(&a.title).cmp(&py::lower(&b.title)))
+    });
+}
+
+fn resolve_saved_auto_fields(
+    slide: &mut CustomSlide,
+    existing: Option<&CustomSlide>,
+    all_slides: &[CustomSlide],
+) {
+    if !slide.auto_include {
+        slide.auto_pin_end = false;
+        slide.auto_order = 0;
+        return;
+    }
+    if let Some(prev) = existing {
+        if prev.auto_include && prev.auto_pin_end == slide.auto_pin_end && prev.auto_order > 0 {
+            slide.auto_order = prev.auto_order;
+            return;
+        }
+    }
+    let max_order = all_slides
+        .iter()
+        .filter(|s| s.id != slide.id && s.auto_include && s.auto_pin_end == slide.auto_pin_end)
+        .map(|s| s.auto_order)
+        .max()
+        .unwrap_or(0);
+    slide.auto_order = max_order.max(0) + 1;
+}
+
 pub fn list_slides() -> Vec<CustomSlide> {
     ensure_dirs();
     let Ok(entries) = std::fs::read_dir(&paths().slides) else {
@@ -286,13 +333,7 @@ pub fn list_slides() -> Vec<CustomSlide> {
             out.push(hydrate_slide(&folder, slide));
         }
     }
-    // Auto-included slides first (by auto_order), then alphabetical by title
-    out.sort_by(|a, b| {
-        b.auto_include
-            .cmp(&a.auto_include)
-            .then_with(|| a.auto_order.cmp(&b.auto_order))
-            .then_with(|| py::lower(&a.title).cmp(&py::lower(&b.title)))
-    });
+    sort_slides(&mut out);
     out
 }
 
@@ -334,11 +375,16 @@ pub fn save_slide(mut slide: CustomSlide, upload: SlideMediaUpload) -> Result<Cu
     if !matches!(slide.media_end.as_str(), "loop" | "advance") {
         slide.media_end = default_media_end_for_kind(&slide.kind).into();
     }
-    if slide.id.is_empty() {
+    let existing = if slide.id.is_empty() {
         slide.id = unused_slide_id(&slide.title);
+        None
     } else if slide.id.contains('/') || slide.id.contains('\\') || slide.id.contains("..") {
         return Err("מזהה שקופית לא תקין".into());
-    }
+    } else {
+        get_slide(&slide.id)
+    };
+    let all_slides = list_slides();
+    resolve_saved_auto_fields(&mut slide, existing.as_ref(), &all_slides);
 
     // Validate image bytes before creating/modifying files
     if let Some((ref bytes, _)) = upload.image {
@@ -493,6 +539,83 @@ pub fn delete_slide(id: &str) -> bool {
     }
     let folder = paths().slides.join(id);
     folder.is_dir() && std::fs::remove_dir_all(&folder).is_ok()
+}
+
+/// Apply an explicit auto-include ordering plan across `slides` in place, returning the IDs
+/// of slides whose `(auto_include, auto_pin_end, auto_order)` changed.
+fn apply_auto_order_plan(
+    slides: &mut [CustomSlide],
+    unpinned_ids: &[String],
+    pinned_ids: &[String],
+) -> Vec<String> {
+    use std::collections::{HashMap, HashSet};
+
+    let known: HashSet<&str> = slides.iter().map(|s| s.id.as_str()).collect();
+    let mut plan: HashMap<&str, (bool, i64)> = HashMap::new();
+
+    let mut next_unpinned: i64 = 1;
+    for id in unpinned_ids {
+        let id_str = id.as_str();
+        if known.contains(id_str) && !plan.contains_key(id_str) {
+            plan.insert(id_str, (false, next_unpinned));
+            next_unpinned += 1;
+        }
+    }
+
+    let mut next_pinned: i64 = 1;
+    for id in pinned_ids {
+        let id_str = id.as_str();
+        if known.contains(id_str) && !plan.contains_key(id_str) {
+            plan.insert(id_str, (true, next_pinned));
+            next_pinned += 1;
+        }
+    }
+
+    let mut changed_ids = Vec::new();
+    for slide in slides.iter_mut() {
+        let desired = match plan.get(slide.id.as_str()) {
+            Some(&(pin_end, order)) => (true, pin_end, order),
+            None => (false, false, 0),
+        };
+        let current = (slide.auto_include, slide.auto_pin_end, slide.auto_order);
+        if current != desired {
+            slide.auto_include = desired.0;
+            slide.auto_pin_end = desired.1;
+            slide.auto_order = desired.2;
+            changed_ids.push(slide.id.clone());
+        }
+    }
+
+    sort_slides(slides);
+    changed_ids
+}
+
+/// Persist the auto-include membership, pin-at-end state, and normalized order across all slides.
+/// Only rewrites `slide.json` for slides whose auto-include fields actually changed.
+pub fn update_auto_order(
+    unpinned_ids: &[String],
+    pinned_ids: &[String],
+) -> Result<Vec<CustomSlide>, String> {
+    ensure_dirs();
+    let mut slides = list_slides();
+    let changed: std::collections::HashSet<String> =
+        apply_auto_order_plan(&mut slides, unpinned_ids, pinned_ids)
+            .into_iter()
+            .collect();
+
+    for slide in &slides {
+        if !changed.contains(&slide.id) {
+            continue;
+        }
+        let folder = paths().slides.join(&slide.id);
+        if !folder.is_dir() {
+            continue;
+        }
+        let json = py::json_pretty(&slide.to_value());
+        write_atomic(&folder.join("slide.json"), json.as_bytes()).map_err(|e| e.to_string())?;
+    }
+
+    Ok(slides)
 }
 
 // ---------------------------------------------------------------- shared visual styling for hidot & cards
@@ -881,5 +1004,106 @@ mod tests {
             ..slide
         };
         assert!(ensure_video_thumbnail_in(dir.path(), &img_slide).is_err());
+    }
+
+    fn make_slide(
+        id: &str,
+        title: &str,
+        auto_include: bool,
+        auto_pin_end: bool,
+        auto_order: i64,
+    ) -> CustomSlide {
+        CustomSlide {
+            id: id.into(),
+            title: title.into(),
+            kind: "image".into(),
+            media_end: "loop".into(),
+            auto_include,
+            auto_pin_end,
+            auto_order,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sort_slides_places_unpinned_then_pinned_then_other_alphabetically() {
+        let mut list = vec![
+            make_slide("o2", "Zebra", false, false, 0),
+            make_slide("p2", "End 2", true, true, 2),
+            make_slide("u2", "Intro 2", true, false, 2),
+            make_slide("o1", "Alpha", false, true, 99),
+            make_slide("p1", "End 1", true, true, 1),
+            make_slide("u1", "Intro 1", true, false, 1),
+        ];
+        sort_slides(&mut list);
+        let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["u1", "u2", "p1", "p2", "o1", "o2"]);
+    }
+
+    #[test]
+    fn resolve_saved_auto_fields_preserves_order_and_appends_to_matching_group() {
+        let all = vec![
+            make_slide("u1", "Intro 1", true, false, 1),
+            make_slide("u2", "Intro 2", true, false, 2),
+            make_slide("p1", "Outro 1", true, true, 1),
+            make_slide("o1", "Solo", false, false, 0),
+        ];
+
+        // Editing an existing unpinned slide preserves its position
+        let mut edited = make_slide("u1", "Intro 1 edited", true, false, 0);
+        resolve_saved_auto_fields(&mut edited, Some(&all[0]), &all);
+        assert_eq!((edited.auto_include, edited.auto_pin_end, edited.auto_order), (true, false, 1));
+
+        // Enabling auto_include on a new slide appends after u2 (before pinned p1)
+        let mut fresh = make_slide("u3", "New Intro", true, false, 0);
+        resolve_saved_auto_fields(&mut fresh, None, &all);
+        assert_eq!((fresh.auto_include, fresh.auto_pin_end, fresh.auto_order), (true, false, 3));
+
+        // Moving an unpinned slide to pinned appends to pinned group
+        let mut pinned = make_slide("u1", "Intro 1", true, true, 0);
+        resolve_saved_auto_fields(&mut pinned, Some(&all[0]), &all);
+        assert_eq!((pinned.auto_include, pinned.auto_pin_end, pinned.auto_order), (true, true, 2));
+
+        // Disabling auto_include clears pin and order
+        let mut disabled = make_slide("p1", "Outro 1", false, true, 5);
+        resolve_saved_auto_fields(&mut disabled, Some(&all[2]), &all);
+        assert_eq!((disabled.auto_include, disabled.auto_pin_end, disabled.auto_order), (false, false, 0));
+    }
+
+    #[test]
+    fn apply_auto_order_plan_normalizes_groups_and_reports_only_changed_slides() {
+        let mut slides = vec![
+            make_slide("u1", "Welcome", true, false, 1),
+            make_slide("u2", "Rules", true, false, 2),
+            make_slide("p1", "Let's Go", true, true, 1),
+            make_slide("o1", "Bonus", false, false, 0),
+        ];
+
+        // No-op plan reports zero changes
+        let changed = apply_auto_order_plan(
+            &mut slides,
+            &["u1".into(), "u2".into()],
+            &["p1".into()],
+        );
+        assert!(changed.is_empty());
+
+        // Promote o1 to top of unpinned, move u2 to pinned, demote u1 to other, ignore unknown/duplicate IDs
+        let changed = apply_auto_order_plan(
+            &mut slides,
+            &["o1".into(), "missing".into(), "o1".into()],
+            &["p1".into(), "u2".into(), "o1".into()],
+        );
+        let ids: Vec<&str> = slides.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["o1", "p1", "u2", "u1"]);
+        // p1 stayed (true, true, 1) so it should NOT be in changed
+        assert!(!changed.contains(&"p1".to_string()));
+        assert!(changed.contains(&"o1".to_string()));
+        assert!(changed.contains(&"u2".to_string()));
+        assert!(changed.contains(&"u1".to_string()));
+
+        assert_eq!((slides[0].auto_include, slides[0].auto_pin_end, slides[0].auto_order), (true, false, 1));
+        assert_eq!((slides[1].auto_include, slides[1].auto_pin_end, slides[1].auto_order), (true, true, 1));
+        assert_eq!((slides[2].auto_include, slides[2].auto_pin_end, slides[2].auto_order), (true, true, 2));
+        assert_eq!((slides[3].auto_include, slides[3].auto_pin_end, slides[3].auto_order), (false, false, 0));
     }
 }

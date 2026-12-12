@@ -44,6 +44,8 @@ export interface Hida {
   answer_image_mode?: HidaAnswerImageMode;
 }
 
+export type SlideAutoZone = "unpinned" | "pinned" | "other";
+
 /** One reusable non-song slide in the Custom Slides library */
 export interface CustomSlide {
   id: string;
@@ -52,6 +54,7 @@ export interface CustomSlide {
   text: string;
   media_end: SlideMediaEnd;
   auto_include: boolean;
+  auto_pin_end?: boolean;
   auto_order: number;
   mp4_duration?: number | null;
   duration?: number | null;
