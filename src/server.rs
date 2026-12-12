@@ -1171,9 +1171,7 @@ struct SlideAutoOrderRequest {
     pinned_ids: Vec<String>,
 }
 
-async fn update_slide_auto_order(
-    Json(req): Json<SlideAutoOrderRequest>,
-) -> ApiResult<Json<Value>> {
+async fn update_slide_auto_order(Json(req): Json<SlideAutoOrderRequest>) -> ApiResult<Json<Value>> {
     let list = tokio::task::spawn_blocking(move || {
         slides::update_auto_order(&req.unpinned_ids, &req.pinned_ids)
     })

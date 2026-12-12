@@ -1052,22 +1052,38 @@ mod tests {
         // Editing an existing unpinned slide preserves its position
         let mut edited = make_slide("u1", "Intro 1 edited", true, false, 0);
         resolve_saved_auto_fields(&mut edited, Some(&all[0]), &all);
-        assert_eq!((edited.auto_include, edited.auto_pin_end, edited.auto_order), (true, false, 1));
+        assert_eq!(
+            (edited.auto_include, edited.auto_pin_end, edited.auto_order),
+            (true, false, 1)
+        );
 
         // Enabling auto_include on a new slide appends after u2 (before pinned p1)
         let mut fresh = make_slide("u3", "New Intro", true, false, 0);
         resolve_saved_auto_fields(&mut fresh, None, &all);
-        assert_eq!((fresh.auto_include, fresh.auto_pin_end, fresh.auto_order), (true, false, 3));
+        assert_eq!(
+            (fresh.auto_include, fresh.auto_pin_end, fresh.auto_order),
+            (true, false, 3)
+        );
 
         // Moving an unpinned slide to pinned appends to pinned group
         let mut pinned = make_slide("u1", "Intro 1", true, true, 0);
         resolve_saved_auto_fields(&mut pinned, Some(&all[0]), &all);
-        assert_eq!((pinned.auto_include, pinned.auto_pin_end, pinned.auto_order), (true, true, 2));
+        assert_eq!(
+            (pinned.auto_include, pinned.auto_pin_end, pinned.auto_order),
+            (true, true, 2)
+        );
 
         // Disabling auto_include clears pin and order
         let mut disabled = make_slide("p1", "Outro 1", false, true, 5);
         resolve_saved_auto_fields(&mut disabled, Some(&all[2]), &all);
-        assert_eq!((disabled.auto_include, disabled.auto_pin_end, disabled.auto_order), (false, false, 0));
+        assert_eq!(
+            (
+                disabled.auto_include,
+                disabled.auto_pin_end,
+                disabled.auto_order
+            ),
+            (false, false, 0)
+        );
     }
 
     #[test]
@@ -1080,11 +1096,8 @@ mod tests {
         ];
 
         // No-op plan reports zero changes
-        let changed = apply_auto_order_plan(
-            &mut slides,
-            &["u1".into(), "u2".into()],
-            &["p1".into()],
-        );
+        let changed =
+            apply_auto_order_plan(&mut slides, &["u1".into(), "u2".into()], &["p1".into()]);
         assert!(changed.is_empty());
 
         // Promote o1 to top of unpinned, move u2 to pinned, demote u1 to other, ignore unknown/duplicate IDs
@@ -1101,9 +1114,37 @@ mod tests {
         assert!(changed.contains(&"u2".to_string()));
         assert!(changed.contains(&"u1".to_string()));
 
-        assert_eq!((slides[0].auto_include, slides[0].auto_pin_end, slides[0].auto_order), (true, false, 1));
-        assert_eq!((slides[1].auto_include, slides[1].auto_pin_end, slides[1].auto_order), (true, true, 1));
-        assert_eq!((slides[2].auto_include, slides[2].auto_pin_end, slides[2].auto_order), (true, true, 2));
-        assert_eq!((slides[3].auto_include, slides[3].auto_pin_end, slides[3].auto_order), (false, false, 0));
+        assert_eq!(
+            (
+                slides[0].auto_include,
+                slides[0].auto_pin_end,
+                slides[0].auto_order
+            ),
+            (true, false, 1)
+        );
+        assert_eq!(
+            (
+                slides[1].auto_include,
+                slides[1].auto_pin_end,
+                slides[1].auto_order
+            ),
+            (true, true, 1)
+        );
+        assert_eq!(
+            (
+                slides[2].auto_include,
+                slides[2].auto_pin_end,
+                slides[2].auto_order
+            ),
+            (true, true, 2)
+        );
+        assert_eq!(
+            (
+                slides[3].auto_include,
+                slides[3].auto_pin_end,
+                slides[3].auto_order
+            ),
+            (false, false, 0)
+        );
     }
 }
