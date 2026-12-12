@@ -1,12 +1,15 @@
 // Reusable Custom Slides library & editor modal (inside the Setlist tab).
 import { errorDetail } from "./api.ts";
 import { $, $one, icon } from "./dom.ts";
+import { animateFlip, captureTops, rowVerticalCenters } from "./drag-reorder.ts";
+import type { DragInsertLocalSession } from "./drag-reorder.ts";
 import { formatTime, textDirection } from "./format.ts";
 import { ensurePngOrJpeg } from "./hidot.ts";
 import { html, setHtml } from "./html.ts";
+import { applyAutoSlideDrop, dropIndexForY, isPointInRect, partitionAutoSlides } from "./performances.ts";
 import { app } from "./state.ts";
 import { showToast } from "./toast.ts";
-import type { CustomSlide, CustomSlideKind, SlideMediaEnd } from "./types.ts";
+import type { CustomSlide, CustomSlideKind, SlideAutoZone, SlideMediaEnd } from "./types.ts";
 
 let editingSlide: CustomSlide | null = null;
 let pendingImage: { file: File; previewUrl: string } | null = null;
@@ -17,6 +20,7 @@ let removeAudioFlag = false;
 let removeVideoFlag = false;
 let savingSlide = false;
 let mediaEndTouched = false;
+let autoOrderSaveSeq = 0;
 let onSlidesMutated: (() => void) | null = null;
 
 export function defaultMediaEndForKind(kind: CustomSlideKind): SlideMediaEnd {
@@ -165,7 +169,11 @@ function syncModalVisibility(): void {
     videoThumb.removeAttribute("src");
   }
 
-  $("cs-auto-order-wrap").hidden = !$("cs-auto-include").checked;
+  const autoInclude = $("cs-auto-include").checked;
+  $("cs-auto-pin-end-wrap").hidden = !autoInclude;
+  if (!autoInclude) {
+    $("cs-auto-pin-end").checked = false;
+  }
   syncSaveButtonState();
 }
 
@@ -187,7 +195,7 @@ export function openCustomSlideModal(slide: CustomSlide | null = null): void {
   mediaEndTouched = !!(slide && (slide.has_audio || slide.kind === "video"));
   setRadio("cs-media-end", slide?.media_end || defaultMediaEndForKind(kind));
   $("cs-auto-include").checked = !!slide?.auto_include;
-  $("cs-auto-order").value = String(slide ? slide.auto_order || 0 : app.slides.filter((s) => s.auto_include).length + 1);
+  $("cs-auto-pin-end").checked = !!(slide?.auto_include && slide?.auto_pin_end);
   $("cs-mp4-duration").value = slide?.mp4_duration ? String(slide.mp4_duration) : "";
   $("cs-image-file").value = "";
   $("cs-audio-file").value = "";
@@ -252,14 +260,15 @@ async function saveCustomSlideFromModal(): Promise<void> {
     mp4Duration = num;
   }
 
+  const autoInclude = $("cs-auto-include").checked;
   const payload = {
     id: editingSlide?.id || "",
     title,
     kind,
     text: kind === "video" ? "" : text,
     media_end: selectedMediaEnd(),
-    auto_include: $("cs-auto-include").checked,
-    auto_order: Number($("cs-auto-order").value) || 0,
+    auto_include: autoInclude,
+    auto_pin_end: autoInclude && $("cs-auto-pin-end").checked,
     mp4_duration: mp4Duration,
   };
 
@@ -407,7 +416,7 @@ export function bindSlidePreviewTrigger(el: HTMLElement, slide: CustomSlide): vo
 
 function slideBadgesHtml(slide: CustomSlide) {
   return [
-    slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
+    slide.auto_include ? html`<span class="mini-badge mini-badge-auto">${slide.auto_pin_end ? "פתיחה אוטומטית · נעוץ בסוף" : "פתיחה אוטומטית"}</span>` : "",
     slide.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : "",
     slide.kind === "text" ? html`<span class="mini-badge">${icon("text")} טקסט</span>` : "",
     slide.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : "",
@@ -622,11 +631,92 @@ export function setupCustomSlides(onChanged: () => void): void {
   });
 }
 
+async function saveSlideAutoOrder(unpinnedIds: string[], pinnedIds: string[]): Promise<void> {
+  const seq = ++autoOrderSaveSeq;
+  try {
+    const res = await fetch("/api/slides/auto-order", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unpinned_ids: unpinnedIds, pinned_ids: pinnedIds }),
+    });
+    if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בשמירת סדר הפתיחה האוטומטית"));
+    const saved: CustomSlide[] = await res.json();
+    if (seq !== autoOrderSaveSeq) return;
+    app.slides = saved;
+    onSlidesMutated?.();
+  } catch (err) {
+    if (seq !== autoOrderSaveSeq) return;
+    showToast(err instanceof Error ? err.message : "שגיאה בשמירת סדר הפתיחה האוטומטית", "error");
+    await loadCustomSlides();
+  }
+}
+
+export function handleSlideAutoDrop(slideId: string, zone: SlideAutoZone, targetIndex: number): void {
+  const result = applyAutoSlideDrop(app.slides, slideId, zone, targetIndex);
+  if (!result.changed) return;
+  app.slides = result.slides;
+  onSlidesMutated?.();
+  void saveSlideAutoOrder(result.unpinnedIds, result.pinnedIds);
+}
+
+function buildSlideRow(slide: CustomSlide, isAdded: boolean, isSearchActive: boolean, onAdd: (slide: CustomSlide) => void): HTMLElement {
+  const item = document.createElement("div");
+  item.className = isAdded ? "row-item row-slide-avail is-draggable is-added" : "row-item row-slide-avail is-draggable";
+  item.dataset.dragType = "slide";
+  item.dataset.slideId = slide.id;
+
+  const badges = [
+    slide.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : "",
+    slide.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : "",
+    (slide.has_audio || slide.kind === "video") && slide.media_end === "loop"
+      ? html`<span class="mini-badge">${icon("repeat")} לולאה</span>`
+      : slide.has_audio || slide.kind === "video"
+        ? html`<span class="mini-badge">${icon("next")} מעבר אוטומטי</span>`
+        : "",
+  ].filter(Boolean);
+
+  const dragTitle = isSearchActive ? "גרור להופעה" : "גרור להופעה או לשינוי סדר פתיחה";
+
+  setHtml(
+    item,
+    html`
+      <span class="drag-handle picker-drag-handle" aria-hidden="true" title="${dragTitle}">${icon("grip")}</span>
+      <div class="slide-thumb">
+        ${slideThumbInnerHtml(slide)}
+      </div>
+      <div class="row-main">
+        <div class="row-title" title="${slide.title}">${slide.title}</div>
+        ${badges.length > 0 ? html`<div class="slide-badges-row">${badges}</div>` : ""}
+      </div>
+      <div class="row-actions">
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-slide" title="ערוך שקופית">${icon("edit")}</button>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-del-slide" title="מחק שקופית">${icon("trash")}</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-add-slide" title="הוסף להופעה">
+          ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
+        </button>
+      </div>
+    `,
+  );
+
+  const thumbEl = $one(".slide-thumb", item);
+  const mainEl = $one(".row-main", item);
+  bindSlidePreviewTrigger(thumbEl, slide);
+  bindSlidePreviewTrigger(mainEl, slide);
+  attachSlideHoverPreview(thumbEl, slide);
+  $one(".btn-edit-slide", item).addEventListener("click", () => openCustomSlideModal(slide));
+  $one(".btn-del-slide", item).addEventListener("click", () => void deleteCustomSlide(slide));
+  $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
+  return item;
+}
+
 export function renderAvailableSlides(search: string, addedIds: ReadonlySet<string>, onAdd: (slide: CustomSlide) => void): void {
   hideSlideHoverPreview();
   const container = $("setlist-available-slides");
   const prevScrollTop = container.scrollTop;
   const needle = search.trim().toLowerCase();
+  const isSearchActive = needle.length > 0;
+  container.dataset.searchActive = isSearchActive ? "true" : "false";
+
   const filtered = app.slides.filter((s) => !needle || s.title.toLowerCase().includes(needle) || (s.text || "").toLowerCase().includes(needle));
   container.innerHTML = "";
   if (filtered.length === 0) {
@@ -639,54 +729,284 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
     return;
   }
 
-  for (const slide of filtered) {
-    const isAdded = addedIds.has(slide.id);
-    const item = document.createElement("div");
-    item.className = isAdded ? "row-item row-slide-avail is-draggable is-added" : "row-item row-slide-avail is-draggable";
-    item.dataset.dragType = "slide";
-    item.dataset.slideId = slide.id;
+  const { unpinned, pinned, other } = partitionAutoSlides(filtered);
+  const showAutoSection = !isSearchActive || unpinned.length > 0 || pinned.length > 0;
+  const showOtherSection = !isSearchActive || other.length > 0;
 
-    const badges = [
-      slide.auto_include ? html`<span class="mini-badge mini-badge-auto">פתיחה אוטומטית</span>` : "",
-      slide.kind === "video" ? html`<span class="mini-badge">${icon("video")} סרטון</span>` : "",
-      slide.has_audio ? html`<span class="mini-badge">${icon("music")} שמע</span>` : "",
-      (slide.has_audio || slide.kind === "video") && slide.media_end === "loop"
-        ? html`<span class="mini-badge">${icon("repeat")} לולאה</span>`
-        : slide.has_audio || slide.kind === "video"
-          ? html`<span class="mini-badge">${icon("next")} מעבר אוטומטי</span>`
-          : "",
-    ];
+  if (showAutoSection) {
+    const autoSec = document.createElement("div");
+    autoSec.className = "slides-section slides-section-auto";
+    autoSec.dataset.slideSection = "auto";
 
     setHtml(
-      item,
+      autoSec,
       html`
-      <span class="drag-handle picker-drag-handle" aria-hidden="true" title="גרור להופעה">${icon("grip")}</span>
-      <div class="slide-thumb">
-        ${slideThumbInnerHtml(slide)}
-      </div>
-      <div class="row-main">
-        <div class="row-title" title="${slide.title}">${slide.title}</div>
-        <div class="slide-badges-row">${badges}</div>
-      </div>
-      <div class="row-actions">
-        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-slide" title="ערוך שקופית">${icon("edit")}</button>
-        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger btn-del-slide" title="מחק שקופית">${icon("trash")}</button>
-        <button type="button" class="btn btn-secondary btn-sm btn-add-slide" title="הוסף להופעה">
-          ${icon("plus")}<span>${isAdded ? "שוב" : "הוסף"}</span>
-        </button>
-      </div>
-    `,
+        <div class="slides-section-header">
+          <span class="slides-section-title">פתיחה אוטומטית</span>
+          ${!isSearchActive ? html`<span class="slides-section-hint">יתווספו בסדר זה לכל הופעה חדשה</span>` : ""}
+        </div>
+        <div class="slides-drop-zone slides-drop-zone-unpinned" data-slide-zone="unpinned">
+          ${!isSearchActive ? html`<div class="slides-zone-empty" ${unpinned.length > 0 ? "hidden" : ""}>גרור שקופיות לכאן לפתיחה אוטומטית</div>` : ""}
+        </div>
+        ${
+          !isSearchActive || pinned.length > 0
+            ? html`
+              <div class="slides-pin-divider" data-slide-pin-divider="true">
+                <span class="slides-pin-divider-label">נעוץ בסוף הפתיחה</span>
+              </div>
+              <div class="slides-drop-zone slides-drop-zone-pinned" data-slide-zone="pinned">
+                ${!isSearchActive ? html`<div class="slides-zone-empty slides-zone-empty-pinned" ${pinned.length > 0 ? "hidden" : ""}>גרור לכאן כדי שיישארו בסוף הפתיחה</div>` : ""}
+              </div>
+            `
+            : ""
+        }
+      `,
     );
 
-    const thumbEl = $one(".slide-thumb", item);
-    const mainEl = $one(".row-main", item);
-    bindSlidePreviewTrigger(thumbEl, slide);
-    bindSlidePreviewTrigger(mainEl, slide);
-    attachSlideHoverPreview(thumbEl, slide);
-    $one(".btn-edit-slide", item).addEventListener("click", () => openCustomSlideModal(slide));
-    $one(".btn-del-slide", item).addEventListener("click", () => void deleteCustomSlide(slide));
-    $one(".btn-add-slide", item).addEventListener("click", () => onAdd(slide));
-    container.appendChild(item);
+    const unpinnedZone = $one<HTMLElement>('[data-slide-zone="unpinned"]', autoSec);
+    for (const slide of unpinned) {
+      unpinnedZone.appendChild(buildSlideRow(slide, addedIds.has(slide.id), isSearchActive, onAdd));
+    }
+
+    const pinnedZone = autoSec.querySelector<HTMLElement>('[data-slide-zone="pinned"]');
+    if (pinnedZone) {
+      for (const slide of pinned) {
+        pinnedZone.appendChild(buildSlideRow(slide, addedIds.has(slide.id), isSearchActive, onAdd));
+      }
+    }
+
+    container.appendChild(autoSec);
   }
+
+  if (showOtherSection) {
+    const otherSec = document.createElement("div");
+    otherSec.className = "slides-section slides-section-other";
+    otherSec.dataset.slideSection = "other";
+
+    setHtml(
+      otherSec,
+      html`
+        <div class="slides-section-header">
+          <span class="slides-section-title">שאר השקופיות</span>
+          ${!isSearchActive ? html`<span class="slides-remove-hint">שחרר כאן להסרה מפתיחה אוטומטית</span>` : ""}
+        </div>
+        <div class="slides-drop-zone slides-drop-zone-other" data-slide-zone="other">
+          ${!isSearchActive ? html`<div class="slides-zone-empty" ${other.length > 0 ? "hidden" : ""}>גרור שקופית לכאן להסרה מפתיחה אוטומטית</div>` : ""}
+        </div>
+      `,
+    );
+
+    const otherZone = $one<HTMLElement>('[data-slide-zone="other"]', otherSec);
+    for (const slide of other) {
+      otherZone.appendChild(buildSlideRow(slide, addedIds.has(slide.id), isSearchActive, onAdd));
+    }
+
+    container.appendChild(otherSec);
+  }
+
   container.scrollTop = prevScrollTop;
+}
+
+export function createSlideAutoReorderSession(
+  slideId: string,
+  slideTitle: string,
+  sourceRow: HTMLElement,
+  slidesContainer: HTMLElement,
+): DragInsertLocalSession | null {
+  if (slidesContainer.dataset.searchActive === "true") return null;
+
+  const unpinnedZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="unpinned"]');
+  const pinnedZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="pinned"]');
+  const otherZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="other"]');
+  const pinDivider = slidesContainer.querySelector<HTMLElement>('[data-slide-pin-divider="true"]');
+  const otherSection = slidesContainer.querySelector<HTMLElement>('[data-slide-section="other"]');
+  if (!unpinnedZone || !pinnedZone || !otherZone || !pinDivider || !otherSection) return null;
+
+  const originZone = (sourceRow.closest<HTMLElement>("[data-slide-zone]")?.dataset.slideZone || "other") as SlideAutoZone;
+  const isFromAuto = originZone === "unpinned" || originZone === "pinned";
+  const originalParent = sourceRow.parentElement;
+  const originalNextSibling = sourceRow.nextSibling;
+
+  let insertPlaceholder: HTMLElement | null = null;
+  let currentZone: SlideAutoZone | null = null;
+  let currentIndex = 0;
+
+  slidesContainer.classList.add("is-reordering-slides");
+
+  const getZoneRows = (zoneEl: HTMLElement): HTMLElement[] =>
+    Array.from(zoneEl.children).filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement && child !== sourceRow && child !== insertPlaceholder && child.matches(".row-item.row-slide-avail"),
+    );
+
+  const syncZoneEmpty = (zoneEl: HTMLElement): void => {
+    const emptyEl = zoneEl.querySelector<HTMLElement>(":scope > .slides-zone-empty");
+    if (!emptyEl) return;
+    const hasContent = Array.from(zoneEl.children).some(
+      (child) => child instanceof HTMLElement && (child.matches(".row-item.row-slide-avail") || child.matches(".slide-reorder-placeholder")),
+    );
+    emptyEl.hidden = hasContent;
+  };
+
+  const syncAllEmptyStates = (): void => {
+    syncZoneEmpty(unpinnedZone);
+    syncZoneEmpty(pinnedZone);
+    syncZoneEmpty(otherZone);
+  };
+
+  const ensureInsertPlaceholder = (zone: "unpinned" | "pinned"): HTMLElement => {
+    if (!insertPlaceholder) {
+      const el = document.createElement("div");
+      el.className = "row-item row-slide-avail slide-reorder-placeholder";
+      el.setAttribute("aria-hidden", "true");
+      setHtml(
+        el,
+        html`
+          <div class="row-main">
+            <div class="row-title">${slideTitle}</div>
+          </div>
+          <span class="insert-placeholder-hint"></span>
+        `,
+      );
+      insertPlaceholder = el;
+    }
+    const hint = insertPlaceholder.querySelector<HTMLElement>(".insert-placeholder-hint");
+    if (hint) {
+      hint.textContent = zone === "pinned" ? "נעוץ בסוף" : "פתיחה אוטומטית";
+    }
+    return insertPlaceholder;
+  };
+
+  const resetDropState = (animate: boolean): void => {
+    const movingRows = animate ? [...getZoneRows(unpinnedZone), ...getZoneRows(pinnedZone)] : [];
+    const beforeTop = animate ? captureTops(movingRows) : null;
+    const scrollTop = slidesContainer.scrollTop;
+
+    insertPlaceholder?.remove();
+
+    if (isFromAuto && originalParent) {
+      if (sourceRow.parentElement !== originalParent || sourceRow.nextSibling !== originalNextSibling) {
+        originalParent.insertBefore(sourceRow, originalNextSibling);
+      }
+      sourceRow.classList.remove("is-drag-placeholder");
+      sourceRow.classList.add("is-drag-source");
+    }
+
+    unpinnedZone.classList.remove("is-drop-active");
+    pinnedZone.classList.remove("is-drop-active");
+    otherSection.classList.remove("is-drop-remove-active");
+    otherZone.classList.remove("is-drop-remove-active");
+    currentZone = null;
+    currentIndex = 0;
+    syncAllEmptyStates();
+    slidesContainer.scrollTop = scrollTop;
+
+    if (animate && beforeTop) {
+      animateFlip(slidesContainer, movingRows, beforeTop);
+    } else {
+      for (const r of [...getZoneRows(unpinnedZone), ...getZoneRows(pinnedZone)]) {
+        r.style.transition = "";
+        r.style.transform = "";
+      }
+    }
+  };
+
+  const update = (pointerX: number, pointerY: number): boolean => {
+    const panelRect = slidesContainer.getBoundingClientRect();
+    if (!isPointInRect(pointerX, pointerY, panelRect)) {
+      if (currentZone !== null) resetDropState(true);
+      return false;
+    }
+
+    const pinRect = pinDivider.getBoundingClientRect();
+    const otherSecRect = otherSection.getBoundingClientRect();
+    const pinMidY = pinRect.top + pinRect.height / 2;
+
+    let zone: SlideAutoZone;
+    if (pointerY < pinMidY) {
+      zone = "unpinned";
+    } else if (pointerY < otherSecRect.top) {
+      zone = "pinned";
+    } else {
+      zone = "other";
+    }
+
+    if (zone === "other") {
+      if (!isFromAuto) {
+        if (currentZone !== null) resetDropState(true);
+        return false;
+      }
+      if (currentZone !== "other") {
+        resetDropState(true);
+        otherSection.classList.add("is-drop-remove-active");
+        otherZone.classList.add("is-drop-remove-active");
+        currentZone = "other";
+        currentIndex = 0;
+      }
+      return true;
+    }
+
+    otherSection.classList.remove("is-drop-remove-active");
+    otherZone.classList.remove("is-drop-remove-active");
+
+    const targetZoneEl = zone === "unpinned" ? unpinnedZone : pinnedZone;
+    const siblingZoneEl = zone === "unpinned" ? pinnedZone : unpinnedZone;
+    targetZoneEl.classList.add("is-drop-active");
+    siblingZoneEl.classList.remove("is-drop-active");
+
+    const otherRows = getZoneRows(targetZoneEl);
+    const otherCenters = rowVerticalCenters(targetZoneEl, otherRows, targetZoneEl.getBoundingClientRect());
+    const nextIndex = dropIndexForY(pointerY, otherCenters);
+
+    if (currentZone !== zone || currentIndex !== nextIndex) {
+      const movingRows = [...getZoneRows(unpinnedZone), ...getZoneRows(pinnedZone)];
+      const beforeTop = captureTops(movingRows);
+      const scrollTop = slidesContainer.scrollTop;
+      const refNode = otherRows[nextIndex] ?? null;
+
+      if (isFromAuto) {
+        sourceRow.classList.remove("is-drag-source");
+        sourceRow.classList.add("is-drag-placeholder");
+        targetZoneEl.insertBefore(sourceRow, refNode);
+      } else {
+        const placeholder = ensureInsertPlaceholder(zone);
+        targetZoneEl.insertBefore(placeholder, refNode);
+      }
+
+      slidesContainer.scrollTop = scrollTop;
+      currentZone = zone;
+      currentIndex = nextIndex;
+      syncAllEmptyStates();
+      animateFlip(slidesContainer, movingRows, beforeTop);
+    } else if (!isFromAuto) {
+      ensureInsertPlaceholder(zone);
+    }
+
+    return true;
+  };
+
+  const cancel = (): void => {
+    resetDropState(false);
+    sourceRow.classList.remove("is-drag-placeholder", "is-drag-source");
+    slidesContainer.classList.remove("is-reordering-slides");
+  };
+
+  const commit = (): void => {
+    const zone = currentZone;
+    const index = currentIndex;
+    cancel();
+    if (zone !== null) {
+      handleSlideAutoDrop(slideId, zone, index);
+    }
+  };
+
+  return {
+    update,
+    scrollContainer: slidesContainer,
+    clear: () => {
+      if (currentZone !== null) resetDropState(true);
+    },
+    commit,
+    cancel,
+  };
 }

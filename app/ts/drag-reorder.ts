@@ -20,6 +20,19 @@ export interface DragReorderOptions {
   onDraggingChange?: (dragging: boolean) => void;
 }
 
+export interface DragInsertLocalSession {
+  /** Called while the pointer is not over the primary target container; returns true when hovering an active local drop target */
+  update: (pointerX: number, pointerY: number) => boolean;
+  /** Scrollable container to auto-scroll while pointer is over it */
+  scrollContainer: HTMLElement;
+  /** Clear local visual drop state (e.g. when pointer enters the primary target container) */
+  clear: () => void;
+  /** Commit the current local drop target and clean up local visual state */
+  commit: () => void;
+  /** Cancel and restore any local DOM changes */
+  cancel: () => void;
+}
+
 export interface DragInsertOptions<T> {
   /** Source containers holding draggable items */
   sourceContainers: HTMLElement[];
@@ -37,6 +50,8 @@ export interface DragInsertOptions<T> {
   createPlaceholder: (payload: T, sourceRow: HTMLElement) => HTMLElement;
   /** Optional custom ghost element creator (defaults to cloning the source row) */
   createGhost?: (payload: T, sourceRow: HTMLElement) => HTMLElement;
+  /** Optional local reorder/drop session inside the source container when not hovering targetContainer */
+  createLocalSession?: (payload: T, sourceRow: HTMLElement, sourceContainer: HTMLElement) => DragInsertLocalSession | null;
   /** Called whenever the placeholder appears, moves, or disappears in the target list */
   onLiveTargetChange?: (targetRows: HTMLElement[], placeholder: HTMLElement | null, targetIndex: number | null) => void;
   /** Called when dropped inside the target container at `targetIndex` */
@@ -68,6 +83,7 @@ interface ActiveInsertDrag<T> {
   startY: number;
   pointerX: number;
   pointerY: number;
+  sourceContainer: HTMLElement;
   sourceRow: HTMLElement;
   payload: T;
   started: boolean;
@@ -75,7 +91,9 @@ interface ActiveInsertDrag<T> {
   grabOffsetY: number;
   ghost: HTMLElement | null;
   placeholder: HTMLElement | null;
+  localSession: DragInsertLocalSession | null;
   overTarget: boolean;
+  overLocal: boolean;
   targetIndex: number | null;
   rafId: number;
   lastFrame: number;
@@ -91,7 +109,7 @@ function canScrollInDirection(el: HTMLElement, speed: number): boolean {
   return false;
 }
 
-function rowVerticalCenters(container: HTMLElement, rows: readonly HTMLElement[], listRect: DOMRect): number[] {
+export function rowVerticalCenters(container: HTMLElement, rows: readonly HTMLElement[], listRect: DOMRect): number[] {
   return rows.map((r) => {
     // Use transform-invariant offsetTop when container is the offsetParent so FLIP transitions never skew hit-testing
     if (r.offsetParent === container) {
@@ -103,12 +121,12 @@ function rowVerticalCenters(container: HTMLElement, rows: readonly HTMLElement[]
   });
 }
 
-function captureTops(rows: readonly HTMLElement[]): Map<HTMLElement, number> | null {
+export function captureTops(rows: readonly HTMLElement[]): Map<HTMLElement, number> | null {
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   return reducedMotion ? null : new Map(rows.map((r) => [r, r.getBoundingClientRect().top]));
 }
 
-function animateFlip(container: HTMLElement, rows: readonly HTMLElement[], beforeTop: Map<HTMLElement, number> | null): void {
+export function animateFlip(container: HTMLElement, rows: readonly HTMLElement[], beforeTop: Map<HTMLElement, number> | null): void {
   if (!beforeTop || rows.length === 0) return;
   for (const r of rows) {
     r.style.transition = "none";
@@ -426,6 +444,7 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
     drag.ghost = ghost;
 
     drag.placeholder = options.createPlaceholder(drag.payload, drag.sourceRow);
+    drag.localSession = options.createLocalSession?.(drag.payload, drag.sourceRow, drag.sourceContainer) ?? null;
     drag.sourceRow.classList.add("is-drag-source");
     targetContainer.classList.add("is-drop-ready");
     document.body.classList.add("is-dragging-setlist");
@@ -444,11 +463,14 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
     const listRect = targetContainer.getBoundingClientRect();
     const overTarget = isPointInRect(drag.pointerX, drag.pointerY, listRect);
     targetContainer.classList.toggle("is-drop-active", overTarget);
-    drag.ghost?.classList.toggle("is-outside-target", !overTarget);
 
     const otherRows = getTargetRows(drag.placeholder);
 
     if (overTarget && drag.placeholder) {
+      if (drag.localSession) {
+        drag.localSession.clear();
+        drag.overLocal = false;
+      }
       const otherCenters = rowVerticalCenters(targetContainer, otherRows, listRect);
       const nextIndex = dropIndexForY(drag.pointerY, otherCenters);
 
@@ -463,16 +485,21 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
         options.onLiveTargetChange?.(getTargetRowsIncludingPlaceholder(drag.placeholder), drag.placeholder, nextIndex);
         animateFlip(targetContainer, otherRows, beforeTop);
       }
-    } else if (drag.overTarget) {
-      const beforeTop = captureTops(otherRows);
-      const scrollTop = targetContainer.scrollTop;
-      drag.placeholder?.remove();
-      targetContainer.scrollTop = scrollTop;
-      drag.overTarget = false;
-      drag.targetIndex = null;
-      drag.scrollRemainder = 0;
-      options.onLiveTargetChange?.(otherRows, null, null);
-      animateFlip(targetContainer, otherRows, beforeTop);
+      drag.ghost?.classList.remove("is-outside-target");
+    } else {
+      if (drag.overTarget) {
+        const beforeTop = captureTops(otherRows);
+        const scrollTop = targetContainer.scrollTop;
+        drag.placeholder?.remove();
+        targetContainer.scrollTop = scrollTop;
+        drag.overTarget = false;
+        drag.targetIndex = null;
+        drag.scrollRemainder = 0;
+        options.onLiveTargetChange?.(otherRows, null, null);
+        animateFlip(targetContainer, otherRows, beforeTop);
+      }
+      drag.overLocal = drag.localSession ? drag.localSession.update(drag.pointerX, drag.pointerY) : false;
+      drag.ghost?.classList.toggle("is-outside-target", !drag.overLocal);
     }
   };
 
@@ -481,8 +508,18 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
     const dt = active.lastFrame ? Math.min(0.05, (now - active.lastFrame) / 1000) : 0;
     active.lastFrame = now;
 
-    if (dt > 0 && active.overTarget && applyContainerAutoScroll(targetContainer, active.pointerY, dt, active)) {
-      updatePosition(active);
+    if (dt > 0) {
+      if (active.overTarget) {
+        if (applyContainerAutoScroll(targetContainer, active.pointerY, dt, active)) {
+          updatePosition(active);
+        }
+      } else if (
+        active.localSession &&
+        isPointInRect(active.pointerX, active.pointerY, active.localSession.scrollContainer.getBoundingClientRect()) &&
+        applyContainerAutoScroll(active.localSession.scrollContainer, active.pointerY, dt, active)
+      ) {
+        updatePosition(active);
+      }
     }
     active.rafId = requestAnimationFrame(scrollTick);
   };
@@ -509,16 +546,22 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
   const finish = (commit: boolean): void => {
     if (!active) return;
     const drag = active;
-    const { started, overTarget, targetIndex, payload } = drag;
+    const { started, overTarget, overLocal, targetIndex, payload, localSession } = drag;
 
     if (started) suppressNextClick();
     cleanup(drag);
 
     if (started) {
       if (commit && overTarget && targetIndex !== null) {
+        localSession?.cancel();
         options.onDraggingChange?.(false);
         options.onDrop(payload, targetIndex);
+      } else if (commit && overLocal && localSession) {
+        options.onLiveTargetChange?.(getTargetRows(), null, null);
+        options.onDraggingChange?.(false);
+        localSession.commit();
       } else {
+        localSession?.cancel();
         options.onLiveTargetChange?.(getTargetRows(), null, null);
         options.onDraggingChange?.(false);
       }
@@ -579,7 +622,7 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
       if (!target) return;
 
       const row = target.closest<HTMLElement>(options.sourceItemSelector);
-      if (!row || row.parentElement !== sourceContainer) return;
+      if (!row || !sourceContainer.contains(row)) return;
 
       const onHandle = !!(options.sourceHandleSelector && target.closest(options.sourceHandleSelector));
       if (!onHandle) {
@@ -596,6 +639,7 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
         startY: e.clientY,
         pointerX: e.clientX,
         pointerY: e.clientY,
+        sourceContainer,
         sourceRow: row,
         payload,
         started: false,
@@ -603,7 +647,9 @@ export function setupDragInsert<T>(targetContainer: HTMLElement, options: DragIn
         grabOffsetY: 0,
         ghost: null,
         placeholder: null,
+        localSession: null,
         overTarget: false,
+        overLocal: false,
         targetIndex: null,
         rafId: 0,
         lastFrame: 0,

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyAutoSlideDrop,
   autoScrollSpeed,
   canLinkNext,
   defaultAutoIncludeItems,
@@ -12,6 +13,7 @@ import {
   normalizePerformanceItems,
   orderByBpm,
   orderItemsByBpm,
+  partitionAutoSlides,
   performanceColors,
   performanceGroups,
   removePerformanceItem,
@@ -324,4 +326,77 @@ test("insertItemAtGroup inserts songs and slides at group boundaries without bre
   assert.equal(items[0]!.link_next, undefined);
   assert.equal(items[1]!.link_next, true);
   assert.equal(items[2]!.link_next, undefined);
+});
+
+test("partitionAutoSlides and defaultAutoIncludeItems place unpinned before pinned-at-end and sort other alphabetically", () => {
+  const slides: CustomSlide[] = [
+    { id: "o2", title: "Zebra", kind: "image", text: "", media_end: "loop", auto_include: false, auto_order: 0 },
+    { id: "p1", title: "Ready", kind: "image", text: "", media_end: "loop", auto_include: true, auto_pin_end: true, auto_order: 1 },
+    { id: "u2", title: "Rules", kind: "image", text: "", media_end: "loop", auto_include: true, auto_pin_end: false, auto_order: 2 },
+    { id: "o1", title: "Alpha", kind: "image", text: "", media_end: "loop", auto_include: false, auto_order: 0 },
+    { id: "u1", title: "Welcome", kind: "image", text: "", media_end: "loop", auto_include: true, auto_order: 1 },
+  ];
+  const part = partitionAutoSlides(slides);
+  assert.deepEqual(
+    part.unpinned.map((s) => s.id),
+    ["u1", "u2"],
+  );
+  assert.deepEqual(
+    part.pinned.map((s) => s.id),
+    ["p1"],
+  );
+  assert.deepEqual(
+    part.other.map((s) => s.id),
+    ["o1", "o2"],
+  );
+  assert.deepEqual(defaultAutoIncludeItems(slides), [
+    { type: "slide", slide_id: "u1" },
+    { type: "slide", slide_id: "u2" },
+    { type: "slide", slide_id: "p1" },
+  ]);
+});
+
+test("applyAutoSlideDrop handles reordering, pinning, unpinning, promoting, demoting, and no-op drops", () => {
+  const initial: CustomSlide[] = [
+    { id: "u1", title: "Welcome", kind: "image", text: "", media_end: "loop", auto_include: true, auto_pin_end: false, auto_order: 1 },
+    { id: "u2", title: "Rules", kind: "image", text: "", media_end: "loop", auto_include: true, auto_pin_end: false, auto_order: 2 },
+    { id: "p1", title: "Start Singing", kind: "image", text: "", media_end: "loop", auto_include: true, auto_pin_end: true, auto_order: 1 },
+    { id: "o1", title: "Solo", kind: "image", text: "", media_end: "loop", auto_include: false, auto_order: 0 },
+  ];
+
+  // Dropping other slide in other is a no-op
+  const noopOther = applyAutoSlideDrop(initial, "o1", "other", 0);
+  assert.equal(noopOther.changed, false);
+
+  // Dropping u1 back at index 0 of unpinned is a no-op
+  const noopSame = applyAutoSlideDrop(initial, "u1", "unpinned", 0);
+  assert.equal(noopSame.changed, false);
+
+  // Reorder u1 after u2 (index 1 among other unpinned rows)
+  const reordered = applyAutoSlideDrop(initial, "u1", "unpinned", 1);
+  assert.equal(reordered.changed, true);
+  assert.deepEqual(reordered.unpinnedIds, ["u2", "u1"]);
+  assert.deepEqual(reordered.pinnedIds, ["p1"]);
+
+  // Promote o1 directly into pinned at index 0 (before p1)
+  const promotedPinned = applyAutoSlideDrop(reordered.slides, "o1", "pinned", 0);
+  assert.equal(promotedPinned.changed, true);
+  assert.deepEqual(promotedPinned.unpinnedIds, ["u2", "u1"]);
+  assert.deepEqual(promotedPinned.pinnedIds, ["o1", "p1"]);
+
+  // Drag pinned p1 above divider into unpinned at index 1
+  const unpinned = applyAutoSlideDrop(promotedPinned.slides, "p1", "unpinned", 1);
+  assert.equal(unpinned.changed, true);
+  assert.deepEqual(unpinned.unpinnedIds, ["u2", "p1", "u1"]);
+  assert.deepEqual(unpinned.pinnedIds, ["o1"]);
+
+  // Demote u2 to other
+  const demoted = applyAutoSlideDrop(unpinned.slides, "u2", "other", 0);
+  assert.equal(demoted.changed, true);
+  assert.deepEqual(demoted.unpinnedIds, ["p1", "u1"]);
+  assert.deepEqual(demoted.pinnedIds, ["o1"]);
+  const u2After = demoted.slides.find((s) => s.id === "u2")!;
+  assert.equal(u2After.auto_include, false);
+  assert.equal(u2After.auto_pin_end, false);
+  assert.equal(u2After.auto_order, 0);
 });

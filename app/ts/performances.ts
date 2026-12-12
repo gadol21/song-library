@@ -312,10 +312,110 @@ export function orderItemsByBpm(items: readonly PerformanceItem[], bpms: Readonl
   return result;
 }
 
-/** Build the starting items of a brand-new performance from all `auto_include` custom slides in `auto_order`. */
+export interface AutoSlidePartition {
+  unpinned: CustomSlide[];
+  pinned: CustomSlide[];
+  other: CustomSlide[];
+}
+
+function compareByAutoOrder(a: CustomSlide, b: CustomSlide): number {
+  return (a.auto_order || 0) - (b.auto_order || 0) || a.title.localeCompare(b.title);
+}
+
+/** Partition reusable slides into unpinned auto-add, pinned-at-end auto-add, and other slides (alphabetical). */
+export function partitionAutoSlides(slides: readonly CustomSlide[]): AutoSlidePartition {
+  const unpinned: CustomSlide[] = [];
+  const pinned: CustomSlide[] = [];
+  const other: CustomSlide[] = [];
+  for (const slide of slides) {
+    if (!slide.auto_include) {
+      other.push(slide);
+    } else if (slide.auto_pin_end) {
+      pinned.push(slide);
+    } else {
+      unpinned.push(slide);
+    }
+  }
+  unpinned.sort(compareByAutoOrder);
+  pinned.sort(compareByAutoOrder);
+  other.sort((a, b) => a.title.localeCompare(b.title));
+  return { unpinned, pinned, other };
+}
+
+/** Build the starting items of a brand-new performance from all `auto_include` custom slides (unpinned first, then pinned). */
 export function defaultAutoIncludeItems(slides: readonly CustomSlide[]): PerformanceItem[] {
-  return [...slides]
-    .filter((s) => s.auto_include)
-    .sort((a, b) => (a.auto_order || 0) - (b.auto_order || 0) || a.title.localeCompare(b.title))
-    .map((s) => ({ type: "slide" as const, slide_id: s.id }));
+  const { unpinned, pinned } = partitionAutoSlides(slides);
+  return [...unpinned, ...pinned].map((s) => ({ type: "slide" as const, slide_id: s.id }));
+}
+
+export interface AutoSlideDropResult {
+  changed: boolean;
+  unpinnedIds: string[];
+  pinnedIds: string[];
+  slides: CustomSlide[];
+}
+
+/**
+ * Compute the updated auto-include order after dragging `slideId` into `zone` at `targetIndex`
+ * (where `targetIndex` is the insertion index among the *other* slides already in `zone`).
+ */
+export function applyAutoSlideDrop(
+  slides: readonly CustomSlide[],
+  slideId: string,
+  zone: "unpinned" | "pinned" | "other",
+  targetIndex: number,
+): AutoSlideDropResult {
+  const before = partitionAutoSlides(slides);
+  const prevUnpinned = before.unpinned.map((s) => s.id);
+  const prevPinned = before.pinned.map((s) => s.id);
+
+  const target = slides.find((s) => s.id === slideId);
+  if (!target) {
+    return {
+      changed: false,
+      unpinnedIds: prevUnpinned,
+      pinnedIds: prevPinned,
+      slides: [...before.unpinned, ...before.pinned, ...before.other],
+    };
+  }
+
+  const nextUnpinned = prevUnpinned.filter((id) => id !== slideId);
+  const nextPinned = prevPinned.filter((id) => id !== slideId);
+
+  if (zone === "unpinned") {
+    const idx = Math.max(0, Math.min(nextUnpinned.length, Math.trunc(targetIndex)));
+    nextUnpinned.splice(idx, 0, slideId);
+  } else if (zone === "pinned") {
+    const idx = Math.max(0, Math.min(nextPinned.length, Math.trunc(targetIndex)));
+    nextPinned.splice(idx, 0, slideId);
+  }
+
+  const changed =
+    nextUnpinned.length !== prevUnpinned.length ||
+    nextPinned.length !== prevPinned.length ||
+    nextUnpinned.some((id, i) => id !== prevUnpinned[i]) ||
+    nextPinned.some((id, i) => id !== prevPinned[i]);
+
+  const unpinnedPos = new Map(nextUnpinned.map((id, i) => [id, i + 1]));
+  const pinnedPos = new Map(nextPinned.map((id, i) => [id, i + 1]));
+
+  const updated = slides.map((s): CustomSlide => {
+    const uOrder = unpinnedPos.get(s.id);
+    if (uOrder !== undefined) {
+      return { ...s, auto_include: true, auto_pin_end: false, auto_order: uOrder };
+    }
+    const pOrder = pinnedPos.get(s.id);
+    if (pOrder !== undefined) {
+      return { ...s, auto_include: true, auto_pin_end: true, auto_order: pOrder };
+    }
+    return { ...s, auto_include: false, auto_pin_end: false, auto_order: 0 };
+  });
+
+  const sorted = partitionAutoSlides(updated);
+  return {
+    changed,
+    unpinnedIds: nextUnpinned,
+    pinnedIds: nextPinned,
+    slides: [...sorted.unpinned, ...sorted.pinned, ...sorted.other],
+  };
 }
