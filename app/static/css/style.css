@@ -3632,6 +3632,102 @@ body.is-dragging-setlist * {
   border-radius: var(--radius);
   background: var(--surface-muted);
   border: 1px solid var(--border);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.slides-section-auto.is-collapsed {
+  padding: 0.4rem 0.55rem;
+}
+
+.slides-section-auto.is-collapsed-drop-active {
+  border-color: var(--primary);
+  border-style: dashed;
+  background: var(--fill);
+}
+
+.slides-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.15rem 0.2rem;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.slides-section-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.slides-section-toggle-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.slides-section-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: transform 150ms ease;
+}
+
+.slides-section-chevron .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.slides-section-auto.is-collapsed .slides-section-chevron {
+  transform: rotate(90deg);
+}
+
+.slides-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.2rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.slides-collapsed-drop-hint {
+  display: none;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.slides-section-auto.is-collapsed-drop-active .slides-section-hint {
+  display: none;
+}
+
+.slides-section-auto.is-collapsed-drop-active .slides-collapsed-drop-hint {
+  display: inline;
+}
+
+.slides-auto-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.slides-auto-body[hidden] {
+  display: none;
 }
 
 .slides-section-header {
