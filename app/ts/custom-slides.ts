@@ -21,6 +21,7 @@ let removeVideoFlag = false;
 let savingSlide = false;
 let mediaEndTouched = false;
 let autoOrderSaveSeq = 0;
+let autoSectionCollapsed = true;
 let onSlidesMutated: (() => void) | null = null;
 
 export function defaultMediaEndForKind(kind: CustomSlideKind): SlideMediaEnd {
@@ -734,34 +735,68 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
   const showOtherSection = !isSearchActive || other.length > 0;
 
   if (showAutoSection) {
+    const isAutoCollapsed = !isSearchActive && autoSectionCollapsed;
+    const autoCount = unpinned.length + pinned.length;
     const autoSec = document.createElement("div");
-    autoSec.className = "slides-section slides-section-auto";
+    autoSec.className = isAutoCollapsed ? "slides-section slides-section-auto is-collapsed" : "slides-section slides-section-auto";
     autoSec.dataset.slideSection = "auto";
+    autoSec.dataset.collapsed = isAutoCollapsed ? "true" : "false";
+
+    const headerHtml = isSearchActive
+      ? html`
+          <div class="slides-section-header">
+            <span class="slides-section-title">פתיחה אוטומטית</span>
+          </div>
+        `
+      : html`
+          <button type="button" class="slides-section-toggle" aria-expanded="${isAutoCollapsed ? "false" : "true"}">
+            <span class="slides-section-toggle-main">
+              <span class="slides-section-chevron" aria-hidden="true">${icon("down")}</span>
+              <span class="slides-section-title">פתיחה אוטומטית</span>
+              <span class="slides-section-count">${autoCount}</span>
+            </span>
+            <span class="slides-section-hint">${isAutoCollapsed ? "לחץ להרחבה וסידור" : "יתווספו בסדר זה לכל הופעה חדשה"}</span>
+            <span class="slides-collapsed-drop-hint">שחרר כאן לפתיחה אוטומטית</span>
+          </button>
+        `;
 
     setHtml(
       autoSec,
       html`
-        <div class="slides-section-header">
-          <span class="slides-section-title">פתיחה אוטומטית</span>
-          ${!isSearchActive ? html`<span class="slides-section-hint">יתווספו בסדר זה לכל הופעה חדשה</span>` : ""}
+        ${headerHtml}
+        <div class="slides-auto-body" ${isAutoCollapsed ? "hidden" : ""}>
+          <div class="slides-drop-zone slides-drop-zone-unpinned" data-slide-zone="unpinned">
+            ${!isSearchActive ? html`<div class="slides-zone-empty" ${unpinned.length > 0 ? "hidden" : ""}>גרור שקופיות לכאן לפתיחה אוטומטית</div>` : ""}
+          </div>
+          ${
+            !isSearchActive || pinned.length > 0
+              ? html`
+                <div class="slides-pin-divider" data-slide-pin-divider="true">
+                  <span class="slides-pin-divider-label">נעוץ בסוף הפתיחה</span>
+                </div>
+                <div class="slides-drop-zone slides-drop-zone-pinned" data-slide-zone="pinned">
+                  ${!isSearchActive ? html`<div class="slides-zone-empty slides-zone-empty-pinned" ${pinned.length > 0 ? "hidden" : ""}>גרור לכאן כדי שיישארו בסוף הפתיחה</div>` : ""}
+                </div>
+              `
+              : ""
+          }
         </div>
-        <div class="slides-drop-zone slides-drop-zone-unpinned" data-slide-zone="unpinned">
-          ${!isSearchActive ? html`<div class="slides-zone-empty" ${unpinned.length > 0 ? "hidden" : ""}>גרור שקופיות לכאן לפתיחה אוטומטית</div>` : ""}
-        </div>
-        ${
-          !isSearchActive || pinned.length > 0
-            ? html`
-              <div class="slides-pin-divider" data-slide-pin-divider="true">
-                <span class="slides-pin-divider-label">נעוץ בסוף הפתיחה</span>
-              </div>
-              <div class="slides-drop-zone slides-drop-zone-pinned" data-slide-zone="pinned">
-                ${!isSearchActive ? html`<div class="slides-zone-empty slides-zone-empty-pinned" ${pinned.length > 0 ? "hidden" : ""}>גרור לכאן כדי שיישארו בסוף הפתיחה</div>` : ""}
-              </div>
-            `
-            : ""
-        }
       `,
     );
+
+    if (!isSearchActive) {
+      const toggleBtn = $one<HTMLButtonElement>(".slides-section-toggle", autoSec);
+      const autoBody = $one<HTMLElement>(".slides-auto-body", autoSec);
+      const hintEl = $one<HTMLElement>(".slides-section-hint", toggleBtn);
+      toggleBtn.addEventListener("click", () => {
+        autoSectionCollapsed = !autoSectionCollapsed;
+        autoSec.classList.toggle("is-collapsed", autoSectionCollapsed);
+        autoSec.dataset.collapsed = autoSectionCollapsed ? "true" : "false";
+        toggleBtn.setAttribute("aria-expanded", String(!autoSectionCollapsed));
+        autoBody.hidden = autoSectionCollapsed;
+        hintEl.textContent = autoSectionCollapsed ? "לחץ להרחבה וסידור" : "יתווספו בסדר זה לכל הופעה חדשה";
+      });
+    }
 
     const unpinnedZone = $one<HTMLElement>('[data-slide-zone="unpinned"]', autoSec);
     for (const slide of unpinned) {
@@ -807,6 +842,8 @@ export function renderAvailableSlides(search: string, addedIds: ReadonlySet<stri
   container.scrollTop = prevScrollTop;
 }
 
+const SPRING_EXPAND_DELAY_MS = 350;
+
 export function createSlideAutoReorderSession(
   slideId: string,
   slideTitle: string,
@@ -815,12 +852,15 @@ export function createSlideAutoReorderSession(
 ): DragInsertLocalSession | null {
   if (slidesContainer.dataset.searchActive === "true") return null;
 
+  const autoSection = slidesContainer.querySelector<HTMLElement>('[data-slide-section="auto"]');
+  const autoBody = autoSection?.querySelector<HTMLElement>(".slides-auto-body") ?? null;
+  const toggleBtn = autoSection?.querySelector<HTMLButtonElement>(".slides-section-toggle") ?? null;
   const unpinnedZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="unpinned"]');
   const pinnedZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="pinned"]');
   const otherZone = slidesContainer.querySelector<HTMLElement>('[data-slide-zone="other"]');
   const pinDivider = slidesContainer.querySelector<HTMLElement>('[data-slide-pin-divider="true"]');
   const otherSection = slidesContainer.querySelector<HTMLElement>('[data-slide-section="other"]');
-  if (!unpinnedZone || !pinnedZone || !otherZone || !pinDivider || !otherSection) return null;
+  if (!autoSection || !autoBody || !unpinnedZone || !pinnedZone || !otherZone || !pinDivider || !otherSection) return null;
 
   const originZone = (sourceRow.closest<HTMLElement>("[data-slide-zone]")?.dataset.slideZone || "other") as SlideAutoZone;
   const isFromAuto = originZone === "unpinned" || originZone === "pinned";
@@ -830,8 +870,30 @@ export function createSlideAutoReorderSession(
   let insertPlaceholder: HTMLElement | null = null;
   let currentZone: SlideAutoZone | null = null;
   let currentIndex = 0;
+  let springExpandTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastPointerX = 0;
+  let lastPointerY = 0;
 
   slidesContainer.classList.add("is-reordering-slides");
+
+  const clearSpringTimer = (): void => {
+    if (springExpandTimer !== null) {
+      clearTimeout(springExpandTimer);
+      springExpandTimer = null;
+    }
+  };
+
+  const expandAutoSectionForDrag = (): void => {
+    autoSectionCollapsed = false;
+    autoSection.classList.remove("is-collapsed", "is-collapsed-drop-active");
+    autoSection.dataset.collapsed = "false";
+    autoBody.hidden = false;
+    if (toggleBtn) {
+      toggleBtn.setAttribute("aria-expanded", "true");
+      const hintEl = toggleBtn.querySelector<HTMLElement>(".slides-section-hint");
+      if (hintEl) hintEl.textContent = "יתווספו בסדר זה לכל הופעה חדשה";
+    }
+  };
 
   const getZoneRows = (zoneEl: HTMLElement): HTMLElement[] =>
     Array.from(zoneEl.children).filter(
@@ -878,6 +940,7 @@ export function createSlideAutoReorderSession(
   };
 
   const resetDropState = (animate: boolean): void => {
+    clearSpringTimer();
     const movingRows = animate ? [...getZoneRows(unpinnedZone), ...getZoneRows(pinnedZone)] : [];
     const beforeTop = animate ? captureTops(movingRows) : null;
     const scrollTop = slidesContainer.scrollTop;
@@ -892,6 +955,7 @@ export function createSlideAutoReorderSession(
       sourceRow.classList.add("is-drag-source");
     }
 
+    autoSection.classList.remove("is-collapsed-drop-active");
     unpinnedZone.classList.remove("is-drop-active");
     pinnedZone.classList.remove("is-drop-active");
     otherSection.classList.remove("is-drop-remove-active");
@@ -912,14 +976,49 @@ export function createSlideAutoReorderSession(
   };
 
   const update = (pointerX: number, pointerY: number): boolean => {
+    lastPointerX = pointerX;
+    lastPointerY = pointerY;
+
     const panelRect = slidesContainer.getBoundingClientRect();
     if (!isPointInRect(pointerX, pointerY, panelRect)) {
-      if (currentZone !== null) resetDropState(true);
+      if (currentZone !== null || autoSection.classList.contains("is-collapsed-drop-active")) {
+        resetDropState(true);
+      } else {
+        clearSpringTimer();
+      }
       return false;
     }
 
-    const pinRect = pinDivider.getBoundingClientRect();
     const otherSecRect = otherSection.getBoundingClientRect();
+
+    // When Auto-add is collapsed, dragging an Other slide over the collapsed header highlights it
+    // for quick append, and spring-expands after a brief hold for exact slot/pin placement.
+    if (autoBody.hidden) {
+      if (pointerY < otherSecRect.top) {
+        autoSection.classList.add("is-collapsed-drop-active");
+        currentZone = "unpinned";
+        currentIndex = getZoneRows(unpinnedZone).length;
+        if (springExpandTimer === null) {
+          springExpandTimer = setTimeout(() => {
+            springExpandTimer = null;
+            if (!slidesContainer.classList.contains("is-reordering-slides") || !autoBody.hidden) return;
+            expandAutoSectionForDrag();
+            update(lastPointerX, lastPointerY);
+          }, SPRING_EXPAND_DELAY_MS);
+        }
+        return true;
+      }
+      clearSpringTimer();
+      if (currentZone !== null || autoSection.classList.contains("is-collapsed-drop-active")) {
+        resetDropState(false);
+      }
+      return false;
+    }
+
+    clearSpringTimer();
+    autoSection.classList.remove("is-collapsed-drop-active");
+
+    const pinRect = pinDivider.getBoundingClientRect();
     const pinMidY = pinRect.top + pinRect.height / 2;
 
     let zone: SlideAutoZone;
@@ -1004,7 +1103,10 @@ export function createSlideAutoReorderSession(
     update,
     scrollContainer: slidesContainer,
     clear: () => {
-      if (currentZone !== null) resetDropState(true);
+      clearSpringTimer();
+      if (currentZone !== null || autoSection.classList.contains("is-collapsed-drop-active")) {
+        resetDropState(true);
+      }
     },
     commit,
     cancel,
