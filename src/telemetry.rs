@@ -1614,11 +1614,7 @@ pub fn song_has_word_timing(song: &crate::song::Song) -> bool {
 }
 
 pub fn song_audio_mode(song: &crate::song::Song) -> Option<String> {
-    song.extra
-        .get("audio_mode")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
+    song.audio_mode().map(String::from)
 }
 
 pub fn song_theme_name(song: &crate::song::Song) -> String {
@@ -1635,10 +1631,7 @@ pub fn record_song_milestone_for(
     song: &crate::song::Song,
     detail: Option<Value>,
 ) {
-    let singer_recorded = song
-        .extra
-        .get("singer_recorded")
-        .is_some_and(|v| crate::py::truthy(Some(v)));
+    let singer_recorded = song.singer_recorded();
     record_song_milestone(&SongMilestoneReport {
         action,
         song_id: Some(song.id.clone()),

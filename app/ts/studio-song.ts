@@ -35,7 +35,7 @@ import { noteAutosaveError, noteStudioDirty, resetStudioSessionTelemetry } from 
 import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import type { ColorKey, Song } from "./types.ts";
+import type { ColorKey, Song, SongSavePayload } from "./types.ts";
 import { cancelPendingVerseSync, forgetRemovedVerses, syncVersesFromLyrics } from "./verse-sync.ts";
 import { firstUntimedVerseIndex, isVerseTimed } from "./verses.ts";
 import { convertVideoSong, updateConvertBanner } from "./video-import.ts";
@@ -202,7 +202,7 @@ function songIsReadyToSave(title: string): boolean {
 }
 
 /** The song as the studio sends it (what is left undefined is not sent) */
-function songToSave(title: string, artist: string, newDuration: number | null): Record<string, unknown> {
+function songToSave(title: string, artist: string, newDuration: number | null): SongSavePayload {
   const pitchSemitones = clampPitchSemitones(studio.pitchSemitones);
   if (studio.videoSongMode && studio.song) {
     return {
@@ -341,7 +341,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       body: formData,
     });
     if (!res.ok) throw new Error(await errorDetail(res, "שגיאה בשמירת השיר"));
-    const saved: Song & { background_text_color?: string } = await res.json();
+    const saved: Song = await res.json();
 
     // Keep the in-memory library list up to date for other tabs (setlist, library)
     const at = app.songs.findIndex((s) => s.id === saved.id);
@@ -522,7 +522,7 @@ export async function deleteCurrentSong(): Promise<void> {
   }
 }
 
-export function loadSongIntoStudio(song: Song & { background_text_color?: string }, options?: { returnTab?: TabId; silent?: boolean }): void {
+export function loadSongIntoStudio(song: Song, options?: { returnTab?: TabId; silent?: boolean }): void {
   resetStudio();
   studio.returnTab = options?.returnTab ?? "library";
   updateStudioReturnUi();

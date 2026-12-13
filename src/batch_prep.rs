@@ -1467,7 +1467,7 @@ mod tests {
 
         let sid = done["rows"][0]["song_id"].as_str().unwrap().to_string();
         let song = storage::get_song(&sid).expect("saved song");
-        assert_eq!(song.extra.get("audio_mode"), Some(&json!("two_versions")));
+        assert_eq!(song.audio_mode(), Some("two_versions"));
         assert_eq!(song.has_audio, Some(true));
         assert_eq!(song.has_singer, Some(true));
 

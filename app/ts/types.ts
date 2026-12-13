@@ -109,7 +109,7 @@ export interface Song {
   background_text_color?: string;
   youtube_url?: string;
   singer_youtube_url?: string;
-  audio_mode?: string;
+  audio_mode?: AudioMode;
   karaoke_from_singer?: boolean;
   /** the singer version was recorded while the karaoke version played, so both share one timeline */
   singer_recorded?: boolean;
@@ -131,6 +131,13 @@ export interface Song {
   /** Short Hebrew summary from the AI preparation agent; cleared on approval */
   ai_review_summary?: string;
 }
+
+/** Payload sent as `song_json` to POST /api/songs (includes optional id for new songs and transient save flags) */
+export type SongSavePayload = Omit<Song, "id"> & {
+  id?: string;
+  /** Transient flag when converting an imported karaoke video into a regular song; stripped on save */
+  convert_from_video?: boolean;
+};
 
 export type AiReviewStatus = "needs_review" | "needs_attention";
 
