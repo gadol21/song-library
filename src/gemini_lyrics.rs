@@ -349,8 +349,27 @@ pub async fn find_lyrics(title: &str, artist: &str) -> Result<Map<String, Value>
 }
 
 /// Like [`find_lyrics`], also recording the Gemini cost incurred so far into `incurred_cost` even
-/// if a later step fails (e.g. no pages could be fetched or no lyrics were extracted).
+/// if a later step fails (e.g. no pages could be fetched or no lyrics were extracted), and emitting
+/// `telemetry::record_lyrics_search`.
 pub async fn find_lyrics_with_cost(
+    title: &str,
+    artist: &str,
+    incurred_cost: &mut Option<Map<String, Value>>,
+) -> Result<Map<String, Value>, GeminiError> {
+    let started = std::time::Instant::now();
+    let res = find_lyrics_inner(title, artist, incurred_cost).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    crate::telemetry::record_lyrics_search(
+        title,
+        artist,
+        elapsed_ms,
+        incurred_cost.as_ref(),
+        res.as_ref().map_err(|e| e.0.as_str()),
+    );
+    res
+}
+
+async fn find_lyrics_inner(
     title: &str,
     artist: &str,
     incurred_cost: &mut Option<Map<String, Value>>,

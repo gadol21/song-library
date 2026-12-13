@@ -1,0 +1,750 @@
+//! Deterministic Layer 1 diagnostics and pure lyrics/timing helpers for the AI song preparation agent.
+//!
+//! Evaluates the output of `auto_timing` + audio metadata without any network or LLM calls, surfacing:
+//! - blocking errors that prevent finishing (untimed or out-of-order verses, broken karaoke/singer sync)
+//! - advisory issues for the Gemini agent to inspect or repair (high FA loss, omitted repeats, Scribe-better verses,
+//!   long non-musical leading/trailing gaps, suspicious audio lengths, minified ellipsis verses).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+/// Below this onset sync agreement in two-versions mode, karaoke and singer do not match reliably.
+pub const MIN_SYNC_AGREEMENT: f64 = 0.50;
+/// Leading silence/skit threshold before first sung word (seconds AND share of song duration).
+pub const LONG_LEADING_GAP_SECONDS: f64 = 30.0;
+pub const LONG_LEADING_GAP_SHARE: f64 = 0.15;
+/// Trailing silence/outro threshold after last sung word (seconds).
+pub const LONG_TRAILING_GAP_SECONDS: f64 = 25.0;
+/// Suspicious audio length bounds (seconds).
+pub const MIN_AUDIO_DURATION_SECONDS: f64 = 45.0;
+pub const MAX_AUDIO_DURATION_SECONDS: f64 = 540.0;
+/// Maximum allowed duration difference between karaoke and singer when no automatic clip matched them.
+pub const MAX_UNCLIPPED_DURATION_DIFF_SECONDS: f64 = 25.0;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VerseRangeSummary {
+    /// 1-based verse number
+    pub verse: usize,
+    pub start: Option<f64>,
+    pub end: Option<f64>,
+    pub fa_status: Option<String>,
+    pub fa_reason: Option<String>,
+    pub first_line: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TimingDiagnostics {
+    /// True when neither blocking nor advisory issues were found.
+    pub clean: bool,
+    /// Blocking errors that forbid calling `finish` (must be fixed or escalated).
+    pub blocking_issues: Vec<String>,
+    /// Advisory issues the Gemini agent should investigate and repair if real.
+    pub advisory_issues: Vec<String>,
+    pub sync_agreement: Option<f64>,
+    pub offset_seconds: f64,
+    pub timing_source: String,
+    pub fa_accepted: Option<bool>,
+    pub fa_level: Option<String>,
+    pub fa_overall_loss: Option<f64>,
+    pub fa_properly_timed_share: Option<f64>,
+    pub fa_health_mismatch: bool,
+    /// 1-based verse indices flagged by FA health or FA verse quality.
+    pub flagged_verses: Vec<usize>,
+    /// 1-based verse indices with no `start_time`.
+    pub untimed_verses: Vec<usize>,
+    /// 1-based verse indices whose `start_time` is earlier than the previous timed verse.
+    pub out_of_order_verses: Vec<usize>,
+    /// 1-based verse indices where FA was partial/unfitted while Scribe produced a valid timed range.
+    pub scribe_better_verses: Vec<usize>,
+    pub suggested_repeats_count: usize,
+    pub suggested_repeats_messages: Vec<String>,
+    pub leading_gap_seconds: Option<f64>,
+    pub trailing_gap_seconds: Option<f64>,
+    pub singer_duration_seconds: Option<f64>,
+    pub karaoke_duration_seconds: Option<f64>,
+    pub verse_ranges: Vec<VerseRangeSummary>,
+}
+
+impl TimingDiagnostics {
+    pub fn has_blocking_issues(&self) -> bool {
+        !self.blocking_issues.is_empty()
+    }
+
+    /// Compact structured JSON representation included in Gemini QA / repair prompts.
+    pub fn to_prompt_json(&self) -> Value {
+        json!({
+            "layer1_clean": self.clean,
+            "blocking_issues": self.blocking_issues,
+            "advisory_issues": self.advisory_issues,
+            "sync_agreement": self.sync_agreement,
+            "offset_seconds": self.offset_seconds,
+            "timing_source": self.timing_source,
+            "fa_accepted": self.fa_accepted,
+            "fa_level": self.fa_level,
+            "fa_overall_loss": self.fa_overall_loss,
+            "fa_properly_timed_share": self.fa_properly_timed_share,
+            "fa_health_mismatch": self.fa_health_mismatch,
+            "flagged_verses_1based": self.flagged_verses,
+            "untimed_verses_1based": self.untimed_verses,
+            "out_of_order_verses_1based": self.out_of_order_verses,
+            "scribe_better_verses_1based": self.scribe_better_verses,
+            "suggested_repeats_count": self.suggested_repeats_count,
+            "suggested_repeats_messages": self.suggested_repeats_messages,
+            "leading_gap_seconds": self.leading_gap_seconds,
+            "trailing_gap_seconds": self.trailing_gap_seconds,
+            "singer_duration_seconds": self.singer_duration_seconds,
+            "karaoke_duration_seconds": self.karaoke_duration_seconds,
+            "verse_ranges": self.verse_ranges,
+        })
+    }
+}
+
+/// Evaluate deterministic Layer 1 timing diagnostics from an `auto_timing` response and audio durations.
+pub fn evaluate_timing(
+    verses: &[String],
+    timing_out: &Map<String, Value>,
+    singer_duration_sec: Option<f64>,
+    karaoke_duration_sec: Option<f64>,
+    two_versions: bool,
+) -> TimingDiagnostics {
+    let mut blocking = Vec::new();
+    let mut advisory = Vec::new();
+
+    if verses.is_empty() {
+        blocking.push("אין מילים לשיר".to_string());
+    }
+
+    let offset_seconds = timing_out
+        .get("offset_seconds")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+
+    let sync_agreement = timing_out
+        .get("transcript")
+        .and_then(|t| t.get("sync_agreement"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite());
+
+    let singer_clipped = timing_out
+        .get("transcript")
+        .and_then(|t| t.get("singer_clip"))
+        .is_some_and(|v| !v.is_null());
+
+    if two_versions {
+        if let Some(agree) = sync_agreement {
+            if agree < MIN_SYNC_AGREEMENT {
+                blocking.push(format!(
+                    "התאמת השמע בין הקריוקי לזמר נמוכה מדי ({:.0}%, נדרש לפחות {:.0}%)",
+                    agree * 100.0,
+                    MIN_SYNC_AGREEMENT * 100.0
+                ));
+            }
+        }
+        if let (Some(k_dur), Some(s_dur)) = (karaoke_duration_sec, singer_duration_sec) {
+            if !singer_clipped && (k_dur - s_dur).abs() > MAX_UNCLIPPED_DURATION_DIFF_SECONDS {
+                advisory.push(format!(
+                    "פער משמעותי באורך בין הקריוקי ({:.0} שניות) לזמר ({:.0} שניות)",
+                    k_dur, s_dur
+                ));
+            }
+        }
+    }
+
+    let primary_dur = if two_versions {
+        karaoke_duration_sec.or(singer_duration_sec)
+    } else {
+        singer_duration_sec
+    };
+    if let Some(dur) = primary_dur.filter(|d| d.is_finite() && *d > 0.0) {
+        if dur < MIN_AUDIO_DURATION_SECONDS {
+            advisory.push(format!("השמע קצר באופן חשוד ({:.0} שניות)", dur));
+        } else if dur > MAX_AUDIO_DURATION_SECONDS {
+            advisory.push(format!("השמע ארוך באופן חשוד ({:.0} שניות)", dur));
+        }
+    }
+
+    let timing_source = timing_out
+        .get("timing_source")
+        .and_then(Value::as_str)
+        .unwrap_or("scribe")
+        .to_string();
+
+    let timings = timing_out
+        .get("timings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let fa_quality = timing_out.get("forced_alignment_quality");
+    let fa_accepted = fa_quality
+        .and_then(|q| q.get("accepted"))
+        .and_then(Value::as_bool);
+    let fa_level = fa_quality
+        .and_then(|q| q.get("level"))
+        .and_then(Value::as_str)
+        .map(String::from);
+    let fa_verses = fa_quality
+        .and_then(|q| q.get("verses"))
+        .and_then(Value::as_array);
+
+    let fa_health = timing_out.get("fa_health");
+    let fa_health_mismatch = fa_health
+        .and_then(|h| h.get("mismatch_detected"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let fa_overall_loss = fa_health
+        .and_then(|h| h.get("overall_loss"))
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            fa_quality
+                .and_then(|q| q.get("loss"))
+                .and_then(Value::as_f64)
+        });
+    let fa_properly_timed_share = fa_health
+        .and_then(|h| h.get("properly_timed_share"))
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            let ok = fa_quality?.get("properly_timed")?.as_f64()?;
+            let total = fa_quality?.get("total_words")?.as_f64()?;
+            (total > 0.0).then_some(ok / total)
+        });
+
+    let scribe_timings = timing_out
+        .get("timing_versions")
+        .and_then(|tv| tv.get("scribe"))
+        .and_then(|s| s.get("timings"))
+        .and_then(Value::as_array);
+
+    let mut untimed_verses = Vec::new();
+    let mut out_of_order_verses = Vec::new();
+    let mut flagged_verses = Vec::new();
+    let mut scribe_better_verses = Vec::new();
+    let mut verse_ranges = Vec::with_capacity(verses.len());
+
+    let mut prev_start = f64::NEG_INFINITY;
+    let mut first_start: Option<f64> = None;
+    let mut last_end: Option<f64> = None;
+
+    for (i, text) in verses.iter().enumerate() {
+        let num = i + 1;
+        let t = timings.get(i);
+        let start = t
+            .and_then(|x| x.get("start_time"))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite());
+        let end = t
+            .and_then(|x| x.get("end_time"))
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite());
+
+        if let Some(s) = start {
+            if first_start.is_none() {
+                first_start = Some(s);
+            }
+            if s < prev_start {
+                out_of_order_verses.push(num);
+            }
+            prev_start = s;
+            let e = end.unwrap_or(s);
+            last_end = Some(last_end.map_or(e, |cur| cur.max(e)));
+        } else {
+            untimed_verses.push(num);
+        }
+
+        let fa_v = fa_verses.and_then(|arr| arr.get(i));
+        let fa_status = fa_v
+            .and_then(|v| v.get("status"))
+            .and_then(Value::as_str)
+            .map(String::from);
+        let fa_reason = fa_v
+            .and_then(|v| v.get("reason"))
+            .and_then(Value::as_str)
+            .filter(|r| *r != "ok")
+            .map(String::from);
+
+        if fa_status.as_deref().is_some_and(|st| st != "good") {
+            flagged_verses.push(num);
+            let scribe_has_timing = scribe_timings
+                .and_then(|arr| arr.get(i))
+                .and_then(|st| st.get("start_time"))
+                .and_then(Value::as_f64)
+                .is_some_and(f64::is_finite);
+            if scribe_has_timing {
+                scribe_better_verses.push(num);
+            }
+        }
+
+        let first_line = text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(60)
+            .collect();
+        verse_ranges.push(VerseRangeSummary {
+            verse: num,
+            start,
+            end,
+            fa_status,
+            fa_reason,
+            first_line,
+        });
+    }
+
+    // Merge flagged_verses from fa_health (0-based in fa_health -> 1-based here)
+    if let Some(arr) = fa_health
+        .and_then(|h| h.get("flagged_verses"))
+        .and_then(Value::as_array)
+    {
+        for idx in arr.iter().filter_map(Value::as_u64) {
+            let num = idx as usize + 1;
+            if num <= verses.len() && !flagged_verses.contains(&num) {
+                flagged_verses.push(num);
+            }
+        }
+        flagged_verses.sort_unstable();
+    }
+
+    if !untimed_verses.is_empty() {
+        blocking.push(format!("בתים ללא תזמון: {}", join_nums(&untimed_verses)));
+    }
+    if !out_of_order_verses.is_empty() {
+        blocking.push(format!(
+            "בתים שאינם בסדר כרונולוגי: {}",
+            join_nums(&out_of_order_verses)
+        ));
+    }
+
+    if fa_health_mismatch {
+        advisory.push(if flagged_verses.is_empty() {
+            "ההתאמה הישירה (Forced Alignment) זיהתה אי-התאמה אפשרית בין המילים להקלטה".into()
+        } else {
+            format!(
+                "ההתאמה הישירה זיהתה בעיות בבתים: {}",
+                join_nums(&flagged_verses)
+            )
+        });
+    } else if fa_accepted == Some(false) {
+        advisory.push("ההתאמה הישירה לא עברה את סף האיכות (נעשה שימוש בתמלול Scribe)".into());
+    }
+
+    let suggested_repeats = timing_out
+        .get("suggested_repeats")
+        .and_then(Value::as_array);
+    let suggested_repeats_count = suggested_repeats.map_or(0, Vec::len);
+    let suggested_repeats_messages: Vec<String> = suggested_repeats
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|r| r.get("message").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    if suggested_repeats_count > 0 {
+        advisory.push(format!(
+            "זוהו {} חזרות/המשכים שנשמעים בהקלטה ואינם כתובים במילים",
+            suggested_repeats_count
+        ));
+    }
+
+    let leading_gap_seconds = first_start.map(|s| (s * 10.0).round() / 10.0);
+    if let (Some(lead), Some(dur)) = (leading_gap_seconds, primary_dur.filter(|d| *d > 0.0)) {
+        if lead > LONG_LEADING_GAP_SECONDS && (lead / dur) > LONG_LEADING_GAP_SHARE {
+            advisory.push(format!(
+                "השירה מתחילה רק ב-{:.1} שניות (ייתכן שיש הקדמה/דיבור בקליפ שכדאי לחתוך)",
+                lead
+            ));
+        }
+    }
+
+    let trailing_gap_seconds = match (primary_dur.filter(|d| *d > 0.0), last_end) {
+        (Some(dur), Some(end)) if dur > end => Some(((dur - end) * 10.0).round() / 10.0),
+        _ => None,
+    };
+    if let Some(trail) = trailing_gap_seconds {
+        if trail > LONG_TRAILING_GAP_SECONDS {
+            advisory.push(format!(
+                "נותרו {:.1} שניות בסוף השמע אחרי הבית האחרון (ייתכן שיש סיום שקט או קרדיטים שכדאי לחתוך)",
+                trail
+            ));
+        }
+    }
+
+    let clean = blocking.is_empty() && advisory.is_empty();
+
+    TimingDiagnostics {
+        clean,
+        blocking_issues: blocking,
+        advisory_issues: advisory,
+        sync_agreement,
+        offset_seconds,
+        timing_source,
+        fa_accepted,
+        fa_level,
+        fa_overall_loss,
+        fa_properly_timed_share,
+        fa_health_mismatch,
+        flagged_verses,
+        untimed_verses,
+        out_of_order_verses,
+        scribe_better_verses,
+        suggested_repeats_count,
+        suggested_repeats_messages,
+        leading_gap_seconds,
+        trailing_gap_seconds,
+        singer_duration_seconds: singer_duration_sec.map(|d| (d * 10.0).round() / 10.0),
+        karaoke_duration_seconds: karaoke_duration_sec.map(|d| (d * 10.0).round() / 10.0),
+        verse_ranges,
+    }
+}
+
+fn join_nums(nums: &[usize]) -> String {
+    nums.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// ---------------------------------------------------------------- minified-verse expansion
+
+fn is_niqqud(c: char) -> bool {
+    ('\u{0591}'..='\u{05C7}').contains(&c)
+}
+
+fn normalize_verse_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|w| {
+            w.chars()
+                .filter(|c| !is_niqqud(*c) && c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Expand verses written in ellipsis shorthand (e.g. `"הכל פתוח עוד לא מאוחר..."`) that are an exact strict prefix
+/// of a longer earlier/other verse in the same song. Returns `(expanded_verses, Vec<(target_0based, source_0based)>)`.
+pub fn expand_minified_verses(verses: &[String]) -> (Vec<String>, Vec<(usize, usize)>) {
+    let normalized: Vec<Vec<String>> = verses.iter().map(|v| normalize_verse_words(v)).collect();
+    let mut out = verses.to_vec();
+    let mut expanded = Vec::new();
+
+    for (i, verse) in verses.iter().enumerate() {
+        let trimmed = verse.trim();
+        if !(trimmed.ends_with("...") || trimmed.ends_with('…')) {
+            continue;
+        }
+        let short_words = &normalized[i];
+        if short_words.len() < 2 {
+            continue;
+        }
+        let short_lines = trimmed.lines().filter(|l| !l.trim().is_empty()).count();
+        let source = verses.iter().enumerate().find_map(|(j, candidate)| {
+            if j == i {
+                return None;
+            }
+            let cand_words = &normalized[j];
+            if cand_words.len() <= short_words.len() {
+                return None;
+            }
+            let cand_lines = candidate
+                .trim()
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count();
+            if cand_lines <= short_lines {
+                return None;
+            }
+            (cand_words[..short_words.len()] == short_words[..]).then_some(j)
+        });
+        if let Some(src) = source {
+            out[i] = verses[src].clone();
+            expanded.push((i, src));
+        }
+    }
+
+    (out, expanded)
+}
+
+// ---------------------------------------------------------------- structured lyrics edits
+
+/// One structured edit operation issued by the agent's `edit_lyrics` tool (1-based verse numbers).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct LyricsEditOp {
+    /// "replace", "delete", or "insert"
+    pub kind: String,
+    /// 1-based inclusive start verse for "replace" / "delete"
+    pub from_verse: Option<usize>,
+    /// 1-based inclusive end verse for "replace" / "delete"
+    pub to_verse: Option<usize>,
+    /// 1-based verse to insert after (0 = before verse 1) for "insert"
+    pub after_verse: Option<usize>,
+    /// Replacement or inserted verse texts (required for "replace" / "insert")
+    #[serde(default)]
+    pub verses: Vec<String>,
+}
+
+/// Apply a batch of structured non-overlapping lyrics edits to `current_verses`.
+pub fn apply_lyrics_edits(
+    current_verses: &[String],
+    ops: &[LyricsEditOp],
+) -> Result<Vec<String>, String> {
+    if ops.is_empty() {
+        return Err("operations list must not be empty".into());
+    }
+    let count = current_verses.len();
+    let mut covered = vec![false; count];
+    // (1-based from, 1-based to, replacement verses)
+    let mut ranges: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    // (0..=count after_verse, inserted verses)
+    let mut inserts: Vec<(usize, Vec<String>)> = Vec::new();
+
+    for op in ops {
+        let cleaned_verses: Vec<String> = op
+            .verses
+            .iter()
+            .map(|v| crate::gemini_lyrics::clean_lyrics(v))
+            .filter(|v| !v.is_empty())
+            .collect();
+        match op.kind.as_str() {
+            "replace" | "delete" => {
+                let from = op
+                    .from_verse
+                    .ok_or_else(|| format!("{} requires from_verse", op.kind))?;
+                let to = op.to_verse.unwrap_or(from);
+                if from == 0 || from > count || to < from || to > count {
+                    return Err(format!(
+                        "invalid verse range {}..={} (song has {} verses)",
+                        from, to, count
+                    ));
+                }
+                for slot in &mut covered[(from - 1)..to] {
+                    if *slot {
+                        return Err(format!("overlapping edit range {}..={}", from, to));
+                    }
+                    *slot = true;
+                }
+                if op.kind == "replace" && cleaned_verses.is_empty() {
+                    return Err("replace requires non-empty verses".into());
+                }
+                ranges.push((
+                    from,
+                    to,
+                    if op.kind == "delete" {
+                        Vec::new()
+                    } else {
+                        cleaned_verses
+                    },
+                ));
+            }
+            "insert" => {
+                if cleaned_verses.is_empty() {
+                    return Err("insert requires non-empty verses".into());
+                }
+                let after = op.after_verse.unwrap_or(count).min(count);
+                inserts.push((after, cleaned_verses));
+            }
+            other => return Err(format!("unknown edit kind: {}", other)),
+        }
+    }
+
+    let mut out = Vec::new();
+    for (after, vs) in &inserts {
+        if *after == 0 {
+            out.extend(vs.iter().cloned());
+        }
+    }
+
+    let mut i = 1usize;
+    while i <= count {
+        if let Some((_, to, repl)) = ranges.iter().find(|(from, _, _)| *from == i) {
+            out.extend(repl.iter().cloned());
+            for (after, vs) in &inserts {
+                if *after >= i && *after <= *to {
+                    out.extend(vs.iter().cloned());
+                }
+            }
+            i = *to + 1;
+        } else {
+            out.push(current_verses[i - 1].clone());
+            for (after, vs) in &inserts {
+                if *after == i {
+                    out.extend(vs.iter().cloned());
+                }
+            }
+            i += 1;
+        }
+    }
+
+    if out.is_empty() {
+        return Err("cannot delete all verses from a song".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clean_timing_map() -> Map<String, Value> {
+        json!({
+            "timing_source": "forced_alignment",
+            "offset_seconds": 0.25,
+            "timings": [
+                {"start_time": 8.0, "end_time": 24.0},
+                {"start_time": 26.0, "end_time": 44.0}
+            ],
+            "forced_alignment_quality": {
+                "accepted": true,
+                "level": "good",
+                "loss": 0.35,
+                "properly_timed": 20,
+                "total_words": 20,
+                "verses": [
+                    {"verse": 0, "status": "good", "reason": "ok"},
+                    {"verse": 1, "status": "good", "reason": "ok"}
+                ]
+            },
+            "fa_health": {
+                "mismatch_detected": false,
+                "overall_loss": 0.35,
+                "properly_timed_share": 1.0,
+                "flagged_verses": []
+            },
+            "transcript": {
+                "sync_agreement": 0.92
+            },
+            "suggested_repeats": []
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    }
+
+    #[test]
+    fn clean_song_passes_layer1_without_issues() {
+        let verses = vec!["בית ראשון\nשורה שנייה".into(), "בית שני\nסיום".into()];
+        let d = evaluate_timing(&verses, &clean_timing_map(), Some(55.0), Some(55.0), true);
+        assert!(d.clean);
+        assert!(d.blocking_issues.is_empty());
+        assert!(d.advisory_issues.is_empty());
+        assert_eq!(d.sync_agreement, Some(0.92));
+    }
+
+    #[test]
+    fn flags_low_sync_untimed_out_of_order_and_gaps() {
+        let verses = vec!["v1".into(), "v2".into(), "v3".into()];
+        let mut out = clean_timing_map();
+        out.insert(
+            "timings".into(),
+            json!([
+                {"start_time": 45.0, "end_time": 60.0},
+                {"start_time": 40.0, "end_time": 50.0},
+                {"start_time": null, "end_time": null}
+            ]),
+        );
+        out.insert("transcript".into(), json!({"sync_agreement": 0.28}));
+        out.insert(
+            "fa_health".into(),
+            json!({"mismatch_detected": true, "overall_loss": 1.9, "properly_timed_share": 0.6, "flagged_verses": [1, 2]}),
+        );
+        out.insert(
+            "suggested_repeats".into(),
+            json!([{"message": "חזרה של בית 1"}]),
+        );
+        let d = evaluate_timing(&verses, &out, Some(150.0), Some(150.0), true);
+        assert!(!d.clean);
+        assert_eq!(d.untimed_verses, vec![3]);
+        assert_eq!(d.out_of_order_verses, vec![2]);
+        assert!(d.blocking_issues.len() >= 3); // sync, untimed, out-of-order
+        assert!(d.leading_gap_seconds.unwrap() > 30.0);
+        assert!(d.trailing_gap_seconds.unwrap() > 25.0);
+        assert_eq!(d.suggested_repeats_count, 1);
+    }
+
+    #[test]
+    fn detects_scribe_better_verses() {
+        let verses = vec!["v1".into(), "v2".into()];
+        let mut out = clean_timing_map();
+        out.insert(
+            "forced_alignment_quality".into(),
+            json!({
+                "accepted": false,
+                "level": "partial",
+                "verses": [
+                    {"verse": 0, "status": "good", "reason": "ok"},
+                    {"verse": 1, "status": "unfitted", "reason": "collapsed_or_missing"}
+                ]
+            }),
+        );
+        out.insert(
+            "timing_versions".into(),
+            json!({
+                "scribe": {
+                    "timings": [
+                        {"start_time": 8.0, "end_time": 24.0},
+                        {"start_time": 26.0, "end_time": 44.0}
+                    ]
+                }
+            }),
+        );
+        let d = evaluate_timing(&verses, &out, Some(60.0), None, false);
+        assert_eq!(d.flagged_verses, vec![2]);
+        assert_eq!(d.scribe_better_verses, vec![2]);
+    }
+
+    #[test]
+    fn expands_minified_ellipsis_verses() {
+        let verses = vec![
+            "הכל פתוח עוד לא מאוחר\nמצב הרוח ישתפר מחר".into(),
+            "בית שני\nשורה שנייה".into(),
+            "הכל פתוח עוד לא מאוחר...".into(),
+        ];
+        let (out, expanded) = expand_minified_verses(&verses);
+        assert_eq!(expanded, vec![(2, 0)]);
+        assert_eq!(out[2], verses[0]);
+    }
+
+    #[test]
+    fn applies_non_overlapping_lyrics_edits_and_rejects_overlaps() {
+        let verses = vec!["v1".into(), "v2".into(), "v3".into(), "v4".into()];
+        let ops = vec![
+            LyricsEditOp {
+                kind: "replace".into(),
+                from_verse: Some(2),
+                to_verse: Some(3),
+                after_verse: None,
+                verses: vec!["v2-fixed".into()],
+            },
+            LyricsEditOp {
+                kind: "insert".into(),
+                from_verse: None,
+                to_verse: None,
+                after_verse: Some(4),
+                verses: vec!["outro".into()],
+            },
+        ];
+        let updated = apply_lyrics_edits(&verses, &ops).unwrap();
+        assert_eq!(updated, vec!["v1", "v2-fixed", "v4", "outro"]);
+
+        let bad = vec![
+            LyricsEditOp {
+                kind: "delete".into(),
+                from_verse: Some(1),
+                to_verse: Some(2),
+                after_verse: None,
+                verses: vec![],
+            },
+            LyricsEditOp {
+                kind: "replace".into(),
+                from_verse: Some(2),
+                to_verse: Some(3),
+                after_verse: None,
+                verses: vec!["x".into()],
+            },
+        ];
+        assert!(apply_lyrics_edits(&verses, &bad).is_err());
+    }
+}

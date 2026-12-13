@@ -9709,3 +9709,958 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
     height: 17px;
   }
 }
+
+/* ==================== AI SONG PREPARATION & REVIEW AGENT ==================== */
+.toolbar {
+  flex-wrap: wrap;
+}
+
+.toolbar .search-field {
+  flex: 1 1 240px;
+}
+
+.btn-ai-accent {
+  border-color: color-mix(in srgb, var(--ai) 50%, var(--border-strong));
+  background: color-mix(in srgb, var(--ai) 10%, var(--surface-raised));
+  color: var(--text);
+}
+
+.btn-ai-accent:hover:not(:disabled) {
+  border-color: var(--ai);
+  background: color-mix(in srgb, var(--ai) 18%, var(--surface-raised));
+}
+
+.btn-ai-accent .icon {
+  color: var(--ai);
+}
+
+/* Minimized live-progress & completion pill in the top header */
+.header-ai-prep-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 34px;
+  padding: 0 0.8rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ai) 55%, var(--border));
+  background: color-mix(in srgb, var(--ai) 14%, var(--surface-raised));
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.header-ai-prep-pill[hidden] {
+  display: none;
+}
+
+.header-ai-prep-pill:hover {
+  border-color: var(--ai);
+  background: color-mix(in srgb, var(--ai) 22%, var(--surface-raised));
+}
+
+.header-ai-prep-pill .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--ai);
+  flex-shrink: 0;
+}
+
+.ai-prep-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ai);
+  flex-shrink: 0;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+/* Multi-job switcher tabs when 2+ background AI prep jobs run concurrently */
+.ai-prep-job-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.ai-prep-job-tabs[hidden] {
+  display: none;
+}
+
+.ai-prep-job-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  height: 28px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--fill);
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-prep-job-tab.active {
+  border-color: var(--ai);
+  background: color-mix(in srgb, var(--ai) 18%, var(--surface-raised));
+  color: var(--text);
+}
+
+/* Stacked clickable & dismissible background completion popups inside #toast-container */
+.toast.toast-ai-done {
+  pointer-events: auto;
+  padding: 0.35rem 0.45rem 0.35rem 0.4rem;
+  gap: 0.35rem;
+  min-width: 310px;
+  max-width: min(410px, calc(100vw - 2rem));
+  border-inline-start-width: 3px;
+  transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, opacity 0.22s ease;
+}
+
+.toast.toast-ai-done::before {
+  display: none;
+}
+
+.toast.toast-ai-done.is-ready {
+  border-color: color-mix(in srgb, var(--success) 55%, var(--border-strong));
+  border-inline-start-color: var(--success);
+}
+
+.toast.toast-ai-done.is-attention {
+  border-color: var(--warning-border);
+  border-inline-start-color: var(--warning);
+}
+
+.toast.toast-ai-done.is-error {
+  border-color: var(--danger-border);
+  border-inline-start-color: var(--danger);
+}
+
+.toast.toast-ai-done:hover {
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.toast-ai-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0.4rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.toast-ai-main:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.toast-ai-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.toast-ai-icon .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.toast.toast-ai-done.is-ready .toast-ai-icon {
+  color: var(--success);
+}
+
+.toast.toast-ai-done.is-attention .toast-ai-icon {
+  color: var(--warning);
+}
+
+.toast.toast-ai-done.is-error .toast-ai-icon {
+  color: var(--danger);
+}
+
+.toast-ai-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.toast-ai-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-ai-sub {
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.toast-ai-dismiss {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 0.1rem;
+}
+
+/* Review filter bar (Library & Performance song picker) */
+.review-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.review-filter-bar[hidden] {
+  display: none;
+}
+
+.review-filter-bar-compact {
+  margin-bottom: 0.55rem;
+}
+
+.review-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 30px;
+  padding: 0 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--fill);
+  color: var(--text-soft);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.review-filter-chip .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.review-filter-chip:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.review-filter-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.review-filter-chip.is-pending:not(.active) {
+  border-color: color-mix(in srgb, var(--ai) 45%, var(--border));
+  color: var(--ai);
+}
+
+.review-filter-chip.is-attention:not(.active) {
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+/* Review status badges (Library cards, Studio banner, Performance picker & queue) */
+.review-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.review-badge .icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.review-badge-sm {
+  padding: 0.14rem 0.45rem;
+  font-size: 0.7rem;
+}
+
+.review-badge-sm .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.review-badge-pending {
+  background: color-mix(in srgb, var(--ai) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ai) 45%, transparent);
+  color: var(--ai);
+}
+
+.review-badge-attention {
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+}
+
+.card.card-ai-pending:not(.card-has-error) {
+  border-color: color-mix(in srgb, var(--ai) 42%, var(--border));
+}
+
+.card.card-ai-attention:not(.card-has-error) {
+  border-color: var(--warning-border);
+}
+
+/* Performance queue non-blocking warning banner */
+.perf-unapproved-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  padding: 0.6rem 0.85rem;
+  margin-bottom: 0.65rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  flex: none;
+}
+
+.perf-unapproved-warning[hidden] {
+  display: none;
+}
+
+.perf-unapproved-warning .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--warning);
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+/* Add Song with AI Modal */
+.ai-prep-modal {
+  max-width: 640px;
+}
+
+.ai-prep-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.req-star {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.ai-prep-duplicate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.ai-prep-duplicate[hidden] {
+  display: none;
+}
+
+.ai-prep-duplicate .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.ai-prep-duplicate span {
+  flex: 1;
+}
+
+.ai-prep-mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ai-prep-mode-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.ai-prep-mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+}
+
+.ai-prep-mode-card:hover {
+  border-color: var(--border-hover);
+}
+
+.ai-prep-mode-card:has(input:checked) {
+  border-color: var(--ai);
+  background: color-mix(in srgb, var(--ai) 10%, var(--surface-raised));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ai) 45%, transparent);
+}
+
+.ai-prep-mode-card:has(input:disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.ai-prep-mode-card input {
+  margin-top: 0.25rem;
+  accent-color: var(--ai);
+  flex-shrink: 0;
+}
+
+.ai-prep-mode-card strong {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ai-prep-mode-card small {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.ai-prep-advanced {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.ai-prep-advanced > summary {
+  padding: 0.65rem 0.85rem;
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  user-select: none;
+}
+
+.ai-prep-advanced[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.ai-prep-advanced-body {
+  padding: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.ai-prep-advanced .source-box {
+  margin: 0;
+}
+
+.source-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.source-head-actions .source-status {
+  max-width: 210px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-prep-source-clear {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.ai-prep-source-clear[hidden] {
+  display: none;
+}
+
+.ai-prep-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  margin-bottom: 0.85rem;
+}
+
+.ai-spinner.ai-spinner-sm {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-width: 3px;
+  flex-shrink: 0;
+}
+
+.ai-prep-song-heading {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ai-prep-stage {
+  font-size: 0.88rem;
+  color: var(--ai);
+  font-weight: 600;
+  margin-top: 0.1rem;
+}
+
+.ai-prep-meta {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-top: 0.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-prep-log {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.ai-prep-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.48rem;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.ai-prep-step-icon {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.15rem;
+  flex-shrink: 0;
+}
+
+.ai-prep-step-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ai-prep-step.is-ok .ai-prep-step-icon {
+  color: var(--success);
+}
+
+.ai-prep-step.is-warn .ai-prep-step-icon {
+  color: var(--warning);
+}
+
+.ai-prep-step.is-error .ai-prep-step-icon {
+  color: var(--danger);
+}
+
+.ai-prep-step.is-info .ai-prep-step-icon {
+  color: var(--ai);
+}
+
+.ai-prep-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ai);
+  margin-top: 0.42rem;
+  flex-shrink: 0;
+}
+
+.ai-prep-step-round {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  margin-top: 0.12rem;
+}
+
+.ai-prep-progress-actions,
+.ai-prep-result-actions {
+  justify-content: space-between;
+}
+
+.ai-prep-outcome {
+  padding: 1rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+}
+
+.ai-prep-outcome.is-ready {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: var(--success-soft);
+}
+
+.ai-prep-outcome.is-attention {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.ai-prep-outcome-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+  margin-bottom: 0.45rem;
+}
+
+.ai-prep-outcome.is-ready .ai-prep-outcome-head .icon {
+  color: var(--success);
+}
+
+.ai-prep-outcome.is-attention .ai-prep-outcome-head .icon {
+  color: var(--warning);
+}
+
+.ai-prep-outcome-summary {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.ai-prep-outcome-list {
+  margin-top: 0.65rem;
+  font-size: 0.84rem;
+  color: var(--text-soft);
+}
+
+.ai-prep-outcome-list ul {
+  margin-top: 0.25rem;
+  padding-inline-start: 1.25rem;
+}
+
+.ai-prep-outcome-list li + li {
+  margin-top: 0.2rem;
+}
+
+/* Top Studio AI Review Banner (compact single-line bar so player & stage keep full height) */
+body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:has(#fullscreen-stage.active)) #toast-container {
+  top: 174px;
+}
+
+.studio-ai-review-banner {
+  flex: none;
+  padding: 0.42rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--ai) 8%, var(--surface));
+  z-index: 15;
+}
+
+.studio-ai-review-banner[hidden] {
+  display: none;
+}
+
+.studio-ai-review-banner.is-attention {
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  border-bottom-color: var(--warning-border);
+}
+
+.ai-review-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.ai-review-headline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-review-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-review-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.btn-ai-attention-trigger {
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.btn-ai-attention-trigger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+  border-color: var(--warning);
+}
+
+/* Studio AI Review Details & Retry Modal */
+.ai-review-modal {
+  max-width: 720px;
+}
+
+.ai-review-modal-title-wrap {
+  min-width: 0;
+}
+
+.ai-review-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.ai-review-modal-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.ai-review-modal-summary {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.ai-review-modal-footer {
+  justify-content: space-between;
+}
+
+.ai-review-escalation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.7rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-soft);
+  font-size: 0.85rem;
+}
+
+.ai-review-notes-box {
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 0.85rem;
+}
+
+.ai-review-list ul {
+  margin-top: 0.25rem;
+  padding-inline-start: 1.15rem;
+}
+
+.ai-review-list li + li {
+  margin-top: 0.2rem;
+}
+
+.ai-review-retry-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.ai-review-retry-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ai-retry-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--field);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.ai-retry-input:focus {
+  outline: none;
+  border-color: var(--focus);
+  box-shadow: var(--focus-ring);
+}
+
+.ai-retry-live-status {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ai);
+}
+
+.ai-retry-live-status[hidden] {
+  display: none;
+}
+
+.ai-review-muted {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.ai-review-log-wrap .ai-prep-log {
+  margin-top: 0.35rem;
+  max-height: 220px;
+  padding: 0.55rem 0.7rem;
+}
+
+.ai-review-tried ul {
+  margin-top: 0.25rem;
+  padding-inline-start: 1.2rem;
+  font-size: 0.84rem;
+}
+
+.ai-review-tried a {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
+/* Lyrics Diff inside Studio AI Review Modal */
+.ai-review-diff {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.ai-review-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.4rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--fill);
+  font-size: 0.82rem;
+}
+
+.ai-review-diff-stats {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.ai-review-diff-body {
+  font-size: 0.83rem;
+  line-height: 1.45;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.ai-diff-line {
+  display: flex;
+  gap: 0.45rem;
+  padding: 0.1rem 0.6rem;
+}
+
+.ai-diff-line.is-add {
+  background: var(--success-soft);
+  color: var(--text);
+}
+
+.ai-diff-line.is-add .ai-diff-sign {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.ai-diff-line.is-del {
+  background: var(--danger-soft);
+  color: var(--text-soft);
+  text-decoration: line-through;
+}
+
+.ai-diff-line.is-del .ai-diff-sign {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.ai-diff-line.is-ctx {
+  color: var(--text-secondary);
+}
+
+.ai-diff-sign {
+  width: 0.9rem;
+  text-align: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .ai-prep-mode-options {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-review-bar,
+  .ai-review-retry-row {
+    flex-wrap: wrap;
+  }
+}

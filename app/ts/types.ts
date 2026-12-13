@@ -126,6 +126,82 @@ export interface Song {
   audio_filename?: string;
   /** karaoke pitch shift in semitones (-6..=6); absent or 0 = original key */
   pitch_semitones?: number;
+  /** Temporary AI preparation review badge ("needs_review" | "needs_attention"); cleared on approval */
+  ai_review_status?: AiReviewStatus;
+  /** Short Hebrew summary from the AI preparation agent; cleared on approval */
+  ai_review_summary?: string;
+}
+
+export type AiReviewStatus = "needs_review" | "needs_attention";
+
+export interface AgentStepEntry {
+  round: number;
+  turn: number;
+  tool: string;
+  summary_he: string;
+  status: "ok" | "rejected" | "error" | "info";
+}
+
+export interface AgentTriedVideo {
+  target: "singer" | "karaoke";
+  video_id: string;
+  title: string;
+  url: string;
+  reason_he: string;
+}
+
+export interface AgentCostSummary {
+  lyrics_usd: number;
+  elevenlabs_usd: number;
+  gemini_agent_usd: number;
+  background_usd: number;
+  total_usd: number;
+}
+
+export interface AgentSessionPayload {
+  song_id: string;
+  last_run_id: string | null;
+  round_number: number;
+  has_history: boolean;
+  review_status: AiReviewStatus;
+  summary_he: string;
+  issues_he: string[];
+  suggested_user_actions_he: string[];
+  notes_for_reviewer_he: string[];
+  initial_lyrics: string | null;
+  latest_lyrics: string | null;
+  action_log: AgentStepEntry[];
+  tried_videos: AgentTriedVideo[];
+  pinning?: {
+    karaoke_pinned: boolean;
+    singer_pinned: boolean;
+    preferred_audio_mode: AudioMode;
+  };
+  cost: AgentCostSummary | null;
+}
+
+export interface AiPrepJobDetail {
+  title?: string;
+  artist?: string;
+  song_id?: string | null;
+  mode?: string;
+  audio_mode?: AudioMode;
+  round?: number;
+  turn?: number;
+  max_turns?: number;
+  cost_usd?: number;
+  action_log?: AgentStepEntry[];
+}
+
+export interface AiPrepResult {
+  song_id: string;
+  song: Song;
+  review_status: AiReviewStatus;
+  summary_he: string;
+  issues_he?: string[];
+  suggested_user_actions_he?: string[];
+  notes_for_reviewer_he?: string[];
+  cost_usd?: number;
 }
 
 export interface Performance {
@@ -159,7 +235,7 @@ export interface JobStatus {
   elapsed_seconds: number;
   error?: string;
   cancelling?: boolean;
-  detail?: CsvJobDetail;
+  detail?: CsvJobDetail & AiPrepJobDetail;
 }
 
 export interface CsvJobDetail {

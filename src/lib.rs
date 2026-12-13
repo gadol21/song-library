@@ -1,5 +1,7 @@
 //! Sing-Along Studio: song library, verse timing, PowerPoint decks and karaoke videos.
 
+pub mod agent_diagnostics;
+pub mod agent_sessions;
 pub mod artist_search;
 pub mod audio;
 pub mod auto_timing;
@@ -30,6 +32,7 @@ pub mod scribe;
 pub mod server;
 pub mod slides;
 pub mod song;
+pub mod song_agent;
 pub mod storage;
 pub mod sync;
 pub mod telemetry;
@@ -38,6 +41,7 @@ pub mod theme;
 pub mod ui_settings;
 pub mod update;
 pub mod video;
+pub mod vocal_queue;
 pub mod vocals;
 pub mod word_timing;
 pub mod youtube;

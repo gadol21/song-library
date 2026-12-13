@@ -135,13 +135,41 @@ export function analyzeSongTiming(song: Pick<Song, "verses" | "has_audio" | "sou
   };
 }
 
+/** Non-blocking warning when a song was prepared by the AI agent and has not yet been approved in the Studio. */
+export function unapprovedSongWarning(song: Pick<Song, "title" | "ai_review_status">): PptxSongWarning | null {
+  if (song.ai_review_status === "needs_attention") {
+    return {
+      title: song.title,
+      reason: 'השיר הוכן ע"י AI ודורש טיפול ידני באולפן לפני השימוש',
+      severity: "warning",
+    };
+  }
+  if (song.ai_review_status === "needs_review") {
+    return {
+      title: song.title,
+      reason: 'השיר הוכן ע"י AI ועדיין ממתין לבדיקה ואישור באולפן',
+      severity: "warning",
+    };
+  }
+  return null;
+}
+
+export function collectUnapprovedWarnings(songs: Song[]): PptxSongWarning[] {
+  const out: PptxSongWarning[] = [];
+  for (const song of songs) {
+    const w = unapprovedSongWarning(song);
+    if (w) out.push(w);
+  }
+  return out;
+}
+
 /** Warning to display in the PowerPoint export dialog for one song, or null if export will work as expected. */
 export function pptxSongWarning(song: Song, wordAnimation: boolean): PptxSongWarning | null {
   const status = analyzeSongTiming(song);
-  if (status.isVideo) return null;
+  if (status.isVideo) return unapprovedSongWarning(song);
 
   if (!status.hasAudio) {
-    if (!wordAnimation) return null;
+    if (!wordAnimation) return unapprovedSongWarning(song);
     return {
       title: song.title,
       reason: "לשיר אין קובץ שמע — המילים לא ייצבעו והשקופיות לא יתחלפו אוטומטית",
@@ -192,7 +220,7 @@ export function pptxSongWarning(song: Song, wordAnimation: boolean): PptxSongWar
     };
   }
 
-  return null;
+  return unapprovedSongWarning(song);
 }
 
 export function collectPptxWarnings(songs: Song[], wordAnimation: boolean): PptxSongWarning[] {

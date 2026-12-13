@@ -1,3 +1,5 @@
+import { aiReviewBadgeMeta, countReviewStatuses, matchesReviewFilter } from "./ai-prepare.ts";
+import type { ReviewFilter } from "./ai-prepare.ts";
 import { bpmBadgeHtml, scheduleBpmPoll, setupBpmBadge } from "./bpm.ts";
 import { $, $one, icon } from "./dom.ts";
 import { exportSongPptx, exportSongVideo } from "./exports.ts";
@@ -38,13 +40,52 @@ export function setupLibrary(): void {
 /** The cards on the page, in the order of the songs (they are built once and only hidden or shown by the search) */
 let cards: { song: Song; el: HTMLElement }[] = [];
 let noMatch: HTMLElement | null = null;
+let activeReviewFilter: ReviewFilter = "all";
 
-/** Show the cards of the songs that match the search box (title or artist); nothing is rebuilt */
+function renderLibraryReviewFilters(songs: Song[]): void {
+  const bar = $("library-review-filters");
+  const counts = countReviewStatuses(songs);
+  if (counts.totalUnapproved === 0) {
+    activeReviewFilter = "all";
+    bar.hidden = true;
+    setHtml(bar, html``);
+    return;
+  }
+  if (activeReviewFilter === "needs_review" && counts.needsReview === 0) activeReviewFilter = "all";
+  if (activeReviewFilter === "needs_attention" && counts.needsAttention === 0) activeReviewFilter = "all";
+
+  bar.hidden = false;
+  setHtml(
+    bar,
+    html`
+      <button type="button" class="review-filter-chip${activeReviewFilter === "all" ? " active" : ""}" data-review-filter="all">הכל (${songs.length})</button>
+      ${
+        counts.needsReview > 0
+          ? html`<button type="button" class="review-filter-chip is-pending${activeReviewFilter === "needs_review" ? " active" : ""}" data-review-filter="needs_review">${icon("sparkles")}<span>ממתינים לבדיקה (${counts.needsReview})</span></button>`
+          : ""
+      }
+      ${
+        counts.needsAttention > 0
+          ? html`<button type="button" class="review-filter-chip is-attention${activeReviewFilter === "needs_attention" ? " active" : ""}" data-review-filter="needs_attention">${icon("alert")}<span>דורשים טיפול (${counts.needsAttention})</span></button>`
+          : ""
+      }
+    `,
+  );
+  bar.querySelectorAll<HTMLButtonElement>("[data-review-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeReviewFilter = (btn.dataset.reviewFilter as ReviewFilter) || "all";
+      renderLibraryReviewFilters(app.songs);
+      applySearch();
+    });
+  });
+}
+
+/** Show the cards of the songs that match the search box and active AI review filter; nothing is rebuilt */
 function applySearch(): void {
   const matching = new Set(searchSongs(app.songs, $("library-search").value.trim()));
   let shown = 0;
   for (const { song, el } of cards) {
-    const show = matching.has(song);
+    const show = matching.has(song) && matchesReviewFilter(song, activeReviewFilter);
     el.style.display = show ? "" : "none";
     if (show) shown++;
   }
@@ -56,6 +97,7 @@ export function renderSongCards(songs: Song[]): void {
   container.innerHTML = "";
   cards = [];
   noMatch = null;
+  renderLibraryReviewFilters(songs);
 
   if (songs.length === 0) {
     setHtml(
@@ -74,7 +116,9 @@ export function renderSongCards(songs: Song[]): void {
   songs.forEach((song) => {
     const card = document.createElement("div");
     const timing = analyzeSongTiming(song);
-    card.className = timing.hasBlockingError ? "card card-has-error" : "card";
+    const reviewBadge = aiReviewBadgeMeta(song);
+    const reviewCardCls = reviewBadge ? (reviewBadge.status === "needs_attention" ? " card-ai-attention" : " card-ai-pending") : "";
+    card.className = (timing.hasBlockingError ? "card card-has-error" : "card") + reviewCardCls;
     const verseCount = song.verses ? song.verses.length : 0;
     const hidaCount = song.hidot ? song.hidot.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
@@ -93,6 +137,7 @@ export function renderSongCards(songs: Song[]): void {
           <div class="card-title" title="${song.title}">${song.title}</div>
           <div class="card-artist">${song.artist || "אמן לא צוין"}</div>
         </div>
+        ${reviewBadge ? html`<span class="review-badge ${reviewBadge.cssClass}" title="${reviewBadge.tooltip}">${icon(reviewBadge.iconName)}<span>${reviewBadge.label}</span></span>` : ""}
         ${videoSong ? html`<span class="card-badge" title="סרטון קריוקי שיובא כמו שהוא">${icon("video")} סרטון קריוקי</span>` : ""}
       </div>
 
@@ -158,7 +203,7 @@ export function renderSongCards(songs: Song[]): void {
   noMatch = document.createElement("div");
   noMatch.className = "empty-state";
   noMatch.hidden = true;
-  setHtml(noMatch, html`<h3>לא נמצאו שירים</h3><p>אין שיר שהשם או האמן שלו מכילים את החיפוש.</p>`);
+  setHtml(noMatch, html`<h3>לא נמצאו שירים</h3><p>אין שירים שתואמים את החיפוש והסינון הנוכחי.</p>`);
   container.appendChild(noMatch);
   applySearch();
 }

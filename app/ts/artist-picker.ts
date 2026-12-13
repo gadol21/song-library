@@ -21,9 +21,9 @@ function cacheSet(key: string, items: ArtistSuggestion[]): void {
 }
 
 interface PickerConfig {
-  titleId: "song-title" | "import-title";
-  artistId: "song-artist" | "import-artist";
-  containerId: "song-artist-suggestions" | "import-artist-suggestions";
+  titleId: "song-title" | "import-title" | "ai-prep-title";
+  artistId: "song-artist" | "import-artist" | "ai-prep-artist";
+  containerId: "song-artist-suggestions" | "import-artist-suggestions" | "ai-prep-artist-suggestions";
   isNewSong: () => boolean;
   popover?: boolean;
   onSelect?: () => void;
@@ -317,6 +317,7 @@ function createArtistPicker(config: PickerConfig): PickerHandle {
 
 let studioPicker: PickerHandle | null = null;
 let importPicker: PickerHandle | null = null;
+let aiPrepPicker: PickerHandle | null = null;
 
 export function setupArtistPickers(): void {
   studioPicker = createArtistPicker({
@@ -333,6 +334,12 @@ export function setupArtistPickers(): void {
     containerId: "import-artist-suggestions",
     isNewSong: () => true,
   });
+  aiPrepPicker = createArtistPicker({
+    titleId: "ai-prep-title",
+    artistId: "ai-prep-artist",
+    containerId: "ai-prep-artist-suggestions",
+    isNewSong: () => true,
+  });
 }
 
 export function clearStudioArtistSuggestions(): void {
@@ -341,4 +348,8 @@ export function clearStudioArtistSuggestions(): void {
 
 export function clearImportArtistSuggestions(): void {
   importPicker?.reset();
+}
+
+export function clearAiPrepArtistSuggestions(): void {
+  aiPrepPicker?.reset();
 }

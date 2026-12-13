@@ -212,7 +212,7 @@ export function setupStudio(): void {
     resetStudio();
   });
   $("btn-studio-export-video").addEventListener("click", async () => {
-    const options = await askVideoOptions();
+    const options = await askVideoOptions(false, studio.song ? [studio.song] : []);
     if (!options) return;
     const saved = await saveCurrentSong(false);
     if (saved && saved.id) {

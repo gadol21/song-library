@@ -698,12 +698,43 @@ pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Opt
     Ok(get_song(song_id))
 }
 
-/// Does the library have a song with this title by this artist (the same name by another artist does not count)?
-pub fn has_song_by(title: &str, artist: &str) -> bool {
+/// Clear temporary AI review metadata once the user approves the song, returning the refreshed song.
+pub fn approve_song_review(song_id: &str) -> std::io::Result<Option<Song>> {
+    set_ai_review(song_id, None, None)
+}
+
+/// Update or clear temporary AI review status/summary in `song.json` and return the refreshed song.
+pub fn set_ai_review(
+    song_id: &str,
+    status: Option<String>,
+    summary: Option<String>,
+) -> std::io::Result<Option<Song>> {
+    let json_file = paths().songs.join(song_id).join("song.json");
+    {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        data.ai_review_status = status.filter(|s| !s.trim().is_empty());
+        data.ai_review_summary = summary.filter(|s| !s.trim().is_empty());
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value()))?;
+    }
+    Ok(get_song(song_id))
+}
+
+/// Find an existing song in the library matching this title and artist (case-insensitive).
+pub fn find_song_by(title: &str, artist: &str) -> Option<Song> {
     let same = |a: &str, b: &str| py::lower(a.trim()) == py::lower(b.trim());
     list_songs(None)
-        .iter()
-        .any(|s| same(s.title(), title) && same(s.artist(), artist))
+        .into_iter()
+        .find(|s| same(s.title(), title) && same(s.artist(), artist))
+}
+
+/// Does the library have a song with this title by this artist (the same name by another artist does not count)?
+pub fn has_song_by(title: &str, artist: &str) -> bool {
+    find_song_by(title, artist).is_some()
 }
 
 pub fn duplicate_song_message(title: &str) -> String {
@@ -760,11 +791,22 @@ pub fn save_song(
     let folder = paths().songs.join(&song_id);
     std::fs::create_dir_all(&folder)?;
 
-    // The studio never sends the tempo: the song keeps the one it has, unless new audio comes with it
+    // Preserve fields the Studio autosave does not send (tempo when audio is unchanged, and unapproved AI review badge).
     let new_audio = audio.is_some_and(|(b, _)| !b.is_empty());
+    let old_song = read_song(&folder.join("song.json")).ok();
     if song.bpm.is_not_detected() && !new_audio {
-        if let Ok(old) = read_song(&folder.join("song.json")) {
+        if let Some(old) = old_song.as_ref() {
             song.bpm = old.bpm;
+        }
+    }
+    if song.ai_review_status.is_none() {
+        if let Some(old) = old_song.as_ref() {
+            if old.ai_review_status.is_some() {
+                song.ai_review_status = old.ai_review_status.clone();
+                if song.ai_review_summary.is_none() {
+                    song.ai_review_summary = old.ai_review_summary.clone();
+                }
+            }
         }
     }
 
@@ -846,6 +888,80 @@ pub fn save_song(
         write_text(&folder.join("lyrics.lrc"), &lrc)?;
     }
     Ok(song)
+}
+
+/// Remove any saved karaoke `audio.*` files for `song_id` (e.g., when switching to vocal-removal mode before
+/// vocal removal has produced a new instrumental).
+pub fn delete_audio(song_id: &str) -> std::io::Result<()> {
+    let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let folder = paths().songs.join(song_id);
+    for old in audio_files(&folder) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
+/// How to update a song's optional sidecar file (`background.*` or `transcript.json`) after saving `song.json`.
+pub enum SidecarUpdate<T> {
+    Keep,
+    Save(T),
+    Delete,
+}
+
+/// Post-save sidecar, pitch-sync, and BPM options shared by Studio saves (`server.rs`) and AI agent saves (`song_agent.rs`).
+pub struct FinalizeSavedSong<'a> {
+    pub old_pitch: i32,
+    pub audio_written: bool,
+    pub background: SidecarUpdate<&'a [u8]>,
+    pub transcript: SidecarUpdate<&'a Value>,
+    pub transcript_shift_cut_from: f64,
+}
+
+/// Applies the shared post-save invariants for a song:
+/// 1. Regenerates or cleans up pitched audio/video whenever pitch or audio changed.
+/// 2. Persists or removes `background.*` and `transcript.json` (and applies any cut shift).
+/// 3. Refreshes `has_audio`, `has_background`, and `has_transcript` from disk.
+/// 4. Enqueues background BPM detection if the song has audio and no tempo yet.
+pub fn finalize_saved_song(saved: &mut Song, opts: FinalizeSavedSong<'_>) -> std::io::Result<()> {
+    let new_pitch = saved.pitch_semitones();
+    let needs_pitch_sync = if new_pitch == 0 {
+        opts.old_pitch != 0
+            || saved.pitched_audio_path.is_some()
+            || saved.pitched_video_path.is_some()
+    } else {
+        opts.audio_written
+            || opts.old_pitch != new_pitch
+            || (saved.is_video() && saved.pitched_video_path.is_none())
+            || (!saved.is_video() && saved.has_audio() && saved.pitched_audio_path.is_none())
+    };
+    if needs_pitch_sync {
+        crate::pitch::sync_song_media(&saved.id, new_pitch).map_err(std::io::Error::other)?;
+        if let Some(refreshed) = get_song(&saved.id) {
+            *saved = refreshed;
+        }
+    }
+    match opts.background {
+        SidecarUpdate::Save(bytes) => save_background(&saved.id, bytes)?,
+        SidecarUpdate::Delete => delete_background(&saved.id)?,
+        SidecarUpdate::Keep => {}
+    }
+    match opts.transcript {
+        SidecarUpdate::Save(t) => save_transcript(&saved.id, t)?,
+        SidecarUpdate::Delete => delete_transcript(&saved.id)?,
+        SidecarUpdate::Keep => {}
+    }
+    if opts.transcript_shift_cut_from > 0.0 {
+        // The heard times are moved onto the karaoke timeline, which now starts later
+        shift_transcript(&saved.id, -opts.transcript_shift_cut_from)?;
+    }
+    saved.has_background = Some(background_path(&saved.id).exists());
+    saved.has_transcript = Some(transcript_path(&saved.id).exists());
+    // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
+    if saved.bpm.is_not_detected() && saved.has_audio() {
+        crate::bpm::enqueue(&saved.id);
+    }
+    Ok(())
 }
 
 /// Add a karaoke video as a song of its own: the file is stored as it is. Fails if the library already has a song with this

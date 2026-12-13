@@ -6,7 +6,8 @@ import { verseHasWords } from "./words.ts";
 export type TimingFeedbackKind =
   "source_switched" | "fa_review_override" | "lyrics_audit_decision" | "transcript_review_applied" | "suggested_repeats_applied" | "manual_timing_edit";
 
-export type FrontendEventType = "studio_session" | "singer_recording" | "stage_session" | "frontend_error" | "app_update";
+export type FrontendEventType =
+  "studio_session" | "singer_recording" | "stage_session" | "frontend_error" | "app_update" | "agent_review_approved" | "agent_review_retried";
 
 export interface FrontendTelemetryPayload {
   event_type: FrontendEventType;

@@ -66,6 +66,8 @@ pub const ALLOWED_FRONTEND_EVENT_TYPES: &[&str] = &[
     "stage_session",
     "frontend_error",
     "app_update",
+    "agent_review_approved",
+    "agent_review_retried",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1602,6 +1604,56 @@ pub fn record_song_milestone(report: &SongMilestoneReport) {
     emit(build_song_milestone_event(report));
 }
 
+pub fn song_has_word_timing(song: &crate::song::Song) -> bool {
+    song.verses.iter().any(|v| {
+        v.lines.as_ref().is_some_and(|ls| {
+            ls.iter()
+                .any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
+        })
+    })
+}
+
+pub fn song_audio_mode(song: &crate::song::Song) -> Option<String> {
+    song.extra
+        .get("audio_mode")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+pub fn song_theme_name(song: &crate::song::Song) -> String {
+    song.theme
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("blank")
+        .to_string()
+}
+
+/// Build and record a `song_milestone` event from a saved `Song`, shared by Studio saves and the AI preparation agent.
+pub fn record_song_milestone_for(
+    action: &'static str,
+    song: &crate::song::Song,
+    detail: Option<Value>,
+) {
+    let singer_recorded = song
+        .extra
+        .get("singer_recorded")
+        .is_some_and(|v| crate::py::truthy(Some(v)));
+    record_song_milestone(&SongMilestoneReport {
+        action,
+        song_id: Some(song.id.clone()),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        audio_mode: song_audio_mode(song),
+        theme: Some(song_theme_name(song)),
+        has_word_timing: Some(song_has_word_timing(song)),
+        singer_recorded: Some(singer_recorded),
+        duration_sec: song.duration,
+        error_message: None,
+        detail,
+    });
+}
+
 /// Telemetry for manual BPM overrides (`PUT /api/songs/{id}/bpm`).
 pub fn build_bpm_override_event(
     song_id: &str,
@@ -1640,6 +1692,360 @@ pub fn build_performance_saved_event(
 
 pub fn record_performance_saved(song_count: usize, video_song_count: usize) {
     emit(build_performance_saved_event(song_count, video_song_count));
+}
+
+/// Telemetry report for one AI song-preparation agent run (or user-guided retry round).
+#[derive(Debug, Default, Clone)]
+pub struct AgentPrepRunReport {
+    pub agent_run_id: String,
+    pub parent_run_id: Option<String>,
+    pub batch_id: Option<String>,
+    pub song_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    /// "single" | "batch" | "retry"
+    pub mode: String,
+    pub round_number: u32,
+    pub audio_mode: String,
+    pub initial_audio_mode: String,
+    pub karaoke_pinned: bool,
+    pub singer_pinned: bool,
+    pub lyrics_provided: bool,
+    pub has_user_guidance: bool,
+    pub language: Option<String>,
+    /// "clean_fast_path" | "repaired_clean" | "escalated" | "failed" | "cancelled"
+    pub outcome: String,
+    /// "turns" | "video_swaps" | "spend" | None
+    pub cap_hit: Option<String>,
+    pub escalation_reason: Option<String>,
+    pub error_message: Option<String>,
+    pub l1_initial_clean: bool,
+    pub qa_initial_verdict: Option<String>,
+    pub initial_sync_agreement: Option<f64>,
+    pub final_sync_agreement: Option<f64>,
+    pub initial_fa_properly_timed_share: Option<f64>,
+    pub final_fa_properly_timed_share: Option<f64>,
+    pub turns_used: u32,
+    pub tool_calls_total: u32,
+    pub tool_rejections_total: u32,
+    pub video_swaps_singer: u32,
+    pub video_swaps_karaoke: u32,
+    pub youtube_searches: u32,
+    pub lyrics_edits: u32,
+    pub lyrics_researches: u32,
+    pub audio_trims: u32,
+    pub timing_calls: u32,
+    pub timing_source_overrides: u32,
+    pub switched_to_vocal_removal: bool,
+    pub suggestions_submitted: u32,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub thinking_tokens: i64,
+    pub agent_llm_cost_usd: f64,
+    pub lyrics_cost_usd: f64,
+    pub elevenlabs_cost_usd: f64,
+    pub background_cost_usd: f64,
+    pub total_run_cost_usd: f64,
+    pub latency_ms_total: u64,
+    pub latency_ms_fast_path: u64,
+    pub latency_ms_agent_loop: u64,
+    pub latency_ms_vocal_queue_wait: u64,
+    pub latency_ms_finalize: u64,
+    pub agent_trace: Option<Value>,
+}
+
+pub fn build_agent_prep_run_event(report: &AgentPrepRunReport) -> Map<String, Value> {
+    let run_id = if report.agent_run_id.is_empty() {
+        new_attempt_id()
+    } else {
+        report.agent_run_id.clone()
+    };
+    let mut ev = base_event("agent_prep_run", &run_id);
+    ev.insert("agent_run_id".into(), json!(run_id));
+    if let Some(p) = report.parent_run_id.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("parent_run_id".into(), json!(p));
+    }
+    if let Some(b) = report.batch_id.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("batch_id".into(), json!(b));
+    }
+    let status = match report.outcome.as_str() {
+        "failed" => "error",
+        "cancelled" => "cancelled",
+        "escalated" => "escalated",
+        _ => "ok",
+    };
+    ev.insert("status".into(), json!(status));
+    ev.insert("outcome".into(), json!(report.outcome));
+    ev.insert("mode".into(), json!(report.mode));
+    ev.insert("round_number".into(), json!(report.round_number));
+    ev.insert("provider".into(), json!("gemini"));
+    ev.insert("model".into(), json!(crate::gemini::GEMINI_MODEL));
+    ev.insert("cost_usd".into(), json!(report.agent_llm_cost_usd));
+    ev.insert(
+        "agent_llm_cost_usd".into(),
+        json!(report.agent_llm_cost_usd),
+    );
+    ev.insert("lyrics_cost_usd".into(), json!(report.lyrics_cost_usd));
+    ev.insert(
+        "elevenlabs_cost_usd".into(),
+        json!(report.elevenlabs_cost_usd),
+    );
+    ev.insert(
+        "background_cost_usd".into(),
+        json!(report.background_cost_usd),
+    );
+    ev.insert(
+        "total_run_cost_usd".into(),
+        json!(report.total_run_cost_usd),
+    );
+    ev.insert("input_tokens".into(), json!(report.input_tokens));
+    ev.insert("output_tokens".into(), json!(report.output_tokens));
+    ev.insert("thinking_tokens".into(), json!(report.thinking_tokens));
+    if let Some(sk) = song_key(
+        report.song_id.as_deref(),
+        report.title.as_deref(),
+        report.artist.as_deref(),
+    ) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = report.title.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("title".into(), json!(t));
+    }
+    if let Some(a) = report.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    ev.insert("audio_mode".into(), json!(report.audio_mode));
+    ev.insert(
+        "initial_audio_mode".into(),
+        json!(report.initial_audio_mode),
+    );
+    ev.insert("karaoke_pinned".into(), json!(report.karaoke_pinned));
+    ev.insert("singer_pinned".into(), json!(report.singer_pinned));
+    ev.insert("lyrics_provided".into(), json!(report.lyrics_provided));
+    ev.insert("has_user_guidance".into(), json!(report.has_user_guidance));
+    if let Some(lang) = report.language.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("language".into(), json!(lang));
+    }
+    if let Some(cap) = report.cap_hit.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("cap_hit".into(), json!(cap));
+    }
+    if let Some(reason) = report
+        .escalation_reason
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        ev.insert("escalation_reason".into(), json!(scrub_secrets(reason)));
+    }
+    if let Some(err) = report.error_message.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("error_message".into(), json!(sanitize_error_body(err)));
+    }
+    ev.insert("l1_initial_clean".into(), json!(report.l1_initial_clean));
+    if let Some(v) = report
+        .qa_initial_verdict
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        ev.insert("qa_initial_verdict".into(), json!(v));
+    }
+    if let Some(v) = report.initial_sync_agreement.filter(|x| x.is_finite()) {
+        ev.insert("initial_sync_agreement".into(), json!(v));
+    }
+    if let Some(v) = report.final_sync_agreement.filter(|x| x.is_finite()) {
+        ev.insert("final_sync_agreement".into(), json!(v));
+    }
+    if let Some(v) = report
+        .initial_fa_properly_timed_share
+        .filter(|x| x.is_finite())
+    {
+        ev.insert("initial_fa_properly_timed_share".into(), json!(v));
+    }
+    if let Some(v) = report
+        .final_fa_properly_timed_share
+        .filter(|x| x.is_finite())
+    {
+        ev.insert("final_fa_properly_timed_share".into(), json!(v));
+    }
+    ev.insert("turns_used".into(), json!(report.turns_used));
+    ev.insert("tool_calls_total".into(), json!(report.tool_calls_total));
+    ev.insert(
+        "tool_rejections_total".into(),
+        json!(report.tool_rejections_total),
+    );
+    ev.insert(
+        "video_swaps_singer".into(),
+        json!(report.video_swaps_singer),
+    );
+    ev.insert(
+        "video_swaps_karaoke".into(),
+        json!(report.video_swaps_karaoke),
+    );
+    ev.insert("youtube_searches".into(), json!(report.youtube_searches));
+    ev.insert("lyrics_edits".into(), json!(report.lyrics_edits));
+    ev.insert("lyrics_researches".into(), json!(report.lyrics_researches));
+    ev.insert("audio_trims".into(), json!(report.audio_trims));
+    ev.insert("timing_calls".into(), json!(report.timing_calls));
+    ev.insert(
+        "timing_source_overrides".into(),
+        json!(report.timing_source_overrides),
+    );
+    ev.insert(
+        "switched_to_vocal_removal".into(),
+        json!(report.switched_to_vocal_removal),
+    );
+    ev.insert(
+        "suggestions_submitted".into(),
+        json!(report.suggestions_submitted),
+    );
+    ev.insert("latency_ms_total".into(), json!(report.latency_ms_total));
+    ev.insert(
+        "latency_ms_fast_path".into(),
+        json!(report.latency_ms_fast_path),
+    );
+    ev.insert(
+        "latency_ms_agent_loop".into(),
+        json!(report.latency_ms_agent_loop),
+    );
+    ev.insert(
+        "latency_ms_vocal_queue_wait".into(),
+        json!(report.latency_ms_vocal_queue_wait),
+    );
+    ev.insert(
+        "latency_ms_finalize".into(),
+        json!(report.latency_ms_finalize),
+    );
+    if let Some(trace) = report.agent_trace.as_ref() {
+        insert_payload_field(&mut ev, "agent_trace", "agent_trace_gz", trace);
+    }
+    ev
+}
+
+pub fn record_agent_prep_run(report: &AgentPrepRunReport) {
+    emit(build_agent_prep_run_event(report));
+}
+
+/// Telemetry for one individual tool call executed inside the AI preparation agent loop.
+#[derive(Debug, Default, Clone)]
+pub struct AgentToolCallReport {
+    pub agent_run_id: String,
+    pub song_key: Option<String>,
+    pub round_number: u32,
+    pub turn_number: u32,
+    pub tool_name: String,
+    pub success: bool,
+    pub rejected_reason: Option<String>,
+    pub latency_ms: u64,
+    pub cost_usd: Option<f64>,
+    pub summary: Option<String>,
+}
+
+pub fn build_agent_tool_call_event(report: &AgentToolCallReport) -> Map<String, Value> {
+    let mut ev = base_event("agent_tool_call", &report.agent_run_id);
+    ev.insert("agent_run_id".into(), json!(report.agent_run_id));
+    ev.insert(
+        "status".into(),
+        json!(if report.success { "ok" } else { "rejected" }),
+    );
+    if let Some(sk) = report.song_key.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    ev.insert("round_number".into(), json!(report.round_number));
+    ev.insert("turn_number".into(), json!(report.turn_number));
+    ev.insert("tool_name".into(), json!(report.tool_name));
+    ev.insert("success".into(), json!(report.success));
+    if let Some(r) = report.rejected_reason.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("rejected_reason".into(), json!(scrub_secrets(r)));
+    }
+    ev.insert("latency_ms".into(), json!(report.latency_ms));
+    if let Some(c) = report.cost_usd.filter(|v| v.is_finite() && *v >= 0.0) {
+        ev.insert("cost_usd".into(), json!(c));
+    }
+    if let Some(s) = report.summary.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("summary".into(), json!(scrub_secrets(s)));
+    }
+    ev
+}
+
+pub fn record_agent_tool_call(report: &AgentToolCallReport) {
+    emit(build_agent_tool_call_event(report));
+}
+
+/// Telemetry emitted whenever the AI agent calls `suggest_improvement` with feedback on a missing tool,
+/// diagnostic signal, or directive that would help it perform better.
+#[derive(Debug, Default, Clone)]
+pub struct AgentImprovementSuggestionReport {
+    pub agent_run_id: String,
+    pub song_key: Option<String>,
+    pub title_song: Option<String>,
+    pub artist: Option<String>,
+    pub round_number: u32,
+    pub turn_number: u32,
+    pub category: String,
+    pub severity: String,
+    pub title: String,
+    pub suggestion: String,
+    pub audio_mode: String,
+    pub karaoke_pinned: bool,
+    pub singer_pinned: bool,
+    pub language: Option<String>,
+    pub sync_agreement: Option<f64>,
+    pub fa_overall_loss: Option<f64>,
+    pub fa_properly_timed_share: Option<f64>,
+    pub tools_called_so_far: Vec<String>,
+}
+
+pub fn build_agent_improvement_suggestion_event(
+    report: &AgentImprovementSuggestionReport,
+) -> Map<String, Value> {
+    let mut ev = base_event("agent_improvement_suggestion", &report.agent_run_id);
+    ev.insert("agent_run_id".into(), json!(report.agent_run_id));
+    ev.insert("status".into(), json!("ok"));
+    if let Some(sk) = report.song_key.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("song_key".into(), json!(sk));
+    }
+    if let Some(t) = report.title_song.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("song_title".into(), json!(t));
+    }
+    if let Some(a) = report.artist.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("artist".into(), json!(a));
+    }
+    ev.insert("round_number".into(), json!(report.round_number));
+    ev.insert("turn_number".into(), json!(report.turn_number));
+    ev.insert("category".into(), json!(report.category));
+    ev.insert("severity".into(), json!(report.severity));
+    ev.insert(
+        "suggestion_title".into(),
+        json!(scrub_secrets(&report.title)),
+    );
+    ev.insert(
+        "suggestion".into(),
+        json!(scrub_secrets(&report.suggestion)),
+    );
+    ev.insert("audio_mode".into(), json!(report.audio_mode));
+    ev.insert("karaoke_pinned".into(), json!(report.karaoke_pinned));
+    ev.insert("singer_pinned".into(), json!(report.singer_pinned));
+    if let Some(lang) = report.language.as_deref().filter(|s| !s.is_empty()) {
+        ev.insert("language".into(), json!(lang));
+    }
+    if let Some(v) = report.sync_agreement.filter(|x| x.is_finite()) {
+        ev.insert("sync_agreement".into(), json!(v));
+    }
+    if let Some(v) = report.fa_overall_loss.filter(|x| x.is_finite()) {
+        ev.insert("fa_overall_loss".into(), json!(v));
+    }
+    if let Some(v) = report.fa_properly_timed_share.filter(|x| x.is_finite()) {
+        ev.insert("fa_properly_timed_share".into(), json!(v));
+    }
+    if !report.tools_called_so_far.is_empty() {
+        ev.insert(
+            "tools_called_so_far".into(),
+            json!(report.tools_called_so_far.join(",")),
+        );
+    }
+    ev
+}
+
+pub fn record_agent_improvement_suggestion(report: &AgentImprovementSuggestionReport) {
+    emit(build_agent_improvement_suggestion_event(report));
 }
 
 /// Structured frontend lifecycle/diagnostic event accepted by `POST /api/telemetry/event`.
@@ -2616,5 +3022,80 @@ mod tests {
             "new event column union unexpectedly large: {} keys",
             all_keys.len()
         );
+    }
+
+    #[test]
+    fn agent_telemetry_events_are_flat_and_scrubbed() {
+        let run_ev = build_agent_prep_run_event(&AgentPrepRunReport {
+            agent_run_id: "run-42".into(),
+            song_id: Some("hello".into()),
+            title: Some("Hello".into()),
+            artist: Some("Adele".into()),
+            mode: "single".into(),
+            round_number: 1,
+            audio_mode: "singer_only".into(),
+            initial_audio_mode: "singer_only".into(),
+            outcome: "repaired_clean".into(),
+            turns_used: 3,
+            tool_calls_total: 4,
+            lyrics_edits: 1,
+            suggestions_submitted: 1,
+            agent_llm_cost_usd: 0.015,
+            elevenlabs_cost_usd: 0.03,
+            total_run_cost_usd: 0.11,
+            agent_trace: Some(json!([{"turn": 1, "tool": "edit_lyrics"}])),
+            ..Default::default()
+        });
+        assert_eq!(run_ev["event_type"], json!("agent_prep_run"));
+        assert_eq!(run_ev["outcome"], json!("repaired_clean"));
+        assert_eq!(run_ev["suggestions_submitted"], json!(1));
+        assert!(run_ev.contains_key("agent_trace"));
+
+        let tool_ev = build_agent_tool_call_event(&AgentToolCallReport {
+            agent_run_id: "run-42".into(),
+            round_number: 1,
+            turn_number: 2,
+            tool_name: "switch_video".into(),
+            success: false,
+            rejected_reason: Some("pinned_karaoke".into()),
+            latency_ms: 12,
+            ..Default::default()
+        });
+        assert_eq!(tool_ev["event_type"], json!("agent_tool_call"));
+        assert_eq!(tool_ev["rejected_reason"], json!("pinned_karaoke"));
+
+        let secret_sample = std::env::var("GOOGLE_AI_API_KEY")
+            .ok()
+            .filter(|v| v.trim().len() >= 6)
+            .unwrap_or_else(|| {
+                std::env::set_var("SINGALONG_AXIOM_TOKEN", "test-secret-token-xyz");
+                "test-secret-token-xyz".to_string()
+            });
+        let sug_ev = build_agent_improvement_suggestion_event(&AgentImprovementSuggestionReport {
+            agent_run_id: "run-42".into(),
+            round_number: 1,
+            turn_number: 2,
+            category: "missing_tool".into(),
+            severity: "helpful".into(),
+            title: "Expose vocal energy".into(),
+            suggestion: format!("Add vocal energy detector (never leak {})", secret_sample),
+            audio_mode: "two_versions".into(),
+            tools_called_so_far: vec!["switch_video".into(), "suggest_improvement".into()],
+            ..Default::default()
+        });
+        assert_eq!(sug_ev["event_type"], json!("agent_improvement_suggestion"));
+        assert_eq!(sug_ev["category"], json!("missing_tool"));
+        assert!(!sug_ev["suggestion"]
+            .as_str()
+            .unwrap()
+            .contains(&secret_sample));
+
+        let approved_ev = build_frontend_event(&FrontendEventInput {
+            event_type: "agent_review_approved".into(),
+            song_id: Some("hello".into()),
+            ..Default::default()
+        })
+        .expect("agent_review_approved should be allowed");
+        assert_eq!(approved_ev["event_type"], json!("agent_review_approved"));
     }
 }

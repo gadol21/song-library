@@ -103,6 +103,12 @@
           </button>
         </nav>
 
+        <button type="button" class="header-ai-prep-pill" id="header-ai-prep-pill" hidden title="לחץ לצפייה בהתקדמות הכנת השיר">
+          <span class="ai-prep-pulse" aria-hidden="true"></span>
+          <svg class="icon"><use href="#i-sparkles"/></svg>
+          <span id="header-ai-prep-text">מכין שיר...</span>
+        </button>
+
         <!-- Theme selector -->
         <div class="theme-menu-wrap">
           <button type="button" class="icon-btn" id="btn-theme" aria-haspopup="true" aria-expanded="false" title="ערכת נושא">
@@ -150,6 +156,10 @@
             <svg class="icon"><use href="#i-table"/></svg>
             <span>ייבוא רשימה מ-CSV</span>
           </button>
+          <button class="btn btn-secondary btn-ai-accent" id="btn-ai-prepare-song" title="הכן שיר אוטומטית עם סוכן AI: חיפוש מילים ושמע, תזמון, בקרת איכות, הסרת שירה ורקע">
+            <svg class="icon"><use href="#i-sparkles"/></svg>
+            <span>הוספת שיר עם AI</span>
+          </button>
           <button class="btn btn-primary" id="btn-add-new-song">
             <svg class="icon"><use href="#i-plus"/></svg>
             <span>שיר חדש</span>
@@ -162,6 +172,7 @@
           <svg class="icon"><use href="#i-search"/></svg>
           <input type="search" id="library-search" class="search-input" placeholder="חיפוש לפי שם שיר או אמן">
         </label>
+        <div class="review-filter-bar" id="library-review-filters" role="group" aria-label="סינון לפי סטטוס בדיקת AI" hidden></div>
       </div>
 
       <div id="songs-container" class="cards-grid">
@@ -245,6 +256,9 @@
         </div>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-convert">ביטול ההמרה</button>
       </div>
+
+      <!-- Top Studio AI Review Banner for songs prepared by the AI agent -->
+      <div class="studio-ai-review-banner" id="studio-ai-review-banner" hidden></div>
 
       <!-- Main DAW Studio Shell: fills the remaining viewport with zero outer scroll -->
       <div class="studio-daw-shell" id="studio-daw-shell">
@@ -961,6 +975,8 @@
               </div>
             </div>
 
+            <div class="perf-unapproved-warning" id="perf-unapproved-warning" role="alert" hidden></div>
+
             <div id="perf-songs-list" class="list list-queue fill-list">
               <!-- Populated dynamically -->
             </div>
@@ -1009,6 +1025,7 @@
               <svg class="icon"><use href="#i-search"/></svg>
               <input type="search" id="setlist-search" class="search-input" placeholder="סינון שירים">
             </label>
+            <div class="review-filter-bar review-filter-bar-compact" id="setlist-review-filters" role="group" aria-label="סינון שירים לפי סטטוס בדיקת AI" hidden></div>
             <div id="setlist-available-songs" class="list list-scroll fill-list">
               <!-- Rendered dynamically -->
             </div>
@@ -1176,6 +1193,8 @@
           <small>שקופית מותאמת עם שמע או סרטון מתנגנת לכל אורכה (אלא אם הוגדר עליה משך מותאם).</small>
         </div>
       </div>
+
+      <div class="pptx-warning-box" id="video-export-warning" role="alert" hidden></div>
 
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" id="video-options-cancel">ביטול</button>
@@ -1384,6 +1403,212 @@
 
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" id="csv-close">סגור</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Standalone "Add Song with AI" dialog (single-song autonomous preparation agent) -->
+  <div class="modal-overlay" id="ai-prepare-modal">
+    <div class="modal-content ai-prep-modal">
+      <div class="modal-header">
+        <h3 class="modal-title modal-title-ai">
+          <svg class="icon"><use href="#i-sparkles"/></svg>
+          <span>הוספת שיר עם AI</span>
+          <span class="ai-badge">AI</span>
+        </h3>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost" id="ai-prep-close" aria-label="סגור">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+
+      <div id="ai-prep-start">
+        <p class="modal-text">הסוכן יחפש מילים ושמע, יתזמן כל מילה, יאזין להקלטה כדי לוודא דיוק ואיכות, יתקן בעיות אוטומטית, יסיר שירה וייצור רקע — וישמור את השיר לבדיקה מהירה באולפן.</p>
+        <form id="ai-prep-form" class="ai-prep-form">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="ai-prep-title">שם השיר <span class="req-star">*</span></label>
+              <input type="text" id="ai-prep-title" class="form-input" placeholder="למשל: הילדה הכי יפה בגן" dir="auto" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="ai-prep-artist">אמן / מבצע <span class="req-star">*</span></label>
+              <input type="text" id="ai-prep-artist" class="form-input" placeholder="למשל: יהודית רביץ" dir="auto" required>
+            </div>
+          </div>
+          <div id="ai-prep-artist-suggestions" class="artist-suggestions" hidden></div>
+          <div id="ai-prep-duplicate" class="ai-prep-duplicate" role="alert" hidden></div>
+
+          <div class="ai-prep-mode-group">
+            <div class="form-label">מקור גרסת הקריוקי</div>
+            <div class="ai-prep-mode-options">
+              <label class="ai-prep-mode-card">
+                <input type="radio" name="ai-prep-audio-mode" value="singer_only" checked>
+                <div>
+                  <strong>הסרת שירה מגרסת הזמר</strong>
+                  <small>מומלץ — מבטיח התאמה מושלמת ועיבוד מקורי</small>
+                </div>
+              </label>
+              <label class="ai-prep-mode-card">
+                <input type="radio" name="ai-prep-audio-mode" value="two_versions">
+                <div>
+                  <strong>חפש גרסת קריוקי ביוטיוב</strong>
+                  <small>מהיר יותר — ואם לא נמצאת גרסה מסונכרנת, הסוכן יעבור אוטומטית להסרת שירה</small>
+                </div>
+              </label>
+            </div>
+            <small id="ai-prep-mode-lock-note" class="audio-option-help" hidden>נבחרה גרסת קריוקי ידנית — הסוכן ישמור עליה נעולה ויחפש גרסת זמר שתתאים לה.</small>
+          </div>
+
+          <details id="ai-prep-advanced" class="ai-prep-advanced">
+            <summary>אפשרויות מתקדמות (קריוקי/זמר משלך, מילים, או הנחיה לסוכן)</summary>
+            <div class="ai-prep-advanced-body">
+              <div class="source-box" id="source-ai-prep-karaoke">
+                <div class="source-head">
+                  <span class="source-title"><svg class="icon"><use href="#i-music"/></svg><span>גרסת קריוקי</span> <small>(אופציונלי · נעולה — הסוכן לא יחליף אותה)</small></span>
+                  <div class="source-head-actions">
+                    <span class="source-status" id="ai-prep-karaoke-status"></span>
+                    <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost ai-prep-source-clear" id="btn-ai-prep-karaoke-clear" title="נקה בחירת קריוקי" hidden>
+                      <svg class="icon"><use href="#i-x"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="source-tabs" role="tablist">
+                  <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                  <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                  <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
+                </div>
+                <div class="source-pane" data-pane="file">
+                  <label class="file-picker">
+                    <input type="file" id="ai-prep-karaoke-file" accept="audio/*">
+                    <svg class="icon"><use href="#i-upload"/></svg>
+                    <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                  </label>
+                </div>
+                <div class="source-pane" data-pane="link" hidden>
+                  <div class="input-with-icon">
+                    <svg class="icon"><use href="#i-link"/></svg>
+                    <input type="url" id="ai-prep-karaoke-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  </div>
+                </div>
+                <div class="source-pane" data-pane="search" hidden>
+                  <div class="input-group">
+                    <input type="text" id="ai-prep-karaoke-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                    <button type="button" class="btn btn-ai" id="btn-ai-prep-find-karaoke" disabled title="חיפוש גרסת קריוקי ביוטיוב">
+                      <svg class="icon"><use href="#i-search"/></svg>
+                      <span>מצא גרסת קריוקי</span>
+                    </button>
+                  </div>
+                  <small class="audio-option-help" id="ai-prep-karaoke-hint">יש למלא שם שיר ושם אמן</small>
+                </div>
+              </div>
+
+              <div class="source-box" id="source-ai-prep-singer">
+                <div class="source-head">
+                  <span class="source-title"><svg class="icon"><use href="#i-mic"/></svg><span>גרסה עם זמר</span> <small>(אופציונלי · נעולה — הסוכן יתקן מילים ותזמון בלבד)</small></span>
+                  <div class="source-head-actions">
+                    <span class="source-status" id="ai-prep-singer-status"></span>
+                    <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost ai-prep-source-clear" id="btn-ai-prep-singer-clear" title="נקה בחירת זמר" hidden>
+                      <svg class="icon"><use href="#i-x"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="source-tabs" role="tablist">
+                  <button type="button" class="source-tab active" role="tab" data-pane="file"><svg class="icon"><use href="#i-upload"/></svg><span>קובץ</span></button>
+                  <button type="button" class="source-tab" role="tab" data-pane="link"><svg class="icon"><use href="#i-youtube"/></svg><span>קישור ליוטיוב</span></button>
+                  <button type="button" class="source-tab" role="tab" data-pane="search"><svg class="icon"><use href="#i-search"/></svg><span>חיפוש</span></button>
+                </div>
+                <div class="source-pane" data-pane="file">
+                  <label class="file-picker">
+                    <input type="file" id="ai-prep-singer-file" accept="audio/*">
+                    <svg class="icon"><use href="#i-upload"/></svg>
+                    <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">בחר קובץ שמע…</span>
+                  </label>
+                </div>
+                <div class="source-pane" data-pane="link" hidden>
+                  <div class="input-with-icon">
+                    <svg class="icon"><use href="#i-link"/></svg>
+                    <input type="url" id="ai-prep-singer-url" class="form-input" dir="ltr" placeholder="https://www.youtube.com/watch?v=...">
+                  </div>
+                </div>
+                <div class="source-pane" data-pane="search" hidden>
+                  <div class="input-group">
+                    <input type="text" id="ai-prep-singer-request" class="form-input" placeholder="בקשה מיוחדת (לא חובה)">
+                    <button type="button" class="btn btn-ai" id="btn-ai-prep-find-singer" disabled title="חיפוש הקליפ של הזמר המקורי ביוטיוב">
+                      <svg class="icon"><use href="#i-search"/></svg>
+                      <span>מצא את הקליפ המקורי</span>
+                    </button>
+                  </div>
+                  <small class="audio-option-help" id="ai-prep-singer-hint">יש למלא שם שיר ושם אמן</small>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="ai-prep-lyrics">מילים התחלתיות (אופציונלי — הסוכן רשאי לתקן הבדלים מול השירה ולהציג השוואה)</label>
+                <textarea id="ai-prep-lyrics" class="form-input" rows="4" placeholder="הדבק מילים כאן אם יש לך, או השאר ריק כדי שהסוכן יחפש אוטומטית..." dir="auto"></textarea>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="ai-prep-guidance">הנחיה לסוכן (אופציונלי)</label>
+                <input type="text" id="ai-prep-guidance" class="form-input" placeholder="למשל: גרסה אקוסטית, בלי הדקלום בהתחלה, מתוך ההופעה..." dir="auto">
+              </div>
+            </div>
+          </details>
+
+          <p id="ai-prep-error" class="import-error" hidden></p>
+
+          <div class="modal-footer">
+            <button type="submit" class="btn btn-primary" id="btn-ai-prep-start" disabled>
+              <svg class="icon"><use href="#i-sparkles"/></svg>
+              <span>התחל הכנה אוטומטית</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div id="ai-prep-progress" hidden>
+        <div class="ai-prep-job-tabs" id="ai-prep-job-tabs" hidden></div>
+        <div class="ai-prep-progress-head">
+          <div class="ai-spinner ai-spinner-sm"></div>
+          <div>
+            <div class="ai-prep-song-heading" id="ai-prep-song-heading" dir="auto"></div>
+            <div class="ai-prep-stage" id="ai-prep-stage">מתחיל...</div>
+            <div class="ai-prep-meta" id="ai-prep-meta"></div>
+          </div>
+        </div>
+        <ul class="ai-prep-log" id="ai-prep-log"></ul>
+        <div class="modal-footer ai-prep-progress-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-prep-minimize">המשך לעבוד ברקע</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-ai-prep-cancel">
+            <svg class="icon"><use href="#i-square"/></svg>
+            <span>עצור</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="ai-prep-result" hidden></div>
+    </div>
+  </div>
+
+  <!-- Studio AI Review Details, Escalation Issues, Lyrics Diff & Conversational Retry Modal -->
+  <div class="modal-overlay" id="ai-review-modal" role="dialog" aria-modal="true" aria-labelledby="ai-review-modal-title">
+    <div class="modal-content ai-review-modal">
+      <div class="modal-header">
+        <div class="ai-review-modal-title-wrap">
+          <h3 class="modal-title modal-title-ai" id="ai-review-modal-title">
+            <svg class="icon"><use href="#i-sparkles"/></svg>
+            <span>פירוט הכנת AI ותיקון חוזר</span>
+          </h3>
+          <div class="modal-subtitle" id="ai-review-modal-subtitle"></div>
+        </div>
+        <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost" id="ai-review-modal-close" aria-label="סגור">
+          <svg class="icon"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div id="ai-review-modal-body" class="ai-review-modal-body"></div>
+      <div class="modal-footer ai-review-modal-footer">
+        <button type="button" class="btn btn-ghost" id="btn-ai-review-modal-cancel">סגור</button>
+        <button type="button" class="btn btn-primary" id="btn-ai-review-modal-approve">
+          <svg class="icon"><use href="#i-check-circle"/></svg>
+          <span>אשר שיר</span>
+        </button>
       </div>
     </div>
   </div>
