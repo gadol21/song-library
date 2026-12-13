@@ -2,7 +2,7 @@
 // per-row artist lookup, library duplicate flagging, live central batch dashboard, YouTube
 // bot-check pause/resume banner, header batch pill, and Studio review queue navigation.
 import { errorDetail } from "./api.ts";
-import { findDuplicateSong, formatPrepCost } from "./ai-prepare.ts";
+import { DEFAULT_MAX_AGENT_TURNS, findDuplicateSong, formatPrepCost } from "./ai-prepare.ts";
 import { LOOKUP_DEBOUNCE_MS, MIN_LOOKUP_TITLE_LEN, normalizeLookupKey, sameArtistName, shouldShowMatchedTitle } from "./artist-lookup.ts";
 import {
   batchRowStatusMeta,
@@ -694,7 +694,7 @@ function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
           ${icon(meta.iconName)}
           <span>${meta.label}</span>
         </span>
-        ${showTurn ? html`<span class="batch-turn-chip">צעד ${row.turn}/${row.max_turns || 20}</span>` : ""}
+        ${showTurn ? html`<span class="batch-turn-chip">צעד ${row.turn}/${row.max_turns || DEFAULT_MAX_AGENT_TURNS}</span>` : ""}
         ${row.bot_check_blocked ? html`<span class="batch-mini-badge is-warn">הוחזר לתור (אימות יוטיוב)</span>` : ""}
         ${subText ? html`<span class="batch-stage-sub" dir="auto" title="${subText}">${subText}</span>` : ""}
       </div>

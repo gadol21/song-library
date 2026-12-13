@@ -1,6 +1,8 @@
 // Pure helpers for AI song preparation, review badges, filters, and cost display.
 import type { AiReviewStatus, Song } from "./types.ts";
 
+export const DEFAULT_MAX_AGENT_TURNS = 30;
+
 export type ReviewFilter = "all" | "unapproved" | "needs_review" | "needs_attention";
 
 export interface ReviewBadgeMeta {

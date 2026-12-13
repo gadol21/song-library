@@ -542,7 +542,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
     syncInitialStudioDrawer();
     updateStudioRailStatus();
     switchTab("studio");
-    if (!options?.silent) showToast(`נטען סרטון הקריוקי: ${song.title}`, "info");
+    if (!options?.silent) showToast(`נטען סרטון הקריוקי: ${song.title}`, "info", "studio-nav");
     return;
   }
 
@@ -591,7 +591,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   syncInitialStudioDrawer();
   updateStudioRailStatus();
   switchTab("studio");
-  if (!options?.silent) showToast(`נטען השיר: ${song.title}`, "info");
+  if (!options?.silent) showToast(`נטען השיר: ${song.title}`, "info", "studio-nav");
 }
 
 export function resetStudio(): void {

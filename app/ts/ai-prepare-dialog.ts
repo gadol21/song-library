@@ -3,6 +3,7 @@
 // uses a central status dashboard instead of per-song completion popups).
 import { cancelJob, errorDetail, pollJob } from "./api.ts";
 import {
+  DEFAULT_MAX_AGENT_TURNS,
   agentStepStatusClass,
   canStartAiPrepare,
   findDuplicateSong,
@@ -236,7 +237,7 @@ function renderProgressForJob(job: ActivePrepJob): void {
   const elapsed = Math.max(0, (Date.now() - job.startedAt) / 1000);
   const costText = formatPrepCost(d.cost_usd);
   const metaParts = [`זמן: ${formatClock(elapsed)}`];
-  if (d.turn && d.turn > 0) metaParts.push(`צעד ${d.turn}/${d.max_turns || 20}`);
+  if (d.turn && d.turn > 0) metaParts.push(`צעד ${d.turn}/${d.max_turns || DEFAULT_MAX_AGENT_TURNS}`);
   if (costText) metaParts.push(`עלות ביניים: ${costText}`);
   $("ai-prep-meta").textContent = metaParts.join(" · ");
 

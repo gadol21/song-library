@@ -1,6 +1,6 @@
 // Compact single-line Studio AI Review Banner + full Details / Escalation / Lyrics Diff / Retry modal dialog.
 import { cancelJob, errorDetail, pollJob } from "./api.ts";
-import { agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
+import { DEFAULT_MAX_AGENT_TURNS, agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
 import { countRemainingBatchReviews, findNextBatchReviewRow } from "./batch-prepare.ts";
 import { getActiveBatchSnapshot, openBatchSongInStudio, refreshActiveBatchNow } from "./batch-prepare-view.ts";
 import { $, icon } from "./dom.ts";
@@ -359,7 +359,7 @@ async function approveCurrentSong(advanceInBatch = false): Promise<void> {
     if (advanceInBatch) {
       const next = findNextBatchReviewRow(updatedBatch, song.id);
       if (next?.song_id) {
-        showToast(`השיר "${song.title}" אושר — עובר אל "${next.title}"`, "success");
+        showToast(`השיר "${song.title}" אושר — עובר אל "${next.title}"`, "success", "studio-nav");
         await openBatchSongInStudio(next.song_id, { silent: true });
         return;
       }
@@ -369,12 +369,13 @@ async function approveCurrentSong(advanceInBatch = false): Promise<void> {
           ? `השיר "${song.title}" אושר — חוזר ללוח ההכנה (${stillRunning} שירים עדיין בעבודה)`
           : `השיר "${song.title}" אושר — כל השירים ברשימה נבדקו!`,
         "success",
+        "studio-nav",
       );
       switchTab("batch");
       return;
     }
 
-    showToast(`השיר "${song.title}" אושר ומוכן לשימוש`, "success");
+    showToast(`השיר "${song.title}" אושר ומוכן לשימוש`, "success", "studio-nav");
   } catch (err) {
     showToast(err instanceof Error && err.message ? err.message : "אישור השיר נכשל", "error");
     if (approveBtn) approveBtn.disabled = false;
@@ -418,7 +419,7 @@ async function retryCurrentSong(guidance: string): Promise<void> {
       resultErrorFallback: "לא ניתן לקרוא את תוצאת ההרצה",
       onStatus: (status) => {
         const d = status.detail || {};
-        const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || 20}` : "";
+        const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || DEFAULT_MAX_AGENT_TURNS}` : "";
         retryLiveText = `${status.cancelling ? "עוצר..." : status.stage || "מעבד..."}${turnInfo}`;
         const liveEl = document.getElementById("ai-retry-live-status");
         if (liveEl) liveEl.textContent = retryLiveText;

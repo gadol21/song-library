@@ -46,7 +46,7 @@ use crate::{
 // ---------------------------------------------------------------- safety caps
 
 /// Maximum Gemini tool-calling turns per run (resets on a user-initiated "Re-run with guidance").
-pub const MAX_AGENT_TURNS: u32 = 20;
+pub const MAX_AGENT_TURNS: u32 = 30;
 /// Maximum video swaps per track ("singer" or "karaoke") per run.
 pub const MAX_VIDEO_SWAPS: u32 = 3;
 /// Maximum cumulative Gemini + ElevenLabs spend (USD) per run (excludes fixed Stage 4 AI background).
