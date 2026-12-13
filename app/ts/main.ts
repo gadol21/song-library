@@ -2,6 +2,7 @@
 // performances are loaded.
 import { setupAiPrepareDialog } from "./ai-prepare-dialog.ts";
 import { setupArtistPickers } from "./artist-picker.ts";
+import { setupBatchPrepareView } from "./batch-prepare-view.ts";
 import { setupCsvImport } from "./csv-import.ts";
 import { loadCustomSlides } from "./custom-slides.ts";
 import { setupHidaModal } from "./hida-modal.ts";
@@ -48,6 +49,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupVideoImport();
   setupCsvImport();
   setupAiPrepareDialog();
+  setupBatchPrepareView();
   setupStudio();
   setupArtistPickers();
   setupAutoTiming();

@@ -1293,6 +1293,9 @@ pub async fn run_prepare_song(
                 );
             }
             Err(e) => {
+                if run.batch_id.is_some() && youtube::is_bot_check_error(&e) {
+                    return Err(e);
+                }
                 stage1_issues.push(format!("הורדת קישור הזמר נכשלה: {}", e));
                 run.log_step(
                     0,
@@ -1308,6 +1311,7 @@ pub async fn run_prepare_song(
                 run.add_candidates("singer", cands.clone());
                 run.push_job_progress(Some("מוריד את גרסת הזמר מיוטיוב..."));
                 let mut downloaded = false;
+                let mut bot_check_err: Option<String> = None;
                 for cand in cands.iter().take(3) {
                     if run.cancelled() {
                         break;
@@ -1329,6 +1333,13 @@ pub async fn run_prepare_song(
                             break;
                         }
                         Err(e) => {
+                            if youtube::is_bot_check_error(&e) {
+                                if run.batch_id.is_some() {
+                                    return Err(e);
+                                }
+                                bot_check_err = Some(e);
+                                break;
+                            }
                             run.tried_singer_ids.insert(cand.video_id.clone());
                             run.tried_videos.push(TriedVideo {
                                 target: "singer".into(),
@@ -1341,7 +1352,11 @@ pub async fn run_prepare_song(
                     }
                 }
                 if !downloaded {
-                    stage1_issues.push("לא ניתן היה להוריד אף גרסת זמר מיוטיוב.".into());
+                    if let Some(err) = bot_check_err {
+                        stage1_issues.push(err);
+                    } else {
+                        stage1_issues.push("לא ניתן היה להוריד אף גרסת זמר מיוטיוב.".into());
+                    }
                 }
             }
             Ok(_) => {
@@ -1386,6 +1401,9 @@ pub async fn run_prepare_song(
                     );
                 }
                 Err(e) => {
+                    if run.batch_id.is_some() && youtube::is_bot_check_error(&e) {
+                        return Err(e);
+                    }
                     stage1_issues.push(format!("הורדת קישור הקריוקי נכשלה: {}", e));
                     run.log_step(
                         0,
@@ -1422,6 +1440,13 @@ pub async fn run_prepare_song(
                                 break;
                             }
                             Err(e) => {
+                                if youtube::is_bot_check_error(&e) {
+                                    if run.batch_id.is_some() {
+                                        return Err(e);
+                                    }
+                                    stage1_issues.push(e);
+                                    break;
+                                }
                                 run.tried_karaoke_ids.insert(cand.video_id.clone());
                                 run.tried_videos.push(TriedVideo {
                                     target: "karaoke".into(),
@@ -1433,7 +1458,8 @@ pub async fn run_prepare_song(
                             }
                         }
                     }
-                    if !downloaded {
+                    if !downloaded && !stage1_issues.iter().any(|s| youtube::is_bot_check_error(s))
+                    {
                         // Graceful fallback to vocal removal since karaoke wasn't pinned
                         run.audio_mode = "singer_only".into();
                         run.switched_to_vocal_removal = true;

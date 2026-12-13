@@ -350,3 +350,69 @@ export interface WordRef {
   wi: number;
   word: Word;
 }
+
+export type BatchRowStatus = "queued" | "in_progress" | "needs_review" | "needs_attention" | "approved" | "skipped" | "failed" | "cancelled";
+
+export type BatchStatus = "running" | "paused" | "paused_bot_check" | "done" | "cancelled";
+
+export interface BatchItemInput {
+  title: string;
+  artist: string;
+  audio_mode: AudioMode;
+  karaoke_url?: string;
+  singer_url?: string;
+  lyrics?: string;
+  guidance?: string;
+  skip?: boolean;
+}
+
+export interface BatchRowSnapshot {
+  row_index: number;
+  row_id: string;
+  title: string;
+  artist: string;
+  audio_mode: AudioMode;
+  karaoke_url?: string | null;
+  singer_url?: string | null;
+  guidance?: string | null;
+  status: BatchRowStatus;
+  job_id?: string | null;
+  song_id?: string | null;
+  stage: string;
+  progress?: number | null;
+  turn: number;
+  max_turns: number;
+  summary_he?: string | null;
+  issues_he?: string[];
+  error?: string | null;
+  cost_usd: number;
+  elapsed_seconds: number;
+  bot_check_blocked?: boolean;
+}
+
+export interface BatchCounts {
+  total: number;
+  queued: number;
+  in_progress: number;
+  needs_review: number;
+  needs_attention: number;
+  approved: number;
+  skipped: number;
+  failed: number;
+  cancelled: number;
+}
+
+export interface BatchSnapshot {
+  batch_id: string;
+  state: BatchStatus;
+  paused: boolean;
+  paused_bot_check: boolean;
+  pause_reason?: string | null;
+  bot_check_detail?: string | null;
+  youtube_login_busy: boolean;
+  vocal_queue_busy: boolean;
+  elapsed_seconds: number;
+  total_cost_usd: number;
+  counts: BatchCounts;
+  rows: BatchRowSnapshot[];
+}

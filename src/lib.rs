@@ -6,6 +6,7 @@ pub mod artist_search;
 pub mod audio;
 pub mod auto_timing;
 pub mod background;
+pub mod batch_prep;
 pub mod bpm;
 pub mod chrome_login;
 pub mod config;

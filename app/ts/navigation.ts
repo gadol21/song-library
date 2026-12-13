@@ -1,3 +1,4 @@
+import { onBatchTabActivated, syncBatchHeaderPill } from "./batch-prepare-view.ts";
 import { $ } from "./dom.ts";
 import { loadSongs } from "./library.ts";
 import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
@@ -55,5 +56,10 @@ export function switchTab(tabId: TabId): void {
         renderSetlistAvailableSongs();
         renderSetlistQueue();
       });
+  } else if (tabId === "batch") {
+    void flushPendingPitch()
+      .then(() => flushSongSave())
+      .then(() => onBatchTabActivated());
   }
+  syncBatchHeaderPill();
 }

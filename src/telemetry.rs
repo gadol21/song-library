@@ -2048,6 +2048,50 @@ pub fn record_agent_improvement_suggestion(report: &AgentImprovementSuggestionRe
     emit(build_agent_improvement_suggestion_event(report));
 }
 
+/// Phase 2 batch preparation summary telemetry (`agent_batch_run`).
+#[derive(Debug, Default, Clone)]
+pub struct BatchPrepRunReport {
+    pub batch_id: String,
+    pub status: String,
+    pub total_rows: usize,
+    pub needs_review_count: usize,
+    pub needs_attention_count: usize,
+    pub failed_count: usize,
+    pub skipped_count: usize,
+    pub cancelled_count: usize,
+    pub bot_check_paused: bool,
+    pub total_cost_usd: f64,
+    pub latency_ms_total: u64,
+}
+
+pub fn build_batch_prep_run_event(report: &BatchPrepRunReport) -> Map<String, Value> {
+    let mut ev = base_event("agent_batch_run", &report.batch_id);
+    ev.insert("batch_id".into(), json!(report.batch_id));
+    ev.insert("status".into(), json!(report.status));
+    ev.insert("song_count".into(), json!(report.total_rows));
+    ev.insert(
+        "needs_review_count".into(),
+        json!(report.needs_review_count),
+    );
+    ev.insert(
+        "needs_attention_count".into(),
+        json!(report.needs_attention_count),
+    );
+    ev.insert("failed_count".into(), json!(report.failed_count));
+    ev.insert("skipped_count".into(), json!(report.skipped_count));
+    ev.insert("cancelled_count".into(), json!(report.cancelled_count));
+    ev.insert("bot_check_hit".into(), json!(report.bot_check_paused));
+    if report.total_cost_usd.is_finite() {
+        ev.insert("cost_usd".into(), json!(report.total_cost_usd));
+    }
+    ev.insert("latency_ms".into(), json!(report.latency_ms_total));
+    ev
+}
+
+pub fn record_batch_prep_run(report: &BatchPrepRunReport) {
+    emit(build_batch_prep_run_event(report));
+}
+
 /// Structured frontend lifecycle/diagnostic event accepted by `POST /api/telemetry/event`.
 #[derive(Debug, Default, Clone)]
 pub struct FrontendEventInput {

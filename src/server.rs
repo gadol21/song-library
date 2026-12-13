@@ -19,9 +19,9 @@ use crate::log;
 use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
-    agent_sessions, artist_search, audio, auto_timing, background, csv_import, gemini_background,
-    gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides, song_agent, storage,
-    telemetry, ui_settings, video, vocal_queue, youtube,
+    agent_sessions, artist_search, audio, auto_timing, background, batch_prep, csv_import,
+    gemini_background, gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides,
+    song_agent, storage, telemetry, ui_settings, video, vocal_queue, youtube,
 };
 
 /// The page and its styles
@@ -1764,7 +1764,64 @@ async fn ai_retry_song(
 }
 
 async fn ai_prepare_active() -> Json<Value> {
-    Json(json!({"jobs": song_agent::active_jobs()}))
+    Json(json!({
+        "jobs": song_agent::active_jobs(),
+        "batches": batch_prep::list_active_batches(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct PrepareBatchBody {
+    items: Vec<batch_prep::BatchItemRequest>,
+}
+
+async fn ai_prepare_batch_start(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let req: PrepareBatchBody =
+        serde_json::from_slice(&body).map_err(|e| bad_request(format!("בקשה לא תקינה: {}", e)))?;
+    let batch = batch_prep::start_batch(req.items).map_err(unprocessable)?;
+    let batch_id = batch
+        .get("batch_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok(Json(json!({ "batch_id": batch_id, "batch": batch })))
+}
+
+async fn ai_prepare_batch_active() -> Json<Value> {
+    Json(json!({ "batches": batch_prep::list_active_batches() }))
+}
+
+async fn ai_prepare_batch_get(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::get_batch(&id)
+        .map(Json)
+        .ok_or_else(|| not_found("רשימת ההכנה לא נמצאה"))
+}
+
+async fn ai_prepare_batch_pause(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::pause_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_resume(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::resume_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_cancel(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::cancel_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_youtube_signin(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::sign_in_and_resume(&id)
+        .await
+        .map(Json)
+        .map_err(bad_request)
+}
+
+async fn ai_prepare_batch_retry_row(
+    UrlPath((id, row_id)): UrlPath<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    batch_prep::retry_row(&id, &row_id)
+        .map(Json)
+        .map_err(bad_request)
 }
 
 async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -1800,6 +1857,7 @@ async fn approve_song_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Val
         .map_err(|e| internal(e.to_string()))?
         .ok_or_else(|| not_found("Song not found"))?;
     agent_sessions::remove(&id);
+    batch_prep::mark_song_approved(&id);
     Ok(Json(json!({"song": song.to_value()})))
 }
 
@@ -2860,6 +2918,29 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/ai/prepare-song", post(ai_prepare_song))
         .route("/api/ai/prepare-song/active", get(ai_prepare_active))
         .route("/api/ai/prepare-song/{id}/retry", post(ai_retry_song))
+        .route("/api/ai/prepare-batch", post(ai_prepare_batch_start))
+        .route("/api/ai/prepare-batch/active", get(ai_prepare_batch_active))
+        .route("/api/ai/prepare-batch/{id}", get(ai_prepare_batch_get))
+        .route(
+            "/api/ai/prepare-batch/{id}/pause",
+            post(ai_prepare_batch_pause),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/resume",
+            post(ai_prepare_batch_resume),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/cancel",
+            post(ai_prepare_batch_cancel),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/youtube-signin",
+            post(ai_prepare_batch_youtube_signin),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/rows/{row_id}/retry",
+            post(ai_prepare_batch_retry_row),
+        )
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/audio/pitch-shift", post(audio_pitch_shift))

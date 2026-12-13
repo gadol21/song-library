@@ -473,7 +473,19 @@ export async function saveCurrentSong(redirect = true, options?: { applyCut?: bo
 
 function updateStudioReturnUi(): void {
   const backBtn = document.getElementById("btn-studio-back-perf");
-  if (backBtn) backBtn.hidden = studio.returnTab !== "setlist";
+  if (!backBtn) return;
+  const label = backBtn.querySelector("span");
+  if (studio.returnTab === "batch") {
+    backBtn.hidden = false;
+    backBtn.title = "חזרה ללוח ההכנה המרובה";
+    if (label) label.textContent = "חזרה ללוח ההכנה";
+  } else if (studio.returnTab === "setlist") {
+    backBtn.hidden = false;
+    backBtn.title = "חזרה לעריכת ההופעה";
+    if (label) label.textContent = "חזרה להופעה";
+  } else {
+    backBtn.hidden = true;
+  }
 }
 
 export function updateStudioDeleteUi(): void {
