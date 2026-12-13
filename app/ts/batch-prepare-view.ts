@@ -2,17 +2,21 @@
 // per-row artist lookup, library duplicate flagging, live central batch dashboard, YouTube
 // bot-check pause/resume banner, header batch pill, and Studio review queue navigation.
 import { errorDetail } from "./api.ts";
-import { DEFAULT_MAX_AGENT_TURNS, findDuplicateSong, formatPrepCost } from "./ai-prepare.ts";
+import { canStartAiPrepare, DEFAULT_MAX_AGENT_TURNS, findDuplicateSong, formatPrepCost } from "./ai-prepare.ts";
 import { LOOKUP_DEBOUNCE_MS, MIN_LOOKUP_TITLE_LEN, normalizeLookupKey, sameArtistName, shouldShowMatchedTitle } from "./artist-lookup.ts";
 import {
   batchRowStatusMeta,
   findNextBatchReviewRow,
   formatBatchHeaderPill,
   formatOtherArtistWarning,
+  formatSourceSelectionStatus,
+  hasBatchRowExtras,
+  hasPinnedKaraokeSource,
   parseBulkPasteLines,
   validateBatchDraft,
   type BatchDraftRow,
   type BatchRowValidation,
+  type BatchSourcePane,
 } from "./batch-prepare.ts";
 import { $, icon } from "./dom.ts";
 import { formatClock } from "./format.ts";
@@ -20,6 +24,7 @@ import { html, setHtml, type SafeHtml } from "./html.ts";
 import { loadSongs } from "./library.ts";
 import { switchTab } from "./navigation.ts";
 import { app } from "./state.ts";
+import { findVersionWithCallback } from "./studio-ai.ts";
 import { refreshStudioReviewBannerActions } from "./studio-review-banner.ts";
 import { loadSongIntoStudio } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
@@ -56,15 +61,24 @@ function createDraftRow(overrides?: Partial<BatchDraftRow>): BatchDraftRow {
     title: "",
     artist: "",
     audio_mode: defaultAudioMode,
+    karaoke_file: null,
     karaoke_url: "",
+    karaoke_picked_title: "",
+    karaoke_request: "",
+    karaoke_tab: overrides?.karaoke_url ? "link" : "file",
+    singer_file: null,
     singer_url: "",
+    singer_picked_title: "",
+    singer_request: "",
+    singer_tab: overrides?.singer_url ? "link" : "file",
+    lyrics: "",
     guidance: "",
     skip: false,
     skipTouched: false,
     expanded: false,
     ...overrides,
   };
-  if (row.karaoke_url.trim()) {
+  if (hasPinnedKaraokeSource(row)) {
     row.audio_mode = "two_versions";
   }
   syncRowDuplicateDefault(row);
@@ -85,10 +99,6 @@ function isBatchLive(batch: BatchSnapshot | null): boolean {
 function hasPendingReviews(batch: BatchSnapshot | null): boolean {
   if (!batch) return false;
   return batch.counts.needs_review + batch.counts.needs_attention > 0;
-}
-
-function hasRowExtras(row: BatchDraftRow): boolean {
-  return !!(row.karaoke_url.trim() || row.singer_url.trim() || row.guidance.trim());
 }
 
 function showSetupError(msg: string): void {
@@ -223,6 +233,133 @@ function renderArtistRowContent(row: BatchDraftRow): SafeHtml {
   `;
 }
 
+function renderRowSourceBox(row: BatchDraftRow, kind: "karaoke" | "singer"): SafeHtml {
+  const isKaraoke = kind === "karaoke";
+  const file = isKaraoke ? (row.karaoke_file ?? null) : (row.singer_file ?? null);
+  const url = isKaraoke ? row.karaoke_url : row.singer_url;
+  const pickedTitle = isKaraoke ? row.karaoke_picked_title : row.singer_picked_title;
+  const request = isKaraoke ? (row.karaoke_request ?? "") : (row.singer_request ?? "");
+  const activeTab: BatchSourcePane = (isKaraoke ? row.karaoke_tab : row.singer_tab) ?? (url.trim() ? "link" : "file");
+  const statusText = formatSourceSelectionStatus(file, url, pickedTitle);
+  const canSearch = canStartAiPrepare(row.title, row.artist);
+
+  return html`
+    <div class="source-box" data-source-box="${kind}">
+      <div class="source-head">
+        <span class="source-title" title="${isKaraoke ? "אופציונלי · נעולה — הסוכן לא יחליף אותה" : "אופציונלי · נעולה — הסוכן יתקן מילים ותזמון בלבד"}">
+          ${icon(isKaraoke ? "music" : "mic")}
+          <span class="batch-source-label">${isKaraoke ? "גרסת קריוקי" : "גרסה עם זמר"}</span>
+          <small>(אופציונלי · נעולה)</small>
+        </span>
+        <div class="source-head-actions">
+          <span class="source-status${statusText ? " ok" : ""}" data-source-status="${kind}" title="${statusText}">${statusText}</span>
+          <button
+            type="button"
+            class="icon-btn icon-btn-sm icon-btn-ghost ai-prep-source-clear"
+            data-source-clear="${kind}"
+            title="${isKaraoke ? "נקה בחירת קריוקי" : "נקה בחירת זמר"}"
+            ${statusText ? "" : "hidden"}
+          >
+            ${icon("x")}
+          </button>
+        </div>
+      </div>
+      <div class="source-tabs" role="tablist">
+        <button type="button" class="source-tab${activeTab === "file" ? " active" : ""}" role="tab" data-source-tab="${kind}" data-pane="file">
+          ${icon("upload")}<span>קובץ</span>
+        </button>
+        <button type="button" class="source-tab${activeTab === "link" ? " active" : ""}" role="tab" data-source-tab="${kind}" data-pane="link">
+          ${icon("youtube")}<span>קישור ליוטיוב</span>
+        </button>
+        <button type="button" class="source-tab${activeTab === "search" ? " active" : ""}" role="tab" data-source-tab="${kind}" data-pane="search">
+          ${icon("search")}<span>חיפוש</span>
+        </button>
+      </div>
+      <div class="source-pane" data-pane="file" ${activeTab === "file" ? "" : "hidden"}>
+        <label class="file-picker${file ? " has-file" : ""}" data-source-picker="${kind}">
+          <input type="file" accept="audio/*" data-source-file="${kind}" />
+          ${icon("upload")}
+          <span class="file-picker-name" data-placeholder="בחר קובץ שמע…">${file ? file.name : "בחר קובץ שמע…"}</span>
+        </label>
+      </div>
+      <div class="source-pane" data-pane="link" ${activeTab === "link" ? "" : "hidden"}>
+        <div class="input-with-icon">
+          ${icon("link")}
+          <input
+            type="url"
+            class="form-input"
+            data-field="${kind}_url"
+            dir="ltr"
+            value="${url}"
+            placeholder="https://www.youtube.com/watch?v=..."
+          />
+        </div>
+      </div>
+      <div class="source-pane" data-pane="search" ${activeTab === "search" ? "" : "hidden"}>
+        <div class="input-group">
+          <input
+            type="text"
+            class="form-input"
+            data-field="${kind}_request"
+            dir="auto"
+            value="${request}"
+            placeholder="בקשה מיוחדת (לא חובה)"
+          />
+          <button
+            type="button"
+            class="btn btn-ai"
+            data-source-search="${kind}"
+            ${canSearch ? "" : "disabled"}
+            title="${isKaraoke ? "חיפוש גרסת קריוקי ביוטיוב" : "חיפוש הקליפ של הזמר המקורי ביוטיוב"}"
+          >
+            ${icon("search")}
+            <span>${isKaraoke ? "מצא גרסת קריוקי" : "מצא את הקליפ המקורי"}</span>
+          </button>
+        </div>
+        <small class="audio-option-help" data-source-hint="${kind}" ${canSearch ? "hidden" : ""}>יש למלא שם שיר ושם אמן</small>
+      </div>
+    </div>
+  `;
+}
+
+function renderRowOptionsPanel(row: BatchDraftRow): SafeHtml {
+  const pinnedK = hasPinnedKaraokeSource(row);
+  return html`
+    <div class="batch-options-panel">
+      <div class="batch-sources-grid">
+        ${renderRowSourceBox(row, "karaoke")}
+        ${renderRowSourceBox(row, "singer")}
+      </div>
+      <small class="audio-option-help batch-mode-lock-note" data-mode-lock-note="1" ${pinnedK ? "" : "hidden"}>
+        נבחרה גרסת קריוקי ידנית — הסוכן ישמור עליה נעולה ויחפש גרסת זמר שתתאים לה.
+      </small>
+      <div class="batch-options-text-grid">
+        <label class="batch-opt-field">
+          <span>הנחיה לסוכן (אופציונלי)</span>
+          <input
+            type="text"
+            class="form-input"
+            data-field="guidance"
+            dir="auto"
+            value="${row.guidance}"
+            placeholder="למשל: גרסה אקוסטית, בלי הדקלום בהתחלה, מתוך ההופעה..."
+          />
+        </label>
+        <label class="batch-opt-field">
+          <span>מילים התחלתיות (אופציונלי)</span>
+          <textarea
+            class="form-input batch-lyrics-input"
+            rows="2"
+            data-field="lyrics"
+            dir="auto"
+            placeholder="הדבק מילים כאן אם יש לך, או השאר ריק כדי שהסוכן יחפש אוטומטית..."
+          >${row.lyrics ?? ""}</textarea>
+        </label>
+      </div>
+    </div>
+  `;
+}
+
 function renderDraftTable(): void {
   const tbody = $("batch-draft-table-body");
   if (draftRows.length === 0) {
@@ -236,7 +373,8 @@ function renderDraftTable(): void {
       const val = summary.validations.get(row.id);
       const isRowSkipped = !!val && !val.isBlank && row.skip;
       const isRowInvalid = !!val && !val.isBlank && !row.skip && (val.missingTitle || val.missingArtist);
-      const hasExtras = hasRowExtras(row);
+      const hasExtras = hasBatchRowExtras(row);
+      const pinnedK = hasPinnedKaraokeSource(row);
       const showArtistRow = activeArtistRowId === row.id && artistLookupState !== "idle";
 
       return html`
@@ -272,8 +410,8 @@ function renderDraftTable(): void {
               class="batch-select"
               data-field="audio_mode"
               aria-label="סוג שמע בשורה ${idx + 1}"
-              ${row.karaoke_url.trim() ? "disabled" : ""}
-              title="${row.karaoke_url.trim() ? "נבחר קישור קריוקי — מצב שתי גרסאות" : "בחר מצב שמע לשיר זה"}"
+              ${pinnedK ? "disabled" : ""}
+              title="${pinnedK ? "נבחרה גרסת קריוקי ידנית — מצב שתי גרסאות" : "בחר מצב שמע לשיר זה"}"
             >
               <option value="singer_only" ${row.audio_mode === "singer_only" ? "selected" : ""}>הסרת שירה</option>
               <option value="two_versions" ${row.audio_mode === "two_versions" ? "selected" : ""}>2 גרסאות</option>
@@ -286,7 +424,7 @@ function renderDraftTable(): void {
                 type="button"
                 class="icon-btn icon-btn-sm ${row.expanded || hasExtras ? "is-active-opts" : "icon-btn-ghost"}"
                 data-action="toggle-options"
-                title="אפשרויות נוספות: קישור יוטיוב והנחיה לסוכן"
+                title="אפשרויות מתקדמות: קובץ שמע, קישור או חיפוש ביוטיוב, מילים והנחיה לסוכן"
                 aria-expanded="${String(!!row.expanded)}"
               >
                 ${icon("sliders")}
@@ -311,43 +449,7 @@ function renderDraftTable(): void {
           row.expanded
             ? html`
               <tr class="batch-options-row" data-options-for="${row.id}">
-                <td colspan="6">
-                  <div class="batch-options-grid">
-                    <label class="batch-opt-field">
-                      <span>קישור יוטיוב לקריוקי (אופציונלי)</span>
-                      <input
-                        type="url"
-                        class="batch-input"
-                        data-field="karaoke_url"
-                        dir="ltr"
-                        value="${row.karaoke_url}"
-                        placeholder="https://www.youtube.com/watch?v=..."
-                      />
-                    </label>
-                    <label class="batch-opt-field">
-                      <span>קישור יוטיוב לגרסת זמר (אופציונלי)</span>
-                      <input
-                        type="url"
-                        class="batch-input"
-                        data-field="singer_url"
-                        dir="ltr"
-                        value="${row.singer_url}"
-                        placeholder="https://www.youtube.com/watch?v=..."
-                      />
-                    </label>
-                    <label class="batch-opt-field">
-                      <span>הנחיה לסוכן (אופציונלי)</span>
-                      <input
-                        type="text"
-                        class="batch-input"
-                        data-field="guidance"
-                        dir="auto"
-                        value="${row.guidance}"
-                        placeholder="למשל: גרסה אקוסטית, לא הופעה חיה"
-                      />
-                    </label>
-                  </div>
-                </td>
+                <td colspan="6">${renderRowOptionsPanel(row)}</td>
               </tr>
             `
             : ""
@@ -359,12 +461,13 @@ function renderDraftTable(): void {
   syncDraftFooter(summary);
 }
 
-/** Updates a single draft row's validation cell and classes in-place without disturbing input focus. */
+/** Updates a single draft row's validation cell, mode lock, and expanded source box indicators in-place without disturbing focus. */
 function syncDraftRowInPlace(rowId: string): void {
   const row = draftRows.find((r) => r.id === rowId);
   if (!row) return;
   const summary = validateBatchDraft(draftRows, app.songs);
   const val = summary.validations.get(rowId);
+  const pinnedK = hasPinnedKaraokeSource(row);
   const tr = document.querySelector<HTMLTableRowElement>(`tr.batch-draft-row[data-row-id="${rowId}"]`);
   if (tr) {
     const isRowSkipped = !!val && !val.isBlank && row.skip;
@@ -379,7 +482,8 @@ function syncDraftRowInPlace(rowId: string): void {
     artistEl?.classList.toggle("is-warn", !!val?.missingArtist && !row.skip);
     if (modeEl) {
       modeEl.value = row.audio_mode;
-      modeEl.disabled = !!row.karaoke_url.trim();
+      modeEl.disabled = pinnedK;
+      modeEl.title = pinnedK ? "נבחרה גרסת קריוקי ידנית — מצב שתי גרסאות" : "בחר מצב שמע לשיר זה";
     }
 
     const statusCell = tr.querySelector<HTMLElement>("[data-status-cell]");
@@ -387,12 +491,49 @@ function syncDraftRowInPlace(rowId: string): void {
 
     const optsBtn = tr.querySelector<HTMLButtonElement>('button[data-action="toggle-options"]');
     if (optsBtn) {
-      const hasExtras = hasRowExtras(row);
+      const hasExtras = hasBatchRowExtras(row);
       optsBtn.classList.toggle("is-active-opts", !!row.expanded || hasExtras);
       optsBtn.classList.toggle("icon-btn-ghost", !(row.expanded || hasExtras));
       setHtml(optsBtn, html`${icon("sliders")}${hasExtras ? html`<span class="batch-opts-dot" aria-hidden="true"></span>` : ""}`);
     }
   }
+
+  const optsTr = document.querySelector<HTMLTableRowElement>(`tr.batch-options-row[data-options-for="${rowId}"]`);
+  if (optsTr) {
+    const canSearch = canStartAiPrepare(row.title, row.artist);
+    for (const kind of ["karaoke", "singer"] as const) {
+      const isKaraoke = kind === "karaoke";
+      const file = isKaraoke ? (row.karaoke_file ?? null) : (row.singer_file ?? null);
+      const url = isKaraoke ? row.karaoke_url : row.singer_url;
+      const pickedTitle = isKaraoke ? row.karaoke_picked_title : row.singer_picked_title;
+      const statusText = formatSourceSelectionStatus(file, url, pickedTitle);
+
+      const statusEl = optsTr.querySelector<HTMLElement>(`[data-source-status="${kind}"]`);
+      if (statusEl) {
+        statusEl.textContent = statusText;
+        statusEl.title = statusText;
+        statusEl.className = `source-status${statusText ? " ok" : ""}`;
+      }
+      const clearBtn = optsTr.querySelector<HTMLButtonElement>(`[data-source-clear="${kind}"]`);
+      if (clearBtn) clearBtn.hidden = !statusText;
+
+      const picker = optsTr.querySelector<HTMLElement>(`[data-source-picker="${kind}"]`);
+      if (picker) {
+        picker.classList.toggle("has-file", !!file);
+        const nameEl = picker.querySelector<HTMLElement>(".file-picker-name");
+        if (nameEl) nameEl.textContent = file ? file.name : nameEl.dataset.placeholder || "בחר קובץ שמע…";
+      }
+
+      const searchBtn = optsTr.querySelector<HTMLButtonElement>(`[data-source-search="${kind}"]`);
+      if (searchBtn) searchBtn.disabled = !canSearch;
+      const hintEl = optsTr.querySelector<HTMLElement>(`[data-source-hint="${kind}"]`);
+      if (hintEl) hintEl.hidden = canSearch;
+    }
+
+    const lockNote = optsTr.querySelector<HTMLElement>("[data-mode-lock-note]");
+    if (lockNote) lockNote.hidden = !pinnedK;
+  }
+
   syncDraftFooter(summary);
 }
 
@@ -521,7 +662,7 @@ function handleBulkPaste(): void {
   }
 
   // Drop trailing blank placeholder rows before appending parsed items
-  const nonEmpty = draftRows.filter((r) => r.title.trim() || r.artist.trim() || r.karaoke_url.trim() || r.singer_url.trim() || r.guidance.trim());
+  const nonEmpty = draftRows.filter((r) => r.title.trim() || r.artist.trim() || hasBatchRowExtras(r));
   const added = parsed.map((item) =>
     createDraftRow({
       title: item.title,
@@ -557,17 +698,17 @@ async function startBatchSubmission(): Promise<void> {
     showSetupError("יש למלא שם שיר ואמן לכל שורה שאינה מסומנת לדילוג.");
     return;
   }
-  const items: BatchItemInput[] = draftRows
-    .filter((r) => !summary.validations.get(r.id)?.isBlank)
-    .map((r) => ({
-      title: r.title.trim(),
-      artist: r.artist.trim(),
-      audio_mode: r.karaoke_url.trim() ? "two_versions" : r.audio_mode,
-      ...(r.karaoke_url.trim() ? { karaoke_url: r.karaoke_url.trim() } : {}),
-      ...(r.singer_url.trim() ? { singer_url: r.singer_url.trim() } : {}),
-      ...(r.guidance.trim() ? { guidance: r.guidance.trim() } : {}),
-      skip: r.skip,
-    }));
+  const activeRows = draftRows.filter((r) => !summary.validations.get(r.id)?.isBlank);
+  const items: BatchItemInput[] = activeRows.map((r) => ({
+    title: r.title.trim(),
+    artist: r.artist.trim(),
+    audio_mode: hasPinnedKaraokeSource(r) ? "two_versions" : r.audio_mode,
+    ...(!r.karaoke_file && r.karaoke_url.trim() ? { karaoke_url: r.karaoke_url.trim() } : {}),
+    ...(!r.singer_file && r.singer_url.trim() ? { singer_url: r.singer_url.trim() } : {}),
+    ...((r.lyrics ?? "").trim() ? { lyrics: (r.lyrics ?? "").trim() } : {}),
+    ...(r.guidance.trim() ? { guidance: r.guidance.trim() } : {}),
+    skip: r.skip,
+  }));
 
   if (!items.some((it) => !it.skip)) {
     showSetupError("אין שירים פעילים להרצה.");
@@ -577,11 +718,24 @@ async function startBatchSubmission(): Promise<void> {
   startingBatch = true;
   syncDraftFooter(summary);
   try {
-    const res = await fetch("/api/ai/prepare-batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items }),
-    });
+    const hasFiles = activeRows.some((r) => !r.skip && (r.karaoke_file || r.singer_file));
+    let res: Response;
+    if (hasFiles) {
+      const form = new FormData();
+      form.append("items", JSON.stringify(items));
+      activeRows.forEach((r, idx) => {
+        if (r.skip) return;
+        if (r.karaoke_file) form.append(`karaoke_file_${idx}`, r.karaoke_file, r.karaoke_file.name);
+        if (r.singer_file) form.append(`singer_file_${idx}`, r.singer_file, r.singer_file.name);
+      });
+      res = await fetch("/api/ai/prepare-batch", { method: "POST", body: form });
+    } else {
+      res = await fetch("/api/ai/prepare-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items }),
+      });
+    }
     if (!res.ok) throw new Error(await errorDetail(res, "לא ניתן להתחיל הכנה מרובה"));
     const data = (await res.json()) as { batch_id: string; batch: BatchSnapshot };
     activeBatch = data.batch;
@@ -993,7 +1147,7 @@ export function setupBatchPrepareView(): void {
         b.setAttribute("aria-pressed", String(active));
       });
     for (const row of draftRows) {
-      if (!row.karaoke_url.trim()) row.audio_mode = mode;
+      if (!hasPinnedKaraokeSource(row)) row.audio_mode = mode;
     }
     renderDraftTable();
   });
@@ -1018,8 +1172,58 @@ export function setupBatchPrepareView(): void {
   // Draft table delegated interactions
   const draftBody = $("batch-draft-table-body");
 
+  const setRowSourceTabDom = (rowId: string, kind: "karaoke" | "singer", pane: BatchSourcePane) => {
+    const row = draftRows.find((r) => r.id === rowId);
+    if (!row) return;
+    if (kind === "karaoke") row.karaoke_tab = pane;
+    else row.singer_tab = pane;
+    const box = draftBody.querySelector<HTMLElement>(`tr.batch-options-row[data-options-for="${rowId}"] [data-source-box="${kind}"]`);
+    if (!box) return;
+    box.querySelectorAll<HTMLElement>(".source-tab").forEach((t) => t.classList.toggle("active", t.dataset.pane === pane));
+    box.querySelectorAll<HTMLElement>(".source-pane").forEach((p) => {
+      p.hidden = p.dataset.pane !== pane;
+    });
+  };
+
+  const triggerRowSourceSearch = (rowId: string, kind: "karaoke" | "singer") => {
+    const row = draftRows.find((r) => r.id === rowId);
+    if (!row || !canStartAiPrepare(row.title, row.artist)) return;
+    const request = kind === "karaoke" ? (row.karaoke_request ?? "") : (row.singer_request ?? "");
+    void findVersionWithCallback({
+      kind,
+      title: row.title,
+      artist: row.artist,
+      request,
+      onPick: ({ url, title: pickedTitle }) => {
+        const liveRow = draftRows.find((r) => r.id === rowId);
+        if (!liveRow) return;
+        if (kind === "karaoke") {
+          liveRow.karaoke_file = null;
+          liveRow.karaoke_url = url;
+          liveRow.karaoke_picked_title = pickedTitle;
+          liveRow.karaoke_tab = "link";
+          liveRow.audio_mode = "two_versions";
+        } else {
+          liveRow.singer_file = null;
+          liveRow.singer_url = url;
+          liveRow.singer_picked_title = pickedTitle;
+          liveRow.singer_tab = "link";
+        }
+        const box = draftBody.querySelector<HTMLElement>(`tr.batch-options-row[data-options-for="${rowId}"] [data-source-box="${kind}"]`);
+        if (box) {
+          const urlInput = box.querySelector<HTMLInputElement>(`input[data-field="${kind}_url"]`);
+          if (urlInput) urlInput.value = url;
+          const fileInput = box.querySelector<HTMLInputElement>(`input[data-source-file="${kind}"]`);
+          if (fileInput) fileInput.value = "";
+        }
+        setRowSourceTabDom(rowId, kind, "link");
+        syncDraftRowInPlace(rowId);
+      },
+    });
+  };
+
   draftBody.addEventListener("input", (e) => {
-    const target = e.target as HTMLInputElement;
+    const target = e.target as HTMLInputElement | HTMLTextAreaElement;
     const field = target.dataset.field;
     if (!field) return;
     const tr = target.closest<HTMLTableRowElement>("tr[data-row-id], tr[data-options-for]");
@@ -1044,10 +1248,29 @@ export function setupBatchPrepareView(): void {
       }
     } else if (field === "karaoke_url") {
       row.karaoke_url = target.value;
-      if (row.karaoke_url.trim()) row.audio_mode = "two_versions";
+      if (e.isTrusted) row.karaoke_picked_title = "";
+      if (row.karaoke_url.trim()) {
+        row.karaoke_file = null;
+        row.audio_mode = "two_versions";
+        const fileEl = tr?.querySelector<HTMLInputElement>('input[data-source-file="karaoke"]');
+        if (fileEl) fileEl.value = "";
+      }
       syncDraftRowInPlace(rowId);
     } else if (field === "singer_url") {
       row.singer_url = target.value;
+      if (e.isTrusted) row.singer_picked_title = "";
+      if (row.singer_url.trim()) {
+        row.singer_file = null;
+        const fileEl = tr?.querySelector<HTMLInputElement>('input[data-source-file="singer"]');
+        if (fileEl) fileEl.value = "";
+      }
+      syncDraftRowInPlace(rowId);
+    } else if (field === "karaoke_request") {
+      row.karaoke_request = target.value;
+    } else if (field === "singer_request") {
+      row.singer_request = target.value;
+    } else if (field === "lyrics") {
+      row.lyrics = target.value;
       syncDraftRowInPlace(rowId);
     } else if (field === "guidance") {
       row.guidance = target.value;
@@ -1057,14 +1280,39 @@ export function setupBatchPrepareView(): void {
 
   draftBody.addEventListener("change", (e) => {
     const target = e.target as HTMLInputElement | HTMLSelectElement;
-    const field = target.dataset.field;
-    if (!field) return;
-    const tr = target.closest<HTMLTableRowElement>("tr[data-row-id]");
-    const rowId = tr?.dataset.rowId;
+    const tr = target.closest<HTMLTableRowElement>("tr[data-row-id], tr[data-options-for]");
+    const rowId = tr?.dataset.rowId ?? tr?.dataset.optionsFor;
     if (!rowId) return;
     const row = draftRows.find((r) => r.id === rowId);
     if (!row) return;
 
+    const sourceFileKind = target instanceof HTMLInputElement ? target.dataset.sourceFile : undefined;
+    if (sourceFileKind === "karaoke" || sourceFileKind === "singer") {
+      const picked = target instanceof HTMLInputElement ? (target.files?.[0] ?? null) : null;
+      if (sourceFileKind === "karaoke") {
+        row.karaoke_file = picked;
+        if (picked) {
+          row.karaoke_url = "";
+          row.karaoke_picked_title = "";
+          row.audio_mode = "two_versions";
+          const urlEl = tr?.querySelector<HTMLInputElement>('input[data-field="karaoke_url"]');
+          if (urlEl) urlEl.value = "";
+        }
+      } else {
+        row.singer_file = picked;
+        if (picked) {
+          row.singer_url = "";
+          row.singer_picked_title = "";
+          const urlEl = tr?.querySelector<HTMLInputElement>('input[data-field="singer_url"]');
+          if (urlEl) urlEl.value = "";
+        }
+      }
+      syncDraftRowInPlace(rowId);
+      return;
+    }
+
+    const field = target.dataset.field;
+    if (!field) return;
     if (field === "audio_mode") {
       row.audio_mode = target.value === "two_versions" ? "two_versions" : "singer_only";
       syncDraftRowInPlace(rowId);
@@ -1073,6 +1321,17 @@ export function setupBatchPrepareView(): void {
       row.skipTouched = true;
       syncDraftRowInPlace(rowId);
     }
+  });
+
+  draftBody.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const target = e.target as HTMLInputElement;
+    const field = target.dataset.field;
+    if (field !== "karaoke_request" && field !== "singer_request") return;
+    e.preventDefault();
+    const tr = target.closest<HTMLTableRowElement>("tr[data-options-for]");
+    const rowId = tr?.dataset.optionsFor;
+    if (rowId) triggerRowSourceSearch(rowId, field === "karaoke_request" ? "karaoke" : "singer");
   });
 
   draftBody.addEventListener("focusin", (e) => {
@@ -1107,6 +1366,61 @@ export function setupBatchPrepareView(): void {
         syncRowDuplicateDefault(row);
         clearArtistLookup();
         renderDraftTable();
+      }
+      return;
+    }
+
+    const tabBtn = target.closest<HTMLButtonElement>("[data-source-tab]");
+    if (tabBtn) {
+      const tr = tabBtn.closest<HTMLTableRowElement>("tr[data-options-for]");
+      const rowId = tr?.dataset.optionsFor;
+      const kind = tabBtn.dataset.sourceTab as "karaoke" | "singer" | undefined;
+      const pane = tabBtn.dataset.pane as BatchSourcePane | undefined;
+      if (rowId && (kind === "karaoke" || kind === "singer") && (pane === "file" || pane === "link" || pane === "search")) {
+        setRowSourceTabDom(rowId, kind, pane);
+      }
+      return;
+    }
+
+    const clearBtn = target.closest<HTMLButtonElement>("[data-source-clear]");
+    if (clearBtn) {
+      const tr = clearBtn.closest<HTMLTableRowElement>("tr[data-options-for]");
+      const rowId = tr?.dataset.optionsFor;
+      const kind = clearBtn.dataset.sourceClear as "karaoke" | "singer" | undefined;
+      const row = rowId ? draftRows.find((r) => r.id === rowId) : undefined;
+      if (row && (kind === "karaoke" || kind === "singer")) {
+        if (kind === "karaoke") {
+          row.karaoke_file = null;
+          row.karaoke_url = "";
+          row.karaoke_picked_title = "";
+          row.karaoke_request = "";
+        } else {
+          row.singer_file = null;
+          row.singer_url = "";
+          row.singer_picked_title = "";
+          row.singer_request = "";
+        }
+        const box = tr?.querySelector<HTMLElement>(`[data-source-box="${kind}"]`);
+        if (box) {
+          const fileEl = box.querySelector<HTMLInputElement>(`input[data-source-file="${kind}"]`);
+          if (fileEl) fileEl.value = "";
+          const urlEl = box.querySelector<HTMLInputElement>(`input[data-field="${kind}_url"]`);
+          if (urlEl) urlEl.value = "";
+          const reqEl = box.querySelector<HTMLInputElement>(`input[data-field="${kind}_request"]`);
+          if (reqEl) reqEl.value = "";
+        }
+        syncDraftRowInPlace(row.id);
+      }
+      return;
+    }
+
+    const searchBtn = target.closest<HTMLButtonElement>("[data-source-search]");
+    if (searchBtn) {
+      const tr = searchBtn.closest<HTMLTableRowElement>("tr[data-options-for]");
+      const rowId = tr?.dataset.optionsFor;
+      const kind = searchBtn.dataset.sourceSearch as "karaoke" | "singer" | undefined;
+      if (rowId && (kind === "karaoke" || kind === "singer")) {
+        triggerRowSourceSearch(rowId, kind);
       }
       return;
     }

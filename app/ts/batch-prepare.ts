@@ -3,18 +3,43 @@
 import { findDuplicateSong, findSameTitleOtherArtistSongs } from "./ai-prepare.ts";
 import type { AudioMode, BatchRowSnapshot, BatchRowStatus, BatchSnapshot, Song } from "./types.ts";
 
+export type BatchSourcePane = "file" | "link" | "search";
+
 export interface BatchDraftRow {
   id: string;
   title: string;
   artist: string;
   audio_mode: AudioMode;
+  karaoke_file?: File | null;
   karaoke_url: string;
+  karaoke_picked_title?: string;
+  karaoke_request?: string;
+  karaoke_tab?: BatchSourcePane;
+  singer_file?: File | null;
   singer_url: string;
+  singer_picked_title?: string;
+  singer_request?: string;
+  singer_tab?: BatchSourcePane;
+  lyrics?: string;
   guidance: string;
   skip: boolean;
   /** True once user explicitly toggled skip so auto-duplicate checks don't fight manual overrides. */
   skipTouched?: boolean;
   expanded?: boolean;
+}
+
+export function hasPinnedKaraokeSource(row: Pick<BatchDraftRow, "karaoke_file" | "karaoke_url">): boolean {
+  return Boolean(row.karaoke_file || row.karaoke_url.trim());
+}
+
+export function hasBatchRowExtras(row: BatchDraftRow): boolean {
+  return Boolean(row.karaoke_file || row.karaoke_url.trim() || row.singer_file || row.singer_url.trim() || (row.lyrics ?? "").trim() || row.guidance.trim());
+}
+
+export function formatSourceSelectionStatus(file: File | null | undefined, url: string, pickedTitle?: string): string {
+  if (file) return `קובץ: ${file.name}`;
+  if (url.trim()) return pickedTitle?.trim() ? `יוטיוב: ${pickedTitle.trim()}` : "קישור יוטיוב";
+  return "";
 }
 
 export interface ParsedBatchLine {
@@ -161,7 +186,7 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
   for (const row of rows) {
     const title = row.title.trim();
     const artist = row.artist.trim();
-    const isBlank = !title && !artist && !row.karaoke_url.trim() && !row.singer_url.trim() && !row.guidance.trim();
+    const isBlank = !title && !artist && !hasBatchRowExtras(row);
     if (isBlank) {
       validations.set(row.id, {
         rowId: row.id,

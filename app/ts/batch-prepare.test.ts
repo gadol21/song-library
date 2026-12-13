@@ -6,6 +6,9 @@ import {
   findNextBatchReviewRow,
   formatBatchHeaderPill,
   formatOtherArtistWarning,
+  formatSourceSelectionStatus,
+  hasBatchRowExtras,
+  hasPinnedKaraokeSource,
   parseBulkPasteLines,
   validateBatchDraft,
   type BatchDraftRow,
@@ -27,8 +30,11 @@ function makeDraft(overrides: Partial<BatchDraftRow> & { id: string }): BatchDra
     title: "",
     artist: "",
     audio_mode: "singer_only",
+    karaoke_file: null,
     karaoke_url: "",
+    singer_file: null,
     singer_url: "",
+    lyrics: "",
     guidance: "",
     skip: false,
     ...overrides,
@@ -65,23 +71,25 @@ describe("batch-prepare pure helpers", () => {
     assert.deepEqual(parsed[4], { title: "שיר בלי אמן", artist: "" });
   });
 
-  it("validates draft rows, flags missing artists, exact duplicates, and same-title different-artist warnings", () => {
+  it("validates draft rows, flags missing artists, exact duplicates, same-title different-artist warnings, and file-attached rows", () => {
     const library = [
       makeSong({ id: "abanibi", title: "אבניבי", artist: "יזהר כהן" }),
       makeSong({ id: "artzenu", title: "ארצנו הקטנטונת", artist: "יגאל בשן" }),
     ];
+    const fakeFile = new File(["audio"], "my_karaoke.mp3", { type: "audio/mpeg" });
     const rows = [
       makeDraft({ id: "r1", title: "אבניבי", artist: "יזהר כהן", skip: true }),
-      makeDraft({ id: "r2", title: "אהבת נעוריי", artist: "שלום חנוך" }),
+      makeDraft({ id: "r2", title: "אהבת נעוריי", artist: "שלום חנוך", karaoke_file: fakeFile }),
       makeDraft({ id: "r3", title: "שיר חסר אמן", artist: "" }),
       makeDraft({ id: "r4", title: "ארצנו הקטנטונת", artist: "רמי קלינשטיין" }),
       makeDraft({ id: "r5" }), // blank row ignored
+      makeDraft({ id: "r6", karaoke_file: fakeFile }), // file attached without title/artist -> flagged invalid, not blank
     ];
 
     const summary = validateBatchDraft(rows, library);
     assert.equal(summary.runnableCount, 2);
     assert.equal(summary.skippedCount, 1);
-    assert.equal(summary.invalidCount, 1);
+    assert.equal(summary.invalidCount, 2);
     assert.equal(summary.duplicateCount, 1);
     assert.equal(summary.otherArtistCount, 1);
     assert.equal(summary.validations.get("r1")?.duplicate?.id, "abanibi");
@@ -93,6 +101,14 @@ describe("batch-prepare pure helpers", () => {
     assert.equal(formatOtherArtistWarning(otherMatch), "קיים כבר בביצוע יגאל בשן");
     assert.equal(summary.validations.get("r4")?.willRun, true);
     assert.equal(summary.validations.get("r5")?.isBlank, true);
+    assert.equal(summary.validations.get("r6")?.isBlank, false);
+    assert.equal(summary.validations.get("r6")?.missingTitle, true);
+    assert.equal(hasPinnedKaraokeSource(rows[1]!), true);
+    assert.equal(hasBatchRowExtras(rows[1]!), true);
+    assert.equal(formatSourceSelectionStatus(fakeFile, ""), "קובץ: my_karaoke.mp3");
+    assert.equal(formatSourceSelectionStatus(null, "https://youtu.be/abc", "Official Karaoke"), "יוטיוב: Official Karaoke");
+    assert.equal(formatSourceSelectionStatus(null, "https://youtu.be/abc"), "קישור יוטיוב");
+    assert.equal(formatSourceSelectionStatus(null, ""), "");
   });
 
   it("navigates to the next ready-to-review song before needs_attention and formats header pill", () => {

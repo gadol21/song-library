@@ -372,7 +372,9 @@ export interface BatchRowSnapshot {
   title: string;
   artist: string;
   audio_mode: AudioMode;
+  has_karaoke_file?: boolean;
   karaoke_url?: string | null;
+  has_singer_file?: boolean;
   singer_url?: string | null;
   guidance?: string | null;
   status: BatchRowStatus;

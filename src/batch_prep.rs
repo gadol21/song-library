@@ -32,7 +32,7 @@ const MAX_BATCHES_IN_MEMORY: usize = 10;
 /// Maximum songs allowed in a single batch submission (guardrail against accidental paste of huge files).
 pub const MAX_BATCH_ITEMS: usize = 100;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct BatchItemRequest {
     pub title: String,
     pub artist: String,
@@ -42,6 +42,10 @@ pub struct BatchItemRequest {
     pub karaoke_url: Option<String>,
     #[serde(default)]
     pub singer_url: Option<String>,
+    #[serde(skip)]
+    pub karaoke_file: Option<(Vec<u8>, String)>,
+    #[serde(skip)]
+    pub singer_file: Option<(Vec<u8>, String)>,
     #[serde(default)]
     pub lyrics: Option<String>,
     #[serde(default)]
@@ -106,7 +110,9 @@ struct BatchRow {
     title: String,
     artist: String,
     audio_mode: String,
+    karaoke_file: Option<Arc<(Vec<u8>, String)>>,
     karaoke_url: Option<String>,
+    singer_file: Option<Arc<(Vec<u8>, String)>>,
     singer_url: Option<String>,
     lyrics: Option<String>,
     guidance: Option<String>,
@@ -132,10 +138,18 @@ impl BatchRow {
             title: self.title.clone(),
             artist: self.artist.clone(),
             audio_mode: self.audio_mode.clone(),
-            karaoke_file: None,
-            karaoke_url: self.karaoke_url.clone(),
-            singer_file: None,
-            singer_url: self.singer_url.clone(),
+            karaoke_file: self.karaoke_file.as_deref().cloned(),
+            karaoke_url: if self.karaoke_file.is_some() {
+                None
+            } else {
+                self.karaoke_url.clone()
+            },
+            singer_file: self.singer_file.as_deref().cloned(),
+            singer_url: if self.singer_file.is_some() {
+                None
+            } else {
+                self.singer_url.clone()
+            },
             lyrics: self.lyrics.clone(),
             guidance: self.guidance.clone(),
             batch_id: Some(batch_id.to_string()),
@@ -207,7 +221,9 @@ impl BatchRow {
             "title": self.title,
             "artist": self.artist,
             "audio_mode": self.audio_mode,
+            "has_karaoke_file": self.karaoke_file.is_some(),
             "karaoke_url": self.karaoke_url,
+            "has_singer_file": self.singer_file.is_some(),
             "singer_url": self.singer_url,
             "guidance": self.guidance,
             "status": self.status.as_str(),
@@ -399,16 +415,28 @@ pub fn start_batch_with_hooks(
         if !item.skip && (title.is_empty() || artist.is_empty()) {
             return Err(format!("שורה {}: יש למלא גם שם שיר וגם שם אמן.", idx + 1));
         }
-        let karaoke_url = clean_opt(item.karaoke_url);
-        let singer_url = clean_opt(item.singer_url);
+        let karaoke_file = item.karaoke_file.map(Arc::new);
+        let singer_file = item.singer_file.map(Arc::new);
+        let karaoke_url = if karaoke_file.is_some() {
+            None
+        } else {
+            clean_opt(item.karaoke_url)
+        };
+        let singer_url = if singer_file.is_some() {
+            None
+        } else {
+            clean_opt(item.singer_url)
+        };
         let lyrics = clean_opt(item.lyrics);
         let guidance = clean_opt(item.guidance);
-        let audio_mode =
-            if karaoke_url.is_some() || item.audio_mode.as_deref() == Some("two_versions") {
-                "two_versions".to_string()
-            } else {
-                "singer_only".to_string()
-            };
+        let audio_mode = if karaoke_file.is_some()
+            || karaoke_url.is_some()
+            || item.audio_mode.as_deref() == Some("two_versions")
+        {
+            "two_versions".to_string()
+        } else {
+            "singer_only".to_string()
+        };
         let status = if item.skip {
             RowStatus::Skipped
         } else {
@@ -426,7 +454,9 @@ pub fn start_batch_with_hooks(
             title,
             artist,
             audio_mode,
+            karaoke_file,
             karaoke_url,
+            singer_file,
             singer_url,
             lyrics,
             guidance,
@@ -1242,41 +1272,31 @@ mod tests {
                     title: format!("Batch Song A {tag}"),
                     artist: "Mock Artist".into(),
                     audio_mode: Some("singer_only".into()),
-                    karaoke_url: None,
                     singer_url: Some("https://www.youtube.com/watch?v=vidA1234567".into()),
                     lyrics: Some("Hello world".into()),
-                    guidance: None,
-                    skip: false,
+                    ..Default::default()
                 },
                 BatchItemRequest {
                     title: format!("Batch Song B {tag}"),
                     artist: "Mock Artist".into(),
                     audio_mode: Some("singer_only".into()),
-                    karaoke_url: None,
                     singer_url: Some("https://www.youtube.com/watch?v=vidB1234567".into()),
                     lyrics: Some("Hello world".into()),
-                    guidance: None,
-                    skip: false,
+                    ..Default::default()
                 },
                 BatchItemRequest {
                     title: format!("Batch Song C {tag}"),
                     artist: "Mock Artist".into(),
                     audio_mode: Some("singer_only".into()),
-                    karaoke_url: None,
                     singer_url: Some("https://www.youtube.com/watch?v=vidC1234567".into()),
                     lyrics: Some("Hello world".into()),
-                    guidance: None,
-                    skip: false,
+                    ..Default::default()
                 },
                 BatchItemRequest {
                     title: format!("Batch Song Skip {tag}"),
                     artist: "Mock Artist".into(),
-                    audio_mode: None,
-                    karaoke_url: None,
-                    singer_url: None,
-                    lyrics: None,
-                    guidance: None,
                     skip: true,
+                    ..Default::default()
                 },
             ],
             2,
@@ -1346,21 +1366,17 @@ mod tests {
                     title: format!("BotCheck Song 1 {tag}"),
                     artist: "Mock Artist".into(),
                     audio_mode: Some("singer_only".into()),
-                    karaoke_url: None,
                     singer_url: Some("https://www.youtube.com/watch?v=bot11111111".into()),
                     lyrics: Some("Hello world".into()),
-                    guidance: None,
-                    skip: false,
+                    ..Default::default()
                 },
                 BatchItemRequest {
                     title: format!("BotCheck Song 2 {tag}"),
                     artist: "Mock Artist".into(),
                     audio_mode: Some("singer_only".into()),
-                    karaoke_url: None,
                     singer_url: Some("https://www.youtube.com/watch?v=bot22222222".into()),
                     lyrics: Some("Hello world".into()),
-                    guidance: None,
-                    skip: false,
+                    ..Default::default()
                 },
             ],
             1,
@@ -1387,5 +1403,75 @@ mod tests {
                 let _ = storage::delete_song(sid);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn batch_accepts_uploaded_karaoke_and_singer_files_and_locks_two_versions() {
+        let _guard = TEST_ENV_LOCK.lock().await;
+        let _base = spawn_mock_apis().await;
+        let wav = make_test_wav(6.0);
+        let download_calls = Arc::new(AtomicUsize::new(0));
+        let vocal_calls = Arc::new(AtomicUsize::new(0));
+        let hooks = Arc::new(AgentHooks {
+            download_audio: Arc::new({
+                let w = wav.clone();
+                let dc = download_calls.clone();
+                move |_| {
+                    let w = w.clone();
+                    let dc = dc.clone();
+                    Box::pin(async move {
+                        dc.fetch_add(1, Ordering::SeqCst);
+                        Ok((w, "Should Not Be Called".into()))
+                    })
+                }
+            }),
+            remove_vocals: Arc::new({
+                let w = wav.clone();
+                let vc = vocal_calls.clone();
+                move |_, _, _| {
+                    let w = w.clone();
+                    let vc = vc.clone();
+                    Box::pin(async move {
+                        vc.fetch_add(1, Ordering::SeqCst);
+                        Ok((w, 0))
+                    })
+                }
+            }),
+        });
+
+        let tag = telemetry::new_attempt_id();
+        let started = start_batch_with_hooks(
+            vec![BatchItemRequest {
+                title: format!("Uploaded Files Song {tag}"),
+                artist: "Mock Artist".into(),
+                audio_mode: Some("singer_only".into()), // must be overridden to two_versions because karaoke_file is provided
+                karaoke_file: Some((wav.clone(), ".wav".into())),
+                singer_file: Some((wav.clone(), ".wav".into())),
+                lyrics: Some("Hello world".into()),
+                ..Default::default()
+            }],
+            1,
+            hooks,
+        )
+        .unwrap();
+
+        assert_eq!(started["rows"][0]["audio_mode"], json!("two_versions"));
+        assert_eq!(started["rows"][0]["has_karaoke_file"], json!(true));
+        assert_eq!(started["rows"][0]["has_singer_file"], json!(true));
+
+        let batch_id = started["batch_id"].as_str().unwrap().to_string();
+        let done = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(done["counts"]["needs_review"], json!(1));
+        assert_eq!(download_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(vocal_calls.load(Ordering::SeqCst), 0);
+
+        let sid = done["rows"][0]["song_id"].as_str().unwrap().to_string();
+        let song = storage::get_song(&sid).expect("saved song");
+        assert_eq!(song.extra.get("audio_mode"), Some(&json!("two_versions")));
+        assert_eq!(song.has_audio, Some(true));
+        assert_eq!(song.has_singer, Some(true));
+
+        crate::agent_sessions::remove(&sid);
+        let _ = storage::delete_song(&sid);
     }
 }

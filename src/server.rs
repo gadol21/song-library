@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, Request};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path as UrlPath, Query, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -1775,10 +1775,93 @@ struct PrepareBatchBody {
     items: Vec<batch_prep::BatchItemRequest>,
 }
 
-async fn ai_prepare_batch_start(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
-    let req: PrepareBatchBody =
-        serde_json::from_slice(&body).map_err(|e| bad_request(format!("בקשה לא תקינה: {}", e)))?;
-    let batch = batch_prep::start_batch(req.items).map_err(unprocessable)?;
+async fn parse_batch_start_request(req: Request) -> ApiResult<Vec<batch_prep::BatchItemRequest>> {
+    let is_multipart = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_ascii_lowercase().starts_with("multipart/form-data"))
+        .unwrap_or(false);
+
+    if !is_multipart {
+        let body = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .map_err(|e| bad_request(format!("שגיאה בקריאת הבקשה: {}", e)))?;
+        let parsed: PrepareBatchBody = serde_json::from_slice(&body)
+            .map_err(|e| bad_request(format!("בקשה לא תקינה: {}", e)))?;
+        return Ok(parsed.items);
+    }
+
+    let mut multipart = Multipart::from_request(req, &())
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    let mut items_json: Option<String> = None;
+    let mut karaoke_files: std::collections::HashMap<usize, (Vec<u8>, String)> =
+        std::collections::HashMap::new();
+    let mut singer_files: std::collections::HashMap<usize, (Vec<u8>, String)> =
+        std::collections::HashMap::new();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "items" {
+            let text = field.text().await.map_err(|e| bad_request(e.to_string()))?;
+            items_json = Some(text);
+            continue;
+        }
+        let target = if let Some(idx_str) = name.strip_prefix("karaoke_file_") {
+            idx_str.parse::<usize>().ok().map(|idx| (true, idx))
+        } else if let Some(idx_str) = name.strip_prefix("singer_file_") {
+            idx_str.parse::<usize>().ok().map(|idx| (false, idx))
+        } else {
+            None
+        };
+        let Some((is_karaoke, idx)) = target else {
+            continue;
+        };
+        let filename = field.file_name().unwrap_or("").to_string();
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
+        if data.is_empty() {
+            continue;
+        }
+        let ext = suffix(&filename);
+        let ext = if ext.is_empty() {
+            ".mp3".to_string()
+        } else {
+            ext
+        };
+        if is_karaoke {
+            karaoke_files.insert(idx, (data.to_vec(), ext));
+        } else {
+            singer_files.insert(idx, (data.to_vec(), ext));
+        }
+    }
+
+    let raw_items = items_json.ok_or_else(|| bad_request("חסרה רשימת שירים (items)."))?;
+    let mut items: Vec<batch_prep::BatchItemRequest> = serde_json::from_str(&raw_items)
+        .or_else(|_| serde_json::from_str::<PrepareBatchBody>(&raw_items).map(|b| b.items))
+        .map_err(|e| bad_request(format!("רשימת שירים לא תקינה: {}", e)))?;
+
+    for (idx, item) in items.iter_mut().enumerate() {
+        if let Some(file) = karaoke_files.remove(&idx) {
+            item.karaoke_file = Some(file);
+        }
+        if let Some(file) = singer_files.remove(&idx) {
+            item.singer_file = Some(file);
+        }
+    }
+    Ok(items)
+}
+
+async fn ai_prepare_batch_start(req: Request) -> ApiResult<Json<Value>> {
+    let items = parse_batch_start_request(req).await?;
+    let batch = batch_prep::start_batch(items).map_err(unprocessable)?;
     let batch_id = batch
         .get("batch_id")
         .and_then(Value::as_str)
@@ -3184,5 +3267,61 @@ mod tests {
         let s_dur = mp3_duration(singer.as_ref().unwrap());
         assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);
         assert!((s_dur - 7.0).abs() < 0.25, "singer dur={}", s_dur);
+    }
+
+    #[tokio::test]
+    async fn parse_batch_start_request_handles_json_and_multipart_files() {
+        // 1. JSON body (backwards compatible)
+        let json_req = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"items":[{"title":"Song A","artist":"Artist A"}]}"#,
+            ))
+            .unwrap();
+        let json_items = parse_batch_start_request(json_req)
+            .await
+            .unwrap_or_else(|e| panic!("unexpected json error: {} {}", e.0, e.1));
+        assert_eq!(json_items.len(), 1);
+        assert_eq!(json_items[0].title, "Song A");
+        assert!(json_items[0].karaoke_file.is_none());
+
+        // 2. Multipart body with items JSON + karaoke_file_0 + singer_file_1
+        let boundary = "----SingAlongTestBoundary";
+        let payload = format!(
+            "--{b}\r\n\
+             Content-Disposition: form-data; name=\"items\"\r\n\r\n\
+             [{{\"title\":\"Song 1\",\"artist\":\"Artist 1\"}},{{\"title\":\"Song 2\",\"artist\":\"Artist 2\"}}]\r\n\
+             --{b}\r\n\
+             Content-Disposition: form-data; name=\"karaoke_file_0\"; filename=\"my_karaoke.wav\"\r\n\
+             Content-Type: audio/wav\r\n\r\n\
+             FAKEWAVBYTES\r\n\
+             --{b}\r\n\
+             Content-Disposition: form-data; name=\"singer_file_1\"; filename=\"original.mp3\"\r\n\
+             Content-Type: audio/mpeg\r\n\r\n\
+             FAKEMP3BYTES\r\n\
+             --{b}--\r\n",
+            b = boundary
+        );
+        let mp_req = Request::builder()
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={}", boundary),
+            )
+            .body(Body::from(payload))
+            .unwrap();
+        let mp_items = parse_batch_start_request(mp_req)
+            .await
+            .unwrap_or_else(|e| panic!("unexpected multipart error: {} {}", e.0, e.1));
+        assert_eq!(mp_items.len(), 2);
+        assert_eq!(
+            mp_items[0].karaoke_file,
+            Some((b"FAKEWAVBYTES".to_vec(), ".wav".to_string()))
+        );
+        assert!(mp_items[0].singer_file.is_none());
+        assert!(mp_items[1].karaoke_file.is_none());
+        assert_eq!(
+            mp_items[1].singer_file,
+            Some((b"FAKEMP3BYTES".to_vec(), ".mp3".to_string()))
+        );
     }
 }
