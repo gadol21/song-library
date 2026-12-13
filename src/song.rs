@@ -586,6 +586,21 @@ pub struct Song {
     #[serde(skip)]
     pub pitched_video_path: Option<String>,
 
+    /// Temporary AI preparation review badge ("needs_review" | "needs_attention"); cleared when the user approves.
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ai_review_status: Option<String>,
+    /// Short Hebrew summary from the AI preparation agent; cleared when the user approves.
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ai_review_summary: Option<String>,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

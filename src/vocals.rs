@@ -322,30 +322,63 @@ fn ort_err<R>(e: ort::Error<R>) -> String {
     format!("הסרת השירה נכשלה: {}", e)
 }
 
-/// The recording without its vocals (stereo, 44.1 kHz). Runs for a minute or two: call it from a blocking thread.
-pub fn remove_vocals(
-    ready: &Ready,
-    recording: &Pcm,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<Pcm, String> {
+/// Intra-op thread count for ONNX Runtime: leaves 1 core free on machines with >2 logical cores so desktop UI and
+/// Studio audio playback stay smooth while reviewing songs during a background batch.
+pub fn intra_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    if cores > 2 {
+        cores - 1
+    } else {
+        cores
+    }
+}
+
+/// A loaded ONNX Runtime `htdemucs` session that can be reused across back-to-back songs in `vocal_queue`
+/// (avoiding the ~15 s graph load/optimization cost on every song).
+pub struct VocalSession {
+    session: ort::session::Session,
+    model_path: PathBuf,
+}
+
+impl VocalSession {
+    pub fn model_path(&self) -> &Path {
+        &self.model_path
+    }
+}
+
+/// Load and optimize the `htdemucs` ONNX session (takes ~15 s). Call from a blocking thread.
+pub fn load_session(ready: &Ready) -> Result<VocalSession, String> {
     use ort::session::{builder::GraphOptimizationLevel, Session};
-    use ort::value::Tensor;
 
     init_runtime(&ready.library)?;
     // Basic optimisation loads in 15 s; the full one takes 25 s and runs no faster
-    let mut session = Session::builder()
+    let session = Session::builder()
         .map_err(ort_err)?
         .with_optimization_level(GraphOptimizationLevel::Level1)
         .map_err(ort_err)?
-        .with_intra_threads(std::thread::available_parallelism().map_or(2, |n| n.get()))
+        .with_intra_threads(intra_threads())
         .map_err(ort_err)?
         .commit_from_file(&ready.model)
         .map_err(ort_err)?;
+    Ok(VocalSession {
+        session,
+        model_path: ready.model.clone(),
+    })
+}
+
+/// Run vocal removal using an already-loaded `VocalSession` (stereo, 44.1 kHz). Call from a blocking thread.
+pub fn remove_vocals_with_session(
+    vocal_session: &mut VocalSession,
+    recording: &Pcm,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Pcm, String> {
+    use ort::value::Tensor;
 
     let channels = to_model_input(recording);
     let mut run = |input: &[f32]| -> Result<Vec<Vec<f32>>, String> {
         let tensor = Tensor::from_array(([1usize, 2, SEGMENT], input.to_vec())).map_err(ort_err)?;
-        let outputs = session
+        let outputs = vocal_session
+            .session
             .run(ort::inputs!["mix" => tensor])
             .map_err(ort_err)?;
         let (shape, data) = outputs["stems"]
@@ -379,6 +412,16 @@ pub fn remove_vocals(
         channels: 2,
         samples,
     })
+}
+
+/// The recording without its vocals (stereo, 44.1 kHz). Runs for a minute or two: call it from a blocking thread.
+pub fn remove_vocals(
+    ready: &Ready,
+    recording: &Pcm,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Pcm, String> {
+    let mut session = load_session(ready)?;
+    remove_vocals_with_session(&mut session, recording, progress)
 }
 
 #[cfg(test)]

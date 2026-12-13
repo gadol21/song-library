@@ -61,7 +61,7 @@ fn quota_recently_out() -> bool {
     at != 0 && unix_now().saturating_sub(at) < QUOTA_RETRY_SECONDS
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Candidate {
     pub video_id: String,
     pub title: String,
@@ -75,7 +75,7 @@ impl Candidate {
         format!("https://www.youtube.com/watch?v={}", self.video_id)
     }
 
-    fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         json!({
             "video_id": self.video_id,
             "url": self.url(),
@@ -574,6 +574,59 @@ pub async fn find_singer(
     request: &str,
 ) -> Result<Map<String, Value>, GeminiError> {
     find(Kind::Singer, title, artist, request).await
+}
+
+/// Ranked candidate list for the AI preparation agent (returns up to `limit` candidates, preferring strict `rank`
+/// matches and falling back to raw YouTube candidates if strict filtering removed everything).
+pub async fn find_candidates(
+    kind: Kind,
+    title: &str,
+    artist: &str,
+    request: &str,
+    limit: usize,
+) -> Result<Vec<Candidate>, GeminiError> {
+    let (title, artist, request) = (py::strip(title), py::strip(artist), py::strip(request));
+    if title.is_empty() || artist.is_empty() {
+        return Err(GeminiError("יש למלא גם שם שיר וגם שם אמן.".into()));
+    }
+    let mut queries = match kind {
+        Kind::Karaoke => search_queries(title, artist),
+        Kind::Singer => singer_queries(title, artist),
+    };
+    if !request.is_empty() {
+        queries.push(match kind {
+            Kind::Karaoke => format!("{} {} karaoke {}", artist, title, request),
+            Kind::Singer => format!("{} {} {}", artist, title, request),
+        });
+    }
+    let (candidates, _, _) = gather(&queries).await?;
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ranked = rank(kind, title, artist, request, &candidates);
+    if ranked.len() < limit {
+        for c in candidates {
+            if !ranked.iter().any(|r| r.video_id == c.video_id) {
+                ranked.push(c);
+                if ranked.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    ranked.truncate(limit);
+    Ok(ranked)
+}
+
+/// Custom free-form YouTube search used by the AI agent's `search_youtube` tool (honors YouTube API + yt-dlp fallback).
+pub async fn search_custom(query: &str, limit: usize) -> Result<Vec<Candidate>, GeminiError> {
+    let q = py::strip(query);
+    if q.is_empty() {
+        return Err(GeminiError("שאילתת חיפוש ריקה".into()));
+    }
+    let (mut candidates, _, _) = gather(&[q.to_string()]).await?;
+    candidates.truncate(limit);
+    Ok(candidates)
 }
 
 async fn find(

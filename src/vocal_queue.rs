@@ -1,0 +1,226 @@
+//! Strictly sequential (`MAX_CONCURRENT_VOCAL_JOBS = 1`) queue for `htdemucs` vocal removal.
+//!
+//! `htdemucs` already saturates CPU cores via ONNX Runtime `intra_threads` and holds ~6 GB RAM per loaded model.
+//! Running two songs concurrently would thrash CPU caches and spike RAM to ~12 GB (which aborts the release binary
+//! under `panic = "abort"`). Serializing through one queue keeps memory flat, gives faster first-song latency,
+//! and keeps the loaded ONNX `Session` warm across back-to-back songs (saving the ~15 s model load per song),
+//! dropping it automatically after `IDLE_DROP_DURATION` so RAM is reclaimed when the queue is idle.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use tokio::sync::Semaphore;
+
+use crate::audio::Pcm;
+use crate::vocals::{self, Ready, VocalSession};
+
+/// Maximum number of concurrent `htdemucs` inference jobs allowed process-wide.
+pub const MAX_CONCURRENT_VOCAL_JOBS: usize = 1;
+
+/// How long an idle loaded ONNX session stays warm before being dropped to reclaim ~6 GB RAM.
+const IDLE_DROP_DURATION: Duration = Duration::from_secs(60);
+
+/// Result of running vocal removal through the shared queue.
+pub struct QueuedVocalResult<T> {
+    pub output: T,
+    /// Milliseconds spent waiting for an earlier vocal-removal job to finish.
+    pub queue_wait_ms: u64,
+    /// True if an already-loaded warm session was reused (avoiding the ~15 s ONNX load).
+    pub reused_session: bool,
+}
+
+struct CachedSession<S> {
+    session: Option<S>,
+    generation: u64,
+}
+
+/// Generic strictly-sequential queue with warm session reuse and automatic idle eviction.
+pub struct VocalQueue<S: Send + 'static> {
+    permit: Arc<Semaphore>,
+    cache: Arc<Mutex<CachedSession<S>>>,
+    idle_drop: Duration,
+}
+
+impl<S: Send + 'static> VocalQueue<S> {
+    pub fn new(idle_drop: Duration) -> Self {
+        Self {
+            permit: Arc::new(Semaphore::new(MAX_CONCURRENT_VOCAL_JOBS)),
+            cache: Arc::new(Mutex::new(CachedSession {
+                session: None,
+                generation: 0,
+            })),
+            idle_drop,
+        }
+    }
+
+    /// True if a warm session is currently held in memory.
+    pub fn has_warm_session(&self) -> bool {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .session
+            .is_some()
+    }
+
+    /// True when a job is currently executing (so a new caller will queue behind it).
+    pub fn is_busy(&self) -> bool {
+        self.permit.available_permits() == 0
+    }
+
+    /// Run one job sequentially on a blocking thread, reusing a cached session when `is_compatible` returns true.
+    pub async fn run<T, Load, Compat, Run, OnStatus>(
+        &self,
+        on_queued: OnStatus,
+        is_compatible: Compat,
+        load: Load,
+        run_job: Run,
+    ) -> Result<QueuedVocalResult<T>, String>
+    where
+        T: Send + 'static,
+        Load: FnOnce() -> Result<S, String> + Send + 'static,
+        Compat: FnOnce(&S) -> bool + Send + 'static,
+        Run: FnOnce(&mut S) -> Result<T, String> + Send + 'static,
+        OnStatus: FnOnce(bool),
+    {
+        let wait_start = Instant::now();
+        let queued = self.is_busy();
+        on_queued(queued);
+        let _permit = self
+            .permit
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "תור הסרת השירה נסגר".to_string())?;
+        let queue_wait_ms = wait_start.elapsed().as_millis() as u64;
+
+        let cache = self.cache.clone();
+        let (output, reused_session, generation) = tokio::task::spawn_blocking(move || {
+            let existing = {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.session.take()
+            };
+            let (mut session, reused) = match existing {
+                Some(s) if is_compatible(&s) => (s, true),
+                _ => (load()?, false),
+            };
+            let result = run_job(&mut session);
+            // Put the session back even if inference returned an error (the model itself is still valid)
+            let gen = {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.session = Some(session);
+                guard.generation
+            };
+            result.map(|out| (out, reused, gen))
+        })
+        .await
+        .map_err(|e| format!("הסרת השירה נכשלה: {}", e))??;
+
+        // Schedule idle eviction once no newer job touches the cache for `self.idle_drop`.
+        let cache_for_reaper = self.cache.clone();
+        let idle = self.idle_drop;
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            let mut guard = cache_for_reaper.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.generation == generation && guard.session.is_some() {
+                guard.session = None;
+                crate::log::info("vocal_queue: dropped idle htdemucs session to free memory");
+            }
+        });
+
+        Ok(QueuedVocalResult {
+            output,
+            queue_wait_ms,
+            reused_session,
+        })
+    }
+}
+
+static GLOBAL_QUEUE: OnceLock<VocalQueue<VocalSession>> = OnceLock::new();
+
+fn global_queue() -> &'static VocalQueue<VocalSession> {
+    GLOBAL_QUEUE.get_or_init(|| VocalQueue::new(IDLE_DROP_DURATION))
+}
+
+/// Remove vocals from `recording` through the process-wide strictly-sequential queue, reusing a warm `htdemucs`
+/// session across consecutive songs.
+pub async fn remove_vocals_queued<F, Q>(
+    ready: Ready,
+    recording: Pcm,
+    on_queued: Q,
+    mut on_progress: F,
+) -> Result<QueuedVocalResult<Pcm>, String>
+where
+    F: FnMut(usize, usize) + Send + 'static,
+    Q: FnOnce(bool),
+{
+    let model_path: PathBuf = ready.model.clone();
+    global_queue()
+        .run(
+            on_queued,
+            move |sess| sess.model_path() == model_path.as_path(),
+            move || vocals::load_session(&ready),
+            move |sess| vocals::remove_vocals_with_session(sess, &recording, &mut on_progress),
+        )
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn serializes_concurrent_jobs_reuses_session_and_evicts_after_idle() {
+        let queue: Arc<VocalQueue<usize>> = Arc::new(VocalQueue::new(Duration::from_millis(80)));
+        let loads = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for i in 0..3usize {
+            let q = queue.clone();
+            let loads = loads.clone();
+            let active = active.clone();
+            let max_active = max_active.clone();
+            handles.push(tokio::spawn(async move {
+                q.run(
+                    |_| {},
+                    |_| true,
+                    move || {
+                        let id = loads.fetch_add(1, Ordering::SeqCst) + 1;
+                        Ok(id)
+                    },
+                    move |sess| {
+                        let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_active.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(25));
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        Ok((*sess, i))
+                    },
+                )
+                .await
+                .unwrap()
+            }));
+        }
+
+        let mut reused_count = 0usize;
+        for h in handles {
+            let res = h.await.unwrap();
+            assert_eq!(res.output.0, 1); // same session instance id across all 3 jobs
+            if res.reused_session {
+                reused_count += 1;
+            }
+        }
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(reused_count, 2);
+        assert!(queue.has_warm_session());
+
+        // Wait past idle drop duration -> warm session should be reclaimed
+        tokio::time::sleep(Duration::from_millis(130)).await;
+        assert!(!queue.has_warm_session());
+    }
+}

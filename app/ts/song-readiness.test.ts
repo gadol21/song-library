@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeSongTiming, collectPptxWarnings, formatVerseNumbers, pptxSongWarning } from "./song-readiness.ts";
+import {
+  analyzeSongTiming,
+  collectPptxWarnings,
+  collectUnapprovedWarnings,
+  formatVerseNumbers,
+  pptxSongWarning,
+  unapprovedSongWarning,
+} from "./song-readiness.ts";
 import type { Song, Verse } from "./types.ts";
 
 function timedWordVerse(id: number, start: number, end: number, text = "שלום עולם"): Verse {
@@ -159,4 +166,25 @@ test("collectPptxWarnings gathers warnings across a setlist", () => {
   const warnings = collectPptxWarnings([ok, broken], true);
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0]!.title, "אבניבי");
+});
+
+test("unapproved AI songs produce non-blocking warnings for PowerPoint and video exports", () => {
+  const pending = baseSong([timedWordVerse(1, 5, 10)], { id: "p", title: "ממתין", ai_review_status: "needs_review" });
+  const attention = baseSong([timedWordVerse(1, 5, 10)], { id: "a", title: "תקוע", ai_review_status: "needs_attention" });
+  const approved = baseSong([timedWordVerse(1, 5, 10)], { id: "ok", title: "מאושר" });
+
+  assert.equal(unapprovedSongWarning(approved), null);
+  const wPending = unapprovedSongWarning(pending);
+  assert.ok(wPending);
+  assert.equal(wPending.severity, "warning");
+  assert.match(wPending.reason, /לבדיקה ואישור/);
+
+  const wAttention = unapprovedSongWarning(attention);
+  assert.ok(wAttention);
+  assert.equal(wAttention.severity, "warning");
+  assert.match(wAttention.reason, /טיפול ידני/);
+
+  assert.equal(collectUnapprovedWarnings([approved, pending, attention]).length, 2);
+  assert.equal(pptxSongWarning(pending, true)?.severity, "warning");
+  assert.equal(pptxSongWarning(attention, false)?.severity, "warning");
 });

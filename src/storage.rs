@@ -698,12 +698,43 @@ pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Opt
     Ok(get_song(song_id))
 }
 
-/// Does the library have a song with this title by this artist (the same name by another artist does not count)?
-pub fn has_song_by(title: &str, artist: &str) -> bool {
+/// Clear temporary AI review metadata once the user approves the song, returning the refreshed song.
+pub fn approve_song_review(song_id: &str) -> std::io::Result<Option<Song>> {
+    set_ai_review(song_id, None, None)
+}
+
+/// Update or clear temporary AI review status/summary in `song.json` and return the refreshed song.
+pub fn set_ai_review(
+    song_id: &str,
+    status: Option<String>,
+    summary: Option<String>,
+) -> std::io::Result<Option<Song>> {
+    let json_file = paths().songs.join(song_id).join("song.json");
+    {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        data.ai_review_status = status.filter(|s| !s.trim().is_empty());
+        data.ai_review_summary = summary.filter(|s| !s.trim().is_empty());
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value()))?;
+    }
+    Ok(get_song(song_id))
+}
+
+/// Find an existing song in the library matching this title and artist (case-insensitive).
+pub fn find_song_by(title: &str, artist: &str) -> Option<Song> {
     let same = |a: &str, b: &str| py::lower(a.trim()) == py::lower(b.trim());
     list_songs(None)
-        .iter()
-        .any(|s| same(s.title(), title) && same(s.artist(), artist))
+        .into_iter()
+        .find(|s| same(s.title(), title) && same(s.artist(), artist))
+}
+
+/// Does the library have a song with this title by this artist (the same name by another artist does not count)?
+pub fn has_song_by(title: &str, artist: &str) -> bool {
+    find_song_by(title, artist).is_some()
 }
 
 pub fn duplicate_song_message(title: &str) -> String {
@@ -760,11 +791,22 @@ pub fn save_song(
     let folder = paths().songs.join(&song_id);
     std::fs::create_dir_all(&folder)?;
 
-    // The studio never sends the tempo: the song keeps the one it has, unless new audio comes with it
+    // Preserve fields the Studio autosave does not send (tempo when audio is unchanged, and unapproved AI review badge).
     let new_audio = audio.is_some_and(|(b, _)| !b.is_empty());
+    let old_song = read_song(&folder.join("song.json")).ok();
     if song.bpm.is_not_detected() && !new_audio {
-        if let Ok(old) = read_song(&folder.join("song.json")) {
+        if let Some(old) = old_song.as_ref() {
             song.bpm = old.bpm;
+        }
+    }
+    if song.ai_review_status.is_none() {
+        if let Some(old) = old_song.as_ref() {
+            if old.ai_review_status.is_some() {
+                song.ai_review_status = old.ai_review_status.clone();
+                if song.ai_review_summary.is_none() {
+                    song.ai_review_summary = old.ai_review_summary.clone();
+                }
+            }
         }
     }
 

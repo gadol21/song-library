@@ -27,6 +27,7 @@ import { ensureStudioBackgroundCached, rememberSavedStudioBackground, resetStudi
 import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
+import { clearStudioReviewBanner, refreshStudioReviewBanner } from "./studio-review-banner.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList, resetTimelineZoom } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
@@ -571,6 +572,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
 
   void refreshTranscriptReview(true);
   void refreshForcedAlignmentReview(true);
+  void refreshStudioReviewBanner(true);
   setSongSaveStatus("saved");
   resetStudioHistory();
   if (studio.background) void ensureStudioBackgroundCached(studio.background);
@@ -647,6 +649,7 @@ export function resetStudio(): void {
   updateAudioUi();
   void refreshTranscriptReview(true);
   void refreshForcedAlignmentReview(true);
+  clearStudioReviewBanner();
   setSongSaveStatus("new");
   resetStudioHistory();
   syncInitialStudioDrawer();

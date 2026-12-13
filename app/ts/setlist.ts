@@ -1,3 +1,5 @@
+import { aiReviewBadgeMeta, countReviewStatuses, isSongUnapproved, matchesReviewFilter } from "./ai-prepare.ts";
+import type { ReviewFilter } from "./ai-prepare.ts";
 import { sendJson } from "./api.ts";
 import { bpmBadgeHtml, setupBpmBadge } from "./bpm.ts";
 import { DEFAULT_PERF_COLORS } from "./colors.ts";
@@ -55,6 +57,7 @@ let pendingQueueRender = false;
 let pendingAvailableSongsRender = false;
 let pendingAvailableSlidesRender = false;
 let activePickerTab: "songs" | "slides" = "songs";
+let setlistReviewFilter: ReviewFilter = "all";
 
 type PickerDragPayload = { type: "song"; id: string; title: string } | { type: "slide"; id: string; title: string };
 
@@ -81,6 +84,50 @@ function songTimingErrorChip(song: Song) {
   const timing = analyzeSongTiming(song);
   if (!timing.hasBlockingError || !timing.cardErrorText) return "";
   return html`<span class="chip chip-danger" title="${timing.cardErrorText}">${icon("alert")} לא מוכן</span>`;
+}
+
+function songReviewBadgeChip(song: Song) {
+  const badge = aiReviewBadgeMeta(song);
+  if (!badge) return "";
+  return html`<span class="review-badge review-badge-sm ${badge.cssClass}" title="${badge.tooltip}">${icon(badge.iconName)}<span>${badge.shortLabel}</span></span>`;
+}
+
+function renderSetlistReviewFilters(): void {
+  const bar = document.getElementById("setlist-review-filters");
+  if (!bar) return;
+  const counts = countReviewStatuses(app.songs);
+  if (activePickerTab !== "songs" || counts.totalUnapproved === 0) {
+    if (counts.totalUnapproved === 0) setlistReviewFilter = "all";
+    bar.hidden = true;
+    setHtml(bar, html``);
+    return;
+  }
+  if (setlistReviewFilter === "needs_review" && counts.needsReview === 0) setlistReviewFilter = "all";
+  if (setlistReviewFilter === "needs_attention" && counts.needsAttention === 0) setlistReviewFilter = "all";
+
+  bar.hidden = false;
+  setHtml(
+    bar,
+    html`
+      <button type="button" class="review-filter-chip${setlistReviewFilter === "all" ? " active" : ""}" data-review-filter="all">הכל (${app.songs.length})</button>
+      ${
+        counts.needsReview > 0
+          ? html`<button type="button" class="review-filter-chip is-pending${setlistReviewFilter === "needs_review" ? " active" : ""}" data-review-filter="needs_review">${icon("sparkles")}<span>לבדיקה (${counts.needsReview})</span></button>`
+          : ""
+      }
+      ${
+        counts.needsAttention > 0
+          ? html`<button type="button" class="review-filter-chip is-attention${setlistReviewFilter === "needs_attention" ? " active" : ""}" data-review-filter="needs_attention">${icon("alert")}<span>דורש טיפול (${counts.needsAttention})</span></button>`
+          : ""
+      }
+    `,
+  );
+  bar.querySelectorAll<HTMLButtonElement>("[data-review-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setlistReviewFilter = (btn.dataset.reviewFilter as ReviewFilter) || "all";
+      renderSetlistAvailableSongs();
+    });
+  });
 }
 
 interface PerformanceSnapshot {
@@ -183,6 +230,7 @@ function setPickerTab(tab: "songs" | "slides"): void {
   $("setlist-available-slides").hidden = isSongs;
   $("btn-new-slide").hidden = isSongs;
   $("setlist-search").placeholder = isSongs ? "סינון שירים" : "סינון שקופיות";
+  renderSetlistReviewFilters();
   renderPickerPanel();
 }
 
@@ -603,10 +651,13 @@ export function renderSetlistAvailableSongs(): void {
     pendingAvailableSongsRender = true;
     return;
   }
+  renderSetlistReviewFilters();
   const container = document.getElementById("setlist-available-songs");
   if (!container) return;
   const prevScrollTop = container.scrollTop;
-  const filtered = searchSongs(app.songs, (document.getElementById("setlist-search") as HTMLInputElement | null)?.value || "");
+  const filtered = searchSongs(app.songs, (document.getElementById("setlist-search") as HTMLInputElement | null)?.value || "").filter((s) =>
+    matchesReviewFilter(s, setlistReviewFilter),
+  );
   const idsInSet = performanceSongIds(currentItems());
 
   container.innerHTML = "";
@@ -629,6 +680,7 @@ export function renderSetlistAvailableSongs(): void {
         ${song.artist ? html`<div class="row-sub" title="${song.artist}">${song.artist}</div>` : ""}
       </div>
       <div class="row-actions">
+        ${songReviewBadgeChip(song)}
         ${songTimingErrorChip(song)}
         ${bpmBadgeHtml(song)}
         ${isAdded ? html`<span class="row-status">${icon("check")} ${addedCount > 1 ? `${addedCount} פעמים` : "ברשימה"}</span>` : ""}
@@ -757,6 +809,26 @@ export function renderSetlistQueue(): void {
     $("perf-slide-duration-stat").title = `זמן שקופיות: ${formatClock(slideTotalSec)}`;
   }
 
+  const unapprovedInQueue = selectedSongs.filter(isSongUnapproved);
+  const uniqueUnapproved = new Map(unapprovedInQueue.map((s) => [s.id, s]));
+  const warnBanner = $("perf-unapproved-warning");
+  if (uniqueUnapproved.size > 0) {
+    const attentionCount = [...uniqueUnapproved.values()].filter((s) => s.ai_review_status === "needs_attention").length;
+    const msg =
+      uniqueUnapproved.size === 1
+        ? `שיר אחד ברשימה הוכן ע"י AI ועדיין לא אושר באולפן`
+        : `${uniqueUnapproved.size} שירים ברשימה הוכנו ע"י AI ועדיין לא אושרו באולפן`;
+    const sub = attentionCount > 0 ? ` (${attentionCount} דורש טיפול ידני)` : "";
+    warnBanner.hidden = false;
+    setHtml(
+      warnBanner,
+      html`${icon("alert")}<span><strong>שימו לב:</strong> ${msg}${sub}. אפשר להמשיך לערוך ולייצא, ומומלץ לאשר אותם באולפן לפני ההופעה.</span>`,
+    );
+  } else {
+    warnBanner.hidden = true;
+    setHtml(warnBanner, html``);
+  }
+
   if (items.length === 0) {
     setHtml(container, html`<div class="list-empty">הרשימה ריקה. גרור או הוסף שירים ושקופיות מותאמות מהפאנל משמאל.</div>`);
     return;
@@ -824,6 +896,7 @@ export function renderSetlistQueue(): void {
           <div class="row-hida-cell">${buildHidaSelectHtml(song, it, perfLevel)}</div>
           <span class="time-display" dir="ltr">${formatTime(song.duration || 0).split(".")[0]}</span>
           <div class="row-actions">
+            ${songReviewBadgeChip(song)}
             ${songTimingErrorChip(song)}
             ${bpmBadgeHtml(song)}
             <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost btn-edit-song" title="${isVideoSong(song) ? "ערוך פרטים וחידות באולפן" : "ערוך שיר באולפן"}" aria-label="ערוך את השיר ${song.title}">${icon("edit")}</button>
@@ -1063,7 +1136,7 @@ async function exportPerformancePptx(): Promise<void> {
 }
 
 async function exportPerformanceVideo(): Promise<void> {
-  const options = await askVideoOptions(true);
+  const options = await askVideoOptions(true, currentSetlistSongs());
   if (!options) return;
   if (!(await performanceSavedForExport())) return;
   try {

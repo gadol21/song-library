@@ -19,9 +19,9 @@ use crate::log;
 use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
-    artist_search, audio, auto_timing, background, csv_import, gemini_background, gemini_lyrics,
-    jobs, karaoke_search, pitch, pptx, sample, slides, storage, telemetry, ui_settings, video,
-    vocals, youtube,
+    agent_sessions, artist_search, audio, auto_timing, background, csv_import, gemini_background,
+    gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides, song_agent, storage,
+    telemetry, ui_settings, video, vocal_queue, vocals, youtube,
 };
 
 /// The page and its styles
@@ -717,6 +717,7 @@ fn plan_audio(
 
 async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     if storage::delete_song(&id) {
+        agent_sessions::remove(&id);
         Ok(Json(json!({"status": "deleted", "id": id})))
     } else {
         Err(not_found("Song not found"))
@@ -1857,25 +1858,137 @@ async fn vocals_job(
         recording.samples.len() as f64 / (recording.rate as f64 * recording.channels as f64)
     });
     report("טוען את המודל (כחצי דקה)", None);
-    let id = job.to_string();
-    let instrumental = tokio::task::spawn_blocking(move || {
-        vocals::remove_vocals(&ready, &recording, &mut |done, total| {
+    let id_q = job.to_string();
+    let id_p = job.to_string();
+    let queued_res = vocal_queue::remove_vocals_queued(
+        ready,
+        recording,
+        move |queued| {
+            if queued {
+                jobs::update(&id_q, "ממתין בתור להסרת שירה...", None);
+            }
+        },
+        move |done, total| {
             jobs::update(
-                &id,
+                &id_p,
                 &format!("מסיר את השירה ({} מתוך {})", done, total),
-                Some(done as f64 / total as f64),
+                Some(done as f64 / total.max(1) as f64),
             )
-        })
-    })
+        },
+    )
     .await
-    .map_err(|e| ("inference", e.to_string(), duration_sec))?
     .map_err(|e| ("inference", e, duration_sec))?;
+    let instrumental = queued_res.output;
     report("שומר את גרסת הקריוקי", None);
     let mp3 = tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
         .await
         .map_err(|e| ("encode_mp3", e.to_string(), duration_sec))?
         .map_err(|e| ("encode_mp3", e, duration_sec))?;
     Ok((mp3, duration_sec))
+}
+
+// ---------------------------------------------------------------- AI song preparation agent
+
+async fn ai_prepare_song(multipart: Multipart) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["karaoke_file", "singer_file"]).await?;
+    let opt = |key: &str| {
+        let s = form.text(key);
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let title = opt("title").ok_or_else(|| unprocessable("נדרש שם שיר."))?;
+    let artist = opt("artist").ok_or_else(|| unprocessable("נדרש שם אמן."))?;
+    let audio_mode = opt("audio_mode")
+        .filter(|s| matches!(s.as_str(), "singer_only" | "two_versions"))
+        .unwrap_or_else(|| "singer_only".into());
+    let karaoke_url = opt("karaoke_url");
+    let singer_url = opt("singer_url");
+    let lyrics = opt("lyrics");
+    let guidance = opt("guidance");
+    let karaoke_file = form.audio("karaoke_file");
+    let singer_file = form.audio("singer_file");
+
+    let job_id = song_agent::start_prepare_song(song_agent::PrepareSongRequest {
+        title,
+        artist,
+        audio_mode,
+        karaoke_file,
+        karaoke_url,
+        singer_file,
+        singer_url,
+        lyrics,
+        guidance,
+        batch_id: None,
+    });
+    Ok(Json(json!({"job_id": job_id})))
+}
+
+async fn ai_retry_song(
+    UrlPath(id): UrlPath<String>,
+    multipart: Multipart,
+) -> ApiResult<Json<Value>> {
+    let mut form = read_form(multipart, &["karaoke_file", "singer_file"]).await?;
+    let opt = |key: &str| {
+        let s = form.text(key);
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    };
+    let guidance = opt("guidance");
+    let karaoke_url = opt("karaoke_url");
+    let singer_url = opt("singer_url");
+    let karaoke_file = form.audio("karaoke_file");
+    let singer_file = form.audio("singer_file");
+
+    let job_id = song_agent::start_retry_song(song_agent::RetrySongRequest {
+        song_id: id,
+        guidance,
+        karaoke_file,
+        karaoke_url,
+        singer_file,
+        singer_url,
+    })
+    .map_err(not_found)?;
+    Ok(Json(json!({"job_id": job_id})))
+}
+
+async fn ai_prepare_active() -> Json<Value> {
+    Json(json!({"jobs": song_agent::active_jobs()}))
+}
+
+async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    if let Some(session) = agent_sessions::get(&id) {
+        return Ok(Json(session.to_client_json()));
+    }
+    let Some(song) = storage::get_song(&id) else {
+        return Err(not_found("Song not found"));
+    };
+    let Some(status) = song.ai_review_status.clone() else {
+        return Err(not_found("No active review session"));
+    };
+    Ok(Json(json!({
+        "song_id": id,
+        "last_run_id": Value::Null,
+        "round_number": 1,
+        "has_history": false,
+        "review_status": status,
+        "summary_he": song.ai_review_summary.unwrap_or_default(),
+        "issues_he": [],
+        "suggested_user_actions_he": [],
+        "notes_for_reviewer_he": [],
+        "initial_lyrics": Value::Null,
+        "latest_lyrics": Value::Null,
+        "action_log": [],
+        "tried_videos": [],
+        "cost": Value::Null,
+    })))
+}
+
+async fn approve_song_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    let song = storage::approve_song_review(&id)
+        .map_err(|e| internal(e.to_string()))?
+        .ok_or_else(|| not_found("Song not found"))?;
+    agent_sessions::remove(&id);
+    Ok(Json(json!({"song": song.to_value()})))
 }
 
 async fn job_status(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -2926,10 +3039,15 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/slides/{id}/video", get(slide_video))
         .route("/api/slides/{id}/thumbnail", get(slide_thumbnail))
         .route("/api/songs/{id}/transcript", get(song_transcript))
+        .route("/api/songs/{id}/agent-session", get(song_agent_session))
+        .route("/api/songs/{id}/approve-review", post(approve_song_review))
         .route(
             "/api/songs/{id}/forced-alignment-review",
             get(song_forced_alignment_review),
         )
+        .route("/api/ai/prepare-song", post(ai_prepare_song))
+        .route("/api/ai/prepare-song/active", get(ai_prepare_active))
+        .route("/api/ai/prepare-song/{id}/retry", post(ai_retry_song))
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/audio/pitch-shift", post(audio_pitch_shift))

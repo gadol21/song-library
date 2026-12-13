@@ -1,7 +1,8 @@
 import { sendJson, sleep } from "./api.ts";
 import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
-import { collectPptxWarnings } from "./song-readiness.ts";
+import { collectPptxWarnings, collectUnapprovedWarnings } from "./song-readiness.ts";
+import type { PptxSongWarning } from "./song-readiness.ts";
 import { app } from "./state.ts";
 import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
@@ -83,9 +84,7 @@ function askInDialog<T>(
   });
 }
 
-function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
-  const box = $("pptx-export-warning");
-  const warnings = collectPptxWarnings(songs, wordAnimation);
+function renderExportWarnings(box: HTMLElement, warnings: PptxSongWarning[], singleSong: boolean): void {
   if (warnings.length === 0) {
     box.hidden = true;
     box.innerHTML = "";
@@ -93,7 +92,7 @@ function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
   }
   const hasError = warnings.some((w) => w.severity === "error");
   box.className = `pptx-warning-box ${hasError ? "is-error" : "is-warning"}`;
-  if (songs.length === 1 && warnings.length === 1) {
+  if (singleSong && warnings.length === 1) {
     const w = warnings[0]!;
     setHtml(
       box,
@@ -103,7 +102,7 @@ function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
       `,
     );
   } else {
-    const heading = warnings.length === 1 ? "בשיר אחד בהופעה המילים לא ייצבעו כרגיל:" : `ב-${warnings.length} שירים בהופעה המילים לא ייצבעו כרגיל:`;
+    const heading = warnings.length === 1 ? "שימו לב לשיר אחד לפני הייצוא:" : `שימו לב ל-${warnings.length} שירים לפני הייצוא:`;
     setHtml(
       box,
       html`
@@ -115,6 +114,10 @@ function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
     );
   }
   box.hidden = false;
+}
+
+function renderPptxWarnings(songs: Song[], wordAnimation: boolean): void {
+  renderExportWarnings($("pptx-export-warning"), collectPptxWarnings(songs, wordAnimation), songs.length === 1);
 }
 
 // Ask how the PowerPoint should behave. Resolves to the options, or to null if the user cancels.
@@ -166,7 +169,7 @@ const SLIDE_SEC_MAX = 300;
 
 // Ask how the video should be built. Resolves to { frame_rate, ... }, or to null if the user
 // cancels. The last choice is remembered.
-export function askVideoOptions(includeSlideDurations = false): Promise<VideoOptions | null> {
+export function askVideoOptions(includeSlideDurations = false, songs: Song[] = []): Promise<VideoOptions | null> {
   const fpsInput = $("video-fps");
   const saved = app.uiSettings.video_export;
   const savedFps = saved?.fps;
@@ -180,6 +183,8 @@ export function askVideoOptions(includeSlideDurations = false): Promise<VideoOpt
   qInput.value = String(saved?.hida_question_sec ?? HIDA_Q_DEFAULT_SEC);
   aInput.value = String(saved?.hida_answer_sec ?? HIDA_A_DEFAULT_SEC);
   cInput.value = String(saved?.custom_slide_sec ?? CUSTOM_SLIDE_DEFAULT_SEC);
+
+  renderExportWarnings($("video-export-warning"), collectUnapprovedWarnings(songs), songs.length === 1);
 
   return askInDialog($("video-options-modal"), $("video-options-confirm"), $("video-options-cancel"), fpsInput, () => {
     const fps = Number(fpsInput.value);
@@ -260,7 +265,10 @@ export async function postVideoExport(payload: Record<string, unknown>, label: s
 
 // options: what askVideoOptions resolved to; asked for here when the caller has not already done so
 export async function exportSongVideo(songId: string, options?: VideoOptions | null): Promise<void> {
-  if (options === undefined) options = await askVideoOptions();
+  if (options === undefined) {
+    const song = app.songs.find((s) => s.id === songId);
+    options = await askVideoOptions(false, song ? [song] : []);
+  }
   if (!options) return;
   try {
     const data = await postVideoExport({ song_id: songId, frame_rate: options.frame_rate }, "מרנדר סרטון קריוקי");

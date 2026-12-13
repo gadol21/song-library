@@ -576,13 +576,69 @@ pub fn response_text(response: &Value) -> Option<String> {
     any.then_some(text)
 }
 
+/// A function call requested by Gemini in a model turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionCall {
+    pub name: String,
+    pub args: Value,
+    pub id: Option<String>,
+    pub thought_signature: Option<String>,
+}
+
+/// Extract all `functionCall` parts from the first candidate (preserving optional `id` and `thoughtSignature`).
+pub fn response_function_calls(response: &Value) -> Vec<FunctionCall> {
+    let Some(parts) = response
+        .get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for p in parts {
+        let Some(fc) = p.get("functionCall") else {
+            continue;
+        };
+        let Some(name) = fc.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+        let id = fc.get("id").and_then(Value::as_str).map(String::from);
+        let thought_signature = p
+            .get("thoughtSignature")
+            .and_then(Value::as_str)
+            .map(String::from);
+        out.push(FunctionCall {
+            name: name.to_string(),
+            args,
+            id,
+            thought_signature,
+        });
+    }
+    out
+}
+
+/// Return the raw `candidates[0].content` turn (ensuring `"role": "model"`), preserving `thoughtSignature` and all
+/// parts required by Gemini 3.x multi-turn function calling.
+pub fn response_model_content(response: &Value) -> Option<Value> {
+    let mut content = response.get("candidates")?.get(0)?.get("content")?.clone();
+    if let Some(obj) = content.as_object_mut() {
+        obj.entry("role".to_string())
+            .or_insert_with(|| json!("model"));
+    }
+    Some(content)
+}
+
 /// A request's contents as the SDK built them from a list of strings and uploaded files: one user turn.
 pub enum Part<'a> {
     Text(String),
     File(&'a UploadedFile),
 }
 
-pub fn user_contents(parts: &[Part]) -> Value {
+/// Build a single `user` turn object (`{"role": "user", "parts": [...]}`).
+pub fn user_turn(parts: &[Part]) -> Value {
     let parts: Vec<Value> = parts
         .iter()
         .map(|p| match p {
@@ -590,7 +646,63 @@ pub fn user_contents(parts: &[Part]) -> Value {
             Part::File(f) => json!({"fileData": {"file_uri": f.uri, "mime_type": f.mime_type}}),
         })
         .collect();
-    json!([{"parts": parts, "role": "user"}])
+    json!({"parts": parts, "role": "user"})
+}
+
+pub fn user_contents(parts: &[Part]) -> Value {
+    json!([user_turn(parts)])
+}
+
+/// Build a `user` turn carrying one or more `functionResponse` parts (plus optional extra parts such as newly
+/// uploaded audio files returned after a tool swaps or trims audio).
+pub fn function_response_turn(
+    responses: &[(&str, Value, Option<&str>)],
+    extra_parts: &[Part],
+) -> Value {
+    let mut parts: Vec<Value> = responses
+        .iter()
+        .map(|(name, response, id)| {
+            let mut fr = Map::new();
+            fr.insert("name".into(), json!(name));
+            fr.insert("response".into(), response.clone());
+            if let Some(call_id) = id {
+                fr.insert("id".into(), json!(call_id));
+            }
+            json!({"functionResponse": Value::Object(fr)})
+        })
+        .collect();
+    for p in extra_parts {
+        match p {
+            Part::Text(t) => parts.push(json!({"text": t})),
+            Part::File(f) => parts.push(json!({
+                "fileData": {"file_uri": f.uri, "mime_type": f.mime_type}
+            })),
+        }
+    }
+    json!({"parts": parts, "role": "user"})
+}
+
+/// Replace ephemeral `fileData` parts inside stored conversation turns with lightweight text markers once a run
+/// finishes and deletes its uploaded files from the Gemini File API, so subsequent conversational retry rounds never
+/// reference expired/deleted file URIs.
+pub fn strip_file_data_from_turns(turns: &mut [Value]) {
+    for turn in turns.iter_mut() {
+        let Some(parts) = turn.get_mut("parts").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for part in parts.iter_mut() {
+            if let Some(fd) = part.get("fileData") {
+                let mime = fd
+                    .get("mime_type")
+                    .or_else(|| fd.get("mimeType"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("audio");
+                *part = json!({
+                    "text": format!("[Earlier {} attachment removed after run ended; current audio is attached below if needed]", mime)
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -615,5 +727,73 @@ mod tests {
             "12 שעות ו-7 דקות"
         );
         assert_eq!(retry_hint("Please retry in 28.7s."), "");
+    }
+
+    #[test]
+    fn extracts_function_calls_and_preserves_thought_signature() {
+        let resp = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        {"text": "thinking...", "thought": true},
+                        {
+                            "functionCall": {
+                                "id": "call_1",
+                                "name": "trim_audio",
+                                "args": {"target": "singer", "from_seconds": 18.5}
+                            },
+                            "thoughtSignature": "sig_abc123"
+                        }
+                    ]
+                }
+            }]
+        });
+        let calls = response_function_calls(&resp);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "trim_audio");
+        assert_eq!(calls[0].id.as_deref(), Some("call_1"));
+        assert_eq!(calls[0].thought_signature.as_deref(), Some("sig_abc123"));
+        assert_eq!(calls[0].args["from_seconds"], json!(18.5));
+
+        let model_turn = response_model_content(&resp).unwrap();
+        assert_eq!(model_turn["role"], json!("model"));
+        assert_eq!(
+            model_turn["parts"][1]["thoughtSignature"],
+            json!("sig_abc123")
+        );
+    }
+
+    #[test]
+    fn function_response_and_file_stripping_work() {
+        let f = UploadedFile {
+            name: "files/1".into(),
+            uri: "https://mock/files/1".into(),
+            mime_type: "audio/mpeg".into(),
+            state: Some("ACTIVE".into()),
+        };
+        let mut turns = vec![
+            user_turn(&[Part::File(&f), Part::Text("inspect".into())]),
+            function_response_turn(
+                &[("switch_video", json!({"ok": true}), Some("call_2"))],
+                &[Part::File(&f)],
+            ),
+        ];
+        assert_eq!(
+            turns[1]["parts"][0]["functionResponse"]["id"],
+            json!("call_2")
+        );
+        assert_eq!(
+            turns[1]["parts"][1]["fileData"]["file_uri"],
+            json!("https://mock/files/1")
+        );
+
+        strip_file_data_from_turns(&mut turns);
+        assert!(turns[0]["parts"][0].get("fileData").is_none());
+        assert!(turns[0]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("audio/mpeg"));
+        assert!(turns[1]["parts"][1].get("fileData").is_none());
     }
 }
