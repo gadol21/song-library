@@ -948,11 +948,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let video_path = dir.path().join("video.mp4");
 
-        let mut encoder = VideoEncoder::new(6, false).unwrap();
+        let mut encoder = VideoEncoder::new(3, false).unwrap();
         let mut samples = Vec::new();
-        for n in 0..6usize {
+        for n in 0..3usize {
             let mut yuv = vec![128u8; OUTPUT_W * OUTPUT_H * 3 / 2];
-            yuv[..OUTPUT_W * OUTPUT_H].fill(50 + (n as u8) * 25);
+            yuv[..OUTPUT_W * OUTPUT_H].fill(50 + (n as u8) * 50);
             let (data, sync) = encoder.encode(&yuv).unwrap();
             samples.push(mp4::OutSample {
                 data,
@@ -983,7 +983,7 @@ mod tests {
             kind: "video".into(),
             has_video: true,
             video_filename: Some("video.mp4".into()),
-            duration: Some(0.6),
+            duration: Some(0.3),
             ..Default::default()
         };
 

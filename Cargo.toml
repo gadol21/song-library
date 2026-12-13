@@ -50,6 +50,15 @@ wry = "0.57"
 tao = "0.37"
 rfd = { version = "0.17", default-features = false }
 
+[profile.dev]
+# Line tables keep file:line panic backtraces while cutting LLVM codegen and PDB/link time.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Optimize dependencies (rustfft, png, flate2, tiny-skia, ...) once and cache them; keeps crate rebuilds fast.
+opt-level = 2
+debug = 0
+
 [profile.release]
 opt-level = 3
 lto = "fat"
