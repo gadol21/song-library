@@ -815,11 +815,7 @@ pub fn save_song(
     song.pitch_semitones = (clamped_pitch != 0).then_some(clamped_pitch);
 
     // An imported karaoke video turned into a regular song: the video and its mark go
-    if song
-        .extra
-        .remove("convert_from_video")
-        .is_some_and(|v| py::truthy(Some(&v)))
-    {
+    if song.convert_from_video.take().unwrap_or(false) {
         song.source = None;
         for old in video_files(&folder) {
             let _ = std::fs::remove_file(old);

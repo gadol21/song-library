@@ -1570,25 +1570,15 @@ pub async fn run_retry_song(
 
     let verses: Vec<String> = song.verses.iter().filter_map(|v| v.text.clone()).collect();
 
-    let song_audio_mode = song
-        .extra
-        .get("audio_mode")
-        .and_then(Value::as_str)
-        .map(String::from)
-        .unwrap_or_else(|| {
-            if song
-                .extra
-                .get("karaoke_from_singer")
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                "singer_only".into()
-            } else if song.has_audio() {
-                "two_versions".into()
-            } else {
-                "singer_only".into()
-            }
-        });
+    let song_audio_mode = song.audio_mode().map(String::from).unwrap_or_else(|| {
+        if song.karaoke_from_singer() {
+            "singer_only".into()
+        } else if song.has_audio() {
+            "two_versions".into()
+        } else {
+            "singer_only".into()
+        }
+    });
 
     let mut pinning = prev_session
         .as_ref()
@@ -1610,11 +1600,7 @@ pub async fn run_retry_song(
         }
         _ => (None, ".mp3".into()),
     };
-    let mut singer_url = song
-        .extra
-        .get("singer_youtube_url")
-        .and_then(Value::as_str)
-        .map(String::from);
+    let mut singer_url = song.singer_youtube_url.clone().filter(|s| !s.is_empty());
 
     let saved_singer_sha256 = singer_bytes.as_deref().map(auto_timing::sha256_bytes);
 
@@ -1629,12 +1615,7 @@ pub async fn run_retry_song(
         None => (None, ".mp3".into()),
     };
     let saved_karaoke_sha256 = karaoke_bytes.as_deref().map(auto_timing::sha256_bytes);
-    let mut karaoke_url = song.youtube_url.clone().or_else(|| {
-        song.extra
-            .get("youtube_url")
-            .and_then(Value::as_str)
-            .map(String::from)
-    });
+    let mut karaoke_url = song.youtube_url.clone().filter(|s| !s.is_empty());
 
     let mut audio_mode = song_audio_mode;
     let mut manual_overrides: Vec<String> = Vec::new();
@@ -3392,24 +3373,18 @@ fn save_working_song(
 
     song.ai_review_status = Some(review_status.to_string());
     song.ai_review_summary = Some(summary_he.to_string());
-    song.extra
-        .insert("audio_mode".into(), json!(run.audio_mode));
-    if run.audio_mode == "singer_only" {
-        song.extra.insert("karaoke_from_singer".into(), json!(true));
-    } else {
-        song.extra.remove("karaoke_from_singer");
-    }
+    song.audio_mode = Some(run.audio_mode.clone());
+    song.karaoke_from_singer = (run.audio_mode == "singer_only").then_some(true);
     song.youtube_url = run
         .karaoke_url
         .as_deref()
         .filter(|s| !s.is_empty())
         .map(String::from);
-    song.extra.remove("youtube_url");
-    if let Some(u) = run.singer_url.as_deref().filter(|s| !s.is_empty()) {
-        song.extra.insert("singer_youtube_url".into(), json!(u));
-    } else {
-        song.extra.remove("singer_youtube_url");
-    }
+    song.singer_youtube_url = run
+        .singer_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     if bg_bytes.is_some()
         || !song
             .text_color
@@ -3420,8 +3395,7 @@ fn save_working_song(
     }
     if bg_bytes.is_some() {
         song.theme = Some("ai".into());
-        song.extra
-            .insert("background_text_color".into(), json!(run.text_color));
+        song.background_text_color = Some(run.text_color.clone());
     }
 
     if let Some(dur) = run.karaoke_duration().or_else(|| run.singer_duration()) {
@@ -3931,9 +3905,10 @@ mod tests {
             "expected dark text_color luminance for {chosen_text_color}, got {lum}"
         );
         assert_eq!(
-            saved.extra.get("background_text_color"),
-            Some(&json!(chosen_text_color))
+            saved.background_text_color.as_deref(),
+            Some(chosen_text_color.as_str())
         );
+        assert!(saved.extra.is_empty());
         // Verify the dark color was chosen BEFORE generating the background and included in the Gemini image prompt
         {
             let bg_reqs = state.background_requests.lock().unwrap();
@@ -3989,9 +3964,10 @@ mod tests {
             Some(chosen_text_color.as_str())
         );
         assert_eq!(
-            saved_after_retry.extra.get("background_text_color"),
-            Some(&json!(chosen_text_color))
+            saved_after_retry.background_text_color.as_deref(),
+            Some(chosen_text_color.as_str())
         );
+        assert!(saved_after_retry.extra.is_empty());
         assert_eq!(
             saved_after_retry.youtube_url.as_deref(),
             Some("https://www.youtube.com/watch?v=kar12345678")
