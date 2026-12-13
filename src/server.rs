@@ -258,27 +258,13 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
     let did_cut = request.cut_from > 0.0 || request.cut_to.is_some();
     let cut_from = request.cut_from;
     let cut_to = request.cut_to;
-    let is_convert = data
-        .get("convert_from_video")
-        .is_some_and(|v| py::truthy(Some(v)));
-    let req_song_id = data
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let req_title = data
-        .get("title")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let req_artist = data
-        .get("artist")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+    let mut song = Song::from_dict(data);
+    let is_convert = song.convert_from_video.unwrap_or(false);
+    let req_song_id = (!song.id.is_empty()).then(|| song.id.clone());
+    let req_title = song.title.clone().filter(|s| !s.is_empty());
+    let req_artist = song.artist.clone().filter(|s| !s.is_empty());
 
     let res = tokio::task::spawn_blocking(move || -> std::io::Result<(Song, bool)> {
-        let mut song = Song::from_dict(data);
         let existing_before = if !song.id.is_empty() {
             storage::get_song(&song.id)
         } else {
@@ -505,9 +491,6 @@ fn trim_song_audio(
     audio::trim_to_mp3(&path, from, to, 192).map_err(|e| format!("חיתוך השיר נכשל: {}", e))
 }
 
-/// The song's field that says how many seconds the saved karaoke audio lost at its start compared with the full-length one
-const AUDIO_TRIM_START: &str = "audio_trim_start";
-
 /// Applies the cuts the studio asked for to the karaoke audio (and what depends on it: the verse times, a recording of the
 /// singer), keeping the full-length audio beside a cut one.
 fn plan_audio(
@@ -523,8 +506,7 @@ fn plan_audio(
     let previous_start = id
         .as_deref()
         .and_then(storage::get_song)
-        .and_then(|s| s.extra.get(AUDIO_TRIM_START).and_then(Value::as_f64))
-        .filter(|v| *v > 0.0)
+        .map(|s| s.audio_trim_start())
         .unwrap_or(0.0);
     let mut full = FullAudio::Keep;
     let mut start = if uploaded { 0.0 } else { previous_start };
@@ -572,15 +554,7 @@ fn plan_audio(
                     // When the singer recording shares the karaoke timeline (recorded in the studio, or karaoke was
                     // derived from it in singer-only mode), cut the singer the exact same way so transcription and
                     // forced alignment never run on the cut-off start or end.
-                    let recorded = song
-                        .extra
-                        .get("singer_recorded")
-                        .is_some_and(|v| py::truthy(Some(v)));
-                    let karaoke_from_singer = song
-                        .extra
-                        .get("karaoke_from_singer")
-                        .is_some_and(|v| py::truthy(Some(v)));
-                    if recorded || karaoke_from_singer {
+                    if song.shares_singer_timeline() {
                         let own = singer
                             .clone()
                             .filter(|(b, _)| !b.is_empty())
@@ -642,12 +616,7 @@ fn plan_audio(
         }
     }
 
-    if start > 0.0 {
-        song.extra
-            .insert(AUDIO_TRIM_START.into(), Value::from(py::round_to(start, 3)));
-    } else {
-        song.extra.remove(AUDIO_TRIM_START);
-    }
+    song.audio_trim_start = (start > 0.0).then(|| py::round_to(start, 3));
     Ok(AudioPlan {
         full,
         had_full: existing_full.is_some(),
@@ -1873,32 +1842,21 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
     });
     let singer_youtube_url = opt_field(&form, "singer_youtube_url").or_else(|| {
         song.as_ref()
-            .and_then(|s| s.extra.get("singer_youtube_url"))
-            .and_then(Value::as_str)
+            .and_then(|s| s.singer_youtube_url.clone())
             .filter(|s| !s.is_empty())
-            .map(String::from)
     });
-    let audio_mode = opt_field(&form, "audio_mode").or_else(|| {
-        song.as_ref()
-            .and_then(|s| s.extra.get("audio_mode"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-    });
+    let audio_mode = opt_field(&form, "audio_mode")
+        .or_else(|| song.as_ref().and_then(|s| s.audio_mode().map(String::from)));
     let karaoke_from_singer = form.text("karaoke_from_singer") == "1";
     let same_timeline = form.text("same_timeline") == "1";
     let from_singer = karaoke_from_singer || same_timeline;
     let singer_recorded = form.text("singer_recorded") == "1"
         || same_timeline
-        || song.as_ref().is_some_and(|s| {
-            s.extra
-                .get("singer_recorded")
-                .is_some_and(|v| py::truthy(Some(v)))
-        });
+        || song.as_ref().is_some_and(Song::singer_recorded);
     let audio_trim_start = song
         .as_ref()
-        .and_then(|s| s.extra.get(AUDIO_TRIM_START))
-        .and_then(Value::as_f64);
+        .and_then(|s| s.audio_trim_start)
+        .filter(|v| v.is_finite());
 
     let number =
         |form: &Form, key: &str| form.text(key).parse::<f64>().ok().filter(|v| v.is_finite());
@@ -2020,21 +1978,9 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         .or_else(|| {
             let s = song.as_ref()?;
             let value = storage::read_transcript(&s.id)?;
-            let shared_timeline = s
-                .extra
-                .get("singer_recorded")
-                .is_some_and(|v| py::truthy(Some(v)))
-                || s.extra
-                    .get("karaoke_from_singer")
-                    .is_some_and(|v| py::truthy(Some(v)));
+            let shared_timeline = s.shares_singer_timeline();
             let trimmed_recording = shared_timeline
-                && (s
-                    .extra
-                    .get(AUDIO_TRIM_START)
-                    .and_then(Value::as_f64)
-                    .unwrap_or(0.0)
-                    > 0.0
-                    || s.has_full_audio.unwrap_or(false));
+                && (s.audio_trim_start() > 0.0 || s.has_full_audio.unwrap_or(false));
             let allow_legacy_match = !singer_was_uploaded
                 && !trimmed_recording
                 && file_mtime_not_newer(&singer, &storage::transcript_path(&s.id));
@@ -2160,8 +2106,7 @@ async fn ai_audit_lyrics(multipart: Multipart) -> ApiResult<Json<Value>> {
         Some(singer_url_field.as_str())
     } else {
         song.as_ref()
-            .and_then(|s| s.extra.get("singer_youtube_url"))
-            .and_then(Value::as_str)
+            .and_then(|s| s.singer_youtube_url.as_deref())
             .filter(|s| !s.is_empty())
     };
     let meta = auto_timing::SongMeta {
@@ -3038,8 +2983,10 @@ mod tests {
 
     #[test]
     fn plan_audio_cuts_singer_directly_when_no_karaoke_exists_yet() {
-        let mut song = Song::from_dict(serde_json::Map::new());
-        song.extra.insert("audio_mode".into(), json!("singer_only"));
+        let mut song = Song {
+            audio_mode: Some("singer_only".into()),
+            ..Default::default()
+        };
         let mut audio: Option<AudioFile> = None;
         let mut singer: Option<AudioFile> = Some(test_wav(12.0));
         let req = AudioRequest {
@@ -3058,13 +3005,17 @@ mod tests {
         let dur = mp3_duration(cut_singer);
         assert!((dur - 7.0).abs() < 0.25, "expected ~7s, got {}", dur);
         assert_eq!(song.duration, Some(7.0));
+        assert_eq!(song.audio_trim_start, None);
+        assert!(song.extra.is_empty());
     }
 
     #[test]
     fn plan_audio_cuts_derived_karaoke_and_singer_together_for_start_and_end_cuts() {
-        let mut song = Song::from_dict(serde_json::Map::new());
-        song.extra.insert("audio_mode".into(), json!("singer_only"));
-        song.extra.insert("karaoke_from_singer".into(), json!(true));
+        let mut song = Song {
+            audio_mode: Some("singer_only".into()),
+            karaoke_from_singer: Some(true),
+            ..Default::default()
+        };
         let mut audio: Option<AudioFile> = Some(test_wav(12.0));
         let mut singer: Option<AudioFile> = Some(test_wav(12.0));
         let req = AudioRequest {
@@ -3076,6 +3027,8 @@ mod tests {
         };
         let plan = plan_audio(&mut song, &mut audio, &mut singer, &req).unwrap();
         assert!(plan.singer_cut);
+        assert_eq!(song.audio_trim_start, Some(3.0));
+        assert!(song.extra.is_empty());
         let k_dur = mp3_duration(audio.as_ref().unwrap());
         let s_dur = mp3_duration(singer.as_ref().unwrap());
         assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);
@@ -3084,10 +3037,11 @@ mod tests {
 
     #[test]
     fn plan_audio_cuts_recorded_singer_on_end_only_cut() {
-        let mut song = Song::from_dict(serde_json::Map::new());
-        song.extra
-            .insert("audio_mode".into(), json!("two_versions"));
-        song.extra.insert("singer_recorded".into(), json!(true));
+        let mut song = Song {
+            audio_mode: Some("two_versions".into()),
+            singer_recorded: Some(true),
+            ..Default::default()
+        };
         let mut audio: Option<AudioFile> = Some(test_wav(12.0));
         let mut singer: Option<AudioFile> = Some(test_wav(12.0));
         let req = AudioRequest {
@@ -3099,6 +3053,8 @@ mod tests {
         };
         let plan = plan_audio(&mut song, &mut audio, &mut singer, &req).unwrap();
         assert!(plan.singer_cut);
+        assert_eq!(song.audio_trim_start, None);
+        assert!(song.extra.is_empty());
         let k_dur = mp3_duration(audio.as_ref().unwrap());
         let s_dur = mp3_duration(singer.as_ref().unwrap());
         assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);

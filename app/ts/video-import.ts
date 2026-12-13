@@ -14,7 +14,7 @@ import { applyPitchNow, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { flushSongSave, resetStudio, setSongSaveStatus, updateStudioDeleteUi } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
-import type { JobStatus, Song } from "./types.ts";
+import type { JobStatus, Song, SongSavePayload } from "./types.ts";
 
 let importBusy = false;
 let importTimer: ReturnType<typeof setInterval> | undefined;
@@ -170,20 +170,18 @@ export async function editVideoSongDetails(song: Song): Promise<void> {
     showToast("נא להזין שם שיר", "error");
     return;
   }
+  const payload: SongSavePayload = {
+    id: song.id,
+    title: title.trim(),
+    artist: artist.trim(),
+    source: "video",
+    duration: song.duration,
+    youtube_url: song.youtube_url || undefined,
+    pitch_semitones: clampPitchSemitones(song.pitch_semitones) || undefined,
+    verses: [],
+  };
   const form = new FormData();
-  form.append(
-    "song_json",
-    JSON.stringify({
-      id: song.id,
-      title: title.trim(),
-      artist: artist.trim(),
-      source: "video",
-      duration: song.duration,
-      youtube_url: song.youtube_url || undefined,
-      pitch_semitones: clampPitchSemitones(song.pitch_semitones) || undefined,
-      verses: [],
-    }),
-  );
+  form.append("song_json", JSON.stringify(payload));
   try {
     const res = await fetch("/api/songs", { method: "POST", body: form });
     if (!res.ok) throw new Error();

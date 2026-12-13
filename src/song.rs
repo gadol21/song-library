@@ -1,9 +1,9 @@
 //! A song as it is stored in song.json and exchanged with the page.
 //!
-//! Songs used to be loose JSON objects, so the page could add a field and it would persist with no backend change. That
-//! still holds: whatever the types below do not name is kept in `extra` and written back as it came. What they do name is
-//! read as leniently as the loose objects were read (a value of the wrong type counts as missing, numbers may be written
-//! as text), because a library must open whatever an older version or the page wrote.
+//! Every field the app reads or writes is typed below. Unknown fields are kept in `extra` and written back untouched for
+//! backwards/forward compatibility (e.g. legacy `tags` or fields written by a newer version). Named fields are read
+//! leniently (a value of the wrong type counts as missing, numbers may be written as text), because a library must open
+//! whatever an older version or the page wrote.
 
 use std::path::PathBuf;
 
@@ -389,7 +389,7 @@ impl Verse {
     }
 }
 
-/// A song. Everything not named here is in `extra` and goes back to the file untouched.
+/// A song. Unknown fields are kept in `extra` for backwards/forward compatibility and written back untouched.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Song {
     #[serde(
@@ -433,12 +433,49 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub source: Option<String>,
+    /// Transient flag sent by the studio when converting an imported karaoke video into a regular song; never persisted.
+    #[serde(default, deserialize_with = "lenient::boolean", skip_serializing)]
+    pub convert_from_video: Option<bool>,
     #[serde(
         default,
         deserialize_with = "lenient::string",
         skip_serializing_if = "Option::is_none"
     )]
     pub youtube_url: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub singer_youtube_url: Option<String>,
+    /// How the song's audio tracks are managed: `"singer_only"` or `"two_versions"`
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_mode: Option<String>,
+    /// True when the karaoke audio was created by vocal removal from the singer track (shared timeline)
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub karaoke_from_singer: Option<bool>,
+    /// True when the singer version was recorded while the karaoke version played (shared timeline)
+    #[serde(
+        default,
+        deserialize_with = "lenient::boolean",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub singer_recorded: Option<bool>,
+    /// Seconds the saved karaoke audio lost at its start compared with the full-length one
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub audio_trim_start: Option<f64>,
 
     // How the song looks: `blank`, `aurora`, `spotlight` or `ai`, and its colors (#rrggbb; a missing or invalid one is the
     // show's)
@@ -448,6 +485,13 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub theme: Option<String>,
+    /// Optional custom prompt used when generating an AI background image
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub theme_prompt: Option<String>,
     #[serde(
         default,
         deserialize_with = "lenient::string",
@@ -497,6 +541,13 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub stage_brightness: Option<f64>,
+    /// Text color (#rrggbb) the stored AI background image was generated for, so the studio can warn if text_color changes
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub background_text_color: Option<String>,
 
     #[serde(
         default,
@@ -633,6 +684,30 @@ impl Song {
 
     pub fn has_video(&self) -> bool {
         self.has_video.unwrap_or(false)
+    }
+
+    pub fn audio_mode(&self) -> Option<&str> {
+        self.audio_mode.as_deref().filter(|s| !s.is_empty())
+    }
+
+    pub fn karaoke_from_singer(&self) -> bool {
+        self.karaoke_from_singer.unwrap_or(false)
+    }
+
+    pub fn singer_recorded(&self) -> bool {
+        self.singer_recorded.unwrap_or(false)
+    }
+
+    /// True when the singer and karaoke tracks share one timeline (recorded over the karaoke or derived from the singer)
+    pub fn shares_singer_timeline(&self) -> bool {
+        self.singer_recorded() || self.karaoke_from_singer()
+    }
+
+    /// Seconds the saved karaoke audio lost at its start compared with the full-length one (`0.0` when untrimmed)
+    pub fn audio_trim_start(&self) -> f64 {
+        self.audio_trim_start
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0)
     }
 
     /// Karaoke key shift in semitones (`-6..=6`), `0` when original pitch
@@ -830,11 +905,16 @@ mod tests {
         let input = json!({
             "id": "a", "title": "T", "verses": [{"id": 1, "text": "x", "start_time": 1.5, "mood": "sad",
                 "lines": [{"text": "x", "words": [{"text": "x", "start_time": 1.5, "end_time": 2, "color": "red"}], "note": 1}]}],
-            "tags": ["Classics"], "karaoke_from_singer": true, "future_field": {"nested": [1, 2]}
+            "tags": ["Classics"], "future_field": {"nested": [1, 2]}
         });
-        let back = song(input.clone()).to_value();
+        let parsed = song(input.clone());
+        assert_eq!(parsed.extra.get("tags"), Some(&input["tags"]));
+        assert_eq!(
+            parsed.extra.get("future_field"),
+            Some(&input["future_field"])
+        );
+        let back = parsed.to_value();
         assert_eq!(back["tags"], input["tags"]);
-        assert_eq!(back["karaoke_from_singer"], json!(true));
         assert_eq!(back["future_field"], input["future_field"]);
         assert_eq!(back["verses"][0]["mood"], json!("sad"));
         assert_eq!(back["verses"][0]["lines"][0]["note"], json!(1));
@@ -843,6 +923,80 @@ mod tests {
             json!("red")
         );
         assert_eq!(back["verses"][0]["id"], json!(1));
+    }
+
+    #[test]
+    fn supported_song_fields_are_typed_and_not_stored_in_extra() {
+        let input = json!({
+            "id": "demo",
+            "title": "Demo",
+            "audio_mode": "singer_only",
+            "karaoke_from_singer": true,
+            "singer_recorded": false,
+            "singer_youtube_url": "https://www.youtube.com/watch?v=abc12345678",
+            "background_text_color": "#112233",
+            "theme_prompt": "warm sunset over sea",
+            "audio_trim_start": 4.25,
+            "convert_from_video": true
+        });
+        let s = song(input);
+        assert!(
+            s.extra.is_empty(),
+            "supported fields should not spill into extra: {:?}",
+            s.extra
+        );
+        assert_eq!(s.audio_mode(), Some("singer_only"));
+        assert_eq!(s.karaoke_from_singer, Some(true));
+        assert!(s.karaoke_from_singer());
+        assert_eq!(s.singer_recorded, Some(false));
+        assert!(!s.singer_recorded());
+        assert!(s.shares_singer_timeline());
+        assert_eq!(
+            s.singer_youtube_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=abc12345678")
+        );
+        assert_eq!(s.background_text_color.as_deref(), Some("#112233"));
+        assert_eq!(s.theme_prompt.as_deref(), Some("warm sunset over sea"));
+        assert_eq!(s.audio_trim_start, Some(4.25));
+        assert_eq!(s.audio_trim_start(), 4.25);
+        assert_eq!(s.convert_from_video, Some(true));
+
+        let back = s.to_value();
+        assert_eq!(back["audio_mode"], json!("singer_only"));
+        assert_eq!(back["karaoke_from_singer"], json!(true));
+        assert_eq!(back["singer_recorded"], json!(false));
+        assert_eq!(
+            back["singer_youtube_url"],
+            json!("https://www.youtube.com/watch?v=abc12345678")
+        );
+        assert_eq!(back["background_text_color"], json!("#112233"));
+        assert_eq!(back["theme_prompt"], json!("warm sunset over sea"));
+        assert_eq!(back["audio_trim_start"], json!(4.25));
+        // Transient save flag is never serialized back into song.json or API responses
+        assert!(back.get("convert_from_video").is_none());
+
+        // Lenient deserialization drops wrong types without failing
+        let bad = song(json!({
+            "audio_mode": 42,
+            "karaoke_from_singer": "yes",
+            "singer_recorded": 1,
+            "singer_youtube_url": false,
+            "background_text_color": [1, 2],
+            "theme_prompt": null,
+            "audio_trim_start": "not-a-number",
+            "convert_from_video": "yes"
+        }));
+        assert!(bad.extra.is_empty());
+        assert_eq!(bad.audio_mode, None);
+        assert_eq!(bad.karaoke_from_singer, None);
+        assert_eq!(bad.singer_recorded, None);
+        assert!(!bad.shares_singer_timeline());
+        assert_eq!(bad.singer_youtube_url, None);
+        assert_eq!(bad.background_text_color, None);
+        assert_eq!(bad.theme_prompt, None);
+        assert_eq!(bad.audio_trim_start, None);
+        assert_eq!(bad.audio_trim_start(), 0.0);
+        assert_eq!(bad.convert_from_video, None);
     }
 
     #[test]
