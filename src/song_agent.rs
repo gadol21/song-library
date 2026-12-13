@@ -487,6 +487,7 @@ struct WorkingRun {
     song_id: Option<String>,
     title: String,
     artist: String,
+    text_color: String,
     guidance: Option<String>,
     pinning: PinningConfig,
     audio_mode: String,
@@ -1100,6 +1101,7 @@ pub async fn run_prepare_song(
         song_id: None,
         title: title.clone(),
         artist: artist.clone(),
+        text_color: crate::theme::random_dark_color(),
         guidance: req.guidance.clone().filter(|s| !s.trim().is_empty()),
         pinning: PinningConfig {
             karaoke_pinned,
@@ -1711,6 +1713,13 @@ pub async fn run_retry_song(
         .map(|s| s.initial_lyrics.clone())
         .unwrap_or_else(|| verses.join("\n\n"));
 
+    let text_color = song
+        .text_color
+        .as_deref()
+        .filter(|c| crate::theme::is_hex_color(c))
+        .map(str::to_lowercase)
+        .unwrap_or_else(crate::theme::random_dark_color);
+
     let mut run = WorkingRun {
         run_id: telemetry::new_attempt_id(),
         parent_run_id: prev_session.as_ref().map(|s| s.last_run_id.clone()),
@@ -1721,6 +1730,7 @@ pub async fn run_retry_song(
         song_id: Some(req.song_id.clone()),
         title: song.title().to_string(),
         artist: song.artist().to_string(),
+        text_color,
         guidance: req.guidance.clone().filter(|s| !s.trim().is_empty()),
         pinning,
         audio_mode: audio_mode.clone(),
@@ -3154,6 +3164,7 @@ async fn finish_after_loop(
             let jid = run.job_id.clone();
             let title_for_bg = run.title.clone();
             let artist_for_bg = run.artist.clone();
+            let text_color_for_bg = run.text_color.clone();
 
             let (vocals_res, bg_res) = tokio::join!(
                 async {
@@ -3174,7 +3185,7 @@ async fn finish_after_loop(
                             &artist_for_bg,
                             &lyrics_joined,
                             "",
-                            "#ffffff",
+                            &text_color_for_bg,
                             &mut incurred,
                         )
                         .await;
@@ -3381,10 +3392,18 @@ fn save_working_song(
     if let Some(u) = run.singer_url.as_deref().filter(|s| !s.is_empty()) {
         song.extra.insert("singer_youtube_url".into(), json!(u));
     }
+    if bg_bytes.is_some()
+        || !song
+            .text_color
+            .as_deref()
+            .is_some_and(crate::theme::is_hex_color)
+    {
+        song.text_color = Some(run.text_color.clone());
+    }
     if bg_bytes.is_some() {
         song.theme = Some("ai".into());
         song.extra
-            .insert("background_text_color".into(), json!("#ffffff"));
+            .insert("background_text_color".into(), json!(run.text_color));
         song.has_background = Some(true);
     }
 
@@ -3600,6 +3619,7 @@ mod tests {
             base: String,
             gemini_turn: Arc<AtomicUsize>,
             gemini_requests: Arc<Mutex<Vec<Value>>>,
+            background_requests: Arc<Mutex<Vec<Value>>>,
             deleted_files: Arc<AtomicUsize>,
             png_b64: String,
         }
@@ -3608,6 +3628,7 @@ mod tests {
             base: String::new(),
             gemini_turn: Arc::new(AtomicUsize::new(0)),
             gemini_requests: Arc::new(Mutex::new(Vec::new())),
+            background_requests: Arc::new(Mutex::new(Vec::new())),
             deleted_files: Arc::new(AtomicUsize::new(0)),
             png_b64: make_test_png_b64(),
         };
@@ -3657,6 +3678,8 @@ mod tests {
                      State(st): State<MockState>,
                      body: String| async move {
                         if model_action.contains("nano-banana") {
+                            let req: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                            st.background_requests.lock().unwrap().push(req);
                             return json!({
                                 "candidates": [{
                                     "finishReason": "STOP",
@@ -3819,11 +3842,43 @@ mod tests {
         assert_eq!(result["review_status"], json!("needs_review"));
         assert!(state.deleted_files.load(Ordering::SeqCst) >= 2);
 
-        // Verify saved song has review badge + AI background + ZERO agent session files in DATA_DIR
+        // Verify saved song has review badge + randomized dark text color + matching AI background + ZERO agent session files in DATA_DIR
         let saved = storage::get_song(&song_id).unwrap();
         assert_eq!(saved.ai_review_status.as_deref(), Some("needs_review"));
         assert_eq!(saved.verses[0].text.as_deref(), Some("Hello world again"));
         assert_eq!(saved.has_background, Some(true));
+        let chosen_text_color = saved
+            .text_color
+            .clone()
+            .expect("AI-prepared song should have a randomized dark text_color");
+        assert!(crate::theme::is_hex_color(&chosen_text_color));
+        assert_ne!(chosen_text_color.to_lowercase(), "#ffffff");
+        let (r, g, b) = crate::theme::hex_to_rgb(&chosen_text_color);
+        let lum = (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0;
+        assert!(
+            (0.03..=0.23).contains(&lum),
+            "expected dark text_color luminance for {chosen_text_color}, got {lum}"
+        );
+        assert_eq!(
+            saved.extra.get("background_text_color"),
+            Some(&json!(chosen_text_color))
+        );
+        // Verify the dark color was chosen BEFORE generating the background and included in the Gemini image prompt
+        {
+            let bg_reqs = state.background_requests.lock().unwrap();
+            assert_eq!(bg_reqs.len(), 1);
+            let bg_prompt = bg_reqs[0]["contents"][0]["parts"][0]["text"]
+                .as_str()
+                .expect("background prompt text");
+            assert!(
+                bg_prompt.contains(&chosen_text_color.to_uppercase()),
+                "background prompt should reference chosen text color {}, got:\n{}",
+                chosen_text_color.to_uppercase(),
+                bg_prompt
+            );
+            assert!(bg_prompt.contains("a dark color"));
+            assert!(bg_prompt.contains("light and soft"));
+        }
         let song_folder = crate::config::paths().songs.join(&song_id);
         let entries: Vec<String> = std::fs::read_dir(&song_folder)
             .unwrap()
@@ -3841,7 +3896,7 @@ mod tests {
         assert_eq!(session.latest_lyrics, "Hello world again");
         assert!(!session.conversation.is_empty());
 
-        // Conversational retry round 2: verify history is preserved and sent to Gemini
+        // Conversational retry round 2: verify history and text_color are preserved
         let retry_res = run_retry_song(
             "",
             RetrySongRequest {
@@ -3857,6 +3912,16 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(retry_res["review_status"], json!("needs_review"));
+        let saved_after_retry = storage::get_song(&song_id).unwrap();
+        assert_eq!(
+            saved_after_retry.text_color.as_deref(),
+            Some(chosen_text_color.as_str())
+        );
+        assert_eq!(
+            saved_after_retry.extra.get("background_text_color"),
+            Some(&json!(chosen_text_color))
+        );
+        assert_eq!(state.background_requests.lock().unwrap().len(), 1);
         let session2 = agent_sessions::get(&song_id).unwrap();
         assert_eq!(session2.round_number, 2);
         // The last Gemini request must contain earlier turns + the new user guidance

@@ -88,6 +88,69 @@ pub fn hex_to_rgb(color: &str) -> (u8, u8, u8) {
     (c(1), c(3), c(5))
 }
 
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    ((r + m) * 255.0, (g + m) * 255.0, (b + m) * 255.0)
+}
+
+fn next_unit_f64() -> f64 {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let now_nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut hasher = RandomState::new().build_hasher();
+    hasher.write_u128(now_nanos);
+    hasher.write_u64(seq);
+    hasher.write_u32(std::process::id());
+    ((hasher.finish() >> 11) as f64) / ((1u64 << 53) as f64)
+}
+
+/// Deterministic helper for [`random_dark_color`] taking a `[0, 1)` generator.
+/// Keep in sync with `randomDarkColor` in `app/ts/colors.ts`.
+pub fn random_dark_color_with(mut random: impl FnMut() -> f64) -> String {
+    let h = random().rem_euclid(1.0) * 360.0;
+    let s = 0.25 + random() * 0.55;
+    let l = 0.12 + random() * 0.14;
+    let (mut r, mut g, mut b) = hsl_to_rgb(h, s, l);
+    let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+    if lum > 0.22 {
+        let scale = 0.22 / lum;
+        r *= scale;
+        g *= scale;
+        b *= scale;
+    }
+    let to_byte = |n: f64| n.round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", to_byte(r), to_byte(g), to_byte(b))
+}
+
+/// A randomized dark `#rrggbb` color (clearly dark across all hues, rich enough not to be plain black).
+/// Matches `randomDarkColor` in `app/ts/colors.ts`.
+pub fn random_dark_color() -> String {
+    random_dark_color_with(next_unit_f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +184,50 @@ mod tests {
         );
         song.text_bg_color = Some("nope".into());
         assert_eq!(show.for_song(&song).text_bg_color, None);
+    }
+
+    #[test]
+    fn random_dark_color_always_picks_a_valid_genuinely_dark_color_across_all_hues() {
+        for h in 0..24 {
+            for s in [0.0, 0.5, 0.999] {
+                for l in [0.0, 0.5, 0.999] {
+                    let values = [h as f64 / 24.0, s, l];
+                    let mut i = 0;
+                    let color = random_dark_color_with(|| {
+                        let v = values[i];
+                        i += 1;
+                        v
+                    });
+                    assert!(is_hex_color(&color), "expected #rrggbb, got {color}");
+                    assert_eq!(color, color.to_lowercase());
+                    let (r, g, b) = hex_to_rgb(&color);
+                    let lum = (0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64) / 255.0;
+                    assert!(
+                        (0.03..=0.23).contains(&lum),
+                        "expected dark luminance for {color}, got {lum}"
+                    );
+                    let max_ch = r.max(g).max(b);
+                    assert!(
+                        (38..=125).contains(&max_ch),
+                        "expected dark non-black channels for {color}, max was {max_ch}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_dark_color_varies_across_calls_and_triggers_dark_text_highlight() {
+        let seen: std::collections::HashSet<String> =
+            (0..20).map(|_| random_dark_color()).collect();
+        assert!(
+            seen.len() > 5,
+            "expected varied random colors, got only {}",
+            seen.len()
+        );
+        for color in &seen {
+            assert!(is_hex_color(color));
+            assert_eq!(highlight_color(&Song::default(), color), "#D81B60");
+        }
     }
 }
