@@ -962,7 +962,8 @@ main {
 
 .form-input::placeholder,
 .form-textarea::placeholder,
-.search-input::placeholder {
+.search-input::placeholder,
+.batch-input::placeholder {
   color: var(--text-muted);
 }
 
@@ -1011,6 +1012,8 @@ main {
 }
 
 /* dir="auto" follows the typed text; while empty, keep the Hebrew placeholder right-aligned */
+input[dir="auto"]:placeholder-shown,
+textarea[dir="auto"]:placeholder-shown,
 .form-textarea:placeholder-shown {
   direction: rtl;
 }
