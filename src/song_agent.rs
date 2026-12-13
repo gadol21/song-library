@@ -40,8 +40,7 @@ use crate::telemetry::{
     self, AgentImprovementSuggestionReport, AgentPrepRunReport, AgentToolCallReport,
 };
 use crate::{
-    audio, auto_timing, bpm, gemini_background, gemini_lyrics, jobs, storage, vocal_queue, vocals,
-    youtube,
+    audio, auto_timing, gemini_background, gemini_lyrics, jobs, storage, vocal_queue, youtube,
 };
 
 // ---------------------------------------------------------------- safety caps
@@ -141,10 +140,11 @@ pub fn active_jobs() -> Vec<Value> {
 type DownloadFut = Pin<Box<dyn Future<Output = Result<(Vec<u8>, String), String>> + Send>>;
 type VocalRemoveFut = Pin<Box<dyn Future<Output = Result<(Vec<u8>, u64), String>> + Send>>;
 
-/// External media I/O hooks; production defaults call `youtube::download_audio_mp3` and `vocal_queue`.
+/// External media I/O hooks; production defaults call `youtube::download_audio_mp3` and `vocal_queue::run_vocal_removal_job`.
 pub struct AgentHooks {
     pub download_audio: Arc<dyn Fn(String) -> DownloadFut + Send + Sync>,
-    pub remove_vocals: Arc<dyn Fn(Vec<u8>, String) -> VocalRemoveFut + Send + Sync>,
+    /// `(singer_bytes, singer_ext, job_id) -> (karaoke_mp3, queue_wait_ms)`
+    pub remove_vocals: Arc<dyn Fn(Vec<u8>, String, String) -> VocalRemoveFut + Send + Sync>,
 }
 
 impl Default for AgentHooks {
@@ -156,53 +156,27 @@ impl Default for AgentHooks {
                     Ok((bytes, info.title))
                 })
             }),
-            remove_vocals: Arc::new(|singer_bytes: Vec<u8>, job_id: String| {
-                Box::pin(async move {
-                    let report = |text: &str, progress: Option<f64>| {
-                        if !job_id.is_empty() {
-                            jobs::update(&job_id, text, progress);
-                        }
-                    };
-                    let ready = vocals::ensure_ready(&report).await?;
-                    let dir = tempfile::Builder::new()
-                        .prefix("singalong-agent-vocals-")
-                        .tempdir()
-                        .map_err(|e| e.to_string())?;
-                    let path = dir.path().join("singer.mp3");
-                    std::fs::write(&path, &singer_bytes).map_err(|e| e.to_string())?;
-                    let recording = tokio::task::spawn_blocking(move || audio::decode(&path))
-                        .await
-                        .map_err(|e| e.to_string())??;
-                    let jid_queued = job_id.clone();
-                    let jid_prog = job_id.clone();
-                    let queued_res = vocal_queue::remove_vocals_queued(
-                        ready,
-                        recording,
-                        move |queued| {
-                            if queued && !jid_queued.is_empty() {
-                                jobs::update(&jid_queued, "ממתין בתור להסרת שירה...", None);
-                            }
-                        },
-                        move |done, total| {
-                            if !jid_prog.is_empty() {
-                                jobs::update(
-                                    &jid_prog,
-                                    &format!("מסיר את השירה ({} מתוך {})", done, total),
-                                    Some(done as f64 / total.max(1) as f64),
-                                );
-                            }
-                        },
-                    )
-                    .await?;
-                    let instrumental = queued_res.output;
-                    let wait_ms = queued_res.queue_wait_ms;
-                    let mp3 =
-                        tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
-                            .await
-                            .map_err(|e| e.to_string())??;
-                    Ok((mp3, wait_ms))
-                })
-            }),
+            remove_vocals: Arc::new(
+                |singer_bytes: Vec<u8>, singer_ext: String, job_id: String| {
+                    Box::pin(async move {
+                        let dir = tempfile::Builder::new()
+                            .prefix("singalong-agent-vocals-")
+                            .tempdir()
+                            .map_err(|e| e.to_string())?;
+                        let ext = if singer_ext.starts_with('.') {
+                            singer_ext
+                        } else if singer_ext.is_empty() {
+                            ".mp3".into()
+                        } else {
+                            format!(".{}", singer_ext)
+                        };
+                        let path = dir.path().join(format!("singer{}", ext));
+                        std::fs::write(&path, &singer_bytes).map_err(|e| e.to_string())?;
+                        let outcome = vocal_queue::run_vocal_removal_job(path, &job_id).await?;
+                        Ok((outcome.mp3, outcome.queue_wait_ms))
+                    })
+                },
+            ),
         }
     }
 }
@@ -495,6 +469,8 @@ struct WorkingRun {
     lyrics_provided: bool,
     work_dir: tempfile::TempDir,
     // Audio buffers (original kept alongside active trimmed version so trims don't compound)
+    saved_singer_sha256: Option<String>,
+    saved_karaoke_sha256: Option<String>,
     singer_original: Option<Vec<u8>>,
     singer_bytes: Option<Vec<u8>>,
     singer_ext: String,
@@ -995,7 +971,7 @@ fn build_verses_from_timing(verse_texts: &[String], timing_out: &Map<String, Val
                 .and_then(|arr| arr.get(i))
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
             Verse {
-                id: Some(json!(format!("v{}", i + 1))),
+                id: Some(json!(i + 1)),
                 text: Some(text.clone()),
                 start_time,
                 end_time,
@@ -1112,6 +1088,8 @@ pub async fn run_prepare_song(
         initial_audio_mode: audio_mode,
         lyrics_provided: req.lyrics.as_deref().is_some_and(|s| !s.trim().is_empty()),
         work_dir,
+        saved_singer_sha256: None,
+        saved_karaoke_sha256: None,
         singer_original: None,
         singer_bytes: None,
         singer_ext: ".mp3".into(),
@@ -1638,6 +1616,8 @@ pub async fn run_retry_song(
         .and_then(Value::as_str)
         .map(String::from);
 
+    let saved_singer_sha256 = singer_bytes.as_deref().map(auto_timing::sha256_bytes);
+
     let (mut karaoke_bytes, mut karaoke_ext) = match song.audio_file() {
         Some(p) => {
             let ext = p
@@ -1648,14 +1628,28 @@ pub async fn run_retry_song(
         }
         None => (None, ".mp3".into()),
     };
-    let mut karaoke_url = song
-        .extra
-        .get("youtube_url")
-        .and_then(Value::as_str)
-        .map(String::from);
+    let saved_karaoke_sha256 = karaoke_bytes.as_deref().map(auto_timing::sha256_bytes);
+    let mut karaoke_url = song.youtube_url.clone().or_else(|| {
+        song.extra
+            .get("youtube_url")
+            .and_then(Value::as_str)
+            .map(String::from)
+    });
 
     let mut audio_mode = song_audio_mode;
     let mut manual_overrides: Vec<String> = Vec::new();
+
+    // If the user replaced the singer track in Studio without re-running vocal removal, invalidate the stale karaoke copy.
+    if audio_mode == "singer_only" {
+        if let Some(prev) = prev_session.as_ref() {
+            let singer_edited_in_studio = prev.last_snapshot.singer_sha256 != saved_singer_sha256;
+            let karaoke_unchanged = prev.last_snapshot.karaoke_sha256 == saved_karaoke_sha256;
+            if singer_edited_in_studio && karaoke_unchanged && karaoke_bytes.is_some() {
+                karaoke_bytes = None;
+                karaoke_url = None;
+            }
+        }
+    }
 
     if let Some((bytes, ext)) = req.karaoke_file {
         karaoke_bytes = Some(bytes);
@@ -1691,6 +1685,10 @@ pub async fn run_retry_song(
             format!(".{}", ext)
         };
         singer_url = None;
+        if audio_mode == "singer_only" {
+            karaoke_bytes = None;
+            karaoke_url = None;
+        }
         pinning.singer_pinned = true;
         manual_overrides.push("User uploaded a new pinned singer file for this retry.".into());
     } else if let Some(url) = req
@@ -1703,6 +1701,10 @@ pub async fn run_retry_song(
         singer_bytes = Some(bytes);
         singer_ext = ".mp3".into();
         singer_url = Some(url.to_string());
+        if audio_mode == "singer_only" {
+            karaoke_bytes = None;
+            karaoke_url = None;
+        }
         pinning.singer_pinned = true;
         manual_overrides.push(format!("User provided a new pinned singer URL: {}", url));
     }
@@ -1737,6 +1739,8 @@ pub async fn run_retry_song(
         initial_audio_mode: audio_mode,
         lyrics_provided: false,
         work_dir,
+        saved_singer_sha256,
+        saved_karaoke_sha256,
         singer_original: singer_bytes.clone(),
         singer_bytes,
         singer_ext,
@@ -2510,6 +2514,13 @@ async fn execute_tool_call(
                         run.singer_url = Some(url.clone());
                         run.singer_video_id = Some(video_id.clone());
                         run.last_timing = None; // cached transcript belonged to old singer
+                        if !run.is_two_versions() {
+                            // Vocal-removed karaoke belonged to the old singer and must be regenerated in Stage 4
+                            run.karaoke_bytes = None;
+                            run.karaoke_original = None;
+                            run.karaoke_url = None;
+                            run.karaoke_video_id = None;
+                        }
                         run.video_swaps_singer += 1;
                     }
                     run.dirty_since_retime = true;
@@ -2639,15 +2650,13 @@ async fn execute_tool_call(
                 }
                 let trim_res =
                     tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, f64), String> {
-                        let pcm = audio::decode(&tmp_in)?;
-                        let trimmed = audio::trim_pcm(&pcm, from_sec, to_sec).ok_or_else(|| {
-                            "טווח החיתוך קצר מדי או מחוץ לגבולות ההקלטה.".to_string()
-                        })?;
-                        let dur = trimmed.frames() as f64 / trimmed.rate.max(1) as f64;
+                        let (mp3, dur) = audio::trim_to_mp3(&tmp_in, from_sec, to_sec, 192)?
+                            .ok_or_else(|| {
+                                "טווח החיתוך קצר מדי או מחוץ לגבולות ההקלטה.".to_string()
+                            })?;
                         if dur < MIN_TRIM_KEPT_SECONDS {
                             return Err(format!("החלק שנותר קצר מדי ({:.1} שניות).", dur));
                         }
-                        let mp3 = audio::encode_mp3(&trimmed, 192)?;
                         Ok((mp3, dur))
                     })
                     .await
@@ -2666,6 +2675,11 @@ async fn execute_tool_call(
                             run.singer_bytes = Some(mp3);
                             run.singer_ext = ".mp3".into();
                             run.last_timing = None; // trimmed singer needs fresh alignment
+                            if !run.is_two_versions() {
+                                // Vocal-removed karaoke belonged to the untrimmed singer and must be regenerated
+                                run.karaoke_bytes = None;
+                                run.karaoke_original = None;
+                            }
                             if let Ok(p) = run.write_singer_file() {
                                 last_trimmed_path = Some(("Trimmed SINGER audio:".into(), p));
                             }
@@ -3161,6 +3175,7 @@ async fn finish_after_loop(
 
             let lyrics_joined = run.verses.join("\n\n");
             let singer_for_vocals = run.singer_bytes.clone();
+            let singer_ext_for_vocals = run.singer_ext.clone();
             let jid = run.job_id.clone();
             let title_for_bg = run.title.clone();
             let artist_for_bg = run.artist.clone();
@@ -3170,7 +3185,9 @@ async fn finish_after_loop(
                 async {
                     if need_vocal_removal {
                         match singer_for_vocals {
-                            Some(bytes) => Some((hooks.remove_vocals)(bytes, jid).await),
+                            Some(bytes) => {
+                                Some((hooks.remove_vocals)(bytes, singer_ext_for_vocals, jid).await)
+                            }
                             None => Some(Err("חסרה גרסת זמר להסרת שירה".to_string())),
                         }
                     } else {
@@ -3267,9 +3284,6 @@ async fn finish_after_loop(
 
             let saved =
                 save_working_song(run, "needs_review", &summary_he, bg_image_bytes.as_deref())?;
-            if saved.has_audio() {
-                bpm::enqueue(&saved.id);
-            }
             run.song_id = Some(saved.id.clone());
             run.latency_ms_finalize = fin_start.elapsed().as_millis() as u64;
 
@@ -3311,9 +3325,6 @@ fn finalize_escalated(
     started_total: Instant,
 ) -> Result<Value, String> {
     let saved = save_working_song(run, "needs_attention", &summary_he, None)?;
-    if saved.has_audio() {
-        bpm::enqueue(&saved.id);
-    }
     run.song_id = Some(saved.id.clone());
 
     store_in_memory_session(
@@ -3352,11 +3363,13 @@ fn save_working_song(
     summary_he: &str,
     bg_bytes: Option<&[u8]>,
 ) -> Result<Song, String> {
-    let mut song = run
-        .song_id
-        .as_deref()
-        .and_then(storage::get_song)
-        .unwrap_or_default();
+    let existing_before = run.song_id.as_deref().and_then(storage::get_song);
+    let existed_before = existing_before.is_some();
+    let old_pitch = existing_before
+        .as_ref()
+        .map(Song::pitch_semitones)
+        .unwrap_or(0);
+    let mut song = existing_before.unwrap_or_default();
 
     song.title = Some(run.title.clone());
     song.artist = Some(run.artist.clone());
@@ -3367,7 +3380,7 @@ fn save_working_song(
             .iter()
             .enumerate()
             .map(|(i, text)| Verse {
-                id: Some(json!(format!("v{}", i + 1))),
+                id: Some(json!(i + 1)),
                 text: Some(text.clone()),
                 start_time: None,
                 end_time: None,
@@ -3386,11 +3399,16 @@ fn save_working_song(
     } else {
         song.extra.remove("karaoke_from_singer");
     }
-    if let Some(u) = run.karaoke_url.as_deref().filter(|s| !s.is_empty()) {
-        song.extra.insert("youtube_url".into(), json!(u));
-    }
+    song.youtube_url = run
+        .karaoke_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    song.extra.remove("youtube_url");
     if let Some(u) = run.singer_url.as_deref().filter(|s| !s.is_empty()) {
         song.extra.insert("singer_youtube_url".into(), json!(u));
+    } else {
+        song.extra.remove("singer_youtube_url");
     }
     if bg_bytes.is_some()
         || !song
@@ -3404,33 +3422,80 @@ fn save_working_song(
         song.theme = Some("ai".into());
         song.extra
             .insert("background_text_color".into(), json!(run.text_color));
-        song.has_background = Some(true);
     }
 
     if let Some(dur) = run.karaoke_duration().or_else(|| run.singer_duration()) {
         song.duration = Some(crate::py::round_to(dur, 1));
     }
 
-    let audio_arg = run
-        .karaoke_bytes
-        .as_deref()
-        .map(|b| (b, run.karaoke_ext.as_str()));
-    let singer_arg = run
-        .singer_bytes
-        .as_deref()
-        .map(|b| (b, run.singer_ext.as_str()));
+    let cur_karaoke_sha = run.karaoke_bytes.as_deref().map(auto_timing::sha256_bytes);
+    let cur_singer_sha = run.singer_bytes.as_deref().map(auto_timing::sha256_bytes);
+    let karaoke_changed = cur_karaoke_sha != run.saved_karaoke_sha256;
+    let singer_changed = cur_singer_sha != run.saved_singer_sha256;
+    let drop_stale_audio =
+        existed_before && run.karaoke_bytes.is_none() && run.saved_karaoke_sha256.is_some();
 
-    let saved = storage::save_song(song, audio_arg, singer_arg)
+    if karaoke_changed {
+        // Karaoke recording changed or was dropped: clear stale tempo so `finalize_saved_song` re-detects it.
+        song.bpm = song::Bpm::NotDetected;
+    }
+
+    let audio_arg = if karaoke_changed || !existed_before {
+        run.karaoke_bytes
+            .as_deref()
+            .map(|b| (b, run.karaoke_ext.as_str()))
+    } else {
+        None
+    };
+    let audio_written = audio_arg.is_some_and(|(b, _)| !b.is_empty());
+    let singer_arg = if singer_changed || !existed_before {
+        run.singer_bytes
+            .as_deref()
+            .map(|b| (b, run.singer_ext.as_str()))
+    } else {
+        None
+    };
+
+    let mut saved = storage::save_song(song, audio_arg, singer_arg)
         .map_err(|e| format!("שמירת השיר נכשלה: {}", e))?;
 
-    if let Some(transcript) = run.last_timing.as_ref().and_then(|m| m.get("transcript")) {
-        let _ = storage::save_transcript(&saved.id, transcript);
-    }
-    if let Some(bytes) = bg_bytes {
-        let _ = storage::save_background(&saved.id, bytes);
+    if drop_stale_audio {
+        storage::delete_audio(&saved.id).map_err(|e| format!("מחיקת שמע ישן נכשלה: {}", e))?;
+        saved.has_audio = Some(false);
+        saved.audio_path = None;
+        saved.audio_filename = None;
     }
 
-    Ok(storage::get_song(&saved.id).unwrap_or(saved))
+    let background = match bg_bytes {
+        Some(bytes) => storage::SidecarUpdate::Save(bytes),
+        None => storage::SidecarUpdate::Keep,
+    };
+    let transcript = match run.last_timing.as_ref().and_then(|m| m.get("transcript")) {
+        Some(t) => storage::SidecarUpdate::Save(t),
+        None if singer_changed => storage::SidecarUpdate::Delete,
+        None => storage::SidecarUpdate::Keep,
+    };
+    storage::finalize_saved_song(
+        &mut saved,
+        storage::FinalizeSavedSong {
+            old_pitch,
+            audio_written: audio_written || drop_stale_audio,
+            background,
+            transcript,
+            transcript_shift_cut_from: 0.0,
+        },
+    )
+    .map_err(|e| format!("שמירת קבצי השיר נכשלה: {}", e))?;
+
+    let final_song = storage::get_song(&saved.id).unwrap_or(saved);
+    if !existed_before {
+        telemetry::record_song_milestone_for(
+            "song_created",
+            &final_song,
+            Some(json!({ "source": "ai_agent", "review_status": review_status })),
+        );
+    }
+    Ok(final_song)
 }
 
 fn store_in_memory_session(
@@ -3812,7 +3877,7 @@ mod tests {
             }),
             remove_vocals: Arc::new({
                 let w = wav.clone();
-                move |_, _| {
+                move |_, _, _| {
                     let w = w.clone();
                     Box::pin(async move { Ok((w, 0)) })
                 }
@@ -3825,8 +3890,8 @@ mod tests {
                 title: format!("Agent Mock Song {}", telemetry::new_attempt_id()),
                 artist: "Mock Artist".into(),
                 audio_mode: "two_versions".into(),
-                karaoke_file: Some((wav.clone(), ".wav".into())),
-                karaoke_url: None,
+                karaoke_file: None,
+                karaoke_url: Some("https://www.youtube.com/watch?v=kar12345678".into()),
                 singer_file: Some((wav.clone(), ".wav".into())),
                 singer_url: None,
                 lyrics: Some("Hello wrong again".into()),
@@ -3842,10 +3907,16 @@ mod tests {
         assert_eq!(result["review_status"], json!("needs_review"));
         assert!(state.deleted_files.load(Ordering::SeqCst) >= 2);
 
-        // Verify saved song has review badge + randomized dark text color + matching AI background + ZERO agent session files in DATA_DIR
+        // Verify saved song has review badge + integer verse IDs + typed youtube_url + randomized dark text color + matching AI background + ZERO agent session files in DATA_DIR
         let saved = storage::get_song(&song_id).unwrap();
         assert_eq!(saved.ai_review_status.as_deref(), Some("needs_review"));
+        assert_eq!(saved.verses[0].id, Some(json!(1)));
         assert_eq!(saved.verses[0].text.as_deref(), Some("Hello world again"));
+        assert_eq!(
+            saved.youtube_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=kar12345678")
+        );
+        assert!(saved.extra.get("youtube_url").is_none());
         assert_eq!(saved.has_background, Some(true));
         let chosen_text_color = saved
             .text_color
@@ -3896,7 +3967,7 @@ mod tests {
         assert_eq!(session.latest_lyrics, "Hello world again");
         assert!(!session.conversation.is_empty());
 
-        // Conversational retry round 2: verify history and text_color are preserved
+        // Conversational retry round 2: verify history, text_color, and typed youtube_url are preserved
         let retry_res = run_retry_song(
             "",
             RetrySongRequest {
@@ -3921,6 +3992,10 @@ mod tests {
             saved_after_retry.extra.get("background_text_color"),
             Some(&json!(chosen_text_color))
         );
+        assert_eq!(
+            saved_after_retry.youtube_url.as_deref(),
+            Some("https://www.youtube.com/watch?v=kar12345678")
+        );
         assert_eq!(state.background_requests.lock().unwrap().len(), 1);
         let session2 = agent_sessions::get(&song_id).unwrap();
         assert_eq!(session2.round_number, 2);
@@ -3940,6 +4015,193 @@ mod tests {
         assert!(agent_sessions::get(&song_id).is_none());
 
         // Clean up test song folder
+        let _ = storage::delete_song(&song_id);
+    }
+
+    #[tokio::test]
+    async fn singer_only_retry_regenerates_vocal_removed_karaoke_and_passes_real_extension() {
+        let _env_guard = ENV_LOCK.lock().await;
+        ensure_test_config();
+        std::env::set_var("GOOGLE_AI_API_KEY", "test-gemini-key");
+        std::env::set_var("ELEVENLABS_API_KEY", "test-el-key");
+        std::env::set_var("YOUTUBE_API_KEY", "test-yt-key");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let png_b64 = make_test_png_b64();
+
+        let app = Router::new()
+            .route(
+                "/upload/v1beta/files",
+                post({
+                    let base = base.clone();
+                    move || {
+                        let base = base.clone();
+                        async move {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                "x-goog-upload-url",
+                                format!("{}/upload/session", base).parse().unwrap(),
+                            );
+                            (StatusCode::OK, h, "{}")
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/upload/session",
+                post(|| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-status", "final".parse().unwrap());
+                    (
+                        StatusCode::OK,
+                        h,
+                        r#"{"file":{"name":"files/mock-audio","uri":"https://mock/files/mock-audio","mimeType":"audio/wav","state":"ACTIVE"}}"#,
+                    )
+                }),
+            )
+            .route("/v1beta/files/{id}", delete(|| async move { "{}" }))
+            .route(
+                "/v1beta/models/{model_action}",
+                post({
+                    let png_b64 = png_b64.clone();
+                    move |axum::extract::Path(model_action): axum::extract::Path<String>| {
+                        let png_b64 = png_b64.clone();
+                        async move {
+                            if model_action.contains("nano-banana") {
+                                return json!({
+                                    "candidates": [{
+                                        "finishReason": "STOP",
+                                        "content": {
+                                            "parts": [{"inlineData": {"mimeType": "image/png", "data": png_b64}}]
+                                        }
+                                    }],
+                                    "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 1290}
+                                })
+                                .to_string();
+                            }
+                            gemini_fn_call_response(
+                                "finish",
+                                json!({"summary_he": "תוזמן והוסרה שירה"}),
+                            )
+                            .to_string()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/speech-to-text",
+                post(|| async move {
+                    json!({
+                        "language_code": "eng",
+                        "audio_duration_secs": 6.0,
+                        "words": [
+                            {"text": "Hello", "start": 1.0, "end": 1.5, "type": "word"},
+                            {"text": "world", "start": 1.6, "end": 2.2, "type": "word"}
+                        ]
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(|| async move {
+                    json!({
+                        "loss": 0.15,
+                        "words": [
+                            {"text": "Hello", "start": 1.0, "end": 1.5, "loss": 0.1},
+                            {"text": "world", "start": 1.6, "end": 2.2, "loss": 0.15}
+                        ]
+                    })
+                    .to_string()
+                }),
+            );
+
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", &base);
+        std::env::set_var("ELEVENLABS_API_BASE_URL", &base);
+
+        let wav1 = make_test_wav(6.0);
+        let wav2 = make_test_wav(7.0);
+        let vocal_exts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let vocal_calls = Arc::new(AtomicUsize::new(0));
+        let hooks = AgentHooks {
+            download_audio: Arc::new({
+                let w = wav2.clone();
+                move |_| {
+                    let w = w.clone();
+                    Box::pin(async move { Ok((w, "New Singer".into())) })
+                }
+            }),
+            remove_vocals: Arc::new({
+                let exts = vocal_exts.clone();
+                let calls = vocal_calls.clone();
+                let out1 = wav1.clone();
+                let out2 = wav2.clone();
+                move |_bytes, ext, _jid| {
+                    let exts = exts.clone();
+                    let calls = calls.clone();
+                    let out1 = out1.clone();
+                    let out2 = out2.clone();
+                    Box::pin(async move {
+                        exts.lock().unwrap().push(ext);
+                        let n = calls.fetch_add(1, Ordering::SeqCst);
+                        Ok((if n == 0 { out1 } else { out2 }, 0))
+                    })
+                }
+            }),
+        };
+
+        let res1 = run_prepare_song(
+            "",
+            PrepareSongRequest {
+                title: format!("Vocal Retry Song {}", telemetry::new_attempt_id()),
+                artist: "Singer Only Artist".into(),
+                audio_mode: "singer_only".into(),
+                karaoke_file: None,
+                karaoke_url: None,
+                singer_file: Some((wav1.clone(), ".wav".into())),
+                singer_url: None,
+                lyrics: Some("Hello world".into()),
+                guidance: None,
+                batch_id: None,
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+        let song_id = res1["song_id"].as_str().unwrap().to_string();
+        assert_eq!(vocal_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(vocal_exts.lock().unwrap().as_slice(), &[".wav".to_string()]);
+        let saved1 = storage::get_song(&song_id).unwrap();
+        let audio1_bytes = std::fs::read(saved1.audio_file().unwrap()).unwrap();
+        assert_eq!(audio1_bytes, wav1);
+
+        // Retry with a different uploaded singer file: stale vocal-removed karaoke MUST be regenerated
+        run_retry_song(
+            "",
+            RetrySongRequest {
+                song_id: song_id.clone(),
+                guidance: Some("החלפתי את הקובץ".into()),
+                karaoke_file: None,
+                karaoke_url: None,
+                singer_file: Some((wav2.clone(), ".wav".into())),
+                singer_url: None,
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+        assert_eq!(vocal_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            vocal_exts.lock().unwrap().as_slice(),
+            &[".wav".to_string(), ".wav".to_string()]
+        );
+        let saved2 = storage::get_song(&song_id).unwrap();
+        let audio2_bytes = std::fs::read(saved2.audio_file().unwrap()).unwrap();
+        assert_eq!(audio2_bytes, wav2);
+
+        agent_sessions::remove(&song_id);
         let _ = storage::delete_song(&song_id);
     }
 }

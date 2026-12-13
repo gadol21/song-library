@@ -1,6 +1,6 @@
 // Compact single-line Studio AI Review Banner + full Details / Escalation / Lyrics Diff / Retry modal dialog.
-import { errorDetail, sleep } from "./api.ts";
-import { aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
+import { cancelJob, errorDetail, pollJob } from "./api.ts";
+import { agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
 import { $, icon } from "./dom.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
 import { loadSongs } from "./library.ts";
@@ -9,7 +9,7 @@ import { app, studio } from "./state.ts";
 import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
 import { sendTelemetryEvent } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
-import type { AgentSessionPayload, AiPrepResult, JobStatus, Song } from "./types.ts";
+import type { AgentSessionPayload, AiPrepResult, Song } from "./types.ts";
 
 let currentSession: AgentSessionPayload | null = null;
 let loadedSongId: string | null = null;
@@ -158,7 +158,7 @@ function renderReviewModal(): void {
               <ul class="ai-prep-log">
                 ${log.map(
                   (entry) =>
-                    html`<li class="ai-prep-step is-${entry.status === "ok" ? "ok" : entry.status === "error" ? "error" : entry.status === "rejected" ? "warn" : "info"}">
+                    html`<li class="ai-prep-step ${agentStepStatusClass(entry.status)}">
                       <span class="ai-prep-step-round">סבב ${entry.round}</span>
                       <span dir="auto">${entry.summary_he}</span>
                     </li>`,
@@ -191,13 +191,8 @@ function renderReviewModal(): void {
       void retryCurrentSong(retryInput.value.trim());
     }
   });
-  document.getElementById("btn-ai-retry-cancel")?.addEventListener("click", async () => {
-    if (!retryJobId) return;
-    try {
-      await fetch(`/api/jobs/${encodeURIComponent(retryJobId)}/cancel`, { method: "POST" });
-    } catch {
-      // Ignore
-    }
+  document.getElementById("btn-ai-retry-cancel")?.addEventListener("click", () => {
+    if (retryJobId) void cancelJob(retryJobId);
   });
 }
 
@@ -329,38 +324,31 @@ async function retryCurrentSong(guidance: string): Promise<void> {
       detail: { had_guidance: !!guidance, round: (currentSession?.round_number ?? 1) + 1 },
     });
 
-    for (;;) {
-      const poll = await fetch(`/api/jobs/${encodeURIComponent(job_id)}`);
-      if (!poll.ok) throw new Error("ההרצה החוזרת נכשלה");
-      const status: JobStatus = await poll.json();
-      if (status.state === "failed") throw new Error(status.error || "ההרצה החוזרת נכשלה");
-      const d = status.detail || {};
-      const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || 20}` : "";
-      retryLiveText = `${status.cancelling ? "עוצר..." : status.stage || "מעבד..."}${turnInfo}`;
-      const liveEl = document.getElementById("ai-retry-live-status");
-      if (liveEl) liveEl.textContent = retryLiveText;
-      const summaryEl = document.querySelector<HTMLElement>("#studio-ai-review-banner .ai-review-summary");
-      if (summaryEl) summaryEl.textContent = retryLiveText;
-
-      if (status.state === "done") {
-        const resultRes = await fetch(`/api/jobs/${encodeURIComponent(job_id)}/result`);
-        if (!resultRes.ok) throw new Error("לא ניתן לקרוא את תוצאת ההרצה");
-        const result: AiPrepResult = await resultRes.json();
-        retryBusy = false;
-        retryJobId = null;
-        retryLiveText = "";
-        closeReviewModal();
-        await loadSongs();
-        const refreshed = app.songs.find((s) => s.id === result.song_id) ?? result.song;
-        loadSongIntoStudio(refreshed, { returnTab: studio.returnTab });
-        showToast(
-          result.review_status === "needs_attention" ? "הסוכן סיים — עדיין נדרש טיפול" : "הסוכן עדכן את השיר — מוכן לבדיקה",
-          result.review_status === "needs_attention" ? "info" : "success",
-        );
-        return;
-      }
-      await sleep(900);
-    }
+    const resultRes = await pollJob(job_id, {
+      errorFallback: "ההרצה החוזרת נכשלה",
+      resultErrorFallback: "לא ניתן לקרוא את תוצאת ההרצה",
+      onStatus: (status) => {
+        const d = status.detail || {};
+        const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || 20}` : "";
+        retryLiveText = `${status.cancelling ? "עוצר..." : status.stage || "מעבד..."}${turnInfo}`;
+        const liveEl = document.getElementById("ai-retry-live-status");
+        if (liveEl) liveEl.textContent = retryLiveText;
+        const summaryEl = document.querySelector<HTMLElement>("#studio-ai-review-banner .ai-review-summary");
+        if (summaryEl) summaryEl.textContent = retryLiveText;
+      },
+    });
+    const result: AiPrepResult = await resultRes.json();
+    retryBusy = false;
+    retryJobId = null;
+    retryLiveText = "";
+    closeReviewModal();
+    await loadSongs();
+    const refreshed = app.songs.find((s) => s.id === result.song_id) ?? result.song;
+    loadSongIntoStudio(refreshed, { returnTab: studio.returnTab });
+    showToast(
+      result.review_status === "needs_attention" ? "הסוכן סיים — עדיין נדרש טיפול" : "הסוכן עדכן את השיר — מוכן לבדיקה",
+      result.review_status === "needs_attention" ? "info" : "success",
+    );
   } catch (err) {
     retryBusy = false;
     retryJobId = null;

@@ -500,6 +500,40 @@ pub fn shift_video_audio_mp4(src: &Path, target: &Path, semitones: i32) -> Resul
     mp4::replace_audio_track(src, target, audio_track)
 }
 
+/// Regenerates (or deletes, when `semitones == 0`) the song's pitch-shifted karaoke audio or video copy from its
+/// unshifted original. Shared by Studio saves, key-shift updates, and AI agent retries.
+pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
+    let semitones = clamp_semitones(semitones);
+    if semitones == 0 {
+        crate::storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+        crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let Some(song) = crate::storage::get_song(song_id) else {
+        return Err("השיר לא נמצא".into());
+    };
+    if let Some(video_path) = song.imported_video_path() {
+        let tmp = crate::storage::pitched_video_temp_path(song_id);
+        let res = shift_video_audio_mp4(&video_path, &tmp, semitones);
+        if let Err(e) = res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("שינוי הטון של הסרטון נכשל: {}", e));
+        }
+        crate::storage::set_pitched_video_from_temp(song_id, Some(&tmp))
+            .map_err(|e| e.to_string())?;
+        crate::storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+    } else if let Some(audio_path) = song.audio_file() {
+        let mp3 = shift_audio_to_mp3(&audio_path, semitones, 192)
+            .map_err(|e| format!("שינוי הטון של השמע נכשל: {}", e))?;
+        crate::storage::set_pitched_audio(song_id, Some(&mp3)).map_err(|e| e.to_string())?;
+        crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+    } else {
+        crate::storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
+        crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

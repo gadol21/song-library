@@ -1,8 +1,8 @@
 // Standalone "הוספת שיר עם AI" (Add Song with AI) dialog + concurrent background job tracker
 // with stacked, clickable, dismissible completion popups (Phase 1 single-song flow; Phase 2 batch
 // uses a central status dashboard instead of per-song completion popups).
-import { errorDetail, sleep } from "./api.ts";
-import { canStartAiPrepare, findDuplicateSong, formatPrepCost, formatRunningBackgroundPill } from "./ai-prepare.ts";
+import { cancelJob, errorDetail, pollJob } from "./api.ts";
+import { agentStepStatusClass, canStartAiPrepare, findDuplicateSong, formatPrepCost, formatRunningBackgroundPill } from "./ai-prepare.ts";
 import { clearAiPrepArtistSuggestions } from "./artist-picker.ts";
 import { $, icon } from "./dom.ts";
 import { formatClock } from "./format.ts";
@@ -175,7 +175,7 @@ function renderActionSteps(entries: readonly AgentStepEntry[]): SafeHtml {
     return html`<li class="ai-prep-step is-info"><span class="ai-prep-step-dot"></span><span>מתחיל עבודה...</span></li>`;
   }
   return html`${entries.map((entry) => {
-    const cls = entry.status === "ok" ? "is-ok" : entry.status === "error" ? "is-error" : entry.status === "rejected" ? "is-warn" : "is-info";
+    const cls = agentStepStatusClass(entry.status);
     const stepIcon = entry.status === "ok" ? icon("check") : entry.status === "error" || entry.status === "rejected" ? icon("alert") : icon("sparkles");
     return html`<li class="ai-prep-step ${cls}"><span class="ai-prep-step-icon">${stepIcon}</span><span dir="auto">${entry.summary_he}</span></li>`;
   })}`;
@@ -290,27 +290,27 @@ function dismissPopup(el: HTMLElement): void {
   setTimeout(() => el.remove(), 220);
 }
 
-/**
- * Spawns a persistent, stacked, clickable & dismissible notification popup in `#toast-container`
- * when a single-song background preparation completes (Phase 1 only; Phase 2 batch uses a central dashboard).
- */
-function showBackgroundCompletionPopup(result: AiPrepResult): void {
-  const isAttention = result.review_status === "needs_attention";
+function showBackgroundPopup(opts: {
+  variantClass: string;
+  iconName: "alert" | "check-circle" | "x-circle";
+  titleLine: string;
+  subLine: string;
+  buttonTitle: string;
+  songId?: string;
+  onOpen: () => void;
+}): void {
   const el = document.createElement("div");
-  el.className = `toast toast-ai-done ${isAttention ? "is-attention" : "is-ready"}`;
-  el.dataset.songId = result.song.id;
-
-  const titleLine = isAttention ? `"${result.song.title}" דורש טיפול` : `"${result.song.title}" מוכן לבדיקה`;
-  const subLine = isAttention ? "לחץ לצפייה בפירוט הבעיות ופתיחה באולפן" : "לחץ לפתיחת הסיכום וכניסה לבדיקה בסטודיו";
+  el.className = `toast toast-ai-done ${opts.variantClass}`;
+  if (opts.songId) el.dataset.songId = opts.songId;
 
   setHtml(
     el,
     html`
-      <button type="button" class="toast-ai-main" title="לחץ לפתיחת חלון התוצאה">
-        <span class="toast-ai-icon">${icon(isAttention ? "alert" : "check-circle")}</span>
+      <button type="button" class="toast-ai-main" title="${opts.buttonTitle}">
+        <span class="toast-ai-icon">${icon(opts.iconName)}</span>
         <span class="toast-ai-copy">
-          <strong class="toast-ai-title" dir="auto">${titleLine}</strong>
-          <small class="toast-ai-sub">${subLine}</small>
+          <strong class="toast-ai-title" dir="auto">${opts.titleLine}</strong>
+          <small class="toast-ai-sub" dir="auto">${opts.subLine}</small>
         </span>
       </button>
       <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost toast-ai-dismiss" aria-label="סגור התראה" title="סגור">
@@ -321,8 +321,7 @@ function showBackgroundCompletionPopup(result: AiPrepResult): void {
 
   el.querySelector(".toast-ai-main")?.addEventListener("click", () => {
     el.remove();
-    $("ai-prepare-modal").classList.add("active");
-    renderResult(result);
+    opts.onOpen();
     updateRunningHeaderPill();
   });
 
@@ -334,42 +333,41 @@ function showBackgroundCompletionPopup(result: AiPrepResult): void {
   $("toast-container").appendChild(el);
 }
 
+/**
+ * Spawns a persistent, stacked, clickable & dismissible notification popup in `#toast-container`
+ * when a single-song background preparation completes (Phase 1 only; Phase 2 batch uses a central dashboard).
+ */
+function showBackgroundCompletionPopup(result: AiPrepResult): void {
+  const isAttention = result.review_status === "needs_attention";
+  showBackgroundPopup({
+    variantClass: isAttention ? "is-attention" : "is-ready",
+    iconName: isAttention ? "alert" : "check-circle",
+    titleLine: isAttention ? `"${result.song.title}" דורש טיפול` : `"${result.song.title}" מוכן לבדיקה`,
+    subLine: isAttention ? "לחץ לצפייה בפירוט הבעיות ופתיחה באולפן" : "לחץ לפתיחת הסיכום וכניסה לבדיקה בסטודיו",
+    buttonTitle: "לחץ לפתיחת חלון התוצאה",
+    songId: result.song.id,
+    onOpen: () => {
+      $("ai-prepare-modal").classList.add("active");
+      renderResult(result);
+    },
+  });
+}
+
 function showBackgroundErrorPopup(songTitle: string, errorMessage: string): void {
-  const el = document.createElement("div");
-  el.className = "toast toast-ai-done is-error";
-
-  setHtml(
-    el,
-    html`
-      <button type="button" class="toast-ai-main" title="לחץ לפרטים">
-        <span class="toast-ai-icon">${icon("x-circle")}</span>
-        <span class="toast-ai-copy">
-          <strong class="toast-ai-title" dir="auto">הכנת "${songTitle}" נכשלה</strong>
-          <small class="toast-ai-sub" dir="auto">${errorMessage}</small>
-        </span>
-      </button>
-      <button type="button" class="icon-btn icon-btn-sm icon-btn-ghost toast-ai-dismiss" aria-label="סגור התראה" title="סגור">
-        ${icon("x")}
-      </button>
-    `,
-  );
-
-  el.querySelector(".toast-ai-main")?.addEventListener("click", () => {
-    el.remove();
-    viewedJobId = null;
-    viewedResult = null;
-    $("ai-prepare-modal").classList.add("active");
-    showPane("start");
-    showError(errorMessage);
-    updateRunningHeaderPill();
+  showBackgroundPopup({
+    variantClass: "is-error",
+    iconName: "x-circle",
+    titleLine: `הכנת "${songTitle}" נכשלה`,
+    subLine: errorMessage,
+    buttonTitle: "לחץ לפרטים",
+    onOpen: () => {
+      viewedJobId = null;
+      viewedResult = null;
+      $("ai-prepare-modal").classList.add("active");
+      showPane("start");
+      showError(errorMessage);
+    },
   });
-
-  el.querySelector(".toast-ai-dismiss")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    dismissPopup(el);
-  });
-
-  $("toast-container").appendChild(el);
 }
 
 async function openPreparedSongInStudio(song: Song): Promise<void> {
@@ -405,41 +403,30 @@ async function followJob(jobId: string, opts: { background: boolean; title?: str
   updateRunningHeaderPill();
 
   try {
-    for (;;) {
-      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
-      if (!res.ok) throw new Error("הכנת השיר נכשלה");
-      const status: JobStatus = await res.json();
-      job.startedAt = Date.now() - status.elapsed_seconds * 1000;
-      job.lastStatus = status;
-      if (status.detail?.title) job.title = status.detail.title;
-      if (status.detail?.artist) job.artist = status.detail.artist;
-
-      if (status.state === "failed") {
-        throw new Error(status.error || "הכנת השיר נכשלה");
-      }
-
-      if (isModalOpen() && viewedJobId === jobId) {
-        renderProgressForJob(job);
-      }
-      updateRunningHeaderPill();
-
-      if (status.state === "done") {
-        const resultRes = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/result`);
-        if (!resultRes.ok) throw new Error("לא ניתן לקרוא את תוצאת ההכנה");
-        const result: AiPrepResult = await resultRes.json();
-        activeJobs.delete(jobId);
-        await loadSongs();
-
+    const resultRes = await pollJob(jobId, {
+      errorFallback: "הכנת השיר נכשלה",
+      resultErrorFallback: "לא ניתן לקרוא את תוצאת ההכנה",
+      onStatus: (status) => {
+        job.startedAt = Date.now() - status.elapsed_seconds * 1000;
+        job.lastStatus = status;
+        if (status.detail?.title) job.title = status.detail.title;
+        if (status.detail?.artist) job.artist = status.detail.artist;
         if (isModalOpen() && viewedJobId === jobId) {
-          renderResult(result);
-        } else {
-          showBackgroundCompletionPopup(result);
+          renderProgressForJob(job);
         }
         updateRunningHeaderPill();
-        return;
-      }
-      await sleep(900);
+      },
+    });
+    const result: AiPrepResult = await resultRes.json();
+    activeJobs.delete(jobId);
+    await loadSongs();
+
+    if (isModalOpen() && viewedJobId === jobId) {
+      renderResult(result);
+    } else {
+      showBackgroundCompletionPopup(result);
     }
+    updateRunningHeaderPill();
   } catch (err) {
     const message = err instanceof Error && err.message ? err.message : "הכנת השיר נכשלה";
     const songTitle = job.title;
@@ -595,14 +582,10 @@ export function setupAiPrepareDialog(): void {
     void startPrepare();
   });
 
-  $("btn-ai-prep-cancel").addEventListener("click", async () => {
+  $("btn-ai-prep-cancel").addEventListener("click", () => {
     if (!viewedJobId) return;
     $("btn-ai-prep-cancel").disabled = true;
-    try {
-      await fetch(`/api/jobs/${encodeURIComponent(viewedJobId)}/cancel`, { method: "POST" });
-    } catch {
-      // Poll loop handles state
-    }
+    void cancelJob(viewedJobId);
   });
 
   // On page load, reconnect any background single-song AI prepare jobs already running on the server

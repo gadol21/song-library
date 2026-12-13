@@ -1604,6 +1604,56 @@ pub fn record_song_milestone(report: &SongMilestoneReport) {
     emit(build_song_milestone_event(report));
 }
 
+pub fn song_has_word_timing(song: &crate::song::Song) -> bool {
+    song.verses.iter().any(|v| {
+        v.lines.as_ref().is_some_and(|ls| {
+            ls.iter()
+                .any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
+        })
+    })
+}
+
+pub fn song_audio_mode(song: &crate::song::Song) -> Option<String> {
+    song.extra
+        .get("audio_mode")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+pub fn song_theme_name(song: &crate::song::Song) -> String {
+    song.theme
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("blank")
+        .to_string()
+}
+
+/// Build and record a `song_milestone` event from a saved `Song`, shared by Studio saves and the AI preparation agent.
+pub fn record_song_milestone_for(
+    action: &'static str,
+    song: &crate::song::Song,
+    detail: Option<Value>,
+) {
+    let singer_recorded = song
+        .extra
+        .get("singer_recorded")
+        .is_some_and(|v| crate::py::truthy(Some(v)));
+    record_song_milestone(&SongMilestoneReport {
+        action,
+        song_id: Some(song.id.clone()),
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        audio_mode: song_audio_mode(song),
+        theme: Some(song_theme_name(song)),
+        has_word_timing: Some(song_has_word_timing(song)),
+        singer_recorded: Some(singer_recorded),
+        duration_sec: song.duration,
+        error_message: None,
+        detail,
+    });
+}
+
 /// Telemetry for manual BPM overrides (`PUT /api/songs/{id}/bpm`).
 pub fn build_bpm_override_event(
     song_id: &str,

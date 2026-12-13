@@ -167,6 +167,106 @@ where
         .await
 }
 
+/// Output of the shared end-to-end vocal removal job pipeline.
+pub struct VocalRemovalOutcome {
+    pub mp3: Vec<u8>,
+    pub duration_sec: Option<f64>,
+    pub queue_wait_ms: u64,
+}
+
+async fn run_vocal_removal_steps(
+    input: PathBuf,
+    job_id: &str,
+) -> Result<VocalRemovalOutcome, (&'static str, String, Option<f64>)> {
+    let report = |text: &str, progress: Option<f64>| {
+        if !job_id.is_empty() {
+            crate::jobs::update(job_id, text, progress);
+        }
+    };
+    report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
+    let ready = vocals::ensure_ready(&report)
+        .await
+        .map_err(|e| ("ensure_ready", e, None))?;
+    report("טוען את ההקלטה", None);
+    let recording = tokio::task::spawn_blocking(move || crate::audio::decode(&input))
+        .await
+        .map_err(|e| ("decode", e.to_string(), None))?
+        .map_err(|e| ("decode", format!("לא ניתן לקרוא את ההקלטה: {}", e), None))?;
+    let duration_sec = (recording.rate > 0 && recording.channels > 0).then(|| {
+        recording.samples.len() as f64 / (recording.rate as f64 * recording.channels as f64)
+    });
+    report("טוען את המודל (כחצי דקה)", None);
+    let id_q = job_id.to_string();
+    let id_p = job_id.to_string();
+    let queued_res = remove_vocals_queued(
+        ready,
+        recording,
+        move |queued| {
+            if queued && !id_q.is_empty() {
+                crate::jobs::update(&id_q, "ממתין בתור להסרת שירה...", None);
+            }
+        },
+        move |done, total| {
+            if !id_p.is_empty() {
+                crate::jobs::update(
+                    &id_p,
+                    &format!("מסיר את השירה ({} מתוך {})", done, total),
+                    Some(done as f64 / total.max(1) as f64),
+                );
+            }
+        },
+    )
+    .await
+    .map_err(|e| ("inference", e, duration_sec))?;
+    let instrumental = queued_res.output;
+    let queue_wait_ms = queued_res.queue_wait_ms;
+    report("שומר את גרסת הקריוקי", None);
+    let mp3 = tokio::task::spawn_blocking(move || crate::audio::encode_mp3(&instrumental, 192))
+        .await
+        .map_err(|e| ("encode_mp3", e.to_string(), duration_sec))?
+        .map_err(|e| ("encode_mp3", e, duration_sec))?;
+    Ok(VocalRemovalOutcome {
+        mp3,
+        duration_sec,
+        queue_wait_ms,
+    })
+}
+
+/// Shared end-to-end vocal-removal pipeline used by both `/api/remove-vocals` and the AI song preparation agent:
+/// ensures `htdemucs` is ready, decodes `input`, runs through the sequential queue with progress updates to `job_id`
+/// (when non-empty), encodes 192 kbps MP3, and emits `telemetry::record_vocal_removal`.
+pub async fn run_vocal_removal_job(
+    input: PathBuf,
+    job_id: &str,
+) -> Result<VocalRemovalOutcome, String> {
+    let cold_start = !vocals::is_ready_on_disk();
+    let started = Instant::now();
+    match run_vocal_removal_steps(input, job_id).await {
+        Ok(outcome) => {
+            crate::telemetry::record_vocal_removal(&crate::telemetry::VocalRemovalReport {
+                cold_start,
+                duration_sec: outcome.duration_sec,
+                output_bytes: Some(outcome.mp3.len() as u64),
+                latency_ms: started.elapsed().as_millis() as u64,
+                ..Default::default()
+            });
+            Ok(outcome)
+        }
+        Err((stage, err, duration_sec)) => {
+            crate::log::warn(&format!("removing vocals failed: {}", err));
+            crate::telemetry::record_vocal_removal(&crate::telemetry::VocalRemovalReport {
+                cold_start,
+                duration_sec,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_stage: Some(stage.into()),
+                error_message: Some(err.clone()),
+                ..Default::default()
+            });
+            Err(err)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

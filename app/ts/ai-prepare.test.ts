@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  agentStepStatusClass,
   aiReviewBadgeMeta,
   canStartAiPrepare,
   countReviewStatuses,
@@ -66,5 +67,13 @@ describe("ai-prepare pure helpers", () => {
       ]),
       "מכין 2 שירים ברקע...",
     );
+  });
+
+  it("maps agent step statuses to CSS classes consistently", () => {
+    assert.equal(agentStepStatusClass("ok"), "is-ok");
+    assert.equal(agentStepStatusClass("error"), "is-error");
+    assert.equal(agentStepStatusClass("rejected"), "is-warn");
+    assert.equal(agentStepStatusClass("info"), "is-info");
+    assert.equal(agentStepStatusClass("other"), "is-info");
   });
 });

@@ -90,3 +90,10 @@ export function formatRunningBackgroundPill(jobs: readonly { title: string; stag
   }
   return `מכין ${jobs.length} שירים ברקע...`;
 }
+
+export function agentStepStatusClass(status: string): "is-ok" | "is-error" | "is-warn" | "is-info" {
+  if (status === "ok") return "is-ok";
+  if (status === "error") return "is-error";
+  if (status === "rejected") return "is-warn";
+  return "is-info";
+}

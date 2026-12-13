@@ -230,8 +230,33 @@ pub async fn generate_background(
 }
 
 /// Like [`generate_background`], also recording the Gemini token cost into `incurred_cost` as soon
-/// as the model responds so refusals or invalid images still report their spend.
+/// as the model responds so refusals or invalid images still report their spend, and emitting
+/// `telemetry::record_background_generation`.
 pub async fn generate_background_with_cost(
+    title: &str,
+    artist: &str,
+    lyrics: &str,
+    extra: &str,
+    text_color: &str,
+    incurred_cost: &mut Option<Map<String, Value>>,
+) -> Result<Map<String, Value>, GeminiError> {
+    let started = std::time::Instant::now();
+    let res =
+        generate_background_inner(title, artist, lyrics, extra, text_color, incurred_cost).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    crate::telemetry::record_background_generation(
+        title,
+        artist,
+        !extra.trim().is_empty(),
+        text_color,
+        elapsed_ms,
+        incurred_cost.as_ref(),
+        res.as_ref().map_err(|e| e.0.as_str()),
+    );
+    res
+}
+
+async fn generate_background_inner(
     title: &str,
     artist: &str,
     lyrics: &str,

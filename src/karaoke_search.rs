@@ -576,6 +576,134 @@ pub async fn find_singer(
     find(Kind::Singer, title, artist, request).await
 }
 
+struct SearchOutcome {
+    queries: Vec<String>,
+    candidates: Vec<Candidate>,
+    ranked: Vec<Candidate>,
+    by_ytdlp: bool,
+}
+
+fn build_queries(kind: Kind, title: &str, artist: &str, request: &str) -> Vec<String> {
+    let mut queries = match kind {
+        Kind::Karaoke => search_queries(title, artist),
+        Kind::Singer => singer_queries(title, artist),
+    };
+    if !request.is_empty() {
+        // A special request ("acoustic", "female key"...) is searched for too
+        queries.push(match kind {
+            Kind::Karaoke => format!("{} {} karaoke {}", artist, title, request),
+            Kind::Singer => format!("{} {} {}", artist, title, request),
+        });
+    }
+    queries
+}
+
+/// Shared YouTube search + ranking + telemetry pipeline used by both Studio (`find`) and the AI agent (`find_candidates`).
+async fn search_ranked(
+    kind: Kind,
+    title: &str,
+    artist: &str,
+    request: &str,
+    require_ranked_match: bool,
+) -> Result<SearchOutcome, GeminiError> {
+    let (title, artist, request) = (py::strip(title), py::strip(artist), py::strip(request));
+    let what = match kind {
+        Kind::Karaoke => "גרסת קריוקי",
+        Kind::Singer => "הקלטה עם זמר",
+    };
+    if title.is_empty() || artist.is_empty() {
+        return Err(GeminiError(format!(
+            "יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.",
+            what
+        )));
+    }
+    let queries = build_queries(kind, title, artist, request);
+    let started = std::time::Instant::now();
+    let action = match kind {
+        Kind::Karaoke => "search_karaoke",
+        Kind::Singer => "search_singer",
+    };
+    let record = |used_ytdlp_fallback: bool,
+                  quota_fallback: bool,
+                  candidate_count: usize,
+                  error_message: Option<String>| {
+        crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+            action,
+            title: title.to_string(),
+            artist: artist.to_string(),
+            used_ytdlp_fallback,
+            quota_fallback,
+            candidate_count,
+            latency_ms: started.elapsed().as_millis() as u64,
+            error_message,
+        });
+    };
+
+    let (candidates, by_ytdlp, quota_fallback) = match gather(&queries).await {
+        Ok(v) => v,
+        Err(e) => {
+            let fallback = quota_recently_out();
+            record(fallback, fallback, 0, Some(e.0.clone()));
+            return Err(e);
+        }
+    };
+    log::info(&format!(
+        "find {:?}: {:?} by {:?}: {} results for {:?}",
+        kind,
+        title,
+        artist,
+        candidates.len(),
+        queries
+    ));
+    if candidates.is_empty() {
+        if require_ranked_match {
+            let msg = "החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".to_string();
+            record(by_ytdlp, quota_fallback, 0, Some(msg.clone()));
+            return Err(GeminiError(msg));
+        }
+        record(by_ytdlp, quota_fallback, 0, None);
+        return Ok(SearchOutcome {
+            queries,
+            candidates,
+            ranked: Vec::new(),
+            by_ytdlp,
+        });
+    }
+
+    let ranked = rank(kind, title, artist, request, &candidates);
+    if require_ranked_match && ranked.is_empty() {
+        let msg = format!(
+            "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.",
+            what,
+            candidates.len()
+        );
+        record(
+            by_ytdlp,
+            quota_fallback,
+            candidates.len(),
+            Some(msg.clone()),
+        );
+        return Err(GeminiError(msg));
+    }
+
+    record(
+        by_ytdlp,
+        quota_fallback,
+        if ranked.is_empty() {
+            candidates.len()
+        } else {
+            ranked.len()
+        },
+        None,
+    );
+    Ok(SearchOutcome {
+        queries,
+        candidates,
+        ranked,
+        by_ytdlp,
+    })
+}
+
 /// Ranked candidate list for the AI preparation agent (returns up to `limit` candidates, preferring strict `rank`
 /// matches and falling back to raw YouTube candidates if strict filtering removed everything).
 pub async fn find_candidates(
@@ -585,27 +713,10 @@ pub async fn find_candidates(
     request: &str,
     limit: usize,
 ) -> Result<Vec<Candidate>, GeminiError> {
-    let (title, artist, request) = (py::strip(title), py::strip(artist), py::strip(request));
-    if title.is_empty() || artist.is_empty() {
-        return Err(GeminiError("יש למלא גם שם שיר וגם שם אמן.".into()));
-    }
-    let mut queries = match kind {
-        Kind::Karaoke => search_queries(title, artist),
-        Kind::Singer => singer_queries(title, artist),
-    };
-    if !request.is_empty() {
-        queries.push(match kind {
-            Kind::Karaoke => format!("{} {} karaoke {}", artist, title, request),
-            Kind::Singer => format!("{} {} {}", artist, title, request),
-        });
-    }
-    let (candidates, _, _) = gather(&queries).await?;
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut ranked = rank(kind, title, artist, request, &candidates);
+    let outcome = search_ranked(kind, title, artist, request, false).await?;
+    let mut ranked = outcome.ranked;
     if ranked.len() < limit {
-        for c in candidates {
+        for c in outcome.candidates {
             if !ranked.iter().any(|r| r.video_id == c.video_id) {
                 ranked.push(c);
                 if ranked.len() >= limit {
@@ -624,9 +735,37 @@ pub async fn search_custom(query: &str, limit: usize) -> Result<Vec<Candidate>, 
     if q.is_empty() {
         return Err(GeminiError("שאילתת חיפוש ריקה".into()));
     }
-    let (mut candidates, _, _) = gather(&[q.to_string()]).await?;
-    candidates.truncate(limit);
-    Ok(candidates)
+    let started = std::time::Instant::now();
+    match gather(&[q.to_string()]).await {
+        Ok((mut candidates, by_ytdlp, quota_fallback)) => {
+            crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+                action: "search_custom",
+                title: q.to_string(),
+                artist: String::new(),
+                used_ytdlp_fallback: by_ytdlp,
+                quota_fallback,
+                candidate_count: candidates.len(),
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_message: None,
+            });
+            candidates.truncate(limit);
+            Ok(candidates)
+        }
+        Err(e) => {
+            let fallback = quota_recently_out();
+            crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
+                action: "search_custom",
+                title: q.to_string(),
+                artist: String::new(),
+                used_ytdlp_fallback: fallback,
+                quota_fallback: fallback,
+                candidate_count: 0,
+                latency_ms: started.elapsed().as_millis() as u64,
+                error_message: Some(e.0.clone()),
+            });
+            Err(e)
+        }
+    }
 }
 
 async fn find(
@@ -635,120 +774,27 @@ async fn find(
     artist: &str,
     request: &str,
 ) -> Result<Map<String, Value>, GeminiError> {
-    let (title, artist, request) = (py::strip(title), py::strip(artist), py::strip(request));
-    let what = match kind {
-        Kind::Karaoke => "גרסת קריוקי",
-        Kind::Singer => "הקלטה עם זמר",
-    };
-    if title.is_empty() || artist.is_empty() {
-        return Err(GeminiError(format!(
-            "יש למלא גם שם שיר וגם שם אמן כדי לחפש {}.",
-            what
-        )));
-    }
-    let mut queries = match kind {
-        Kind::Karaoke => search_queries(title, artist),
-        Kind::Singer => singer_queries(title, artist),
-    };
-    if !request.is_empty() {
-        // A special request ("acoustic", "female key"...) is searched for too
-        queries.push(match kind {
-            Kind::Karaoke => format!("{} {} karaoke {}", artist, title, request),
-            Kind::Singer => format!("{} {} {}", artist, title, request),
-        });
-    }
-    let started = std::time::Instant::now();
-    let action = match kind {
-        Kind::Karaoke => "search_karaoke",
-        Kind::Singer => "search_singer",
-    };
-    let (candidates, by_ytdlp, quota_fallback) = match gather(&queries).await {
-        Ok(v) => v,
-        Err(e) => {
-            crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
-                action,
-                title: title.to_string(),
-                artist: artist.to_string(),
-                used_ytdlp_fallback: quota_recently_out(),
-                quota_fallback: quota_recently_out(),
-                candidate_count: 0,
-                latency_ms: started.elapsed().as_millis() as u64,
-                error_message: Some(e.0.clone()),
-            });
-            return Err(e);
-        }
-    };
-    log::info(&format!(
-        "find {:?}: {:?} by {:?}: {} results for {:?}",
-        kind,
-        title,
-        artist,
-        candidates.len(),
-        queries
-    ));
-    if candidates.is_empty() {
-        let msg = "החיפוש ביוטיוב לא מצא תוצאות. בדוק את שם השיר והאמן.".to_string();
-        crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
-            action,
-            title: title.to_string(),
-            artist: artist.to_string(),
-            used_ytdlp_fallback: by_ytdlp,
-            quota_fallback,
-            candidate_count: 0,
-            latency_ms: started.elapsed().as_millis() as u64,
-            error_message: Some(msg.clone()),
-        });
-        return Err(GeminiError(msg));
-    }
-
-    let ranked = rank(kind, title, artist, request, &candidates);
-    let Some(chosen) = ranked.first() else {
-        let msg = format!(
-            "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.",
-            what,
-            candidates.len()
-        );
-        crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
-            action,
-            title: title.to_string(),
-            artist: artist.to_string(),
-            used_ytdlp_fallback: by_ytdlp,
-            quota_fallback,
-            candidate_count: candidates.len(),
-            latency_ms: started.elapsed().as_millis() as u64,
-            error_message: Some(msg.clone()),
-        });
-        return Err(GeminiError(msg));
-    };
-    crate::telemetry::record_youtube_search(&crate::telemetry::YoutubeSearchReport {
-        action,
-        title: title.to_string(),
-        artist: artist.to_string(),
-        used_ytdlp_fallback: by_ytdlp,
-        quota_fallback,
-        candidate_count: ranked.len(),
-        latency_ms: started.elapsed().as_millis() as u64,
-        error_message: None,
-    });
+    let outcome = search_ranked(kind, title, artist, request, true).await?;
+    let chosen = &outcome.ranked[0];
     log::info(&format!(
         "find {:?}: picked {} {:?} ({} fitting)",
         kind,
         chosen.video_id,
         chosen.title,
-        ranked.len()
+        outcome.ranked.len()
     ));
 
     let mut reason = match kind {
         Kind::Karaoke => format!(
             "מבין {} תוצאות שמופיע בשמן \"קריוקי\", נבחרה זו עם הכי הרבה צפיות.",
-            ranked.len()
+            outcome.ranked.len()
         ),
         Kind::Singer => format!(
             "מבין {} תוצאות מתאימות, נבחרה זו עם הכי הרבה צפיות (קודם כל של האמן עצמו).",
-            ranked.len()
+            outcome.ranked.len()
         ),
     };
-    if by_ytdlp {
+    if outcome.by_ytdlp {
         reason.push_str(" (מכסת ה-API של YouTube נגמרה להיום, אז החיפוש נעשה דרך yt-dlp.)");
     }
     let mut out = Map::new();
@@ -756,7 +802,8 @@ async fn find(
     out.insert(
         "alternatives".into(),
         Value::Array(
-            ranked
+            outcome
+                .ranked
                 .iter()
                 .skip(1)
                 .take(MAX_ALTERNATIVES)
@@ -765,8 +812,8 @@ async fn find(
         ),
     );
     out.insert("reason".into(), json!(reason));
-    out.insert("search_queries".into(), json!(queries));
-    out.insert("candidate_count".into(), json!(candidates.len()));
+    out.insert("search_queries".into(), json!(outcome.queries));
+    out.insert("candidate_count".into(), json!(outcome.candidates.len()));
     Ok(out)
 }
 

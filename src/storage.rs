@@ -890,6 +890,80 @@ pub fn save_song(
     Ok(song)
 }
 
+/// Remove any saved karaoke `audio.*` files for `song_id` (e.g., when switching to vocal-removal mode before
+/// vocal removal has produced a new instrumental).
+pub fn delete_audio(song_id: &str) -> std::io::Result<()> {
+    let _guard = song_file_lock();
+    let _refresh = RefreshOnDrop(song_id.to_string());
+    let folder = paths().songs.join(song_id);
+    for old in audio_files(&folder) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
+/// How to update a song's optional sidecar file (`background.*` or `transcript.json`) after saving `song.json`.
+pub enum SidecarUpdate<T> {
+    Keep,
+    Save(T),
+    Delete,
+}
+
+/// Post-save sidecar, pitch-sync, and BPM options shared by Studio saves (`server.rs`) and AI agent saves (`song_agent.rs`).
+pub struct FinalizeSavedSong<'a> {
+    pub old_pitch: i32,
+    pub audio_written: bool,
+    pub background: SidecarUpdate<&'a [u8]>,
+    pub transcript: SidecarUpdate<&'a Value>,
+    pub transcript_shift_cut_from: f64,
+}
+
+/// Applies the shared post-save invariants for a song:
+/// 1. Regenerates or cleans up pitched audio/video whenever pitch or audio changed.
+/// 2. Persists or removes `background.*` and `transcript.json` (and applies any cut shift).
+/// 3. Refreshes `has_audio`, `has_background`, and `has_transcript` from disk.
+/// 4. Enqueues background BPM detection if the song has audio and no tempo yet.
+pub fn finalize_saved_song(saved: &mut Song, opts: FinalizeSavedSong<'_>) -> std::io::Result<()> {
+    let new_pitch = saved.pitch_semitones();
+    let needs_pitch_sync = if new_pitch == 0 {
+        opts.old_pitch != 0
+            || saved.pitched_audio_path.is_some()
+            || saved.pitched_video_path.is_some()
+    } else {
+        opts.audio_written
+            || opts.old_pitch != new_pitch
+            || (saved.is_video() && saved.pitched_video_path.is_none())
+            || (!saved.is_video() && saved.has_audio() && saved.pitched_audio_path.is_none())
+    };
+    if needs_pitch_sync {
+        crate::pitch::sync_song_media(&saved.id, new_pitch).map_err(std::io::Error::other)?;
+        if let Some(refreshed) = get_song(&saved.id) {
+            *saved = refreshed;
+        }
+    }
+    match opts.background {
+        SidecarUpdate::Save(bytes) => save_background(&saved.id, bytes)?,
+        SidecarUpdate::Delete => delete_background(&saved.id)?,
+        SidecarUpdate::Keep => {}
+    }
+    match opts.transcript {
+        SidecarUpdate::Save(t) => save_transcript(&saved.id, t)?,
+        SidecarUpdate::Delete => delete_transcript(&saved.id)?,
+        SidecarUpdate::Keep => {}
+    }
+    if opts.transcript_shift_cut_from > 0.0 {
+        // The heard times are moved onto the karaoke timeline, which now starts later
+        shift_transcript(&saved.id, -opts.transcript_shift_cut_from)?;
+    }
+    saved.has_background = Some(background_path(&saved.id).exists());
+    saved.has_transcript = Some(transcript_path(&saved.id).exists());
+    // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
+    if saved.bpm.is_not_detected() && saved.has_audio() {
+        crate::bpm::enqueue(&saved.id);
+    }
+    Ok(())
+}
+
 /// Add a karaoke video as a song of its own: the file is stored as it is. Fails if the library already has a song with this
 /// title and artist; a song with the same title by another artist gets an id of its own.
 pub fn import_video_song(

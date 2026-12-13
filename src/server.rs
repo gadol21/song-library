@@ -21,7 +21,7 @@ use crate::song::Song;
 use crate::{
     agent_sessions, artist_search, audio, auto_timing, background, csv_import, gemini_background,
     gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides, song_agent, storage,
-    telemetry, ui_settings, video, vocal_queue, vocals, youtube,
+    telemetry, ui_settings, video, vocal_queue, youtube,
 };
 
 /// The page and its styles
@@ -375,44 +375,29 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
             FullAudio::Keep => plan.had_full,
         };
         saved.has_full_audio = Some(has_full);
-        let new_pitch = saved.pitch_semitones();
-        let needs_pitch_sync = if new_pitch == 0 {
-            old_pitch != 0
-                || saved.pitched_audio_path.is_some()
-                || saved.pitched_video_path.is_some()
-        } else {
-            audio_written
-                || old_pitch != new_pitch
-                || (saved.is_video() && saved.pitched_video_path.is_none())
-                || (!saved.is_video() && saved.has_audio() && saved.pitched_audio_path.is_none())
-        };
-        if needs_pitch_sync {
-            sync_pitched_media(&saved.id, new_pitch).map_err(std::io::Error::other)?;
-            if let Some(refreshed) = storage::get_song(&saved.id) {
-                saved = refreshed;
-            }
-        }
-        if let Some(png) = &background_png {
-            storage::save_background(&saved.id, png)?;
-        } else if remove_background {
-            storage::delete_background(&saved.id)?;
-        }
         let has_timed_verses = saved.verses.iter().any(|v| v.start_time.is_some());
-        if let Some(t) = &transcript {
-            storage::save_transcript(&saved.id, t)?;
-        } else if singer_replaced || (plan.singer_cut && !has_timed_verses) {
-            storage::delete_transcript(&saved.id)?;
-        }
-        if plan.cut_from > 0.0 {
-            // The heard times are moved onto the karaoke timeline, which now starts later
-            storage::shift_transcript(&saved.id, -plan.cut_from)?;
-        }
-        saved.has_background = Some(storage::background_path(&saved.id).exists());
-        saved.has_transcript = Some(storage::transcript_path(&saved.id).exists());
-        // A song with sound and no tempo yet (a new song, or new audio) gets it in the background; the page polls for it
-        if saved.bpm.is_not_detected() && saved.has_audio() {
-            crate::bpm::enqueue(&saved.id);
-        }
+        let background = match &background_png {
+            Some(png) => storage::SidecarUpdate::Save(png.as_slice()),
+            None if remove_background => storage::SidecarUpdate::Delete,
+            None => storage::SidecarUpdate::Keep,
+        };
+        let transcript_update = match &transcript {
+            Some(t) => storage::SidecarUpdate::Save(t),
+            None if singer_replaced || (plan.singer_cut && !has_timed_verses) => {
+                storage::SidecarUpdate::Delete
+            }
+            None => storage::SidecarUpdate::Keep,
+        };
+        storage::finalize_saved_song(
+            &mut saved,
+            storage::FinalizeSavedSong {
+                old_pitch,
+                audio_written,
+                background,
+                transcript: transcript_update,
+                transcript_shift_cut_from: plan.cut_from,
+            },
+        )?;
         Ok((saved, existed_before))
     })
     .await
@@ -434,64 +419,20 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         }
     };
 
-    let milestone_report =
-        |action: &'static str, detail: Option<Value>| telemetry::SongMilestoneReport {
-            action,
-            song_id: Some(saved.id.clone()),
-            title: saved.title.clone(),
-            artist: saved.artist.clone(),
-            audio_mode: song_audio_mode(&saved),
-            theme: Some(song_theme_name(&saved)),
-            has_word_timing: Some(song_has_word_timing(&saved)),
-            singer_recorded: Some(song_is_singer_recorded(&saved)),
-            duration_sec: saved.duration,
-            error_message: None,
-            detail,
-        };
     if !existed_before {
-        telemetry::record_song_milestone(&milestone_report("song_created", None));
+        telemetry::record_song_milestone_for("song_created", &saved, None);
     }
     if is_convert {
-        telemetry::record_song_milestone(&milestone_report("song_converted", None));
+        telemetry::record_song_milestone_for("song_converted", &saved, None);
     }
     if did_cut {
-        telemetry::record_song_milestone(&milestone_report(
+        telemetry::record_song_milestone_for(
             "audio_cut",
+            &saved,
             Some(json!({ "cut_from": cut_from, "cut_to": cut_to })),
-        ));
+        );
     }
     Ok(Json(saved.to_value()))
-}
-
-fn song_has_word_timing(song: &Song) -> bool {
-    song.verses.iter().any(|v| {
-        v.lines.as_ref().is_some_and(|ls| {
-            ls.iter()
-                .any(|l| l.words.as_ref().is_some_and(|w| !w.is_empty()))
-        })
-    })
-}
-
-fn song_audio_mode(song: &Song) -> Option<String> {
-    song.extra
-        .get("audio_mode")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-}
-
-fn song_is_singer_recorded(song: &Song) -> bool {
-    song.extra
-        .get("singer_recorded")
-        .is_some_and(|v| py::truthy(Some(v)))
-}
-
-fn song_theme_name(song: &Song) -> String {
-    song.theme
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("blank")
-        .to_string()
 }
 
 /// A file that came with a request (or was stored): its bytes and extension (with the dot)
@@ -845,39 +786,6 @@ async fn song_full_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
     song_recording(&id, |s| &s.full_audio_path, "audio/mpeg", false, &headers).await
 }
 
-/// Regenerates (or deletes, when `semitones == 0`) the song's pitch-shifted karaoke audio or video copy from its
-/// unshifted original.
-fn sync_pitched_media(song_id: &str, semitones: i32) -> Result<(), String> {
-    let semitones = pitch::clamp_semitones(semitones);
-    if semitones == 0 {
-        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
-        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    let Some(song) = storage::get_song(song_id) else {
-        return Err("השיר לא נמצא".into());
-    };
-    if let Some(video_path) = song.imported_video_path() {
-        let tmp = storage::pitched_video_temp_path(song_id);
-        let res = pitch::shift_video_audio_mp4(&video_path, &tmp, semitones);
-        if let Err(e) = res {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("שינוי הטון של הסרטון נכשל: {}", e));
-        }
-        storage::set_pitched_video_from_temp(song_id, Some(&tmp)).map_err(|e| e.to_string())?;
-        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
-    } else if let Some(audio_path) = song.audio_file() {
-        let mp3 = pitch::shift_audio_to_mp3(&audio_path, semitones, 192)
-            .map_err(|e| format!("שינוי הטון של השמע נכשל: {}", e))?;
-        storage::set_pitched_audio(song_id, Some(&mp3)).map_err(|e| e.to_string())?;
-        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
-    } else {
-        storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
-        storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
 /// Sets the karaoke key shift (`pitch_semitones` in -6..=6, or null/0 for original pitch) for a saved song (works
 /// for two-versions karaoke, vocal-removed singer-only karaoke, and imported karaoke videos).
 async fn set_song_pitch(
@@ -907,7 +815,7 @@ async fn set_song_pitch(
         return Err(bad_request("לשיר אין גרסת קריוקי שניתן לשנות לה טון"));
     }
     let updated = tokio::task::spawn_blocking(move || -> Result<Option<Song>, String> {
-        sync_pitched_media(&id, semitones)?;
+        pitch::sync_song_media(&id, semitones)?;
         storage::set_pitch_semitones(&id, semitones).map_err(|e| e.to_string())
     })
     .await
@@ -1300,27 +1208,18 @@ async fn find_artists(Query(q): Query<ArtistLookupQuery>) -> Json<Value> {
     }))
 }
 async fn ai_find_lyrics(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
-    let started = Instant::now();
     let body = parse_body(&body)?;
     let (title, artist) = (
         required_str(&body, "title")?,
         required_str(&body, "artist")?,
     );
-    let mut incurred_cost = None;
-    let res = gemini_lyrics::find_lyrics_with_cost(&title, &artist, &mut incurred_cost).await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    telemetry::record_lyrics_search(
-        &title,
-        &artist,
-        elapsed_ms,
-        incurred_cost.as_ref(),
-        res.as_ref().map_err(|e| e.0.as_str()),
-    );
-    res.map(dict_response).map_err(|e| bad_request(e.0))
+    gemini_lyrics::find_lyrics(&title, &artist)
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
 }
 
 async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
-    let started = Instant::now();
     let body = parse_body(&body)?;
     let title = required_str(&body, "title")?;
     let artist = optional_str(&body, "artist");
@@ -1330,27 +1229,10 @@ async fn ai_generate_background(body: axum::body::Bytes) -> ApiResult<Json<Value
     let text_color = Some(optional_str(&body, "text_color"))
         .filter(|c| crate::theme::is_hex_color(c))
         .unwrap_or_else(|| crate::theme::Theme::default().text_color);
-    let mut incurred_cost = None;
-    let res = gemini_background::generate_background_with_cost(
-        &title,
-        &artist,
-        &lyrics,
-        &prompt,
-        &text_color,
-        &mut incurred_cost,
-    )
-    .await;
-    let elapsed_ms = started.elapsed().as_millis() as u64;
-    telemetry::record_background_generation(
-        &title,
-        &artist,
-        !prompt.trim().is_empty(),
-        &text_color,
-        elapsed_ms,
-        incurred_cost.as_ref(),
-        res.as_ref().map_err(|e| e.0.as_str()),
-    );
-    res.map(dict_response).map_err(|e| bad_request(e.0))
+    gemini_background::generate_background(&title, &artist, &lyrics, &prompt, &text_color)
+        .await
+        .map(dict_response)
+        .map_err(|e| bad_request(e.0))
 }
 
 async fn ai_find_singer(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
@@ -1807,84 +1689,14 @@ async fn remove_vocals_start(multipart: Multipart) -> ApiResult<Json<Value>> {
 
     let id = jobs::create("מתחיל");
     let job = id.clone();
-    let cold_start = !vocals::is_ready_on_disk();
-    let started = Instant::now();
     tokio::spawn(async move {
         let _work = work; // the recording is deleted when the job ends
-        match vocals_job(&job, input).await {
-            Ok((mp3, duration_sec)) => {
-                telemetry::record_vocal_removal(&telemetry::VocalRemovalReport {
-                    cold_start,
-                    duration_sec,
-                    output_bytes: Some(mp3.len() as u64),
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    ..Default::default()
-                });
-                jobs::finish(&job, mp3)
-            }
-            Err((stage, e, duration_sec)) => {
-                log::warn(&format!("removing vocals failed: {}", e));
-                telemetry::record_vocal_removal(&telemetry::VocalRemovalReport {
-                    cold_start,
-                    duration_sec,
-                    latency_ms: started.elapsed().as_millis() as u64,
-                    error_stage: Some(stage.into()),
-                    error_message: Some(e.clone()),
-                    ..Default::default()
-                });
-                jobs::fail(&job, &e)
-            }
+        match vocal_queue::run_vocal_removal_job(input, &job).await {
+            Ok(outcome) => jobs::finish(&job, outcome.mp3),
+            Err(e) => jobs::fail(&job, &e),
         }
     });
     Ok(Json(json!({"job_id": id})))
-}
-
-/// The steps of removing the voice from a recording, reporting to the job as it goes; returns the instrumental as MP3.
-async fn vocals_job(
-    job: &str,
-    input: PathBuf,
-) -> Result<(Vec<u8>, Option<f64>), (&'static str, String, Option<f64>)> {
-    let report = |text: &str, progress: Option<f64>| jobs::update(job, text, progress);
-    report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
-    let ready = vocals::ensure_ready(&report)
-        .await
-        .map_err(|e| ("ensure_ready", e, None))?;
-    report("טוען את ההקלטה", None);
-    let recording = tokio::task::spawn_blocking(move || audio::decode(&input))
-        .await
-        .map_err(|e| ("decode", e.to_string(), None))?
-        .map_err(|e| ("decode", format!("לא ניתן לקרוא את ההקלטה: {}", e), None))?;
-    let duration_sec = (recording.rate > 0 && recording.channels > 0).then(|| {
-        recording.samples.len() as f64 / (recording.rate as f64 * recording.channels as f64)
-    });
-    report("טוען את המודל (כחצי דקה)", None);
-    let id_q = job.to_string();
-    let id_p = job.to_string();
-    let queued_res = vocal_queue::remove_vocals_queued(
-        ready,
-        recording,
-        move |queued| {
-            if queued {
-                jobs::update(&id_q, "ממתין בתור להסרת שירה...", None);
-            }
-        },
-        move |done, total| {
-            jobs::update(
-                &id_p,
-                &format!("מסיר את השירה ({} מתוך {})", done, total),
-                Some(done as f64 / total.max(1) as f64),
-            )
-        },
-    )
-    .await
-    .map_err(|e| ("inference", e, duration_sec))?;
-    let instrumental = queued_res.output;
-    report("שומר את גרסת הקריוקי", None);
-    let mp3 = tokio::task::spawn_blocking(move || audio::encode_mp3(&instrumental, 192))
-        .await
-        .map_err(|e| ("encode_mp3", e.to_string(), duration_sec))?
-        .map_err(|e| ("encode_mp3", e, duration_sec))?;
-    Ok((mp3, duration_sec))
 }
 
 // ---------------------------------------------------------------- AI song preparation agent
@@ -2634,9 +2446,9 @@ async fn export_pptx(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
         song_id: single.as_ref().map(|s| s.id.clone()),
         title: single.as_ref().and_then(|s| s.title.clone()),
         artist: single.as_ref().and_then(|s| s.artist.clone()),
-        theme: single.as_ref().map(song_theme_name),
-        audio_mode: single.as_ref().and_then(song_audio_mode),
-        has_word_timing: single.as_ref().map(song_has_word_timing),
+        theme: single.as_ref().map(telemetry::song_theme_name),
+        audio_mode: single.as_ref().and_then(telemetry::song_audio_mode),
+        has_word_timing: single.as_ref().map(telemetry::song_has_word_timing),
         song_count: count,
         video_song_count,
         duration_sec: (total_duration > 0.0).then_some(total_duration),
@@ -2828,9 +2640,9 @@ async fn export_video(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
             song_id: Some(song.id.clone()),
             title: song.title.clone(),
             artist: song.artist.clone(),
-            theme: Some(song_theme_name(&song)),
-            audio_mode: song_audio_mode(&song),
-            has_word_timing: Some(song_has_word_timing(&song)),
+            theme: Some(telemetry::song_theme_name(&song)),
+            audio_mode: telemetry::song_audio_mode(&song),
+            has_word_timing: Some(telemetry::song_has_word_timing(&song)),
             song_count: 1,
             video_song_count: usize::from(song.is_video()),
             duration_sec: song.duration,
@@ -3112,11 +2924,11 @@ fn emit_session_start_telemetry() {
         if s.is_video() {
             video_song_count += 1;
         }
-        if song_has_word_timing(s) || s.verses.iter().any(|v| v.is_timed()) {
+        if telemetry::song_has_word_timing(s) || s.verses.iter().any(|v| v.is_timed()) {
             timed_song_count += 1;
         }
-        *themes.entry(song_theme_name(s)).or_insert(0) += 1;
-        let mode = song_audio_mode(s).unwrap_or_else(|| {
+        *themes.entry(telemetry::song_theme_name(s)).or_insert(0) += 1;
+        let mode = telemetry::song_audio_mode(s).unwrap_or_else(|| {
             if s.is_video() {
                 "video".into()
             } else {
