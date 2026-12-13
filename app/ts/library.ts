@@ -33,8 +33,44 @@ export async function loadSongs(): Promise<void> {
   }
 }
 
+function setupLibraryAddMenu(): void {
+  const wrap = $("library-add-menu-wrap");
+  const trigger = $("btn-library-add-menu");
+  const menu = $("library-add-menu");
+
+  const setOpen = (open: boolean) => {
+    menu.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+  };
+
+  trigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOpen(Boolean(menu.hidden));
+  });
+
+  menu.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest(".menu-item")) {
+      setOpen(false);
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!menu.hidden && !wrap.contains(e.target as Node)) {
+      setOpen(false);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !menu.hidden) {
+      setOpen(false);
+      trigger.focus();
+    }
+  });
+}
+
 export function setupLibrary(): void {
   $("library-search").addEventListener("input", applySearch);
+  setupLibraryAddMenu();
 }
 
 /** The cards on the page, in the order of the songs (they are built once and only hidden or shown by the search) */
@@ -106,7 +142,7 @@ export function renderSongCards(songs: Song[]): void {
       <div class="empty-state">
         <div class="empty-icon">${icon("music")}</div>
         <h3>לא נמצאו שירים</h3>
-        <p>לחץ על <strong>שיר חדש</strong> כדי להוסיף שיר לספרייה.</p>
+        <p>לחץ על <strong>הוספת שירים</strong> כדי להוסיף שיר לספרייה.</p>
       </div>
     `,
     );

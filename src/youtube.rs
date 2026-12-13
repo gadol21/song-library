@@ -504,13 +504,15 @@ where
             Err(e)
         }
         // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives.
-        // During a Phase 2 batch run (`with_deferred_chrome_login`), return the bot-check error immediately so the
-        // batch coordinator pauses once and lets the user trigger `sign_in_interactive()` from the banner.
+        // During a Phase 2 batch run (`with_batch_download_guard`), flip the shared pause flag and return the
+        // bot-check error immediately so waiting songs bail out without touching YouTube again and the batch
+        // coordinator pauses once to let the user trigger `sign_in_interactive()` from the banner.
         Err(CookieFailure::SignIn(mut notes)) => {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.bot_check_hit = true;
             }
-            if DEFER_CHROME_LOGIN.try_with(|v| *v).unwrap_or(false) {
+            if let Some(flag) = batch_pause_flag() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Some(tr) = trace {
                     tr.cookie_source = Some("deferred_batch_login".into());
                 }
@@ -551,13 +553,26 @@ where
 }
 
 tokio::task_local! {
-    static DEFER_CHROME_LOGIN: bool;
+    static BATCH_DOWNLOAD_PAUSE_FLAG: std::sync::Arc<std::sync::atomic::AtomicBool>;
 }
 
-/// Runs `fut` while deferring automatic Chrome sign-in popups on YouTube bot checks so a batch coordinator can
-/// pause cleanly and prompt the user once via `sign_in_interactive()`.
-pub async fn with_deferred_chrome_login<F: std::future::Future>(fut: F) -> F::Output {
-    DEFER_CHROME_LOGIN.scope(true, fut).await
+fn batch_pause_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+    BATCH_DOWNLOAD_PAUSE_FLAG.try_with(Clone::clone).ok()
+}
+
+fn batch_download_is_paused() -> bool {
+    batch_pause_flag()
+        .map(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+/// Runs `fut` inside a batch download guard: defers automatic Chrome sign-in popups and short-circuits
+/// queued `yt-dlp` calls without hitting YouTube once any song in the batch triggers a bot check.
+pub async fn with_batch_download_guard<F: std::future::Future>(
+    bot_check_paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    fut: F,
+) -> F::Output {
+    BATCH_DOWNLOAD_PAUSE_FLAG.scope(bot_check_paused, fut).await
 }
 
 fn is_sign_in_message(message: &str) -> bool {
@@ -680,6 +695,11 @@ async fn download_with_retries(
     trace: &mut DownloadTrace,
 ) -> Result<(PathBuf, Value), AudioDownloadError> {
     with_ytdlp_slot(async {
+        if batch_download_is_paused() {
+            return Err(AudioDownloadError(
+                "יוטיוב דורש התחברות (ההכנה הושהתה)".into(),
+            ));
+        }
         let tools = ensure_tools().await?;
         let mut last_error = String::new();
         let mut updated = false;
@@ -784,6 +804,9 @@ pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownlo
             tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
         }
         let outcome = with_ytdlp_slot(async {
+            if batch_download_is_paused() {
+                return Err("יוטיוב דורש התחברות (ההכנה הושהתה)".into());
+            }
             let tools = ensure_tools().await.map_err(|e| e.0)?;
             let tools_ref = &tools;
             with_cookies(

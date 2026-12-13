@@ -72,6 +72,14 @@ export function findDuplicateSong(songs: readonly Song[], title: string, artist:
   return songs.find((s) => norm(s.title) === t && norm(s.artist) === a) ?? null;
 }
 
+/** Finds existing library songs with the same title under a different artist (or when artist is not yet entered). */
+export function findSameTitleOtherArtistSongs(songs: readonly Song[], title: string, artist: string): Song[] {
+  const t = norm(title);
+  if (!t) return [];
+  const a = norm(artist);
+  return songs.filter((s) => norm(s.title) === t && (!a || norm(s.artist) !== a));
+}
+
 export function canStartAiPrepare(title: string, artist: string): boolean {
   return title.trim().length > 0 && artist.trim().length > 0;
 }

@@ -1,6 +1,6 @@
 // Pure helpers for Phase 2 multi-song AI batch preparation: bulk-paste parser, row validation,
 // duplicate detection, status metadata, header pill formatting, and Studio next-song navigation.
-import { findDuplicateSong } from "./ai-prepare.ts";
+import { findDuplicateSong, findSameTitleOtherArtistSongs } from "./ai-prepare.ts";
 import type { AudioMode, BatchRowSnapshot, BatchRowStatus, BatchSnapshot, Song } from "./types.ts";
 
 export interface BatchDraftRow {
@@ -131,6 +131,7 @@ export interface BatchRowValidation {
   missingTitle: boolean;
   missingArtist: boolean;
   duplicate: Song | null;
+  otherArtistMatches: Song[];
   willRun: boolean;
 }
 
@@ -140,6 +141,13 @@ export interface BatchDraftSummary {
   skippedCount: number;
   invalidCount: number;
   duplicateCount: number;
+  otherArtistCount: number;
+}
+
+export function formatOtherArtistWarning(matches: readonly Song[]): string {
+  const artists = [...new Set(matches.map((s) => (s.artist || "").trim()).filter(Boolean))];
+  if (artists.length === 0) return "קיים כבר בספרייה";
+  return `קיים כבר בביצוע ${artists.join(", ")}`;
 }
 
 export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs: readonly Song[]): BatchDraftSummary {
@@ -148,6 +156,7 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
   let skippedCount = 0;
   let invalidCount = 0;
   let duplicateCount = 0;
+  let otherArtistCount = 0;
 
   for (const row of rows) {
     const title = row.title.trim();
@@ -160,12 +169,14 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
         missingTitle: false,
         missingArtist: false,
         duplicate: null,
+        otherArtistMatches: [],
         willRun: false,
       });
       continue;
     }
 
     const duplicate = findDuplicateSong(librarySongs, title, artist);
+    const otherArtistMatches = duplicate ? [] : findSameTitleOtherArtistSongs(librarySongs, title, artist);
     if (duplicate) duplicateCount++;
     const missingTitle = !title;
     const missingArtist = !artist;
@@ -178,11 +189,13 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
         missingTitle,
         missingArtist,
         duplicate,
+        otherArtistMatches,
         willRun: false,
       });
       continue;
     }
 
+    if (otherArtistMatches.length > 0) otherArtistCount++;
     const valid = !missingTitle && !missingArtist;
     if (valid) runnableCount++;
     else invalidCount++;
@@ -193,11 +206,12 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
       missingTitle,
       missingArtist,
       duplicate,
+      otherArtistMatches,
       willRun: valid,
     });
   }
 
-  return { validations, runnableCount, skippedCount, invalidCount, duplicateCount };
+  return { validations, runnableCount, skippedCount, invalidCount, duplicateCount, otherArtistCount };
 }
 
 export interface BatchRowStatusMeta {
@@ -274,7 +288,7 @@ export function formatBatchHeaderPill(batch: BatchSnapshot | null): string {
     return `הכנה מרובה: ${c.in_progress} בעבודה (${finished}/${runnable})`;
   }
   if (ready > 0) {
-    return `הכנה מרובה: ${ready} שירים ממתינים לבדיקה`;
+    return ready === 1 ? "הכנה מרובה: שיר 1 ממתין לבדיקה" : `הכנה מרובה: ${ready} שירים ממתינים לבדיקה`;
   }
   return "";
 }

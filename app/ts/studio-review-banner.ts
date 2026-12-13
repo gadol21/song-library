@@ -22,15 +22,21 @@ let retryLiveText = "";
 let reviewOpenedAt = 0;
 let modalWired = false;
 
-function batchReviewContext(songId: string): { inBatch: boolean; nextRow: BatchRowSnapshot | null; remaining: number } {
+function batchReviewContext(songId: string): {
+  inBatch: boolean;
+  nextRow: BatchRowSnapshot | null;
+  remaining: number;
+  stillRunning: number;
+} {
   const batch = getActiveBatchSnapshot();
-  if (!batch) return { inBatch: false, nextRow: null, remaining: 0 };
+  if (!batch) return { inBatch: false, nextRow: null, remaining: 0, stillRunning: 0 };
   const inBatch = batch.rows.some((r) => r.song_id === songId);
-  if (!inBatch) return { inBatch: false, nextRow: null, remaining: 0 };
+  if (!inBatch) return { inBatch: false, nextRow: null, remaining: 0, stillRunning: 0 };
   return {
     inBatch: true,
     nextRow: findNextBatchReviewRow(batch, songId),
     remaining: countRemainingBatchReviews(batch, songId),
+    stillRunning: batch.counts.in_progress + batch.counts.queued,
   };
 }
 
@@ -69,7 +75,11 @@ function wireModalShell(): void {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && modal.classList.contains("active")) close();
   });
-  $("btn-ai-review-modal-approve").addEventListener("click", () => void approveCurrentSong(false));
+  $("btn-ai-review-modal-approve").addEventListener("click", () => {
+    const song = studio.song;
+    const inBatch = song ? batchReviewContext(song.id).inBatch : false;
+    void approveCurrentSong(inBatch);
+  });
 }
 
 function closeReviewModal(): void {
@@ -256,28 +266,39 @@ function renderBanner(): void {
           >
             ${icon(isAttention ? "alert" : "sliders")}<span>${detailsBtnLabel}</span>
           </button>
-          <button
-            type="button"
-            class="btn ${batchCtx.nextRow ? "btn-secondary" : "btn-primary"} btn-sm"
-            id="btn-ai-approve-song"
-            ${retryBusy ? "disabled" : ""}
-          >
-            ${icon("check-circle")}<span>אשר שיר</span>
-          </button>
           ${
-            batchCtx.nextRow
-              ? html`
-                <button
-                  type="button"
-                  class="btn btn-primary btn-sm"
-                  id="btn-ai-approve-next"
-                  title="אשר שיר זה ועבור לבדיקת &quot;${batchCtx.nextRow.title}&quot;"
-                  ${retryBusy ? "disabled" : ""}
-                >
-                  ${icon("check-circle")}<span>אשר ועבור לבא בתור (${batchCtx.remaining})</span>
+            batchCtx.inBatch
+              ? batchCtx.nextRow
+                ? html`
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-approve-song" ${retryBusy ? "disabled" : ""}>
+                    ${icon("check-circle")}<span>אשר שיר</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    id="btn-ai-approve-next"
+                    title="אשר שיר זה ועבור לבדיקת &quot;${batchCtx.nextRow.title}&quot;"
+                    ${retryBusy ? "disabled" : ""}
+                  >
+                    ${icon("check-circle")}<span>אשר ועבור לבא בתור (${batchCtx.remaining})</span>
+                  </button>
+                `
+                : html`
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    id="btn-ai-approve-next"
+                    title="${batchCtx.stillRunning > 0 ? "אשר שיר זה וחזור ללוח ההכנה להמשך מעקב" : "אשר שיר זה וחזור ללוח ההכנה"}"
+                    ${retryBusy ? "disabled" : ""}
+                  >
+                    ${icon("check-circle")}<span>אשר וחזור ללוח ההכנה</span>
+                  </button>
+                `
+              : html`
+                <button type="button" class="btn btn-primary btn-sm" id="btn-ai-approve-song" ${retryBusy ? "disabled" : ""}>
+                  ${icon("check-circle")}<span>אשר שיר</span>
                 </button>
               `
-              : ""
           }
         </div>
       </div>
@@ -300,7 +321,7 @@ export function refreshStudioReviewBannerActions(): void {
   }
 }
 
-async function approveCurrentSong(advanceToNext = false): Promise<void> {
+async function approveCurrentSong(advanceInBatch = false): Promise<void> {
   const song = studio.song;
   if (!song) return;
   const approveBtn = document.getElementById("btn-ai-approve-song") as HTMLButtonElement | null;
@@ -324,7 +345,7 @@ async function approveCurrentSong(advanceToNext = false): Promise<void> {
       detail: {
         previous_status: song.ai_review_status,
         retry_rounds: currentSession?.round_number ?? 1,
-        advanced_next: advanceToNext,
+        advanced_next: advanceInBatch,
       },
     });
     studio.song = data.song;
@@ -335,14 +356,20 @@ async function approveCurrentSong(advanceToNext = false): Promise<void> {
     await loadSongs();
     const updatedBatch = await refreshActiveBatchNow();
 
-    if (advanceToNext) {
+    if (advanceInBatch) {
       const next = findNextBatchReviewRow(updatedBatch, song.id);
       if (next?.song_id) {
         showToast(`השיר "${song.title}" אושר — עובר אל "${next.title}"`, "success");
-        await openBatchSongInStudio(next.song_id);
+        await openBatchSongInStudio(next.song_id, { silent: true });
         return;
       }
-      showToast(`השיר "${song.title}" אושר — כל השירים המוכנים ברשימה נבדקו!`, "success");
+      const stillRunning = (updatedBatch?.counts.in_progress ?? 0) + (updatedBatch?.counts.queued ?? 0);
+      showToast(
+        stillRunning > 0
+          ? `השיר "${song.title}" אושר — חוזר ללוח ההכנה (${stillRunning} שירים עדיין בעבודה)`
+          : `השיר "${song.title}" אושר — כל השירים ברשימה נבדקו!`,
+        "success",
+      );
       switchTab("batch");
       return;
     }

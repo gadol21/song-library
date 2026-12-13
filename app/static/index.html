@@ -154,26 +154,62 @@
           <p class="page-subtitle">כל שיר נשמר עם קובץ שמע, מילים ותזמון לכל בית.</p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-secondary" id="btn-import-video" title="הוסף סרטון קריוקי מוכן כמו שהוא, בלי מילים ותזמון">
-            <svg class="icon"><use href="#i-film"/></svg>
-            <span>ייבוא סרטון קריוקי</span>
-          </button>
-          <button class="btn btn-secondary" id="btn-import-csv" title="ייבא רשימת שירים מקובץ CSV: לכל שיר נמצא ונשמר סרטון קריוקי מיוטיוב">
-            <svg class="icon"><use href="#i-table"/></svg>
-            <span>ייבוא רשימה מ-CSV</span>
-          </button>
-          <button class="btn btn-secondary btn-ai-accent" id="btn-ai-prepare-batch" title="הכן רשימת שירים שלמה במקביל עם סוכן AI ועקוב אחרי הסטטוס מלוח מרכזי">
-            <svg class="icon"><use href="#i-list"/></svg>
-            <span>הכנת רשימה עם AI</span>
-          </button>
-          <button class="btn btn-secondary btn-ai-accent" id="btn-ai-prepare-song" title="הכן שיר אוטומטית עם סוכן AI: חיפוש מילים ושמע, תזמון, בקרת איכות, הסרת שירה ורקע">
-            <svg class="icon"><use href="#i-sparkles"/></svg>
-            <span>הוספת שיר עם AI</span>
-          </button>
-          <button class="btn btn-primary" id="btn-add-new-song">
-            <svg class="icon"><use href="#i-plus"/></svg>
-            <span>שיר חדש</span>
-          </button>
+          <div class="library-add-menu-wrap" id="library-add-menu-wrap">
+            <button
+              type="button"
+              class="btn btn-primary library-add-trigger"
+              id="btn-library-add-menu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <svg class="icon"><use href="#i-plus"/></svg>
+              <span>הוספת שירים</span>
+              <svg class="icon library-add-chevron"><use href="#i-down"/></svg>
+            </button>
+
+            <div class="menu library-add-menu" id="library-add-menu" role="menu" hidden>
+              <div class="menu-label">הכנה אוטומטית עם AI</div>
+              <button type="button" class="menu-item menu-item-ai" role="menuitem" id="btn-ai-prepare-song">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">הוספת שיר עם AI <span class="ai-badge">AI</span></span>
+                  <small>חיפוש מילים ושמע, תזמון, בקרת איכות, הסרת שירה ורקע</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item menu-item-ai" role="menuitem" id="btn-ai-prepare-batch">
+                <svg class="icon"><use href="#i-list"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">הכנת רשימת שירים עם AI <span class="ai-badge">AI</span></span>
+                  <small>הדבקת רשימה שלמה, הכנה במקביל ולוח מעקב מרכזי</small>
+                </span>
+              </button>
+
+              <div class="menu-divider" role="separator"></div>
+              <div class="menu-label">ידני וייבוא</div>
+
+              <button type="button" class="menu-item" role="menuitem" id="btn-add-new-song">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">שיר חדש (ידני באולפן)</span>
+                  <small>פתיחת שיר ריק לעריכה ותזמון ידני באולפן</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-import-video">
+                <svg class="icon"><use href="#i-film"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">ייבוא סרטון קריוקי</span>
+                  <small>הוספת סרטון קריוקי מוכן כמו שהוא, בלי מילים ותזמון</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-import-csv">
+                <svg class="icon"><use href="#i-table"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">ייבוא רשימה מ-CSV</span>
+                  <small>ייבוא רשימת סרטוני קריוקי מיוטיוב מקובץ CSV</small>
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 

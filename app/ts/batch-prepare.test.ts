@@ -5,6 +5,7 @@ import {
   countRemainingBatchReviews,
   findNextBatchReviewRow,
   formatBatchHeaderPill,
+  formatOtherArtistWarning,
   parseBulkPasteLines,
   validateBatchDraft,
   type BatchDraftRow,
@@ -64,23 +65,34 @@ describe("batch-prepare pure helpers", () => {
     assert.deepEqual(parsed[4], { title: "שיר בלי אמן", artist: "" });
   });
 
-  it("validates draft rows, flags missing artists, and detects library duplicates", () => {
-    const library = [makeSong({ id: "abanibi", title: "אבניבי", artist: "יזהר כהן" })];
+  it("validates draft rows, flags missing artists, exact duplicates, and same-title different-artist warnings", () => {
+    const library = [
+      makeSong({ id: "abanibi", title: "אבניבי", artist: "יזהר כהן" }),
+      makeSong({ id: "artzenu", title: "ארצנו הקטנטונת", artist: "יגאל בשן" }),
+    ];
     const rows = [
       makeDraft({ id: "r1", title: "אבניבי", artist: "יזהר כהן", skip: true }),
       makeDraft({ id: "r2", title: "אהבת נעוריי", artist: "שלום חנוך" }),
       makeDraft({ id: "r3", title: "שיר חסר אמן", artist: "" }),
-      makeDraft({ id: "r4" }), // blank row ignored
+      makeDraft({ id: "r4", title: "ארצנו הקטנטונת", artist: "רמי קלינשטיין" }),
+      makeDraft({ id: "r5" }), // blank row ignored
     ];
 
     const summary = validateBatchDraft(rows, library);
-    assert.equal(summary.runnableCount, 1);
+    assert.equal(summary.runnableCount, 2);
     assert.equal(summary.skippedCount, 1);
     assert.equal(summary.invalidCount, 1);
     assert.equal(summary.duplicateCount, 1);
+    assert.equal(summary.otherArtistCount, 1);
     assert.equal(summary.validations.get("r1")?.duplicate?.id, "abanibi");
+    assert.equal(summary.validations.get("r1")?.otherArtistMatches.length, 0);
     assert.equal(summary.validations.get("r3")?.missingArtist, true);
-    assert.equal(summary.validations.get("r4")?.isBlank, true);
+    const otherMatch = summary.validations.get("r4")?.otherArtistMatches ?? [];
+    assert.equal(otherMatch.length, 1);
+    assert.equal(otherMatch[0]?.id, "artzenu");
+    assert.equal(formatOtherArtistWarning(otherMatch), "קיים כבר בביצוע יגאל בשן");
+    assert.equal(summary.validations.get("r4")?.willRun, true);
+    assert.equal(summary.validations.get("r5")?.isBlank, true);
   });
 
   it("navigates to the next ready-to-review song before needs_attention and formats header pill", () => {

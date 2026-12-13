@@ -8,6 +8,7 @@ import {
   batchRowStatusMeta,
   findNextBatchReviewRow,
   formatBatchHeaderPill,
+  formatOtherArtistWarning,
   parseBulkPasteLines,
   validateBatchDraft,
   type BatchDraftRow,
@@ -149,6 +150,17 @@ function renderStatusCellHtml(row: BatchDraftRow, val: BatchRowValidation | unde
     parts.push(html`<span class="batch-mini-badge is-error">${icon("alert")}<span>חסר שם שיר</span></span>`);
   } else if (val.missingArtist) {
     parts.push(html`<span class="batch-mini-badge is-warn">${icon("alert")}<span>חסר אמן</span></span>`);
+    if (val.otherArtistMatches.length > 0) {
+      parts.push(html`<span class="batch-mini-badge is-dup" title="קיים שיר בשם זהה בספרייה">${formatOtherArtistWarning(val.otherArtistMatches)}</span>`);
+    }
+  } else if (val.otherArtistMatches.length > 0) {
+    const warnText = formatOtherArtistWarning(val.otherArtistMatches);
+    parts.push(html`
+      <label class="batch-dup-skip" title="${warnText} — סמן כדי לדלג או השאר ריק כדי להכין גרסה זו">
+        <input type="checkbox" data-field="skip" ${row.skip ? "checked" : ""} />
+        <span class="batch-mini-badge is-dup">${icon("alert")}<span>${warnText}</span></span>
+      </label>
+    `);
   } else {
     parts.push(html`<span class="batch-mini-badge is-ready">${icon("check")}<span>מוכן</span></span>`);
   }
@@ -388,6 +400,9 @@ function syncDraftFooter(summary = validateBatchDraft(draftRows, app.songs)): vo
   const parts: string[] = [];
   if (summary.runnableCount > 0) {
     parts.push(`${summary.runnableCount} שירים מוכנים להרצה`);
+  }
+  if (summary.otherArtistCount > 0) {
+    parts.push(`${summary.otherArtistCount} קיימים כבר עם אמן אחר`);
   }
   if (summary.skippedCount > 0) {
     parts.push(`${summary.skippedCount} ידולגו${summary.duplicateCount > 0 ? " (כבר בספרייה)" : ""}`);
@@ -674,15 +689,15 @@ function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
 
   return html`
     <div class="batch-stage-cell">
-      <div class="batch-stage-top">
+      <div class="batch-stage-inline">
         <span class="batch-status-badge ${meta.cssClass}">
           ${icon(meta.iconName)}
           <span>${meta.label}</span>
         </span>
         ${showTurn ? html`<span class="batch-turn-chip">צעד ${row.turn}/${row.max_turns || 20}</span>` : ""}
         ${row.bot_check_blocked ? html`<span class="batch-mini-badge is-warn">הוחזר לתור (אימות יוטיוב)</span>` : ""}
+        ${subText ? html`<span class="batch-stage-sub" dir="auto" title="${subText}">${subText}</span>` : ""}
       </div>
-      ${subText ? html`<div class="batch-stage-sub" dir="auto" title="${subText}">${subText}</div>` : ""}
       ${
         row.status === "in_progress" && pct !== null
           ? html`<div class="batch-mini-progress"><div class="batch-mini-progress-fill" style="width: ${pct}%"></div></div>`
@@ -695,28 +710,28 @@ function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
 function renderRowActionCell(row: BatchRowSnapshot): SafeHtml {
   if (row.status === "needs_review" && row.song_id) {
     return html`
-      <button type="button" class="btn btn-primary btn-sm" data-open-song="${row.song_id}">
+      <button type="button" class="btn btn-primary btn-sm batch-row-cta" data-open-song="${row.song_id}">
         ${icon("wave")}<span>בדוק בסטודיו</span>
       </button>
     `;
   }
   if (row.status === "needs_attention" && row.song_id) {
     return html`
-      <button type="button" class="btn btn-sm btn-ai-attention-trigger" data-open-song="${row.song_id}">
+      <button type="button" class="btn btn-sm btn-ai-attention-trigger batch-row-cta" data-open-song="${row.song_id}">
         ${icon("alert")}<span>טפל בסטודיו</span>
       </button>
     `;
   }
   if (row.status === "approved" && row.song_id) {
     return html`
-      <button type="button" class="btn btn-ghost btn-sm" data-open-song="${row.song_id}">
+      <button type="button" class="btn btn-ghost btn-sm batch-row-cta" data-open-song="${row.song_id}">
         ${icon("check-circle")}<span>פתח</span>
       </button>
     `;
   }
   if (row.status === "failed" || row.status === "cancelled") {
     return html`
-      <button type="button" class="btn btn-secondary btn-sm" data-retry-row="${row.row_id}">
+      <button type="button" class="btn btn-secondary btn-sm batch-row-cta" data-retry-row="${row.row_id}">
         ${icon("sync")}<span>נסה שוב</span>
       </button>
     `;
@@ -805,23 +820,25 @@ function renderDashboard(): void {
     vqEl,
     batch.vocal_queue_busy
       ? html`${icon("scissors")}<span>הסרת שירה פעילה כעת (שיר אחד בכל פעם למניעת עומס CPU)</span>`
-      : html`${icon("activity")}<span>מקביליות: עד 3 שירים ב-AI · 1 בהורדה מיוטיוב · 1 בהסרת שירה</span>`,
+      : html`${icon("activity")}<span>AI רץ במקביל לכל השירים · הורדות יוטיוב והסרת שירה בתור (1 בכל פעם)</span>`,
   );
 
-  // Dashboard table rows
+  // Dashboard table rows (compact single-line layout)
   setHtml(
     $("batch-dash-table-body"),
     html`${batch.rows.map((row) => {
       const costText = row.cost_usd > 0 ? formatPrepCost(row.cost_usd) : "—";
       const elapsedText = row.elapsed_seconds > 0 ? formatClock(row.elapsed_seconds) : "—";
-      const modeLabel = row.audio_mode === "two_versions" ? "2 גרסאות" : "הסרת שירה";
+      const modeLabel = row.audio_mode === "two_versions" ? "שתי גרסאות" : "הסרת שירה";
+      const songTooltip = `${row.title} — ${row.artist} (${modeLabel})`;
       return html`
         <tr class="batch-dash-row is-${row.status}">
           <td class="col-num">${row.row_index + 1}</td>
           <td class="col-song">
-            <div class="batch-song-cell">
+            <div class="batch-song-cell" title="${songTooltip}">
               <strong dir="auto">${row.title}</strong>
-              <span class="batch-song-artist" dir="auto">${row.artist} · <span class="batch-mode-tag">${modeLabel}</span></span>
+              <span class="batch-song-sep" aria-hidden="true">—</span>
+              <span class="batch-song-artist" dir="auto">${row.artist}</span>
             </div>
           </td>
           <td class="col-stage">${renderRowStageCell(row)}</td>
@@ -834,7 +851,7 @@ function renderDashboard(): void {
   );
 }
 
-export async function openBatchSongInStudio(songId: string): Promise<void> {
+export async function openBatchSongInStudio(songId: string, options?: { silent?: boolean }): Promise<void> {
   let song: Song | undefined = app.songs.find((s) => s.id === songId);
   if (!song) {
     try {
@@ -851,7 +868,7 @@ export async function openBatchSongInStudio(songId: string): Promise<void> {
     showToast("לא ניתן לטעון את השיר לסטודיו", "error");
     return;
   }
-  loadSongIntoStudio(song, { returnTab: "batch" });
+  loadSongIntoStudio(song, { returnTab: "batch", silent: options?.silent });
 }
 
 async function postBatchAction(endpoint: string, fallbackError: string): Promise<BatchSnapshot | null> {

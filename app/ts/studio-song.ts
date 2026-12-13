@@ -522,7 +522,7 @@ export async function deleteCurrentSong(): Promise<void> {
   }
 }
 
-export function loadSongIntoStudio(song: Song & { background_text_color?: string }, options?: { returnTab?: TabId }): void {
+export function loadSongIntoStudio(song: Song & { background_text_color?: string }, options?: { returnTab?: TabId; silent?: boolean }): void {
   resetStudio();
   studio.returnTab = options?.returnTab ?? "library";
   updateStudioReturnUi();
@@ -542,7 +542,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
     syncInitialStudioDrawer();
     updateStudioRailStatus();
     switchTab("studio");
-    showToast(`נטען סרטון הקריוקי: ${song.title}`, "info");
+    if (!options?.silent) showToast(`נטען סרטון הקריוקי: ${song.title}`, "info");
     return;
   }
 
@@ -591,7 +591,7 @@ export function loadSongIntoStudio(song: Song & { background_text_color?: string
   syncInitialStudioDrawer();
   updateStudioRailStatus();
   switchTab("studio");
-  showToast(`נטען השיר: ${song.title}`, "info");
+  if (!options?.silent) showToast(`נטען השיר: ${song.title}`, "info");
 }
 
 export function resetStudio(): void {

@@ -1,19 +1,21 @@
 //! Phase 2 batch AI song preparation coordinator.
 //!
-//! Runs a user-submitted list of songs through the exact same `song_agent::run_prepare_song` engine as Phase 1,
-//! pipelining up to `MAX_CONCURRENT_BATCH_WORKERS` (3) songs concurrently across AI stages while strictly
-//! serializing YouTube `yt-dlp` downloads (`youtube::YTDLP_GATE`) and CPU-heavy `htdemucs` vocal removal
-//! (`vocal_queue`) 1-at-a-time.
+//! Runs a user-submitted list of songs through the exact same `song_agent::run_prepare_song` engine as Phase 1.
+//! Lightweight AI stages (lyrics search, ElevenLabs timing, Gemini QA/repair, AI background generation) run in
+//! parallel across all songs in the batch without an artificial worker cap, while YouTube `yt-dlp` downloads
+//! (`youtube::YTDLP_GATE`) and CPU-heavy `htdemucs` vocal removal (`vocal_queue`) are strictly serialized
+//! 1-at-a-time.
 //!
 //! Features:
 //! - Live per-row progress & vocal-queue visibility (synced directly from each row's `jobs` entry).
 //! - Dynamic reconciliation with Library songs so Studio retries and approvals update dashboard badges immediately.
 //! - Manual pause / resume / cancel and single-row retry.
-//! - Automatic pause on YouTube bot-check / sign-in errors (`paused_bot_check`), re-queuing the affected row so a
-//!   single browser sign-in resumes the remaining batch cleanly without cascading failures.
+//! - Automatic pause on YouTube bot-check / sign-in errors (`paused_bot_check`), short-circuiting other waiting
+//!   YouTube downloads via a shared pause guard and re-queuing affected rows so a single sign-in resumes cleanly.
 //! - Strictly in-memory (no batch files written to `DATA_DIR/songs/`).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -23,10 +25,6 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::song_agent::{self, AgentHooks, PrepareSongRequest};
 use crate::{jobs, storage, telemetry, vocal_queue, youtube};
-
-/// Maximum songs running concurrently through network/AI stages (lyrics, YouTube, ElevenLabs, Gemini QA/repair, AI bg).
-/// Local CPU-heavy `htdemucs` vocal removal remains strictly 1-at-a-time via `vocal_queue`.
-pub const MAX_CONCURRENT_BATCH_WORKERS: usize = 3;
 
 /// Maximum completed/active batches kept in memory.
 const MAX_BATCHES_IN_MEMORY: usize = 10;
@@ -251,6 +249,7 @@ struct BatchHandle {
     inner: Mutex<BatchInner>,
     wake: Notify,
     hooks: Arc<AgentHooks>,
+    bot_check_paused: Arc<AtomicBool>,
 }
 
 impl BatchHandle {
@@ -370,13 +369,10 @@ fn clean_opt(v: Option<String>) -> Option<String> {
     })
 }
 
-/// Start a new Phase 2 batch preparation run with production hooks and `MAX_CONCURRENT_BATCH_WORKERS`.
+/// Start a new Phase 2 batch preparation run with production hooks and full AI parallelism
+/// (YouTube downloads and htdemucs vocal removal remain strictly serialized 1-at-a-time).
 pub fn start_batch(items: Vec<BatchItemRequest>) -> Result<Value, String> {
-    start_batch_with_hooks(
-        items,
-        MAX_CONCURRENT_BATCH_WORKERS,
-        Arc::new(AgentHooks::default()),
-    )
+    start_batch_with_hooks(items, MAX_BATCH_ITEMS, Arc::new(AgentHooks::default()))
 }
 
 /// Start a batch run with injectable `AgentHooks` and worker concurrency (used by tests as well as production).
@@ -476,6 +472,7 @@ pub fn start_batch_with_hooks(
         }),
         wake: Notify::new(),
         hooks,
+        bot_check_paused: Arc::new(AtomicBool::new(false)),
     });
 
     {
@@ -682,9 +679,10 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
         let h = handle.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            let res = youtube::with_deferred_chrome_login(song_agent::run_prepare_song(
-                &job_id, req, &h.hooks,
-            ))
+            let res = youtube::with_batch_download_guard(
+                h.bot_check_paused.clone(),
+                song_agent::run_prepare_song(&job_id, req, &h.hooks),
+            )
             .await;
             let mut hit_bot_check: Option<String> = None;
 
@@ -770,6 +768,7 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
                 }
                 if let Some(detail) = hit_bot_check {
                     if !g.cancelled {
+                        h.bot_check_paused.store(true, Ordering::SeqCst);
                         g.paused = true;
                         g.paused_bot_check = true;
                         g.bot_check_ever_hit = true;
@@ -831,6 +830,7 @@ pub fn pause_batch(batch_id: &str) -> Result<Value, String> {
 /// Resume a paused (or bot-check-paused) batch.
 pub fn resume_batch(batch_id: &str) -> Result<Value, String> {
     let handle = get_handle(batch_id).ok_or_else(|| "רשימת ההכנה לא נמצאה.".to_string())?;
+    handle.bot_check_paused.store(false, Ordering::SeqCst);
     let need_spawn = {
         let mut g = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
         if g.cancelled {
@@ -875,6 +875,7 @@ pub fn resume_batch(batch_id: &str) -> Result<Value, String> {
 /// Cancel a running or paused batch (marks queued rows cancelled and signals running song jobs).
 pub fn cancel_batch(batch_id: &str) -> Result<Value, String> {
     let handle = get_handle(batch_id).ok_or_else(|| "רשימת ההכנה לא נמצאה.".to_string())?;
+    handle.bot_check_paused.store(false, Ordering::SeqCst);
     let running_job_ids: Vec<String> = {
         let mut g = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cancelled = true;
