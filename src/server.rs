@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, Request};
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path as UrlPath, Query, Request};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -19,9 +19,9 @@ use crate::log;
 use crate::py::{self, Dict};
 use crate::song::Song;
 use crate::{
-    agent_sessions, artist_search, audio, auto_timing, background, csv_import, gemini_background,
-    gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides, song_agent, storage,
-    telemetry, ui_settings, video, vocal_queue, youtube,
+    agent_sessions, artist_search, audio, auto_timing, background, batch_prep, csv_import,
+    gemini_background, gemini_lyrics, jobs, karaoke_search, pitch, pptx, sample, slides,
+    song_agent, storage, telemetry, ui_settings, video, vocal_queue, youtube,
 };
 
 /// The page and its styles
@@ -1733,7 +1733,147 @@ async fn ai_retry_song(
 }
 
 async fn ai_prepare_active() -> Json<Value> {
-    Json(json!({"jobs": song_agent::active_jobs()}))
+    Json(json!({
+        "jobs": song_agent::active_jobs(),
+        "batches": batch_prep::list_active_batches(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct PrepareBatchBody {
+    items: Vec<batch_prep::BatchItemRequest>,
+}
+
+async fn parse_batch_start_request(req: Request) -> ApiResult<Vec<batch_prep::BatchItemRequest>> {
+    let is_multipart = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_ascii_lowercase().starts_with("multipart/form-data"))
+        .unwrap_or(false);
+
+    if !is_multipart {
+        let body = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .map_err(|e| bad_request(format!("שגיאה בקריאת הבקשה: {}", e)))?;
+        let parsed: PrepareBatchBody = serde_json::from_slice(&body)
+            .map_err(|e| bad_request(format!("בקשה לא תקינה: {}", e)))?;
+        return Ok(parsed.items);
+    }
+
+    let mut multipart = Multipart::from_request(req, &())
+        .await
+        .map_err(|e| bad_request(e.to_string()))?;
+    let mut items_json: Option<String> = None;
+    let mut karaoke_files: std::collections::HashMap<usize, (Vec<u8>, String)> =
+        std::collections::HashMap::new();
+    let mut singer_files: std::collections::HashMap<usize, (Vec<u8>, String)> =
+        std::collections::HashMap::new();
+
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| bad_request(e.to_string()))?
+    {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "items" {
+            let text = field.text().await.map_err(|e| bad_request(e.to_string()))?;
+            items_json = Some(text);
+            continue;
+        }
+        let target = if let Some(idx_str) = name.strip_prefix("karaoke_file_") {
+            idx_str.parse::<usize>().ok().map(|idx| (true, idx))
+        } else if let Some(idx_str) = name.strip_prefix("singer_file_") {
+            idx_str.parse::<usize>().ok().map(|idx| (false, idx))
+        } else {
+            None
+        };
+        let Some((is_karaoke, idx)) = target else {
+            continue;
+        };
+        let filename = field.file_name().unwrap_or("").to_string();
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
+        if data.is_empty() {
+            continue;
+        }
+        let ext = suffix(&filename);
+        let ext = if ext.is_empty() {
+            ".mp3".to_string()
+        } else {
+            ext
+        };
+        if is_karaoke {
+            karaoke_files.insert(idx, (data.to_vec(), ext));
+        } else {
+            singer_files.insert(idx, (data.to_vec(), ext));
+        }
+    }
+
+    let raw_items = items_json.ok_or_else(|| bad_request("חסרה רשימת שירים (items)."))?;
+    let mut items: Vec<batch_prep::BatchItemRequest> = serde_json::from_str(&raw_items)
+        .or_else(|_| serde_json::from_str::<PrepareBatchBody>(&raw_items).map(|b| b.items))
+        .map_err(|e| bad_request(format!("רשימת שירים לא תקינה: {}", e)))?;
+
+    for (idx, item) in items.iter_mut().enumerate() {
+        if let Some(file) = karaoke_files.remove(&idx) {
+            item.karaoke_file = Some(file);
+        }
+        if let Some(file) = singer_files.remove(&idx) {
+            item.singer_file = Some(file);
+        }
+    }
+    Ok(items)
+}
+
+async fn ai_prepare_batch_start(req: Request) -> ApiResult<Json<Value>> {
+    let items = parse_batch_start_request(req).await?;
+    let batch = batch_prep::start_batch(items).map_err(unprocessable)?;
+    let batch_id = batch
+        .get("batch_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok(Json(json!({ "batch_id": batch_id, "batch": batch })))
+}
+
+async fn ai_prepare_batch_active() -> Json<Value> {
+    Json(json!({ "batches": batch_prep::list_active_batches() }))
+}
+
+async fn ai_prepare_batch_get(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::get_batch(&id)
+        .map(Json)
+        .ok_or_else(|| not_found("רשימת ההכנה לא נמצאה"))
+}
+
+async fn ai_prepare_batch_pause(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::pause_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_resume(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::resume_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_cancel(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::cancel_batch(&id).map(Json).map_err(bad_request)
+}
+
+async fn ai_prepare_batch_youtube_signin(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    batch_prep::sign_in_and_resume(&id)
+        .await
+        .map(Json)
+        .map_err(bad_request)
+}
+
+async fn ai_prepare_batch_retry_row(
+    UrlPath((id, row_id)): UrlPath<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    batch_prep::retry_row(&id, &row_id)
+        .map(Json)
+        .map_err(bad_request)
 }
 
 async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -1769,6 +1909,7 @@ async fn approve_song_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Val
         .map_err(|e| internal(e.to_string()))?
         .ok_or_else(|| not_found("Song not found"))?;
     agent_sessions::remove(&id);
+    batch_prep::mark_song_approved(&id);
     Ok(Json(json!({"song": song.to_value()})))
 }
 
@@ -2805,6 +2946,29 @@ pub fn router(extra: Option<Router>) -> Router {
         .route("/api/ai/prepare-song", post(ai_prepare_song))
         .route("/api/ai/prepare-song/active", get(ai_prepare_active))
         .route("/api/ai/prepare-song/{id}/retry", post(ai_retry_song))
+        .route("/api/ai/prepare-batch", post(ai_prepare_batch_start))
+        .route("/api/ai/prepare-batch/active", get(ai_prepare_batch_active))
+        .route("/api/ai/prepare-batch/{id}", get(ai_prepare_batch_get))
+        .route(
+            "/api/ai/prepare-batch/{id}/pause",
+            post(ai_prepare_batch_pause),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/resume",
+            post(ai_prepare_batch_resume),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/cancel",
+            post(ai_prepare_batch_cancel),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/youtube-signin",
+            post(ai_prepare_batch_youtube_signin),
+        )
+        .route(
+            "/api/ai/prepare-batch/{id}/rows/{row_id}/retry",
+            post(ai_prepare_batch_retry_row),
+        )
         .route("/api/ai/generate-background", post(ai_generate_background))
         .route("/api/audio/from-url", post(audio_from_url))
         .route("/api/audio/pitch-shift", post(audio_pitch_shift))
@@ -3059,5 +3223,61 @@ mod tests {
         let s_dur = mp3_duration(singer.as_ref().unwrap());
         assert!((k_dur - 7.0).abs() < 0.25, "karaoke dur={}", k_dur);
         assert!((s_dur - 7.0).abs() < 0.25, "singer dur={}", s_dur);
+    }
+
+    #[tokio::test]
+    async fn parse_batch_start_request_handles_json_and_multipart_files() {
+        // 1. JSON body (backwards compatible)
+        let json_req = Request::builder()
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"items":[{"title":"Song A","artist":"Artist A"}]}"#,
+            ))
+            .unwrap();
+        let json_items = parse_batch_start_request(json_req)
+            .await
+            .unwrap_or_else(|e| panic!("unexpected json error: {} {}", e.0, e.1));
+        assert_eq!(json_items.len(), 1);
+        assert_eq!(json_items[0].title, "Song A");
+        assert!(json_items[0].karaoke_file.is_none());
+
+        // 2. Multipart body with items JSON + karaoke_file_0 + singer_file_1
+        let boundary = "----SingAlongTestBoundary";
+        let payload = format!(
+            "--{b}\r\n\
+             Content-Disposition: form-data; name=\"items\"\r\n\r\n\
+             [{{\"title\":\"Song 1\",\"artist\":\"Artist 1\"}},{{\"title\":\"Song 2\",\"artist\":\"Artist 2\"}}]\r\n\
+             --{b}\r\n\
+             Content-Disposition: form-data; name=\"karaoke_file_0\"; filename=\"my_karaoke.wav\"\r\n\
+             Content-Type: audio/wav\r\n\r\n\
+             FAKEWAVBYTES\r\n\
+             --{b}\r\n\
+             Content-Disposition: form-data; name=\"singer_file_1\"; filename=\"original.mp3\"\r\n\
+             Content-Type: audio/mpeg\r\n\r\n\
+             FAKEMP3BYTES\r\n\
+             --{b}--\r\n",
+            b = boundary
+        );
+        let mp_req = Request::builder()
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={}", boundary),
+            )
+            .body(Body::from(payload))
+            .unwrap();
+        let mp_items = parse_batch_start_request(mp_req)
+            .await
+            .unwrap_or_else(|e| panic!("unexpected multipart error: {} {}", e.0, e.1));
+        assert_eq!(mp_items.len(), 2);
+        assert_eq!(
+            mp_items[0].karaoke_file,
+            Some((b"FAKEWAVBYTES".to_vec(), ".wav".to_string()))
+        );
+        assert!(mp_items[0].singer_file.is_none());
+        assert!(mp_items[1].karaoke_file.is_none());
+        assert_eq!(
+            mp_items[1].singer_file,
+            Some((b"FAKEMP3BYTES".to_vec(), ".mp3".to_string()))
+        );
     }
 }

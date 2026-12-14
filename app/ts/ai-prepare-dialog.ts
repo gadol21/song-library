@@ -2,7 +2,15 @@
 // with stacked, clickable, dismissible completion popups (Phase 1 single-song flow; Phase 2 batch
 // uses a central status dashboard instead of per-song completion popups).
 import { cancelJob, errorDetail, pollJob } from "./api.ts";
-import { agentStepStatusClass, canStartAiPrepare, findDuplicateSong, formatPrepCost, formatRunningBackgroundPill } from "./ai-prepare.ts";
+import {
+  DEFAULT_MAX_AGENT_TURNS,
+  agentStepStatusClass,
+  canStartAiPrepare,
+  findDuplicateSong,
+  findSameTitleOtherArtistSongs,
+  formatPrepCost,
+  formatRunningBackgroundPill,
+} from "./ai-prepare.ts";
 import { clearAiPrepArtistSuggestions } from "./artist-picker.ts";
 import { $, icon } from "./dom.ts";
 import { formatClock } from "./format.ts";
@@ -113,12 +121,22 @@ function syncFormState(): void {
   }
 
   const dup = findDuplicateSong(app.songs, title, artist);
+  const otherArtists = dup ? [] : findSameTitleOtherArtistSongs(app.songs, title, artist);
   const dupBox = $("ai-prep-duplicate");
   if (dup) {
     dupBox.hidden = false;
     setHtml(
       dupBox,
       html`${icon("alert")}<span>השיר <strong>${dup.title}</strong> מאת ${dup.artist || ""} כבר קיים בספרייה. אפשר לפתוח אותו או להמשיך וליצור גרסה נוספת.</span><button type="button" class="btn btn-secondary btn-sm" data-open-dup="${dup.id}">פתח שיר קיים</button>`,
+    );
+  } else if (otherArtists.length > 0) {
+    const first = otherArtists[0]!;
+    const artistNames = [...new Set(otherArtists.map((s) => (s.artist || "").trim()).filter(Boolean))];
+    const artistLabel = artistNames.length > 0 ? `בביצוע ${artistNames.join(", ")}` : "ללא אמן";
+    dupBox.hidden = false;
+    setHtml(
+      dupBox,
+      html`${icon("alert")}<span>השיר <strong>${first.title}</strong> כבר קיים בספרייה (${artistLabel}). אפשר לפתוח אותו או להמשיך וליצור גרסה נוספת.</span><button type="button" class="btn btn-secondary btn-sm" data-open-dup="${first.id}">פתח שיר קיים</button>`,
     );
   } else {
     dupBox.hidden = true;
@@ -219,7 +237,7 @@ function renderProgressForJob(job: ActivePrepJob): void {
   const elapsed = Math.max(0, (Date.now() - job.startedAt) / 1000);
   const costText = formatPrepCost(d.cost_usd);
   const metaParts = [`זמן: ${formatClock(elapsed)}`];
-  if (d.turn && d.turn > 0) metaParts.push(`צעד ${d.turn}/${d.max_turns || 20}`);
+  if (d.turn && d.turn > 0) metaParts.push(`צעד ${d.turn}/${d.max_turns || DEFAULT_MAX_AGENT_TURNS}`);
   if (costText) metaParts.push(`עלות ביניים: ${costText}`);
   $("ai-prep-meta").textContent = metaParts.join(" · ");
 

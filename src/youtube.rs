@@ -503,10 +503,20 @@ where
             }
             Err(e)
         }
-        // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives
+        // Nothing found on this machine: let the user sign in to YouTube in a Chrome window and use what that gives.
+        // During a Phase 2 batch run (`with_batch_download_guard`), flip the shared pause flag and return the
+        // bot-check error immediately so waiting songs bail out without touching YouTube again and the batch
+        // coordinator pauses once to let the user trigger `sign_in_interactive()` from the banner.
         Err(CookieFailure::SignIn(mut notes)) => {
             if let Some(tr) = trace.as_deref_mut() {
                 tr.bot_check_hit = true;
+            }
+            if let Some(flag) = batch_pause_flag() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                if let Some(tr) = trace {
+                    tr.cookie_source = Some("deferred_batch_login".into());
+                }
+                return Err(sign_in_message(&notes));
             }
             let file = paths().home.join(COOKIES_FILE);
             match crate::chrome_login::capture_cookies(&file).await {
@@ -542,8 +552,44 @@ where
     }
 }
 
+tokio::task_local! {
+    static BATCH_DOWNLOAD_PAUSE_FLAG: std::sync::Arc<std::sync::atomic::AtomicBool>;
+}
+
+fn batch_pause_flag() -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+    BATCH_DOWNLOAD_PAUSE_FLAG.try_with(Clone::clone).ok()
+}
+
+fn batch_download_is_paused() -> bool {
+    batch_pause_flag()
+        .map(|f| f.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+/// Runs `fut` inside a batch download guard: defers automatic Chrome sign-in popups and short-circuits
+/// queued `yt-dlp` calls without hitting YouTube once any song in the batch triggers a bot check.
+pub async fn with_batch_download_guard<F: std::future::Future>(
+    bot_check_paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    fut: F,
+) -> F::Output {
+    BATCH_DOWNLOAD_PAUSE_FLAG.scope(bot_check_paused, fut).await
+}
+
 fn is_sign_in_message(message: &str) -> bool {
     message.starts_with("יוטיוב דורש התחברות")
+}
+
+/// True when an error string indicates YouTube requested a bot-check / sign-in verification.
+pub fn is_bot_check_error(message: &str) -> bool {
+    is_bot_check(message) || is_sign_in_message(message) || message.contains("יוטיוב דורש התחברות")
+}
+
+/// Opens the interactive YouTube Chrome sign-in window and remembers the resulting cookies for subsequent downloads.
+pub async fn sign_in_interactive() -> Result<(), String> {
+    let file = paths().home.join(COOKIES_FILE);
+    let saved = crate::chrome_login::capture_cookies_interactive(&file).await?;
+    *COOKIE_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CookieSource::File(saved));
+    Ok(())
 }
 
 /// What to tell the user when YouTube wants a sign-in and no cookies could be found. The first line says it all (the CSV
@@ -620,7 +666,26 @@ fn too_long_error() -> AudioDownloadError {
     ))
 }
 
+/// Global gate ensuring at most one yt-dlp download or search hits YouTube at a time across the entire
+/// app (including Phase 2 multi-song batches), reducing the risk of triggering YouTube bot checks.
+static YTDLP_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Runs an async yt-dlp operation while holding the process-wide sequential YouTube slot.
+async fn with_ytdlp_slot<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    let _slot = YTDLP_GATE.lock().await;
+    fut.await
+}
+
+/// True while a YouTube yt-dlp download/search is currently running.
+pub fn is_download_busy() -> bool {
+    YTDLP_GATE.try_lock().is_err()
+}
+
 /// Run yt-dlp, retrying through other YouTube clients when a download is refused.
+/// Strictly serialized through `YTDLP_GATE` so concurrent batch songs never hammer YouTube in parallel.
 /// Each attempt gets its own subfolder of work_dir. Returns (that folder, yt-dlp's info).
 async fn download_with_retries(
     url: &str,
@@ -629,56 +694,64 @@ async fn download_with_retries(
     format: &str,
     trace: &mut DownloadTrace,
 ) -> Result<(PathBuf, Value), AudioDownloadError> {
-    let tools = ensure_tools().await?;
-    let mut last_error = String::new();
-    let mut updated = false;
-    let mut attempt = 0u32;
-    let mut clients_index = 0;
-    while clients_index < PLAYER_CLIENT_ATTEMPTS.len() {
-        let out_dir = work_dir.join(format!("attempt{}", attempt));
-        if attempt > 0 {
-            trace.retries = attempt;
+    with_ytdlp_slot(async {
+        if batch_download_is_paused() {
+            return Err(AudioDownloadError(
+                "יוטיוב דורש התחברות (ההכנה הושהתה)".into(),
+            ));
         }
-        attempt += 1;
-        std::fs::create_dir_all(&out_dir).map_err(|e| AudioDownloadError(e.to_string()))?;
-        let (tools_ref, out_ref, clients) =
-            (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
-        match with_cookies(
-            |extra| async move {
-                run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await
-            },
-            Some(trace),
-        )
-        .await
-        {
-            Ok(Some(info)) => return Ok((out_dir, info)),
-            Ok(None) => return Err(too_long_error()),
-            Err(message) => {
-                last_error = message;
-                if is_sign_in_message(&last_error) {
-                    return Err(AudioDownloadError(last_error));
+        let tools = ensure_tools().await?;
+        let mut last_error = String::new();
+        let mut updated = false;
+        let mut attempt = 0u32;
+        let mut clients_index = 0;
+        while clients_index < PLAYER_CLIENT_ATTEMPTS.len() {
+            let out_dir = work_dir.join(format!("attempt{}", attempt));
+            if attempt > 0 {
+                trace.retries = attempt;
+            }
+            attempt += 1;
+            std::fs::create_dir_all(&out_dir).map_err(|e| AudioDownloadError(e.to_string()))?;
+            let (tools_ref, out_ref, clients) =
+                (&tools, &out_dir, PLAYER_CLIENT_ATTEMPTS[clients_index]);
+            match with_cookies(
+                |extra| async move {
+                    run_ytdlp(tools_ref, url, out_ref, basename, clients, format, &extra).await
+                },
+                Some(trace),
+            )
+            .await
+            {
+                Ok(Some(info)) => return Ok((out_dir, info)),
+                Ok(None) => return Err(too_long_error()),
+                Err(message) => {
+                    last_error = message;
+                    if is_sign_in_message(&last_error) {
+                        return Err(AudioDownloadError(last_error));
+                    }
+                    if !RETRYABLE
+                        .iter()
+                        .any(|m| last_error.to_lowercase().contains(m))
+                    {
+                        return Err(AudioDownloadError(format!("ההורדה נכשלה: {}", last_error)));
+                    }
+                    // YouTube changes often: the first refusal is the moment to make sure yt-dlp is current
+                    if !updated {
+                        updated = true;
+                        trace.ytdlp_updated = true;
+                        self_update(&tools.ytdlp).await;
+                        continue;
+                    }
+                    clients_index += 1;
                 }
-                if !RETRYABLE
-                    .iter()
-                    .any(|m| last_error.to_lowercase().contains(m))
-                {
-                    return Err(AudioDownloadError(format!("ההורדה נכשלה: {}", last_error)));
-                }
-                // YouTube changes often: the first refusal is the moment to make sure yt-dlp is current
-                if !updated {
-                    updated = true;
-                    trace.ytdlp_updated = true;
-                    self_update(&tools.ytdlp).await;
-                    continue;
-                }
-                clients_index += 1;
             }
         }
-    }
-    Err(AudioDownloadError(format!(
-        "ההורדה נכשלה: {} (יוטיוב חסם את ההורדה. נסה שוב בעוד רגע.)",
-        last_error
-    )))
+        Err(AudioDownloadError(format!(
+            "ההורדה נכשלה: {} (יוטיוב חסם את ההורדה. נסה שוב בעוד רגע.)",
+            last_error
+        )))
+    })
+    .await
 }
 
 fn info_str(info: &Value, key: &str) -> String {
@@ -724,20 +797,26 @@ fn downloaded(dir: &Path, basename: &str) -> Vec<PathBuf> {
 /// Search YouTube through yt-dlp, which needs no API key and uses none of the API's daily quota. Returns up to `count` results
 /// as yt-dlp describes them (id, title, channel, duration, view_count, live_status...).
 pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownloadError> {
-    let tools = ensure_tools().await?;
     let mut last_error = String::new();
     // YouTube now and then refuses a search for a moment (HTTP 403), and gives it right after
     for attempt in 0..SEARCH_ATTEMPTS {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
         }
-        let tools_ref = &tools;
-        match with_cookies(
-            |extra| async move { run_search(tools_ref, query, count, &extra).await },
-            None,
-        )
-        .await
-        {
+        let outcome = with_ytdlp_slot(async {
+            if batch_download_is_paused() {
+                return Err("יוטיוב דורש התחברות (ההכנה הושהתה)".into());
+            }
+            let tools = ensure_tools().await.map_err(|e| e.0)?;
+            let tools_ref = &tools;
+            with_cookies(
+                |extra| async move { run_search(tools_ref, query, count, &extra).await },
+                None,
+            )
+            .await
+        })
+        .await;
+        match outcome {
             Ok(results) => return Ok(results),
             // Needs a sign-in and no cookies are to be had: trying again won't help
             Err(e) if is_sign_in_message(&e) => return Err(AudioDownloadError(e)),
@@ -1138,5 +1217,35 @@ mod tests {
             clean_message("\x1b[0;31mERROR:\x1b[0m [youtube] abc: Video unavailable\n"),
             "[youtube] abc: Video unavailable"
         );
+    }
+
+    #[tokio::test]
+    async fn serializes_concurrent_ytdlp_slots() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let active = active.clone();
+            let max_active = max_active.clone();
+            tasks.push(tokio::spawn(async move {
+                with_ytdlp_slot(async move {
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_active.fetch_max(cur, Ordering::SeqCst);
+                    assert!(is_download_busy());
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                })
+                .await;
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert!(!is_download_busy());
     }
 }

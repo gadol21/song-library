@@ -641,7 +641,7 @@ export function setupAiLyrics(): void {
       }
     });
   }
-  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it (or selects it for AI prepare)
+  // Choosing a found video puts its link in the link box of the version it was searched for, and downloads it (or selects it for AI prepare / batch row)
   $("ai-modal-result").addEventListener("click", (e) => {
     const btn = (e.target as Element).closest<HTMLElement>("[data-source-url]");
     if (!btn) return;
@@ -665,6 +665,13 @@ export function setupAiLyrics(): void {
       linkInput.dispatchEvent(new Event("input", { bubbles: true }));
       return;
     }
+    if (target === "custom-karaoke" || target === "custom-singer") {
+      $("ai-timing-modal").classList.remove("active");
+      const cb = pendingCustomPick;
+      pendingCustomPick = null;
+      cb?.({ url, title: chosenTitle });
+      return;
+    }
     const search = VERSION_SEARCHES[target];
     $(search.link).value = url;
     $("ai-timing-modal").classList.remove("active");
@@ -674,13 +681,15 @@ export function setupAiLyrics(): void {
   updateAiLyricsButton();
 }
 
-/** What a found video's button feeds: Studio audio box, video import, or Add Song with AI override */
-export type SearchTarget = "karaoke" | "singer" | "import" | "ai-prep-karaoke" | "ai-prep-singer";
+/** What a found video's button feeds: Studio audio box, video import, Add Song with AI, or a batch row override */
+export type SearchTarget = "karaoke" | "singer" | "import" | "ai-prep-karaoke" | "ai-prep-singer" | "custom-karaoke" | "custom-singer";
+
+let pendingCustomPick: ((video: { url: string; title: string }) => void) | null = null;
 
 function renderKaraokeChoice(video: FoundVideo, primary: boolean, target: SearchTarget): SafeHtml {
-  const isAiPrep = target === "ai-prep-karaoke" || target === "ai-prep-singer";
-  const label = isAiPrep ? "בחר" : target === "import" ? "ייבא" : "הורד";
-  const btnIcon = isAiPrep ? icon("check") : icon("download");
+  const isPickOnly = target === "ai-prep-karaoke" || target === "ai-prep-singer" || target === "custom-karaoke" || target === "custom-singer";
+  const label = isPickOnly ? "בחר" : target === "import" ? "ייבא" : "הורד";
+  const btnIcon = isPickOnly ? icon("check") : icon("download");
   const details = [video.channel, video.duration ? formatVideoLength(video.duration) : "", video.views ? `${video.views.toLocaleString("en-US")} צפיות` : ""]
     .filter(Boolean)
     .join(" · ");
@@ -694,27 +703,8 @@ function renderKaraokeChoice(video: FoundVideo, primary: boolean, target: Search
     </div>`;
 }
 
-// Searches YouTube (no AI, by name and views) for the karaoke version ("karaoke" / "ai-prep-karaoke") or the original
-// recording with the singer ("singer" / "ai-prep-singer"), or for a video to import as it is ("import")
-export async function findVersion(target: SearchTarget): Promise<void> {
-  const importing = target === "import";
-  const isAiPrep = target === "ai-prep-karaoke" || target === "ai-prep-singer";
-  const title = $(importing ? "import-title" : isAiPrep ? "ai-prep-title" : "song-title").value.trim();
-  const artist = $(importing ? "import-artist" : isAiPrep ? "ai-prep-artist" : "song-artist").value.trim();
+async function runVersionSearch(title: string, artist: string, request: string, singer: boolean, target: SearchTarget): Promise<void> {
   if (!title || !artist) return;
-  const singer = target === "singer" || target === "ai-prep-singer";
-  const request = $(
-    importing
-      ? "import-request"
-      : target === "ai-prep-singer"
-        ? "ai-prep-singer-request"
-        : target === "ai-prep-karaoke"
-          ? "ai-prep-karaoke-request"
-          : singer
-            ? "singer-request"
-            : "karaoke-request",
-  ).value.trim();
-
   setAiDialogText(singer ? AI_DIALOG_SINGER : AI_DIALOG_KARAOKE);
   showAiProgress(`מחפש ביוטיוב ${singer ? "את הקליפ של הזמר המקורי" : "גרסת קריוקי"} של "${title}" של ${artist}...`);
   try {
@@ -735,6 +725,44 @@ export async function findVersion(target: SearchTarget): Promise<void> {
   } catch (err) {
     showAiError(err);
   }
+}
+
+// Searches YouTube (no AI, by name and views) for the karaoke version ("karaoke" / "ai-prep-karaoke") or the original
+// recording with the singer ("singer" / "ai-prep-singer"), or for a video to import as it is ("import")
+export async function findVersion(target: Exclude<SearchTarget, "custom-karaoke" | "custom-singer">): Promise<void> {
+  const importing = target === "import";
+  const isAiPrep = target === "ai-prep-karaoke" || target === "ai-prep-singer";
+  const title = $(importing ? "import-title" : isAiPrep ? "ai-prep-title" : "song-title").value.trim();
+  const artist = $(importing ? "import-artist" : isAiPrep ? "ai-prep-artist" : "song-artist").value.trim();
+  const singer = target === "singer" || target === "ai-prep-singer";
+  const request = $(
+    importing
+      ? "import-request"
+      : target === "ai-prep-singer"
+        ? "ai-prep-singer-request"
+        : target === "ai-prep-karaoke"
+          ? "ai-prep-karaoke-request"
+          : singer
+            ? "singer-request"
+            : "karaoke-request",
+  ).value.trim();
+  pendingCustomPick = null;
+  await runVersionSearch(title, artist, request, singer, target);
+}
+
+/** Searches YouTube for a specific song/artist (used by Phase 2 bulk-add rows) and delivers the chosen video via callback. */
+export async function findVersionWithCallback(opts: {
+  kind: "karaoke" | "singer";
+  title: string;
+  artist: string;
+  request?: string;
+  onPick: (video: { url: string; title: string }) => void;
+}): Promise<void> {
+  const title = opts.title.trim();
+  const artist = opts.artist.trim();
+  if (!title || !artist) return;
+  pendingCustomPick = opts.onPick;
+  await runVersionSearch(title, artist, (opts.request ?? "").trim(), opts.kind === "singer", opts.kind === "singer" ? "custom-singer" : "custom-karaoke");
 }
 
 async function findLyricsWithAi(): Promise<void> {

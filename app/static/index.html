@@ -109,6 +109,12 @@
           <span id="header-ai-prep-text">מכין שיר...</span>
         </button>
 
+        <button type="button" class="header-ai-prep-pill header-ai-batch-pill" id="header-ai-batch-pill" hidden title="לחץ לפתיחת לוח ההכנה המרובה">
+          <span class="ai-prep-pulse" id="header-ai-batch-pulse" aria-hidden="true"></span>
+          <svg class="icon"><use href="#i-list"/></svg>
+          <span id="header-ai-batch-text">הכנה מרובה...</span>
+        </button>
+
         <!-- Theme selector -->
         <div class="theme-menu-wrap">
           <button type="button" class="icon-btn" id="btn-theme" aria-haspopup="true" aria-expanded="false" title="ערכת נושא">
@@ -148,22 +154,62 @@
           <p class="page-subtitle">כל שיר נשמר עם קובץ שמע, מילים ותזמון לכל בית.</p>
         </div>
         <div class="page-actions">
-          <button class="btn btn-secondary" id="btn-import-video" title="הוסף סרטון קריוקי מוכן כמו שהוא, בלי מילים ותזמון">
-            <svg class="icon"><use href="#i-film"/></svg>
-            <span>ייבוא סרטון קריוקי</span>
-          </button>
-          <button class="btn btn-secondary" id="btn-import-csv" title="ייבא רשימת שירים מקובץ CSV: לכל שיר נמצא ונשמר סרטון קריוקי מיוטיוב">
-            <svg class="icon"><use href="#i-table"/></svg>
-            <span>ייבוא רשימה מ-CSV</span>
-          </button>
-          <button class="btn btn-secondary btn-ai-accent" id="btn-ai-prepare-song" title="הכן שיר אוטומטית עם סוכן AI: חיפוש מילים ושמע, תזמון, בקרת איכות, הסרת שירה ורקע">
-            <svg class="icon"><use href="#i-sparkles"/></svg>
-            <span>הוספת שיר עם AI</span>
-          </button>
-          <button class="btn btn-primary" id="btn-add-new-song">
-            <svg class="icon"><use href="#i-plus"/></svg>
-            <span>שיר חדש</span>
-          </button>
+          <div class="library-add-menu-wrap" id="library-add-menu-wrap">
+            <button
+              type="button"
+              class="btn btn-primary library-add-trigger"
+              id="btn-library-add-menu"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <svg class="icon"><use href="#i-plus"/></svg>
+              <span>הוספת שירים</span>
+              <svg class="icon library-add-chevron"><use href="#i-down"/></svg>
+            </button>
+
+            <div class="menu library-add-menu" id="library-add-menu" role="menu" hidden>
+              <div class="menu-label">הכנה אוטומטית עם AI</div>
+              <button type="button" class="menu-item menu-item-ai" role="menuitem" id="btn-ai-prepare-song">
+                <svg class="icon"><use href="#i-sparkles"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">הוספת שיר עם AI <span class="ai-badge">AI</span></span>
+                  <small>חיפוש מילים ושמע, תזמון, בקרת איכות, הסרת שירה ורקע</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item menu-item-ai" role="menuitem" id="btn-ai-prepare-batch">
+                <svg class="icon"><use href="#i-list"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">הכנת רשימת שירים עם AI <span class="ai-badge">AI</span></span>
+                  <small>הדבקת רשימה שלמה, הכנה במקביל ולוח מעקב מרכזי</small>
+                </span>
+              </button>
+
+              <div class="menu-divider" role="separator"></div>
+              <div class="menu-label">ידני וייבוא</div>
+
+              <button type="button" class="menu-item" role="menuitem" id="btn-add-new-song">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">שיר חדש (ידני באולפן)</span>
+                  <small>פתיחת שיר ריק לעריכה ותזמון ידני באולפן</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-import-video">
+                <svg class="icon"><use href="#i-film"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">ייבוא סרטון קריוקי</span>
+                  <small>הוספת סרטון קריוקי מוכן כמו שהוא, בלי מילים ותזמון</small>
+                </span>
+              </button>
+              <button type="button" class="menu-item" role="menuitem" id="btn-import-csv">
+                <svg class="icon"><use href="#i-table"/></svg>
+                <span class="menu-item-text">
+                  <span class="menu-item-title">ייבוא רשימה מ-CSV</span>
+                  <small>ייבוא רשימת סרטוני קריוקי מיוטיוב מקובץ CSV</small>
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1032,6 +1078,188 @@
             <div id="setlist-available-slides" class="list list-scroll fill-list" hidden>
               <!-- Rendered dynamically -->
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: AI BATCH SONG PREPARATION & LIVE DASHBOARD -->
+    <section id="tab-batch" class="tab-pane">
+      <div class="page-header">
+        <div class="perf-editor-head">
+          <button type="button" class="btn btn-secondary" id="btn-batch-back-library" title="חזרה לספריית השירים">
+            <svg class="icon"><use href="#i-arrow-right"/></svg>
+            <span>חזרה לספרייה</span>
+          </button>
+          <div>
+            <h1 class="page-title">הכנת רשימת שירים עם AI</h1>
+            <p class="page-subtitle">הדבק רשימת שירים, השלם פרטים והרץ הכנה אוטומטית במקביל עם מעקב מרכזי.</p>
+          </div>
+        </div>
+        <div class="page-actions">
+          <button type="button" class="btn btn-secondary btn-ai-accent" id="btn-batch-show-active" hidden>
+            <svg class="icon"><use href="#i-activity"/></svg>
+            <span>חזרה ללוח הריצה</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="btn-batch-new-list" hidden>
+            <svg class="icon"><use href="#i-plus"/></svg>
+            <span>רשימה חדשה</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Pane A: Multi-row input table + bulk paste -->
+      <div id="batch-setup-pane" class="batch-pane">
+        <div class="panel batch-paste-card">
+          <div class="batch-paste-head">
+            <label class="batch-paste-title" for="batch-paste-input">
+              <svg class="icon"><use href="#i-text"/></svg>
+              <span>הדבקה מהירה של רשימת שירים</span>
+            </label>
+            <span class="batch-paste-hint">שורה לכל שיר בפורמט "שיר - אמן" או הדבקה ישירה מ-Excel / Google Sheets (אפשר גם לצרף קישור יוטיוב)</span>
+          </div>
+          <textarea
+            id="batch-paste-input"
+            class="form-textarea batch-paste-textarea"
+            rows="4"
+            dir="auto"
+            placeholder="אבניבי - יזהר כהן&#10;שיר לשלום - להקת הנח&quot;ל&#10;Yesterday - The Beatles"
+          ></textarea>
+          <div class="batch-paste-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-paste-add">
+              <svg class="icon"><use href="#i-plus"/></svg>
+              <span>פענח והוסף לטבלה</span>
+            </button>
+            <span id="batch-paste-feedback" class="batch-paste-feedback" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="panel batch-table-card">
+          <div class="batch-toolbar">
+            <div class="batch-default-mode-wrap">
+              <span class="batch-toolbar-label">ברירת מחדל לשמע:</span>
+              <div class="segmented-control segmented-sm" id="batch-default-mode" role="group" aria-label="מצב שמע ברירת מחדל לרשימה">
+                <button type="button" class="seg-btn active" data-batch-mode="singer_only" aria-pressed="true">הסרת שירה אוטומטית</button>
+                <button type="button" class="seg-btn" data-batch-mode="two_versions" aria-pressed="false">שתי גרסאות (קריוקי + זמר)</button>
+              </div>
+            </div>
+            <div class="batch-toolbar-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-add-row">
+                <svg class="icon"><use href="#i-plus"/></svg>
+                <span>הוסף שורה</span>
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-batch-clear-rows">
+                <svg class="icon"><use href="#i-eraser"/></svg>
+                <span>נקה טבלה</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="batch-table-scroll">
+            <table class="batch-table batch-draft-table">
+              <thead>
+                <tr>
+                  <th class="col-num">#</th>
+                  <th class="col-title">שם השיר <span class="req-star">*</span></th>
+                  <th class="col-artist">אמן / מבצע <span class="req-star">*</span></th>
+                  <th class="col-mode">סוג שמע</th>
+                  <th class="col-status">בדיקה / דילוג</th>
+                  <th class="col-actions">פעולות</th>
+                </tr>
+              </thead>
+              <tbody id="batch-draft-table-body">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+          <p id="batch-setup-error" class="import-error" hidden></p>
+
+          <div class="batch-setup-footer">
+            <div id="batch-draft-summary" class="batch-draft-summary">הוסף שירים או הדבק רשימה למעלה.</div>
+            <button type="button" class="btn btn-primary" id="btn-batch-start" disabled>
+              <svg class="icon"><use href="#i-sparkles"/></svg>
+              <span>התחל הכנה</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pane B: Live Central Batch Dashboard -->
+      <div id="batch-dashboard-pane" class="batch-pane" hidden>
+        <div id="batch-bot-check-banner" class="batch-bot-check-banner" role="alert" hidden>
+          <div class="batch-bot-check-copy">
+            <div class="batch-bot-check-head">
+              <svg class="icon"><use href="#i-alert"/></svg>
+              <strong>ההכנה הושהתה — יוטיוב ביקש אימות התחברות</strong>
+            </div>
+            <p id="batch-bot-check-detail">השיר שנעצר הוחזר לתור. התחברות חד-פעמית ליוטיוב תחדש אוטומטית את שאר הרשימה.</p>
+          </div>
+          <div class="batch-bot-check-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-batch-yt-signin">
+              <svg class="icon"><use href="#i-youtube"/></svg>
+              <span>התחבר ליוטיוב והמשך</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-resume-anyway">המשך ללא התחברות</button>
+          </div>
+        </div>
+
+        <div class="panel batch-dash-summary-card">
+          <div class="batch-dash-top">
+            <div class="batch-dash-meta">
+              <span id="batch-dash-state-pill" class="batch-state-pill is-running">רץ כעת</span>
+              <span class="batch-meta-item" title="זמן ריצה מצטבר">
+                <svg class="icon"><use href="#i-clock"/></svg>
+                <strong id="batch-dash-elapsed" dir="ltr">00:00</strong>
+              </span>
+              <span class="batch-meta-item" title="עלות API מצטברת לכל הרשימה">
+                <span>עלות מצטברת:</span>
+                <strong id="batch-dash-cost" dir="ltr">$0.00</strong>
+              </span>
+            </div>
+            <div class="batch-dash-controls">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-batch-review-first" hidden>
+                <svg class="icon"><use href="#i-wave"/></svg>
+                <span>התחל בדיקה בסטודיו</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-pause-resume" hidden>
+                <svg class="icon"><use href="#i-pause"/></svg>
+                <span>השהה</span>
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="btn-batch-cancel" hidden>
+                <svg class="icon"><use href="#i-square"/></svg>
+                <span>בטל רשימה</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="batch-progress-track" role="progressbar" aria-label="התקדמות הכנת הרשימה">
+            <div id="batch-progress-fill" class="batch-progress-fill" style="width: 0%"></div>
+          </div>
+
+          <div class="batch-dash-chips-row">
+            <div id="batch-dash-chips" class="batch-dash-chips"></div>
+            <div id="batch-vocal-queue-chip" class="batch-vocal-queue-chip"></div>
+          </div>
+        </div>
+
+        <div class="panel batch-table-card">
+          <div class="batch-table-scroll">
+            <table class="batch-table batch-dash-table">
+              <thead>
+                <tr>
+                  <th class="col-num">#</th>
+                  <th class="col-song">שיר ואמן</th>
+                  <th class="col-stage">סטטוס ושלב נוכחי</th>
+                  <th class="col-elapsed">זמן</th>
+                  <th class="col-cost">עלות</th>
+                  <th class="col-row-action">פעולה</th>
+                </tr>
+              </thead>
+              <tbody id="batch-dash-table-body">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

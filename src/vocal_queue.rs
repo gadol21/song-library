@@ -144,6 +144,11 @@ fn global_queue() -> &'static VocalQueue<VocalSession> {
     GLOBAL_QUEUE.get_or_init(|| VocalQueue::new(IDLE_DROP_DURATION))
 }
 
+/// True when `htdemucs` vocal removal is currently running in the process-wide queue.
+pub fn is_queue_busy() -> bool {
+    global_queue().is_busy()
+}
+
 /// Remove vocals from `recording` through the process-wide strictly-sequential queue, reusing a warm `htdemucs`
 /// session across consecutive songs.
 pub async fn remove_vocals_queued<F, Q>(

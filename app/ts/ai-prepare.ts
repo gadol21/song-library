@@ -1,6 +1,8 @@
 // Pure helpers for AI song preparation, review badges, filters, and cost display.
 import type { AiReviewStatus, Song } from "./types.ts";
 
+export const DEFAULT_MAX_AGENT_TURNS = 30;
+
 export type ReviewFilter = "all" | "unapproved" | "needs_review" | "needs_attention";
 
 export interface ReviewBadgeMeta {
@@ -70,6 +72,14 @@ export function findDuplicateSong(songs: readonly Song[], title: string, artist:
   const a = norm(artist);
   if (!t || !a) return null;
   return songs.find((s) => norm(s.title) === t && norm(s.artist) === a) ?? null;
+}
+
+/** Finds existing library songs with the same title under a different artist (or when artist is not yet entered). */
+export function findSameTitleOtherArtistSongs(songs: readonly Song[], title: string, artist: string): Song[] {
+  const t = norm(title);
+  if (!t) return [];
+  const a = norm(artist);
+  return songs.filter((s) => norm(s.title) === t && (!a || norm(s.artist) !== a));
 }
 
 export function canStartAiPrepare(title: string, artist: string): boolean {

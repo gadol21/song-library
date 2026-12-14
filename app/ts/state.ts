@@ -4,7 +4,7 @@ import type { AudioMode, CustomSlide, Hida, LyricsAudit, Performance, Song, Song
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
 
-export type TabId = "library" | "studio" | "setlist";
+export type TabId = "library" | "studio" | "setlist" | "batch";
 
 export const app = {
   songs: [] as Song[],

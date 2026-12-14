@@ -1,15 +1,18 @@
 // Compact single-line Studio AI Review Banner + full Details / Escalation / Lyrics Diff / Retry modal dialog.
 import { cancelJob, errorDetail, pollJob } from "./api.ts";
-import { agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
+import { DEFAULT_MAX_AGENT_TURNS, agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
+import { countRemainingBatchReviews, findNextBatchReviewRow } from "./batch-prepare.ts";
+import { getActiveBatchSnapshot, openBatchSongInStudio, refreshActiveBatchNow } from "./batch-prepare-view.ts";
 import { $, icon } from "./dom.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
 import { loadSongs } from "./library.ts";
 import { computeLyricsDiff } from "./lyrics-diff.ts";
+import { switchTab } from "./navigation.ts";
 import { app, studio } from "./state.ts";
 import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
 import { sendTelemetryEvent } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
-import type { AgentSessionPayload, AiPrepResult, Song } from "./types.ts";
+import type { AgentSessionPayload, AiPrepResult, BatchRowSnapshot, Song } from "./types.ts";
 
 let currentSession: AgentSessionPayload | null = null;
 let loadedSongId: string | null = null;
@@ -18,6 +21,24 @@ let retryBusy = false;
 let retryLiveText = "";
 let reviewOpenedAt = 0;
 let modalWired = false;
+
+function batchReviewContext(songId: string): {
+  inBatch: boolean;
+  nextRow: BatchRowSnapshot | null;
+  remaining: number;
+  stillRunning: number;
+} {
+  const batch = getActiveBatchSnapshot();
+  if (!batch) return { inBatch: false, nextRow: null, remaining: 0, stillRunning: 0 };
+  const inBatch = batch.rows.some((r) => r.song_id === songId);
+  if (!inBatch) return { inBatch: false, nextRow: null, remaining: 0, stillRunning: 0 };
+  return {
+    inBatch: true,
+    nextRow: findNextBatchReviewRow(batch, songId),
+    remaining: countRemainingBatchReviews(batch, songId),
+    stillRunning: batch.counts.in_progress + batch.counts.queued,
+  };
+}
 
 function renderLyricsDiffHtml(initialLyrics: string | null, currentLyrics: string): SafeHtml {
   if (!initialLyrics) return html``;
@@ -54,7 +75,11 @@ function wireModalShell(): void {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && modal.classList.contains("active")) close();
   });
-  $("btn-ai-review-modal-approve").addEventListener("click", () => void approveCurrentSong());
+  $("btn-ai-review-modal-approve").addEventListener("click", () => {
+    const song = studio.song;
+    const inBatch = song ? batchReviewContext(song.id).inBatch : false;
+    void approveCurrentSong(inBatch);
+  });
 }
 
 function closeReviewModal(): void {
@@ -218,6 +243,7 @@ function renderBanner(): void {
   const roundLabel = sess && sess.round_number > 1 ? `סבב ${sess.round_number}` : "";
   const isAttention = badge.status === "needs_attention";
   const detailsBtnLabel = retryBusy ? "מעבד..." : isAttention ? "פירוט הבעיות ותיקון" : "פרטים ותיקון חוזר";
+  const batchCtx = batchReviewContext(song.id);
 
   banner.hidden = false;
   banner.className = `studio-ai-review-banner ${isAttention ? "is-attention" : "is-pending"}`;
@@ -240,28 +266,69 @@ function renderBanner(): void {
           >
             ${icon(isAttention ? "alert" : "sliders")}<span>${detailsBtnLabel}</span>
           </button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-ai-approve-song" ${retryBusy ? "disabled" : ""}>
-            ${icon("check-circle")}<span>אשר שיר</span>
-          </button>
+          ${
+            batchCtx.inBatch
+              ? batchCtx.nextRow
+                ? html`
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-approve-song" ${retryBusy ? "disabled" : ""}>
+                    ${icon("check-circle")}<span>אשר שיר</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    id="btn-ai-approve-next"
+                    title="אשר שיר זה ועבור לבדיקת &quot;${batchCtx.nextRow.title}&quot;"
+                    ${retryBusy ? "disabled" : ""}
+                  >
+                    ${icon("check-circle")}<span>אשר ועבור לבא בתור (${batchCtx.remaining})</span>
+                  </button>
+                `
+                : html`
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    id="btn-ai-approve-next"
+                    title="${batchCtx.stillRunning > 0 ? "אשר שיר זה וחזור ללוח ההכנה להמשך מעקב" : "אשר שיר זה וחזור ללוח ההכנה"}"
+                    ${retryBusy ? "disabled" : ""}
+                  >
+                    ${icon("check-circle")}<span>אשר וחזור ללוח ההכנה</span>
+                  </button>
+                `
+              : html`
+                <button type="button" class="btn btn-primary btn-sm" id="btn-ai-approve-song" ${retryBusy ? "disabled" : ""}>
+                  ${icon("check-circle")}<span>אשר שיר</span>
+                </button>
+              `
+          }
         </div>
       </div>
     `,
   );
 
   document.getElementById("btn-ai-review-details")?.addEventListener("click", openReviewModal);
-  document.getElementById("btn-ai-approve-song")?.addEventListener("click", () => void approveCurrentSong());
+  document.getElementById("btn-ai-approve-song")?.addEventListener("click", () => void approveCurrentSong(false));
+  document.getElementById("btn-ai-approve-next")?.addEventListener("click", () => void approveCurrentSong(true));
 
   if ($("ai-review-modal").classList.contains("active")) {
     renderReviewModal();
   }
 }
 
-async function approveCurrentSong(): Promise<void> {
+/** Re-renders banner action buttons when background batch progress adds/removes reviewable songs. */
+export function refreshStudioReviewBannerActions(): void {
+  if (app.activeTab === "studio" && studio.song?.ai_review_status) {
+    renderBanner();
+  }
+}
+
+async function approveCurrentSong(advanceInBatch = false): Promise<void> {
   const song = studio.song;
   if (!song) return;
   const approveBtn = document.getElementById("btn-ai-approve-song") as HTMLButtonElement | null;
+  const approveNextBtn = document.getElementById("btn-ai-approve-next") as HTMLButtonElement | null;
   const modalApproveBtn = $("btn-ai-review-modal-approve");
   if (approveBtn) approveBtn.disabled = true;
+  if (approveNextBtn) approveNextBtn.disabled = true;
   modalApproveBtn.disabled = true;
   try {
     await flushSongSave();
@@ -278,6 +345,7 @@ async function approveCurrentSong(): Promise<void> {
       detail: {
         previous_status: song.ai_review_status,
         retry_rounds: currentSession?.round_number ?? 1,
+        advanced_next: advanceInBatch,
       },
     });
     studio.song = data.song;
@@ -286,10 +354,32 @@ async function approveCurrentSong(): Promise<void> {
     closeReviewModal();
     renderBanner();
     await loadSongs();
-    showToast(`השיר "${song.title}" אושר ומוכן לשימוש`, "success");
+    const updatedBatch = await refreshActiveBatchNow();
+
+    if (advanceInBatch) {
+      const next = findNextBatchReviewRow(updatedBatch, song.id);
+      if (next?.song_id) {
+        showToast(`השיר "${song.title}" אושר — עובר אל "${next.title}"`, "success", "studio-nav");
+        await openBatchSongInStudio(next.song_id, { silent: true });
+        return;
+      }
+      const stillRunning = (updatedBatch?.counts.in_progress ?? 0) + (updatedBatch?.counts.queued ?? 0);
+      showToast(
+        stillRunning > 0
+          ? `השיר "${song.title}" אושר — חוזר ללוח ההכנה (${stillRunning} שירים עדיין בעבודה)`
+          : `השיר "${song.title}" אושר — כל השירים ברשימה נבדקו!`,
+        "success",
+        "studio-nav",
+      );
+      switchTab("batch");
+      return;
+    }
+
+    showToast(`השיר "${song.title}" אושר ומוכן לשימוש`, "success", "studio-nav");
   } catch (err) {
     showToast(err instanceof Error && err.message ? err.message : "אישור השיר נכשל", "error");
     if (approveBtn) approveBtn.disabled = false;
+    if (approveNextBtn) approveNextBtn.disabled = false;
     modalApproveBtn.disabled = false;
   }
 }
@@ -329,7 +419,7 @@ async function retryCurrentSong(guidance: string): Promise<void> {
       resultErrorFallback: "לא ניתן לקרוא את תוצאת ההרצה",
       onStatus: (status) => {
         const d = status.detail || {};
-        const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || 20}` : "";
+        const turnInfo = d.turn && d.turn > 0 ? ` · צעד ${d.turn}/${d.max_turns || DEFAULT_MAX_AGENT_TURNS}` : "";
         retryLiveText = `${status.cancelling ? "עוצר..." : status.stage || "מעבד..."}${turnInfo}`;
         const liveEl = document.getElementById("ai-retry-live-status");
         if (liveEl) liveEl.textContent = retryLiveText;
@@ -343,6 +433,7 @@ async function retryCurrentSong(guidance: string): Promise<void> {
     retryLiveText = "";
     closeReviewModal();
     await loadSongs();
+    void refreshActiveBatchNow();
     const refreshed = app.songs.find((s) => s.id === result.song_id) ?? result.song;
     loadSongIntoStudio(refreshed, { returnTab: studio.returnTab });
     showToast(

@@ -242,13 +242,13 @@ async fn sign_in(browser: &Path, out_file: &Path) -> Result<(), String> {
     result
 }
 
-/// Opens Chrome for the user to sign in to YouTube and saves the cookies to `out_file`. Only one window at a time (other
-/// callers wait for it), and none for a while after a failure. Returns the cookie file.
-pub async fn capture_cookies(out_file: &Path) -> Result<PathBuf, String> {
+async fn capture_cookies_impl(out_file: &Path, respect_cooldown: bool) -> Result<PathBuf, String> {
     let mut last_failure = LOCK.lock().await;
-    if let Some(at) = *last_failure {
-        if at.elapsed() < RETRY_AFTER_FAILURE {
-            return Err("ההתחברות ליוטיוב לא הושלמה לאחרונה".into());
+    if respect_cooldown {
+        if let Some(at) = *last_failure {
+            if at.elapsed() < RETRY_AFTER_FAILURE {
+                return Err("ההתחברות ליוטיוב לא הושלמה לאחרונה".into());
+            }
         }
     }
     let Some(browser) = find_browser() else {
@@ -271,6 +271,18 @@ pub async fn capture_cookies(out_file: &Path) -> Result<PathBuf, String> {
             Err(e)
         }
     }
+}
+
+/// Opens Chrome for the user to sign in to YouTube and saves the cookies to `out_file`. Only one window at a time (other
+/// callers wait for it), and none for a while after a failure. Returns the cookie file.
+pub async fn capture_cookies(out_file: &Path) -> Result<PathBuf, String> {
+    capture_cookies_impl(out_file, true).await
+}
+
+/// Explicitly triggered by the user (e.g., from the Phase 2 batch bot-check pause banner): opens Chrome right away
+/// without waiting for the automatic retry cooldown.
+pub async fn capture_cookies_interactive(out_file: &Path) -> Result<PathBuf, String> {
+    capture_cookies_impl(out_file, false).await
 }
 
 #[cfg(test)]

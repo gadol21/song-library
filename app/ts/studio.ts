@@ -203,7 +203,7 @@ export function setupStudio(): void {
     showToast("התזמונים אופסו", "info");
   });
 
-  $("btn-studio-back-perf").addEventListener("click", () => switchTab("setlist"));
+  $("btn-studio-back-perf").addEventListener("click", () => switchTab(studio.returnTab === "batch" ? "batch" : "setlist"));
   $("btn-save-song").addEventListener("click", () => saveCurrentSong(true));
   $("btn-delete-song").addEventListener("click", () => void deleteCurrentSong());
   $("btn-studio-reset").addEventListener("click", async () => {
