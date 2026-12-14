@@ -36,6 +36,29 @@ export function hasBatchRowExtras(row: BatchDraftRow): boolean {
   return Boolean(row.karaoke_file || row.karaoke_url.trim() || row.singer_file || row.singer_url.trim() || (row.lyrics ?? "").trim() || row.guidance.trim());
 }
 
+export function isBatchRowBlank(row: BatchDraftRow): boolean {
+  return !row.title.trim() && !row.artist.trim() && !hasBatchRowExtras(row);
+}
+
+/**
+ * Maintains the single trailing blank row invariant in the batch setup table:
+ * - Always ensures there is a blank row at the end when the list is empty or the last row has input.
+ * - Collapses redundant trailing unexpanded blank rows if the user types into the last row and then clears it.
+ */
+export function reconcileTrailingBlankRow(rows: BatchDraftRow[], createBlank: () => BatchDraftRow): { appended: BatchDraftRow | null; removedIds: string[] } {
+  const removedIds: string[] = [];
+  while (rows.length > 1 && isBatchRowBlank(rows[rows.length - 1]!) && !rows[rows.length - 1]!.expanded && isBatchRowBlank(rows[rows.length - 2]!)) {
+    const popped = rows.pop()!;
+    removedIds.push(popped.id);
+  }
+  if (rows.length === 0 || !isBatchRowBlank(rows[rows.length - 1]!)) {
+    const blank = createBlank();
+    rows.push(blank);
+    return { appended: blank, removedIds };
+  }
+  return { appended: null, removedIds };
+}
+
 export function formatSourceSelectionStatus(file: File | null | undefined, url: string, pickedTitle?: string): string {
   if (file) return `קובץ: ${file.name}`;
   if (url.trim()) return pickedTitle?.trim() ? `יוטיוב: ${pickedTitle.trim()}` : "קישור יוטיוב";
@@ -186,8 +209,7 @@ export function validateBatchDraft(rows: readonly BatchDraftRow[], librarySongs:
   for (const row of rows) {
     const title = row.title.trim();
     const artist = row.artist.trim();
-    const isBlank = !title && !artist && !hasBatchRowExtras(row);
-    if (isBlank) {
+    if (isBatchRowBlank(row)) {
       validations.set(row.id, {
         rowId: row.id,
         isBlank: true,

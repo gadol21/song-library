@@ -12,7 +12,9 @@ import {
   formatSourceSelectionStatus,
   hasBatchRowExtras,
   hasPinnedKaraokeSource,
+  isBatchRowBlank,
   parseBulkPasteLines,
+  reconcileTrailingBlankRow,
   validateBatchDraft,
   type BatchDraftRow,
   type BatchRowValidation,
@@ -31,7 +33,6 @@ import { showToast } from "./toast.ts";
 import type { ArtistSuggestion, AudioMode, BatchItemInput, BatchRowSnapshot, BatchSnapshot, Song } from "./types.ts";
 
 const BATCH_POLL_INTERVAL_MS = 1000;
-const INITIAL_EMPTY_ROWS = 3;
 const MAX_ARTIST_CACHE = 80;
 
 let nextDraftRowNum = 1;
@@ -360,115 +361,131 @@ function renderRowOptionsPanel(row: BatchDraftRow): SafeHtml {
   `;
 }
 
+function renderDraftRowHtml(row: BatchDraftRow, idx: number, val: BatchRowValidation | undefined): SafeHtml {
+  const isBlank = !!val?.isBlank;
+  const isRowSkipped = !!val && !isBlank && row.skip;
+  const isRowInvalid = !!val && !isBlank && !row.skip && (val.missingTitle || val.missingArtist);
+  const hasExtras = hasBatchRowExtras(row);
+  const pinnedK = hasPinnedKaraokeSource(row);
+  const showArtistRow = activeArtistRowId === row.id && artistLookupState !== "idle";
+  const isTrailingBlank = idx === draftRows.length - 1 && isBlank;
+
+  return html`
+    <tr
+      class="batch-draft-row ${isRowSkipped ? "is-skipped" : ""} ${isRowInvalid ? "is-invalid" : ""}"
+      data-row-id="${row.id}"
+    >
+      <td class="col-num">${idx + 1}</td>
+      <td class="col-title">
+        <input
+          type="text"
+          class="batch-input ${val?.missingTitle && !row.skip ? "is-error" : ""}"
+          data-field="title"
+          dir="auto"
+          value="${row.title}"
+          placeholder="שם השיר"
+          aria-label="שם השיר בשורה ${idx + 1}"
+        />
+      </td>
+      <td class="col-artist">
+        <input
+          type="text"
+          class="batch-input ${val?.missingArtist && !row.skip ? "is-warn" : ""}"
+          data-field="artist"
+          dir="auto"
+          value="${row.artist}"
+          placeholder="אמן / מבצע"
+          aria-label="שם האמן בשורה ${idx + 1}"
+        />
+      </td>
+      <td class="col-mode">
+        <select
+          class="batch-select"
+          data-field="audio_mode"
+          aria-label="סוג שמע בשורה ${idx + 1}"
+          ${pinnedK ? "disabled" : ""}
+          title="${pinnedK ? "נבחרה גרסת קריוקי ידנית — מצב שתי גרסאות" : "בחר מצב שמע לשיר זה"}"
+        >
+          <option value="singer_only" ${row.audio_mode === "singer_only" ? "selected" : ""}>הסרת שירה</option>
+          <option value="two_versions" ${row.audio_mode === "two_versions" ? "selected" : ""}>2 גרסאות</option>
+        </select>
+      </td>
+      <td class="col-status" data-status-cell="1">${renderStatusCellHtml(row, val)}</td>
+      <td class="col-actions">
+        <div class="batch-row-btns">
+          <button
+            type="button"
+            class="icon-btn icon-btn-sm ${row.expanded || hasExtras ? "is-active-opts" : "icon-btn-ghost"}"
+            data-action="toggle-options"
+            title="אפשרויות מתקדמות: קובץ שמע, קישור או חיפוש ביוטיוב, מילים והנחיה לסוכן"
+            aria-expanded="${String(!!row.expanded)}"
+          >
+            ${icon("sliders")}
+            ${hasExtras ? html`<span class="batch-opts-dot" aria-hidden="true"></span>` : ""}
+          </button>
+          <button
+            type="button"
+            class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger"
+            data-action="remove-row"
+            title="${isTrailingBlank ? "שורה ריקה להוספת שיר חדש" : "הסר שורה"}"
+            aria-label="הסר שורה"
+            ${isTrailingBlank ? "disabled" : ""}
+          >
+            ${icon("trash")}
+          </button>
+        </div>
+      </td>
+    </tr>
+    <tr class="batch-artist-row" data-artist-row-for="${row.id}" ${showArtistRow ? "" : "hidden"}>
+      <td colspan="6">${showArtistRow ? renderArtistRowContent(row) : ""}</td>
+    </tr>
+    ${
+      row.expanded
+        ? html`
+          <tr class="batch-options-row" data-options-for="${row.id}">
+            <td colspan="6">${renderRowOptionsPanel(row)}</td>
+          </tr>
+        `
+        : ""
+    }
+  `;
+}
+
 function renderDraftTable(): void {
   const tbody = $("batch-draft-table-body");
-  if (draftRows.length === 0) {
-    draftRows = Array.from({ length: INITIAL_EMPTY_ROWS }, () => createDraftRow());
-  }
+  reconcileTrailingBlankRow(draftRows, () => createDraftRow());
   const summary = validateBatchDraft(draftRows, app.songs);
 
-  setHtml(
-    tbody,
-    html`${draftRows.map((row, idx) => {
-      const val = summary.validations.get(row.id);
-      const isRowSkipped = !!val && !val.isBlank && row.skip;
-      const isRowInvalid = !!val && !val.isBlank && !row.skip && (val.missingTitle || val.missingArtist);
-      const hasExtras = hasBatchRowExtras(row);
-      const pinnedK = hasPinnedKaraokeSource(row);
-      const showArtistRow = activeArtistRowId === row.id && artistLookupState !== "idle";
-
-      return html`
-        <tr
-          class="batch-draft-row ${isRowSkipped ? "is-skipped" : ""} ${isRowInvalid ? "is-invalid" : ""}"
-          data-row-id="${row.id}"
-        >
-          <td class="col-num">${idx + 1}</td>
-          <td class="col-title">
-            <input
-              type="text"
-              class="batch-input ${val?.missingTitle && !row.skip ? "is-error" : ""}"
-              data-field="title"
-              dir="auto"
-              value="${row.title}"
-              placeholder="שם השיר"
-              aria-label="שם השיר בשורה ${idx + 1}"
-            />
-          </td>
-          <td class="col-artist">
-            <input
-              type="text"
-              class="batch-input ${val?.missingArtist && !row.skip ? "is-warn" : ""}"
-              data-field="artist"
-              dir="auto"
-              value="${row.artist}"
-              placeholder="אמן / מבצע"
-              aria-label="שם האמן בשורה ${idx + 1}"
-            />
-          </td>
-          <td class="col-mode">
-            <select
-              class="batch-select"
-              data-field="audio_mode"
-              aria-label="סוג שמע בשורה ${idx + 1}"
-              ${pinnedK ? "disabled" : ""}
-              title="${pinnedK ? "נבחרה גרסת קריוקי ידנית — מצב שתי גרסאות" : "בחר מצב שמע לשיר זה"}"
-            >
-              <option value="singer_only" ${row.audio_mode === "singer_only" ? "selected" : ""}>הסרת שירה</option>
-              <option value="two_versions" ${row.audio_mode === "two_versions" ? "selected" : ""}>2 גרסאות</option>
-            </select>
-          </td>
-          <td class="col-status" data-status-cell="1">${renderStatusCellHtml(row, val)}</td>
-          <td class="col-actions">
-            <div class="batch-row-btns">
-              <button
-                type="button"
-                class="icon-btn icon-btn-sm ${row.expanded || hasExtras ? "is-active-opts" : "icon-btn-ghost"}"
-                data-action="toggle-options"
-                title="אפשרויות מתקדמות: קובץ שמע, קישור או חיפוש ביוטיוב, מילים והנחיה לסוכן"
-                aria-expanded="${String(!!row.expanded)}"
-              >
-                ${icon("sliders")}
-                ${hasExtras ? html`<span class="batch-opts-dot" aria-hidden="true"></span>` : ""}
-              </button>
-              <button
-                type="button"
-                class="icon-btn icon-btn-sm icon-btn-ghost icon-btn-danger"
-                data-action="remove-row"
-                title="הסר שורה"
-                aria-label="הסר שורה"
-              >
-                ${icon("trash")}
-              </button>
-            </div>
-          </td>
-        </tr>
-        <tr class="batch-artist-row" data-artist-row-for="${row.id}" ${showArtistRow ? "" : "hidden"}>
-          <td colspan="6">${showArtistRow ? renderArtistRowContent(row) : ""}</td>
-        </tr>
-        ${
-          row.expanded
-            ? html`
-              <tr class="batch-options-row" data-options-for="${row.id}">
-                <td colspan="6">${renderRowOptionsPanel(row)}</td>
-              </tr>
-            `
-            : ""
-        }
-      `;
-    })}`,
-  );
+  setHtml(tbody, html`${draftRows.map((row, idx) => renderDraftRowHtml(row, idx, summary.validations.get(row.id)))}`);
 
   syncDraftFooter(summary);
 }
 
-/** Updates a single draft row's validation cell, mode lock, and expanded source box indicators in-place without disturbing focus. */
+/** Updates a single draft row's validation cell, mode lock, expanded source indicators, and trailing blank row in-place without disturbing focus. */
 function syncDraftRowInPlace(rowId: string): void {
   const row = draftRows.find((r) => r.id === rowId);
   if (!row) return;
+
+  const { appended, removedIds } = reconcileTrailingBlankRow(draftRows, () => createDraftRow());
   const summary = validateBatchDraft(draftRows, app.songs);
+  const tbody = $("batch-draft-table-body");
+
+  for (const id of removedIds) {
+    tbody.querySelector(`tr.batch-draft-row[data-row-id="${id}"]`)?.remove();
+    tbody.querySelector(`tr.batch-artist-row[data-artist-row-for="${id}"]`)?.remove();
+    tbody.querySelector(`tr.batch-options-row[data-options-for="${id}"]`)?.remove();
+  }
+
+  if (appended) {
+    const temp = document.createElement("tbody");
+    setHtml(temp, renderDraftRowHtml(appended, draftRows.length - 1, summary.validations.get(appended.id)));
+    tbody.append(...Array.from(temp.children));
+  }
+
   const val = summary.validations.get(rowId);
   const pinnedK = hasPinnedKaraokeSource(row);
-  const tr = document.querySelector<HTMLTableRowElement>(`tr.batch-draft-row[data-row-id="${rowId}"]`);
+  const isTrailingBlank = draftRows[draftRows.length - 1]?.id === rowId && isBatchRowBlank(row);
+  const tr = tbody.querySelector<HTMLTableRowElement>(`tr.batch-draft-row[data-row-id="${rowId}"]`);
   if (tr) {
     const isRowSkipped = !!val && !val.isBlank && row.skip;
     const isRowInvalid = !!val && !val.isBlank && !row.skip && (val.missingTitle || val.missingArtist);
@@ -496,9 +513,15 @@ function syncDraftRowInPlace(rowId: string): void {
       optsBtn.classList.toggle("icon-btn-ghost", !(row.expanded || hasExtras));
       setHtml(optsBtn, html`${icon("sliders")}${hasExtras ? html`<span class="batch-opts-dot" aria-hidden="true"></span>` : ""}`);
     }
+
+    const removeBtn = tr.querySelector<HTMLButtonElement>('button[data-action="remove-row"]');
+    if (removeBtn) {
+      removeBtn.disabled = isTrailingBlank;
+      removeBtn.title = isTrailingBlank ? "שורה ריקה להוספת שיר חדש" : "הסר שורה";
+    }
   }
 
-  const optsTr = document.querySelector<HTMLTableRowElement>(`tr.batch-options-row[data-options-for="${rowId}"]`);
+  const optsTr = tbody.querySelector<HTMLTableRowElement>(`tr.batch-options-row[data-options-for="${rowId}"]`);
   if (optsTr) {
     const canSearch = canStartAiPrepare(row.title, row.artist);
     for (const kind of ["karaoke", "singer"] as const) {
@@ -661,8 +684,8 @@ function handleBulkPaste(): void {
     return;
   }
 
-  // Drop trailing blank placeholder rows before appending parsed items
-  const nonEmpty = draftRows.filter((r) => r.title.trim() || r.artist.trim() || hasBatchRowExtras(r));
+  // Drop blank placeholder rows before appending parsed items (renderDraftTable adds 1 trailing blank row)
+  const nonEmpty = draftRows.filter((r) => !isBatchRowBlank(r));
   const added = parsed.map((item) =>
     createDraftRow({
       title: item.title,
@@ -1087,7 +1110,7 @@ export function onBatchTabActivated(): void {
     return;
   }
   if (draftRows.length === 0) {
-    draftRows = Array.from({ length: INITIAL_EMPTY_ROWS }, () => createDraftRow());
+    draftRows = [createDraftRow()];
   } else {
     for (const row of draftRows) syncRowDuplicateDefault(row);
   }
@@ -1116,7 +1139,7 @@ export function setupBatchPrepareView(): void {
 
   const openNewSetupList = () => {
     if (draftRows.length === 0) {
-      draftRows = Array.from({ length: INITIAL_EMPTY_ROWS }, () => createDraftRow());
+      draftRows = [createDraftRow()];
     }
     showSetupError("");
     setViewMode("setup");
@@ -1124,7 +1147,7 @@ export function setupBatchPrepareView(): void {
   };
   $("btn-batch-new-list").addEventListener("click", () => {
     if (!isBatchLive(activeBatch)) {
-      draftRows = Array.from({ length: INITIAL_EMPTY_ROWS }, () => createDraftRow());
+      draftRows = [createDraftRow()];
       $("batch-paste-feedback").textContent = "";
     }
     openNewSetupList();
@@ -1153,16 +1176,8 @@ export function setupBatchPrepareView(): void {
   });
 
   // Row toolbar actions
-  $("btn-batch-add-row").addEventListener("click", () => {
-    const row = createDraftRow();
-    draftRows.push(row);
-    renderDraftTable();
-    const input = document.querySelector<HTMLInputElement>(`tr.batch-draft-row[data-row-id="${row.id}"] input[data-field="title"]`);
-    input?.focus();
-  });
-
   $("btn-batch-clear-rows").addEventListener("click", () => {
-    draftRows = Array.from({ length: INITIAL_EMPTY_ROWS }, () => createDraftRow());
+    draftRows = [createDraftRow()];
     $("batch-paste-feedback").textContent = "";
     showSetupError("");
     clearArtistLookup();
