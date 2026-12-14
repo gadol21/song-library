@@ -9,7 +9,9 @@ import {
   formatSourceSelectionStatus,
   hasBatchRowExtras,
   hasPinnedKaraokeSource,
+  isBatchRowBlank,
   parseBulkPasteLines,
+  reconcileTrailingBlankRow,
   validateBatchDraft,
   type BatchDraftRow,
 } from "./batch-prepare.ts";
@@ -203,5 +205,43 @@ describe("batch-prepare pure helpers", () => {
     assert.equal(formatBatchHeaderPill(batch), "הכנה מרובה: מושהה (נדרשת התחברות ליוטיוב)");
     assert.equal(batchRowStatusMeta("approved").label, "אושר");
     assert.equal(batchRowStatusMeta("needs_attention").label, "דורש טיפול");
+  });
+
+  it("maintains a single trailing blank row on init, typing, clearing, and paste", () => {
+    let seq = 1;
+    const makeBlank = () => makeDraft({ id: `auto-${seq++}` });
+
+    // Empty list -> seeds 1 blank row
+    const rows: BatchDraftRow[] = [];
+    const r0 = reconcileTrailingBlankRow(rows, makeBlank);
+    assert.equal(rows.length, 1);
+    assert.equal(r0.appended?.id, "auto-1");
+    assert.equal(isBatchRowBlank(rows[0]!), true);
+
+    // Calling again while still blank -> no-op
+    const r1 = reconcileTrailingBlankRow(rows, makeBlank);
+    assert.equal(rows.length, 1);
+    assert.equal(r1.appended, null);
+    assert.deepEqual(r1.removedIds, []);
+
+    // Typing into the blank row -> automatically appends a 2nd blank row
+    rows[0]!.title = "הילדה הכי יפה בגן";
+    const r2 = reconcileTrailingBlankRow(rows, makeBlank);
+    assert.equal(rows.length, 2);
+    assert.equal(r2.appended?.id, "auto-2");
+    assert.deepEqual(r2.removedIds, []);
+
+    // Clearing the typed row -> collapses the redundant trailing blank row back to 1
+    rows[0]!.title = "";
+    const r3 = reconcileTrailingBlankRow(rows, makeBlank);
+    assert.equal(rows.length, 1);
+    assert.equal(r3.appended, null);
+    assert.deepEqual(r3.removedIds, ["auto-2"]);
+
+    // Attaching a karaoke file to the last row also appends a new trailing blank row
+    rows[0]!.karaoke_file = new File(["wav"], "demo.wav", { type: "audio/wav" });
+    const r4 = reconcileTrailingBlankRow(rows, makeBlank);
+    assert.equal(rows.length, 2);
+    assert.equal(r4.appended?.id, "auto-3");
   });
 });
