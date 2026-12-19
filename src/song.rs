@@ -548,6 +548,13 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub background_text_color: Option<String>,
+    /// How lyrics advance during playback and exports: absent / `"verse"` (verse-by-verse) or `"scroll"` (step-up scrolling window)
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub lyrics_display: Option<String>,
 
     #[serde(
         default,
@@ -696,6 +703,11 @@ impl Song {
 
     pub fn singer_recorded(&self) -> bool {
         self.singer_recorded.unwrap_or(false)
+    }
+
+    /// True when the song uses the Step-Up Scrolling Window lyrics display mode.
+    pub fn uses_scrolling_lyrics(&self) -> bool {
+        self.lyrics_display.as_deref() == Some("scroll")
     }
 
     /// True when the singer and karaoke tracks share one timeline (recorded over the karaoke or derived from the singer)

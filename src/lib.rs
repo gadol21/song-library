@@ -30,6 +30,7 @@ pub mod py;
 mod py_tables;
 pub mod sample;
 pub mod scribe;
+pub mod scroll;
 pub mod server;
 pub mod slides;
 pub mod song;

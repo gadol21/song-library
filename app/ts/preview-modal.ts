@@ -6,6 +6,8 @@ import { textDirection } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { setupPlaybackSpeed } from "./playback-speed.ts";
 import type { SpeedController } from "./playback-speed.ts";
+import { buildScrollPlan, createScrollWindowCache, fitScrollFontPx, renderScrollWindow, songLyricsDisplay } from "./scroll-lyrics.ts";
+import type { ScrollPlan, ScrollWindowCache } from "./scroll-lyrics.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
 import { forgetPreviewText, renderWordFill, setPreviewText } from "./studio-preview.ts";
 import type { WordFillCache } from "./studio-preview.ts";
@@ -18,8 +20,10 @@ import { verseHasWords } from "./words.ts";
 interface ModalPlayer {
   song: Song;
   cache: WordFillCache;
+  scrollPlan: ScrollPlan | null;
+  scrollCache: ScrollWindowCache;
   frame: number | null;
-  /** The font size at which every verse fits the fullscreen player (measured once per screen size) */
+  /** The font size at which every verse (or scroll line) fits the player (measured once per screen size) */
   fitSize?: number;
 }
 
@@ -34,6 +38,9 @@ export function setupPreviewModal(): void {
     setModalFullscreen(false);
     modalPlayer = null;
     modal.classList.remove("active");
+    const box = $("modal-preview-lyrics");
+    box.classList.remove("scroll-lyrics-stage");
+    box.parentElement?.classList.remove("has-scroll-lyrics");
     const audio = $("modal-audio");
     audio.pause();
     audio.src = "";
@@ -52,6 +59,9 @@ export function openPreviewModal(song: Song): void {
   const audio = $("modal-audio");
   const video = $("modal-video");
   const lyricsBox = $("modal-preview-lyrics");
+  lyricsBox.classList.remove("scroll-lyrics-stage");
+  lyricsBox.parentElement?.classList.remove("has-scroll-lyrics");
+  lyricsBox.style.fontSize = "";
   lyricsBox.innerText = song.verses && song.verses.length > 0 ? song.verses[0]!.text : "(אין מילים שמורות)";
   forgetPreviewText(lyricsBox);
   lyricsBox.setAttribute("dir", song.verses && song.verses.length > 0 && textDirection(song.verses[0]!.text) === "rtl" ? "rtl" : "ltr");
@@ -76,7 +86,14 @@ export function openPreviewModal(song: Song): void {
   }
 
   audio.src = `/api/songs/${encodeURIComponent(song.id)}/audio?v=${v}`;
-  const player: ModalPlayer = { song, cache: { key: null, els: [] }, frame: null };
+  const scrollPlan = songLyricsDisplay(song.lyrics_display) === "scroll" ? buildScrollPlan(song.verses || []) : null;
+  const player: ModalPlayer = {
+    song,
+    cache: { key: null, els: [] },
+    scrollPlan,
+    scrollCache: createScrollWindowCache(),
+    frame: null,
+  };
   modalPlayer = player;
   applyModalColors(song);
   const render = () => renderModalLyrics(audio.currentTime);
@@ -92,6 +109,7 @@ export function openPreviewModal(song: Song): void {
   audio.onseeked = render;
 
   modal.classList.add("active");
+  render();
   audio.play().catch(() => {});
 }
 
@@ -129,8 +147,15 @@ function applyModalColors(song: Song): void {
 
 function renderModalLyrics(curTime: number): void {
   if (!modalPlayer || !modalPlayer.song.verses) return;
-  const { song, cache } = modalPlayer;
+  const { song, cache, scrollPlan, scrollCache } = modalPlayer;
   const box = $("modal-preview-lyrics");
+  if (scrollPlan) {
+    box.classList.add("scroll-lyrics-stage");
+    box.parentElement?.classList.add("has-scroll-lyrics");
+    fitModalLyrics();
+    renderScrollWindow(box, scrollPlan, curTime, scrollCache);
+    return;
+  }
   const index = playingVerseIndex(song.verses, curTime, () => curTime + 5);
   fitModalLyrics();
   if (index < 0) return;
@@ -143,11 +168,25 @@ function renderModalLyrics(curTime: number): void {
   }
 }
 
-// Fullscreen: the lyrics grow to the largest size at which every verse of the song fits the screen.
+// Fullscreen (and scroll mode in both compact & fullscreen): pick the largest uniform font size that fits the box.
 // The size is measured once per screen size (`fitSize` is cleared when that changes).
 function fitModalLyrics(): void {
   const box = $("modal-preview-lyrics");
-  if (!isModalFullscreen() || !modalPlayer) {
+  if (!modalPlayer) {
+    box.style.fontSize = "";
+    return;
+  }
+  if (modalPlayer.scrollPlan) {
+    if (modalPlayer.fitSize === undefined) {
+      const stage = box.parentElement!;
+      const w = stage.clientWidth || 480;
+      const h = stage.clientHeight || 220;
+      modalPlayer.fitSize = fitScrollFontPx(box, modalPlayer.scrollPlan, Math.max(120, w - 32), Math.max(80, h - 24));
+    }
+    box.style.fontSize = `${modalPlayer.fitSize}px`;
+    return;
+  }
+  if (!isModalFullscreen()) {
     box.style.fontSize = "";
     return;
   }
@@ -216,7 +255,8 @@ function setupModalFullscreen(): void {
     if (e.key === "Escape" && isModalFullscreen() && !document.fullscreenElement) setModalFullscreen(false);
   });
   window.addEventListener("resize", () => {
-    if (!isModalFullscreen() || !modalPlayer) return;
+    if (!modalPlayer) return;
+    if (!isModalFullscreen() && !modalPlayer.scrollPlan) return;
     modalPlayer.fitSize = undefined;
     renderModalLyrics($("modal-audio").currentTime);
   });

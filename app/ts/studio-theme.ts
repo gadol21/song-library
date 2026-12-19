@@ -13,10 +13,12 @@ import {
 } from "./colors.ts";
 import { $, icon } from "./dom.ts";
 import { html, setHtml } from "./html.ts";
+import { songLyricsDisplay } from "./scroll-lyrics.ts";
 import { songTheme } from "./songs.ts";
 import { studio } from "./state.ts";
 import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { ensureStudioBackgroundCached, recordStudioChange } from "./studio-history.ts";
+import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { showToast } from "./toast.ts";
 import type { ColorKey, SongTheme } from "./types.ts";
@@ -94,6 +96,9 @@ export function updateSongThemeUi(): void {
   }
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-theme"]')) {
     radio.checked = radio.value === studio.theme;
+  }
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-lyrics-display"]')) {
+    radio.checked = radio.value === studio.lyricsDisplay;
   }
   $("theme-card-ai").classList.toggle("is-generating", autoBackgroundBusy);
   $("theme-ai-icon").toggleAttribute("hidden", autoBackgroundBusy);
@@ -232,6 +237,15 @@ export function setupSongTheme(): void {
       studio.theme = songTheme(radio.value);
       if (studio.theme !== "ai") cancelAutoBackground();
       updateSongThemeUi();
+      recordStudioChange();
+      scheduleSongSave();
+    });
+  }
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="song-lyrics-display"]')) {
+    radio.addEventListener("change", () => {
+      studio.lyricsDisplay = songLyricsDisplay(radio.value);
+      updateSongThemeUi();
+      updateLivePreview($("studio-audio").currentTime);
       recordStudioChange();
       scheduleSongSave();
     });
