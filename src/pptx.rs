@@ -306,7 +306,7 @@ struct SlideXml {
     next_id: u32,
     transition: Option<String>,
     audio: Option<(u32, usize, bool)>, // (shape id of the audio object, number of slides it plays across, loop)
-    video: Option<(u32, f64, bool)>, // (shape id of the video object, its length in seconds, loop): plays by itself when the slide appears
+    video: Option<(u32, bool)>, // (shape id of the video object, loop): plays by itself when the slide appears
     song_timeline: Option<SongTimeline>, // single-slide bookmark-driven audio + verse/line animations
     background: Option<String>,          // relationship id of the picture that fills the slide
     rels: Vec<(String, String)>,         // (type, target); rId1 is the layout
@@ -442,9 +442,7 @@ impl SlideXml {
             shapes = self.shapes,
             tr = self.transition.as_deref().unwrap_or(""),
             tm = match (&self.video, &self.song_timeline) {
-                (Some((shape, seconds, loop_media)), _) => {
-                    video_timing(*shape, *seconds, *loop_media)
-                }
+                (Some((shape, loop_media)), _) => video_timing(*shape, *loop_media),
                 (None, Some(tl)) => song_timing_xml(tl),
                 (None, None) => slide_timing(self.audio).unwrap_or_default(),
             }
@@ -1748,20 +1746,20 @@ fn timing_xml(effects: &str, media: &str, builds: &str) -> String {
 }
 
 /// Timing of a slide holding a video that plays from its start as soon as the slide appears.
-fn video_timing(shape: u32, seconds: f64, loop_media: bool) -> String {
+/// Uses `dur="1"` on the `playFrom(0.0)` command so `mainSeq` completes immediately (the first Next/Space press
+/// advances the slide instead of being swallowed), omits audio-only `showWhenStopped`/`onStopAudio` attributes from
+/// `<p:video>`, and adds PowerPoint's native click-on-video `togglePause` interactive sequence.
+fn video_timing(shape: u32, loop_media: bool) -> String {
     let repeat = if loop_media {
         r#" repeatCount="indefinite""#
     } else {
         ""
     };
     let effects = format!(
-        r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="{ms}" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
-        ms = py::round_int(seconds * 1000.0).max(1),
-        shape = shape
+        r#"<p:par><p:cTn id="5" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>"#,
     );
     let media = format!(
-        r#"<p:video><p:cMediaNode vol="100000" showWhenStopped="0"><p:cTn id="7"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst><p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:video>"#,
-        shape = shape
+        r#"<p:video><p:cMediaNode vol="100000"><p:cTn id="7"{repeat} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cMediaNode></p:video><p:seq concurrent="1" nextAc="seek"><p:cTn id="8" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst><p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cond></p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst><p:par><p:cTn id="9" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="10" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="11" presetID="2" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="togglePause"><p:cBhvr><p:cTn id="12" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:nextCondLst><p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl></p:cond></p:nextCondLst></p:seq>"#,
     );
     timing_xml(&effects, &media, "")
 }
@@ -1824,7 +1822,6 @@ fn embed_video(
     video_name: &str,
     poster_name: &str,
     (width, height): (u32, u32),
-    seconds: f64,
     loop_media: bool,
 ) {
     let video_rid = slide.rel(RT_VIDEO, &format!("../media/{}", video_name));
@@ -1851,7 +1848,7 @@ fn embed_video(
         cx = cx,
         cy = cy
     ));
-    slide.video = Some((id, seconds, loop_media));
+    slide.video = Some((id, loop_media));
 }
 
 /// An imported karaoke video as it is: its title slide, then a slide with the video, which starts by itself and moves on to
@@ -1864,7 +1861,7 @@ fn video_song_slides(
     media: &mut Vec<Media>,
 ) -> Result<Vec<SlideXml>, String> {
     let info = crate::h264::probe(video).map_err(|e| format!("{}: {}", song_title(song), e))?;
-    let data = std::fs::read(video).map_err(|e| e.to_string())?;
+    let data = crate::mp4::normalize_for_powerpoint(video)?;
     let poster = crate::h264::poster_png(video, (info.duration * 0.1).min(10.0))?;
     let next = |prefix: &str, ext: &str, media: &[Media]| -> String {
         (1..)
@@ -1898,7 +1895,6 @@ fn video_song_slides(
         &video_name,
         &poster_name,
         (info.width, info.height),
-        info.duration,
         false,
     );
     // The next song follows by itself a moment after the video ends
@@ -1913,13 +1909,15 @@ fn content_type_for(ext: &str) -> Option<&'static str> {
         .map(|(_, ct)| *ct)
 }
 
-/// The audio as PowerPoint can play it: the file itself, or an MP3 copy. None if it can't be converted.
+/// The audio as PowerPoint can play it: MP3/M4A as is, or converted to 192 kbps MP3 (including uncompressed WAVs,
+/// which otherwise add ~40-80 MB per song to exported decks and stall PowerPoint media loading). Falls back to the
+/// original WAV bytes if MP3 encoding fails, or None if another format can't be converted.
 fn powerpoint_audio(audio_path: &Path) -> Option<(String, Vec<u8>)> {
     let ext = audio_path
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
         .unwrap_or_default();
-    if content_type_for(&ext).is_some() {
+    if matches!(ext.as_str(), ".mp3" | ".m4a") {
         return std::fs::read(audio_path).ok().map(|d| (ext, d));
     }
     match audio::convert_to_mp3(audio_path, 192) {
@@ -1929,7 +1927,11 @@ fn powerpoint_audio(audio_path: &Path) -> Option<(String, Vec<u8>)> {
                 "Audio for the deck could not be converted to MP3: {}",
                 e
             ));
-            None
+            if ext == ".wav" {
+                std::fs::read(audio_path).ok().map(|d| (ext, d))
+            } else {
+                None
+            }
         }
     }
 }
@@ -2226,7 +2228,7 @@ fn custom_slide_xml(
         };
         let info =
             crate::h264::probe(&video_path).map_err(|e| format!("{}: {}", slide.title, e))?;
-        let data = std::fs::read(&video_path).map_err(|e| e.to_string())?;
+        let data = crate::mp4::normalize_for_powerpoint(&video_path)?;
         let poster = match slide.thumbnail_file().and_then(|p| std::fs::read(p).ok()) {
             Some(bytes) => bytes,
             None => crate::h264::poster_png(
@@ -2253,7 +2255,6 @@ fn custom_slide_xml(
             &video_name,
             &poster_name,
             (info.width, info.height),
-            info.duration,
             loop_media,
         );
         if !loop_media {
@@ -2979,9 +2980,60 @@ mod tests {
         );
         let looped = slide_timing(Some((5, 1, true))).unwrap();
         assert!(looped.contains(r#"repeatCount="indefinite""#));
-        let v_loop = video_timing(5, 10.0, true);
+        let v = video_timing(5, false);
+        assert!(v.contains(r#"cmd="playFrom(0.0)""#));
+        assert!(v.contains(r#"<p:cTn id="6" dur="1" fill="hold"/>"#));
+        assert!(v.contains(r#"<p:video><p:cMediaNode vol="100000">"#));
+        assert!(!v.contains("showWhenStopped"));
+        assert!(!v.contains("onStopAudio"));
+        assert!(v.contains(r#"nodeType="interactiveSeq""#) && v.contains(r#"cmd="togglePause""#));
+        let v_ids: Vec<u32> = v
+            .split(r#"<p:cTn id=""#)
+            .skip(1)
+            .map(|r| r.split('"').next().unwrap().parse().unwrap())
+            .collect();
+        let mut v_sorted = v_ids.clone();
+        v_sorted.sort();
+        v_sorted.dedup();
+        assert_eq!(v_sorted.len(), v_ids.len());
+        let v_loop = video_timing(5, true);
         assert!(v_loop.contains(r#"repeatCount="indefinite""#));
         assert!(slide_timing(None).is_none());
+    }
+
+    #[test]
+    fn powerpoint_audio_converts_wav_to_mp3_and_keeps_mp3() {
+        // 1-second 44.1 kHz 16-bit mono WAV
+        let samples = 44_100usize;
+        let data_bytes = (samples * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&44_100u32.to_le_bytes());
+        wav.extend_from_slice(&88_200u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        wav.resize(44 + data_bytes as usize, 0);
+
+        let wav_path = std::env::temp_dir().join("singalong_pptx_wav_test.wav");
+        std::fs::write(&wav_path, &wav).unwrap();
+        let (ext, mp3_bytes) = powerpoint_audio(&wav_path).unwrap();
+        let _ = std::fs::remove_file(&wav_path);
+        assert_eq!(ext, ".mp3");
+        assert!(mp3_bytes.len() < wav.len() / 2);
+
+        let mp3_path = std::env::temp_dir().join("singalong_pptx_mp3_test.mp3");
+        std::fs::write(&mp3_path, &mp3_bytes).unwrap();
+        let (ext2, same_bytes) = powerpoint_audio(&mp3_path).unwrap();
+        let _ = std::fs::remove_file(&mp3_path);
+        assert_eq!(ext2, ".mp3");
+        assert_eq!(same_bytes, mp3_bytes);
     }
 
     #[test]
