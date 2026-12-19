@@ -705,9 +705,9 @@ impl Song {
         self.singer_recorded.unwrap_or(false)
     }
 
-    /// True when the song uses the Step-Up Scrolling Window lyrics display mode.
+    /// True when the song uses the Step-Up Scrolling Window lyrics display mode (default when omitted).
     pub fn uses_scrolling_lyrics(&self) -> bool {
-        self.lyrics_display.as_deref() == Some("scroll")
+        self.lyrics_display.as_deref() != Some("verse")
     }
 
     /// True when the singer and karaoke tracks share one timeline (recorded over the karaoke or derived from the singer)

@@ -12,9 +12,13 @@ export const STEP_LEAD_SECONDS = 3.0;
 export const STEP_AFTER_END = 0.12;
 export const STEP_SLIDE_DUR = 0.36;
 export const STEP_MIN_DUR = 0.14;
+const STEP_LAND_BUFFER = 0.04;
+const STEP_MIN_WORD_FRAC = 0.4;
+const STEP_MIN_WORD_CAP = 0.3;
+const STEP_MIN_ANIM_DUR = 0.08;
 
 export function songLyricsDisplay(value: string | null | undefined): LyricsDisplay {
-  return value === "scroll" ? "scroll" : "verse";
+  return value === "verse" ? "verse" : "scroll";
 }
 
 export interface ScrollLine {
@@ -162,18 +166,46 @@ export function buildScrollPlan(verses: Verse[]): ScrollPlan | null {
   const steps: ScrollStep[] = [];
   let prevSlideEnd = 0;
   for (let i = 0; i < lines.length - 1; i++) {
-    const curEnd = lines[i]!.end;
+    const curLine = lines[i]!;
+    const curEnd = curLine.end;
     const nextStart = lines[i + 1]!.start;
-    const gap = Math.max(0, nextStart - curEnd);
-    let slideStart = gap >= 0.08 ? curEnd + Math.min(STEP_AFTER_END, gap * 0.15) : Math.min(curEnd, nextStart);
-    slideStart = Math.max(slideStart, prevSlideEnd);
-    const avail = Math.max(0, nextStart - slideStart - 0.04);
-    let slideDur = 0;
-    if (avail >= STEP_MIN_DUR) {
+    const explicitGap = Math.max(0, nextStart - curEnd);
+
+    let slideStart: number;
+    let slideDur: number;
+    if (explicitGap >= STEP_MIN_DUR + STEP_LAND_BUFFER) {
+      const extra = Math.max(0, explicitGap - STEP_SLIDE_DUR - STEP_LAND_BUFFER);
+      slideStart = Math.max(curEnd + Math.min(STEP_AFTER_END, extra), prevSlideEnd);
+      const avail = Math.max(0, nextStart - slideStart - STEP_LAND_BUFFER);
       slideDur = Math.min(STEP_SLIDE_DUR, avail);
-    } else if (gap > 0.04 && avail > 0) {
-      slideDur = avail;
+    } else {
+      const lastWord = curLine.words[curLine.words.length - 1];
+      const lastWordStart = Math.max(lastWord ? lastWord.start_time : curLine.start, prevSlideEnd);
+      const tailSpan = Math.max(0, nextStart - lastWordStart);
+      const landBuf = Math.min(STEP_LAND_BUFFER, tailSpan * 0.12);
+      const keepWord = Math.min(tailSpan * STEP_MIN_WORD_FRAC, STEP_MIN_WORD_CAP);
+      const latestStart = Math.max(nextStart - landBuf, prevSlideEnd);
+      const desiredStart = Math.max(Math.min(Math.max(nextStart - landBuf - STEP_SLIDE_DUR, lastWordStart + keepWord), latestStart), prevSlideEnd);
+      const avail = Math.max(0, nextStart - desiredStart - landBuf);
+      if (avail >= STEP_MIN_ANIM_DUR) {
+        slideStart = desiredStart;
+        slideDur = Math.min(STEP_SLIDE_DUR, avail);
+      } else {
+        slideStart = Math.max(Math.min(curEnd, nextStart), prevSlideEnd);
+        slideDur = 0;
+      }
     }
+
+    if (slideDur > 0) {
+      const lastWord = curLine.words[curLine.words.length - 1];
+      if (lastWord && lastWord.end_time > slideStart) {
+        lastWord.end_time = Math.max(slideStart, lastWord.start_time);
+      }
+      if (curLine.end > slideStart) {
+        curLine.end = Math.max(slideStart, curLine.start);
+      }
+    }
+
     prevSlideEnd = slideStart + slideDur;
     steps.push({ fromIndex: i, slideStart, slideDur });
   }

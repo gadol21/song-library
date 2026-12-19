@@ -270,26 +270,61 @@ pub fn build_scroll_plan(verses: &[Verse]) -> Option<ScrollPlan> {
     }
 
     // Compute non-overlapping step-up transitions guaranteeing every line lands before its first word starts.
+    // Note: `word_timing.rs` and `words.ts` set each intra-verse word's `end_time` to the next word's `start_time`,
+    // so `cur.end == next.start` on almost every intra-verse line break even when the singer pauses between lines.
+    // When the explicit gap is too narrow for a smooth glide, carve the glide window out of the tail of
+    // `[last_word.start, next.start]` while keeping enough time for the last word to finish highlighting first.
+    const STEP_LAND_BUFFER: f64 = 0.04;
+    const STEP_MIN_WORD_FRAC: f64 = 0.40;
+    const STEP_MIN_WORD_CAP: f64 = 0.30;
+    const STEP_MIN_ANIM_DUR: f64 = 0.08;
+
     let mut steps = Vec::with_capacity(lines.len().saturating_sub(1));
     let mut prev_slide_end = 0.0_f64;
     for i in 0..lines.len().saturating_sub(1) {
         let cur_end = lines[i].end;
         let next_start = lines[i + 1].start;
-        let gap = (next_start - cur_end).max(0.0);
-        let mut slide_start = if gap >= 0.08 {
-            cur_end + STEP_AFTER_END.min(gap * 0.15)
+        let explicit_gap = (next_start - cur_end).max(0.0);
+
+        let (slide_start, slide_dur) = if explicit_gap >= STEP_MIN_DUR + STEP_LAND_BUFFER {
+            let extra = (explicit_gap - STEP_SLIDE_DUR - STEP_LAND_BUFFER).max(0.0);
+            let start = (cur_end + STEP_AFTER_END.min(extra)).max(prev_slide_end);
+            let avail = (next_start - start - STEP_LAND_BUFFER).max(0.0);
+            (start, STEP_SLIDE_DUR.min(avail))
         } else {
-            cur_end.min(next_start)
+            let last_word_start = lines[i]
+                .spans
+                .last()
+                .map_or(lines[i].start, |s| s.start)
+                .max(prev_slide_end);
+            let tail_span = (next_start - last_word_start).max(0.0);
+            let land_buf = STEP_LAND_BUFFER.min(tail_span * 0.12);
+            let keep_word = (tail_span * STEP_MIN_WORD_FRAC).min(STEP_MIN_WORD_CAP);
+            let latest_start = (next_start - land_buf).max(prev_slide_end);
+            let desired_start = (next_start - land_buf - STEP_SLIDE_DUR)
+                .max(last_word_start + keep_word)
+                .min(latest_start)
+                .max(prev_slide_end);
+            let avail = (next_start - desired_start - land_buf).max(0.0);
+            if avail >= STEP_MIN_ANIM_DUR {
+                (desired_start, STEP_SLIDE_DUR.min(avail))
+            } else {
+                (cur_end.min(next_start).max(prev_slide_end), 0.0)
+            }
         };
-        slide_start = slide_start.max(prev_slide_end);
-        let avail = (next_start - slide_start - 0.04).max(0.0);
-        let slide_dur = if avail >= STEP_MIN_DUR {
-            STEP_SLIDE_DUR.min(avail)
-        } else if gap > 0.04 && avail > 0.0 {
-            avail
-        } else {
-            0.0
-        };
+
+        // Clamp the last word's highlight end so it reaches 100% right as the line starts gliding upward.
+        if slide_dur > 0.0 {
+            if let Some(last_span) = lines[i].spans.last_mut() {
+                if last_span.end > slide_start {
+                    last_span.end = slide_start.max(last_span.start);
+                }
+            }
+            if lines[i].end > slide_start {
+                lines[i].end = slide_start.max(lines[i].start);
+            }
+        }
+
         prev_slide_end = slide_start + slide_dur;
         steps.push(ScrollStep {
             from_index: i,
@@ -409,5 +444,32 @@ mod tests {
         assert_eq!(active, 0);
         assert!((pos - 0.5).abs() < 1e-6);
         assert_eq!(plan.position_at(4.0), (1.0, 1, false));
+    }
+
+    #[test]
+    fn contiguous_intra_verse_lines_still_glide_smoothly() {
+        // Mirrors real `word_timing.rs` output where each word's `end_time` equals the next word's `start_time`,
+        // so `line[i].end == line[i+1].start` (zero explicit gap).
+        let v = make_verse(
+            4.0,
+            vec![
+                ("First line", vec![("First", 4.0, 4.6), ("line", 4.6, 5.8)]),
+                (
+                    "Second line",
+                    vec![("Second", 5.8, 6.2), ("line", 6.2, 6.8)],
+                ),
+                ("Third line", vec![("Third", 6.8, 7.2), ("line", 7.2, 8.0)]),
+            ],
+        );
+        let plan = build_scroll_plan(&[v]).expect("plan");
+        // Line 0 -> 1 has 1.2s tail span -> full 0.36s smooth glide
+        assert!((plan.steps[0].slide_dur - STEP_SLIDE_DUR).abs() < 1e-6);
+        assert!(plan.steps[0].slide_end() < 5.8);
+        assert!(plan.lines[0].spans[1].end <= plan.steps[0].slide_start + 1e-6);
+        assert!(plan.lines[0].spans[1].end > plan.lines[0].spans[1].start);
+        // Line 1 -> 2 has 0.6s tail span -> smooth glide > 0.25s
+        assert!(plan.steps[1].slide_dur >= 0.25);
+        assert!(plan.steps[1].slide_end() < 6.8);
+        assert!(plan.lines[1].spans[1].end <= plan.steps[1].slide_start + 1e-6);
     }
 }

@@ -231,7 +231,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     light_color: studio.theme === "spotlight" ? studio.colors.light_color || undefined : undefined,
     stage_brightness: studio.theme === "spotlight" && studio.brightness !== null ? studio.brightness : undefined,
     background_text_color: studio.background && studio.background.textColor ? studio.background.textColor : undefined,
-    lyrics_display: studio.lyricsDisplay === "scroll" ? "scroll" : undefined,
+    lyrics_display: studio.lyricsDisplay === "verse" ? "verse" : undefined,
     theme_prompt: $("theme-prompt").value.trim() || undefined,
     youtube_url: studio.youtubeUrl || undefined,
     singer_youtube_url: studio.singerUrl || undefined,
@@ -646,7 +646,7 @@ export function resetStudio(): void {
   showSourceTab("source-karaoke", "file");
   showSourceTab("source-singer", "file");
   studio.theme = "blank";
-  studio.lyricsDisplay = "verse";
+  studio.lyricsDisplay = "scroll";
   studio.colors = defaultSongColors();
   studio.textBg = null;
   studio.brightness = null;

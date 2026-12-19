@@ -2396,8 +2396,9 @@ fn bookmark_scroll_song_slide(
         }
     }
 
-    // Merge simultaneous cues into timestamped audio-bookmark buckets
-    raw_cues.sort_by_key(|(t, prio, eff)| (*t, *prio, eff.delay_ms()));
+    // Merge simultaneous cues into timestamped audio-bookmark buckets (chronological delay order first so
+    // delay=0 exits/glides always precede delay=arrive_dur handoffs, and idx=0 clickEffect always has delay=0).
+    raw_cues.sort_by_key(|(t, prio, eff)| (*t, eff.delay_ms(), *prio));
     let mut cues: Vec<TimedCue> = Vec::new();
     for (time_ms, _, eff) in raw_cues {
         if let Some(last) = cues.last_mut().filter(|c| c.time_ms == time_ms) {
@@ -2492,8 +2493,17 @@ fn effect_xml(
             } else {
                 ""
             };
+            let fmt_coord = |v: f64| {
+                if v.abs() < 1e-9 {
+                    "0".to_string()
+                } else {
+                    format!("{v:.5}")
+                }
+            };
+            let yf = fmt_coord(*y_from);
+            let yt = fmt_coord(*y_to);
             format!(
-                r#"<p:par><p:cTn id="{a}" presetID="42" presetClass="path" presetSubtype="0"{ease} fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animMotion origin="layout" path="M 0 {y_from:.5} L 0 {y_to:.5} " pathEditMode="relative" ptsTypes="AA"><p:cBhvr><p:cTn id="{b}" dur="{dur}" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion></p:childTnLst></p:cTn></p:par>"#,
+                r#"<p:par><p:cTn id="{a}" presetID="42" presetClass="path" presetSubtype="0"{ease} fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animMotion origin="layout" path="M 0 {yf} L 0 {yt} E" pathEditMode="relative" ptsTypes=""><p:cBhvr><p:cTn id="{b}" dur="{dur}" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion></p:childTnLst></p:cTn></p:par>"#,
                 a = next(),
                 b = next(),
             )
@@ -4080,30 +4090,31 @@ mod tests {
         let Some(_) = bold_font() else {
             return;
         };
+        // Omit `lyrics_display` to verify legacy songs default to scrolling mode, and use contiguous
+        // intra-verse word end times (`line[i].end == line[i+1].start`) matching real `word_timing.rs` output.
         let song = Song::from_value(serde_json::json!({
             "title": "שיר גלילה",
             "artist": "Test Artist",
-            "lyrics_display": "scroll",
             "verses": [
                 {
                     "text": "One two\nThree four\nעוד לא תמו\nכל פלאייך",
                     "start_time": 2.5, "end_time": 11.0,
                     "lines": [
-                        {"text": "One two", "start_time": 2.5, "end_time": 3.8, "words": [
-                            {"text": "One", "start_time": 2.5, "end_time": 3.1},
-                            {"text": "two", "start_time": 3.2, "end_time": 3.8}
+                        {"text": "One two", "start_time": 2.5, "end_time": 4.5, "words": [
+                            {"text": "One", "start_time": 2.5, "end_time": 3.2},
+                            {"text": "two", "start_time": 3.2, "end_time": 4.5}
                         ]},
-                        {"text": "Three four", "start_time": 4.5, "end_time": 5.8, "words": [
-                            {"text": "Three", "start_time": 4.5, "end_time": 5.1},
-                            {"text": "four", "start_time": 5.2, "end_time": 5.8}
+                        {"text": "Three four", "start_time": 4.5, "end_time": 6.5, "words": [
+                            {"text": "Three", "start_time": 4.5, "end_time": 5.2},
+                            {"text": "four", "start_time": 5.2, "end_time": 6.5}
                         ]},
-                        {"text": "עוד לא תמו", "start_time": 6.5, "end_time": 8.0, "words": [
-                            {"text": "עוד", "start_time": 6.5, "end_time": 6.9},
-                            {"text": "לא", "start_time": 7.0, "end_time": 7.4},
-                            {"text": "תמו", "start_time": 7.5, "end_time": 8.0}
+                        {"text": "עוד לא תמו", "start_time": 6.5, "end_time": 8.8, "words": [
+                            {"text": "עוד", "start_time": 6.5, "end_time": 7.0},
+                            {"text": "לא", "start_time": 7.0, "end_time": 7.5},
+                            {"text": "תמו", "start_time": 7.5, "end_time": 8.8}
                         ]},
                         {"text": "כל פלאייך", "start_time": 8.8, "end_time": 10.4, "words": [
-                            {"text": "כל", "start_time": 8.8, "end_time": 9.3},
+                            {"text": "כל", "start_time": 8.8, "end_time": 9.4},
                             {"text": "פלאייך", "start_time": 9.4, "end_time": 10.4}
                         ]}
                     ]
@@ -4111,6 +4122,9 @@ mod tests {
             ]
         }));
         assert!(song.uses_scrolling_lyrics());
+        let verse_only = Song::from_value(serde_json::json!({"lyrics_display": "verse"}));
+        assert!(!verse_only.uses_scrolling_lyrics());
+
         let theme = resolve_theme(None);
         let sizes = song_font_sizes(&song);
         let plan = slide_durations(&song, 12.0).unwrap();
@@ -4134,8 +4148,12 @@ mod tests {
         // Bookmarks + focus band + smooth ease-in-out vertical motion paths + fade-in/out + LTR & RTL wipes
         assert!(xml.contains("<p14:bmkLst>") && xml.contains("<p14:bmkTgt "));
         assert!(xml.contains(r#"name="Focus Band "#));
-        assert!(xml.contains(r#"<p:animMotion origin="layout" path="M 0 0.00000 L 0 -0.15278 ""#));
-        assert!(xml.contains(r#"<p:animMotion origin="layout" path="M 0 -0.15278 L 0 -0.30556 ""#));
+        assert!(xml.contains(
+            r#"<p:animMotion origin="layout" path="M 0 0 L 0 -0.15278 E" pathEditMode="relative" ptsTypes="">"#
+        ));
+        assert!(xml.contains(
+            r#"<p:animMotion origin="layout" path="M 0 -0.15278 L 0 -0.30556 E" pathEditMode="relative" ptsTypes="">"#
+        ));
         assert!(xml.contains(r#"accel="50000" decel="50000""#));
         assert!(xml.contains(r#"transition="in" filter="fade""#));
         assert!(xml.contains(r#"transition="out" filter="fade""#));

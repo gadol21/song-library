@@ -62,7 +62,7 @@ export const studio = {
   /** the song's background: blank, aurora, spotlight or ai */
   theme: "blank" as SongTheme,
   /** how lyrics advance: "verse" (verse-by-verse) or "scroll" (step-up scrolling window) */
-  lyricsDisplay: "verse" as LyricsDisplay,
+  lyricsDisplay: "scroll" as LyricsDisplay,
   /** Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default */
   brightness: null as number | null,
   /** the song's own colors (#rrggbb); null = the default (new songs start with a randomized dark text color) */

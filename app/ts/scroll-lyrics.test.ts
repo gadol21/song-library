@@ -20,11 +20,12 @@ function timedVerse(id: number, start: number, lines: Array<{ text: string; word
 }
 
 describe("scroll-lyrics", () => {
-  it("normalizes songLyricsDisplay to verse by default", () => {
-    assert.equal(songLyricsDisplay(undefined), "verse");
-    assert.equal(songLyricsDisplay("verse"), "verse");
-    assert.equal(songLyricsDisplay("other"), "verse");
+  it("normalizes songLyricsDisplay to scroll by default (including legacy songs)", () => {
+    assert.equal(songLyricsDisplay(undefined), "scroll");
+    assert.equal(songLyricsDisplay(null), "scroll");
+    assert.equal(songLyricsDisplay("other"), "scroll");
     assert.equal(songLyricsDisplay("scroll"), "scroll");
+    assert.equal(songLyricsDisplay("verse"), "verse");
   });
 
   it("returns null when no verse has usable line timing", () => {
@@ -71,6 +72,39 @@ describe("scroll-lyrics", () => {
         assert.ok(s.slideStart >= prev.slideStart + prev.slideDur - 1e-6, `steps ${i - 1} and ${i} must not overlap`);
       }
     }
+  });
+
+  it("glides smoothly between contiguous intra-verse lines where last word ends at next line start", () => {
+    const v = timedVerse(1, 4.0, [
+      {
+        text: "שורה ראשונה",
+        words: [
+          ["שורה", 4.0, 4.6],
+          ["ראשונה", 4.6, 5.8],
+        ],
+      },
+      {
+        text: "שורה שנייה",
+        words: [
+          ["שורה", 5.8, 6.2],
+          ["שנייה", 6.2, 6.8],
+        ],
+      },
+      {
+        text: "שורה שלישית",
+        words: [
+          ["שורה", 6.8, 7.2],
+          ["שלישית", 7.2, 8.0],
+        ],
+      },
+    ]);
+    const plan = buildScrollPlan([v])!;
+    assert.ok(Math.abs(plan.steps[0]!.slideDur - 0.36) < 1e-6);
+    assert.ok(plan.steps[0]!.slideStart + plan.steps[0]!.slideDur < 5.8);
+    assert.ok(plan.lines[0]!.words[1]!.end_time <= plan.steps[0]!.slideStart + 1e-6);
+    assert.ok(plan.steps[1]!.slideDur >= 0.25);
+    assert.ok(plan.steps[1]!.slideStart + plan.steps[1]!.slideDur < 6.8);
+    assert.ok(plan.lines[1]!.words[1]!.end_time <= plan.steps[1]!.slideStart + 1e-6);
   });
 
   it("interpolates position smoothly during a step and stays stationary while singing", () => {
