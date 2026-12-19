@@ -346,11 +346,10 @@ impl Reader {
     }
 }
 
-/// Read the structure of an MP4 file (sample positions only; data is read on demand).
-pub fn read_movie(path: &Path) -> Result<Movie, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+/// Read the structure of an MP4 buffer (sample positions only).
+pub fn read_movie_bytes(data: &[u8]) -> Result<Movie, String> {
     let reader = Reader;
-    let top = children(&data);
+    let top = children(data);
     let moov = top
         .iter()
         .find(|c| &c.0 == b"moov")
@@ -389,6 +388,12 @@ pub fn read_movie(path: &Path) -> Result<Movie, String> {
         mvhd_duration,
         tracks,
     })
+}
+
+/// Read the structure of an MP4 file (sample positions only; data is read on demand).
+pub fn read_movie(path: &Path) -> Result<Movie, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    read_movie_bytes(&data)
 }
 
 /// Length in seconds as FFmpeg reports it: the longest track, after its edit list.
@@ -483,19 +488,93 @@ impl Track {
     }
 }
 
-/// Copy a track's samples (and its sample description and edit list) for writing into another file.
-fn copy_track(path: &Path, movie: &Movie, track: &Track) -> Result<OutTrack, String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let mut samples = Vec::with_capacity(track.samples.len());
-    for s in &track.samples {
-        samples.push(OutSample {
-            data: read_sample(&mut file, s).map_err(|e| e.to_string())?,
-            duration: s.duration,
-            cts: s.cts,
-            sync: s.sync,
-        });
+/// Remove H.264 End-of-Sequence (NAL type 10) and End-of-Stream (NAL type 11) units from a length-prefixed MP4 video
+/// sample. YouTube DASH segments often append NAL 10 every ~30 s, which can stall strict hardware decoders when joined
+/// into a single MP4. Returns `None` when nothing needs stripping or the sample layout is not clean length-prefixed NALs.
+fn strip_h264_eos_nals(sample: &[u8], nal_length_size: usize) -> Option<Vec<u8>> {
+    if !(1..=4).contains(&nal_length_size) {
+        return None;
     }
-    let edits = track
+    let mut pos = 0usize;
+    let mut has_eos = false;
+    let mut kept_bytes = 0usize;
+    while pos < sample.len() {
+        if pos + nal_length_size > sample.len() {
+            return None;
+        }
+        let mut len = 0usize;
+        for &b in &sample[pos..pos + nal_length_size] {
+            len = (len << 8) | b as usize;
+        }
+        let nal_start = pos + nal_length_size;
+        let nal_end = nal_start.checked_add(len)?;
+        if len == 0 || nal_end > sample.len() {
+            return None;
+        }
+        let nal_type = sample[nal_start] & 0x1F;
+        if nal_type == 10 || nal_type == 11 {
+            has_eos = true;
+        } else {
+            kept_bytes += nal_length_size + len;
+        }
+        pos = nal_end;
+    }
+    if !has_eos || kept_bytes == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(kept_bytes);
+    let mut pos = 0usize;
+    while pos < sample.len() {
+        let mut len = 0usize;
+        for &b in &sample[pos..pos + nal_length_size] {
+            len = (len << 8) | b as usize;
+        }
+        let nal_start = pos + nal_length_size;
+        let nal_end = nal_start + len;
+        let nal_type = sample[nal_start] & 0x1F;
+        if nal_type != 10 && nal_type != 11 {
+            out.extend_from_slice(&sample[pos..nal_end]);
+        }
+        pos = nal_end;
+    }
+    Some(out)
+}
+
+fn sample_has_h264_eos_nal(sample: &[u8], nal_length_size: usize) -> bool {
+    if !(1..=4).contains(&nal_length_size) {
+        return false;
+    }
+    let mut pos = 0usize;
+    let mut has_eos = false;
+    let mut has_other = false;
+    while pos < sample.len() {
+        if pos + nal_length_size > sample.len() {
+            return false;
+        }
+        let mut len = 0usize;
+        for &b in &sample[pos..pos + nal_length_size] {
+            len = (len << 8) | b as usize;
+        }
+        let nal_start = pos + nal_length_size;
+        let Some(nal_end) = nal_start.checked_add(len) else {
+            return false;
+        };
+        if len == 0 || nal_end > sample.len() {
+            return false;
+        }
+        let nal_type = sample[nal_start] & 0x1F;
+        if nal_type == 10 || nal_type == 11 {
+            has_eos = true;
+        } else {
+            has_other = true;
+        }
+        pos = nal_end;
+    }
+    has_eos && has_other
+}
+
+fn rescale_edits(movie: &Movie, track: &Track) -> Vec<(u64, i64)> {
+    track
         .edits
         .iter()
         .map(|(dur, media_time)| {
@@ -508,16 +587,212 @@ fn copy_track(path: &Path, movie: &Movie, track: &Track) -> Result<OutTrack, Str
                 *media_time,
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Copy a track's samples (and its sample description and edit list) from an open file for writing into another file.
+fn copy_track(path: &Path, movie: &Movie, track: &Track) -> Result<OutTrack, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let nal_length_size = if track.is_video() {
+        track.avc_config().map(|c| c.nal_length_size)
+    } else {
+        None
+    };
+    let mut samples = Vec::with_capacity(track.samples.len());
+    for s in &track.samples {
+        let raw = read_sample(&mut file, s).map_err(|e| e.to_string())?;
+        let data = match nal_length_size {
+            Some(nls) => strip_h264_eos_nals(&raw, nls).unwrap_or(raw),
+            None => raw,
+        };
+        samples.push(OutSample {
+            data,
+            duration: s.duration,
+            cts: s.cts,
+            sync: s.sync,
+        });
+    }
     Ok(OutTrack {
         handler: track.handler,
         timescale: track.timescale,
         sample_entry: track.sample_entry.clone(),
         width: track.width,
         height: track.height,
-        edits,
+        edits: rescale_edits(movie, track),
         samples,
     })
+}
+
+/// Copy a track's samples from an in-memory MP4 buffer (stripping H.264 End-of-Sequence NALs).
+fn copy_track_from_bytes(buf: &[u8], movie: &Movie, track: &Track) -> Result<OutTrack, String> {
+    let nal_length_size = if track.is_video() {
+        track.avc_config().map(|c| c.nal_length_size)
+    } else {
+        None
+    };
+    let mut samples = Vec::with_capacity(track.samples.len());
+    for s in &track.samples {
+        let start = usize::try_from(s.offset).map_err(|_| "sample offset overflow".to_string())?;
+        let end = start
+            .checked_add(s.size as usize)
+            .ok_or("sample end overflow")?;
+        let slice = buf
+            .get(start..end)
+            .ok_or("sample extends past end of MP4")?;
+        let data = match nal_length_size {
+            Some(nls) => strip_h264_eos_nals(slice, nls).unwrap_or_else(|| slice.to_vec()),
+            None => slice.to_vec(),
+        };
+        samples.push(OutSample {
+            data,
+            duration: s.duration,
+            cts: s.cts,
+            sync: s.sync,
+        });
+    }
+    Ok(OutTrack {
+        handler: track.handler,
+        timescale: track.timescale,
+        sample_entry: track.sample_entry.clone(),
+        width: track.width,
+        height: track.height,
+        edits: rescale_edits(movie, track),
+        samples,
+    })
+}
+
+/// True when an MP4 buffer has legacy 64-bit/v1 boxes on a <4 GB file, fragmented `moof` boxes, `mdat` before `moov`,
+/// or mid-stream H.264 End-of-Sequence (`NAL 10` / `NAL 11`) units that should be remuxed cleanly for PowerPoint.
+fn needs_powerpoint_normalization(data: &[u8], movie: &Movie) -> bool {
+    let top = children(data);
+    let mut moov_pos = None;
+    let mut mdat_pos = None;
+    let fits_32 = (data.len() as u64) <= u32::MAX as u64;
+    for &(kind, s, e, start) in &top {
+        if &kind == b"moof" {
+            return true;
+        }
+        if &kind == b"moov" {
+            moov_pos = Some(start);
+            let moov_body = &data[s..e];
+            if fits_32 {
+                if let Some(mvhd) = find(moov_body, b"mvhd") {
+                    if mvhd.first().copied() == Some(1) {
+                        return true;
+                    }
+                }
+                for (tk, ts, te, _) in children(moov_body) {
+                    if &tk != b"trak" {
+                        continue;
+                    }
+                    let trak = &moov_body[ts..te];
+                    if find(trak, b"tkhd").and_then(|b| b.first().copied()) == Some(1) {
+                        return true;
+                    }
+                    if find(trak, b"edts")
+                        .and_then(|edts| find(edts, b"elst"))
+                        .and_then(|b| b.first().copied())
+                        == Some(1)
+                    {
+                        return true;
+                    }
+                    if let Some(mdia) = find(trak, b"mdia") {
+                        if find(mdia, b"mdhd").and_then(|b| b.first().copied()) == Some(1) {
+                            return true;
+                        }
+                        if let Some(stbl) = find(mdia, b"minf").and_then(|m| find(m, b"stbl")) {
+                            if find(stbl, b"co64").is_some() {
+                                return true;
+                            }
+                            if let Some(ctts) = find(stbl, b"ctts") {
+                                if ctts.first().copied() == Some(1) {
+                                    // v1 is only needed when negative offsets exist
+                                    let count = rd_u32(ctts, 4) as usize;
+                                    let has_neg =
+                                        (0..count).any(|i| (rd_u32(ctts, 12 + i * 8) as i32) < 0);
+                                    if !has_neg {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if &kind == b"mdat" {
+            mdat_pos = Some(start);
+            // 64-bit extended mdat header on a <4 GB file
+            if fits_32 && rd_u32(data, start) == 1 {
+                return true;
+            }
+        }
+    }
+    if let (Some(mp), Some(dp)) = (moov_pos, mdat_pos) {
+        if dp < mp {
+            return true;
+        }
+    }
+    for track in &movie.tracks {
+        if !track.is_video() {
+            continue;
+        }
+        let Some(cfg) = track.avc_config() else {
+            continue;
+        };
+        for s in &track.samples {
+            let Ok(start) = usize::try_from(s.offset) else {
+                continue;
+            };
+            let Some(end) = start.checked_add(s.size as usize) else {
+                continue;
+            };
+            if let Some(slice) = data.get(start..end) {
+                if sample_has_h264_eos_nal(slice, cfg.nal_length_size) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Read an MP4 file for embedding in PowerPoint, losslessly remuxing it in memory when it contains legacy 64-bit/v1
+/// boxes (on <4 GB files), fragmented/non-fast-start layout, or mid-stream H.264 End-of-Sequence NAL units.
+/// Leaves the source file on disk untouched.
+pub fn normalize_for_powerpoint(path: &Path) -> Result<Vec<u8>, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let Ok(movie) = read_movie_bytes(&data) else {
+        return Ok(data);
+    };
+    if !needs_powerpoint_normalization(&data, &movie) {
+        return Ok(data);
+    }
+    let mut video: Option<OutTrack> = None;
+    let mut audio: Option<OutTrack> = None;
+    for track in &movie.tracks {
+        if track.is_video() && video.is_none() {
+            video = Some(copy_track_from_bytes(&data, &movie, track)?);
+        } else if track.is_audio() && audio.is_none() {
+            audio = Some(copy_track_from_bytes(&data, &movie, track)?);
+        }
+    }
+    let tracks: Vec<OutTrack> = video.into_iter().chain(audio).collect();
+    if tracks.is_empty() {
+        return Ok(data);
+    }
+    let mut out = Vec::with_capacity(data.len());
+    match write_movie_to_writer(&mut out, &tracks) {
+        Ok(()) => Ok(out),
+        Err(e) => {
+            crate::log::warn(&format!(
+                "Could not normalize MP4 {} for PowerPoint (using original): {}",
+                path.display(),
+                e
+            ));
+            Ok(data)
+        }
+    }
 }
 
 /// Join separately downloaded streams (e.g. YouTube's video-only and audio-only files) into one MP4 without
@@ -655,18 +930,28 @@ fn track_duration_in_movie(t: &OutTrack) -> u64 {
     )
 }
 
-fn trak_box(t: &OutTrack, id: u32, chunk_offsets: &[u64]) -> Vec<u8> {
+fn trak_box(t: &OutTrack, id: u32, chunk_offsets: &[u64], use_co64: bool) -> Vec<u8> {
     let media_duration: u64 = t.samples.iter().map(|s| s.duration as u64).sum();
     let movie_duration = track_duration_in_movie(t);
     let video = &t.handler == b"vide";
 
-    // Version 1: 64-bit times and duration
+    // Prefer version 0 (32-bit) for maximum player/PowerPoint compatibility; fall back to version 1 if > u32::MAX
     let mut tkhd = Vec::new();
-    tkhd.u64(0); // creation time
-    tkhd.u64(0); // modification time
-    tkhd.u32(id);
-    tkhd.u32(0);
-    tkhd.u64(movie_duration);
+    let tkhd_v = if movie_duration <= u32::MAX as u64 {
+        tkhd.u32(0); // creation time
+        tkhd.u32(0); // modification time
+        tkhd.u32(id);
+        tkhd.u32(0);
+        tkhd.u32(movie_duration as u32);
+        0u8
+    } else {
+        tkhd.u64(0); // creation time
+        tkhd.u64(0); // modification time
+        tkhd.u32(id);
+        tkhd.u32(0);
+        tkhd.u64(movie_duration);
+        1u8
+    };
     tkhd.u64(0); // reserved
     tkhd.u16(0); // layer
     tkhd.u16(0); // alternate group
@@ -677,30 +962,50 @@ fn trak_box(t: &OutTrack, id: u32, chunk_offsets: &[u64]) -> Vec<u8> {
     }
     tkhd.u32(t.width << 16);
     tkhd.u32(t.height << 16);
-    let tkhd = full(b"tkhd", 1, 3, &tkhd);
+    let tkhd = full(b"tkhd", tkhd_v, 3, &tkhd);
 
     let edts = if t.edits.is_empty() {
         Vec::new()
     } else {
+        let fits_v0 = t.edits.iter().all(|(dur, mt)| {
+            *dur <= u32::MAX as u64 && *mt >= i32::MIN as i64 && *mt <= i32::MAX as i64
+        });
         let mut elst = Vec::new();
         elst.u32(t.edits.len() as u32);
         for (dur, media_time) in &t.edits {
-            elst.u64(*dur);
-            elst.u64(*media_time as u64);
+            if fits_v0 {
+                elst.u32(*dur as u32);
+                elst.u32(*media_time as i32 as u32);
+            } else {
+                elst.u64(*dur);
+                elst.u64(*media_time as u64);
+            }
             elst.u16(1);
             elst.u16(0);
         }
-        bx(b"edts", &full(b"elst", 1, 0, &elst))
+        bx(
+            b"edts",
+            &full(b"elst", if fits_v0 { 0 } else { 1 }, 0, &elst),
+        )
     };
 
     let mut mdhd = Vec::new();
-    mdhd.u64(0);
-    mdhd.u64(0);
-    mdhd.u32(t.timescale);
-    mdhd.u64(media_duration);
+    let mdhd_v = if media_duration <= u32::MAX as u64 {
+        mdhd.u32(0);
+        mdhd.u32(0);
+        mdhd.u32(t.timescale);
+        mdhd.u32(media_duration as u32);
+        0u8
+    } else {
+        mdhd.u64(0);
+        mdhd.u64(0);
+        mdhd.u32(t.timescale);
+        mdhd.u64(media_duration);
+        1u8
+    };
     mdhd.u16(0x55c4); // language "und"
     mdhd.u16(0);
-    let mdhd = full(b"mdhd", 1, 0, &mdhd);
+    let mdhd = full(b"mdhd", mdhd_v, 0, &mdhd);
 
     let mut hdlr = Vec::new();
     hdlr.u32(0);
@@ -755,13 +1060,14 @@ fn trak_box(t: &OutTrack, id: u32, chunk_offsets: &[u64]) -> Vec<u8> {
                 _ => entries.push((1, s.cts)),
             }
         }
+        let has_neg = entries.iter().any(|(_, c)| *c < 0);
         let mut b = Vec::new();
         b.u32(entries.len() as u32);
         for (n, c) in entries {
             b.u32(n);
             b.u32(c as u32);
         }
-        full(b"ctts", 1, 0, &b)
+        full(b"ctts", if has_neg { 1 } else { 0 }, 0, &b)
     } else {
         Vec::new()
     };
@@ -809,16 +1115,25 @@ fn trak_box(t: &OutTrack, id: u32, chunk_offsets: &[u64]) -> Vec<u8> {
     }
     let stsz = full(b"stsz", 0, 0, &stsz);
 
-    let mut co64 = Vec::new();
-    co64.u32(chunk_offsets.len() as u32);
-    for &o in chunk_offsets {
-        co64.u64(o);
-    }
-    let co64 = full(b"co64", 0, 0, &co64);
+    let chunk_offset_box = if use_co64 {
+        let mut co64 = Vec::new();
+        co64.u32(chunk_offsets.len() as u32);
+        for &o in chunk_offsets {
+            co64.u64(o);
+        }
+        full(b"co64", 0, 0, &co64)
+    } else {
+        let mut stco = Vec::new();
+        stco.u32(chunk_offsets.len() as u32);
+        for &o in chunk_offsets {
+            stco.u32(o as u32);
+        }
+        full(b"stco", 0, 0, &stco)
+    };
 
     let stbl = bx(
         b"stbl",
-        &[stsd, stts, ctts, stss, stsc, stsz, co64].concat(),
+        &[stsd, stts, ctts, stss, stsc, stsz, chunk_offset_box].concat(),
     );
     let minf = bx(b"minf", &[media_header, dinf, stbl].concat());
     let mdia = bx(b"mdia", &[mdhd, hdlr, minf].concat());
@@ -835,17 +1150,26 @@ fn chunk_sizes(samples: usize) -> Vec<usize> {
     v
 }
 
-fn moov_box(tracks: &[OutTrack], offsets: &[Vec<u64>]) -> Vec<u8> {
+fn moov_box(tracks: &[OutTrack], offsets: &[Vec<u64>], use_co64: bool) -> Vec<u8> {
     let duration = tracks
         .iter()
         .map(track_duration_in_movie)
         .max()
         .unwrap_or(0);
     let mut mvhd = Vec::new();
-    mvhd.u64(0);
-    mvhd.u64(0);
-    mvhd.u32(MOVIE_TIMESCALE);
-    mvhd.u64(duration);
+    let mvhd_v = if duration <= u32::MAX as u64 {
+        mvhd.u32(0);
+        mvhd.u32(0);
+        mvhd.u32(MOVIE_TIMESCALE);
+        mvhd.u32(duration as u32);
+        0u8
+    } else {
+        mvhd.u64(0);
+        mvhd.u64(0);
+        mvhd.u32(MOVIE_TIMESCALE);
+        mvhd.u64(duration);
+        1u8
+    };
     mvhd.u32(0x00010000); // rate
     mvhd.u16(0x0100); // volume
     mvhd.extend_from_slice(&[0u8; 10]);
@@ -854,15 +1178,16 @@ fn moov_box(tracks: &[OutTrack], offsets: &[Vec<u64>]) -> Vec<u8> {
     }
     mvhd.extend_from_slice(&[0u8; 24]);
     mvhd.u32(tracks.len() as u32 + 1);
-    let mut body = full(b"mvhd", 1, 0, &mvhd);
+    let mut body = full(b"mvhd", mvhd_v, 0, &mvhd);
     for (i, t) in tracks.iter().enumerate() {
-        body.extend(trak_box(t, i as u32 + 1, &offsets[i]));
+        body.extend(trak_box(t, i as u32 + 1, &offsets[i], use_co64));
     }
     bx(b"moov", &body)
 }
 
-/// Write the tracks as a fast-start MP4: ftyp, moov, then the samples, interleaved chunk by chunk.
-pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
+/// Write the tracks as a fast-start MP4 into any writer: ftyp, moov, then the samples, interleaved chunk by chunk.
+/// Uses standard 32-bit boxes (`stco`, v0 headers, 32-bit `mdat`) whenever the output fits in 4 GB.
+fn write_movie_to_writer<W: Write>(w: &mut W, tracks: &[OutTrack]) -> Result<(), String> {
     let mut ftyp = Vec::new();
     ftyp.extend_from_slice(b"isom");
     ftyp.u32(0x200);
@@ -903,18 +1228,28 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
             .then(a.track.cmp(&b.track))
     });
 
-    // The moov size doesn't depend on the offset values (co64 is fixed size), so measure it with placeholders
+    // Measure moov with placeholders: stco vs co64 size is fixed once chosen
     let mut offsets: Vec<Vec<u64>> = tracks
         .iter()
         .map(|t| vec![0; chunk_sizes(t.samples.len()).len()])
         .collect();
-    let moov_len = moov_box(tracks, &offsets).len() as u64;
     let mdat_payload: u64 = tracks
         .iter()
         .flat_map(|t| t.samples.iter())
         .map(|s| s.data.len() as u64)
         .sum();
-    let mdat_header: u64 = 16; // 64-bit size form, always
+    let moov_len_32 = moov_box(tracks, &offsets, false).len() as u64;
+    let use_co64 = (ftyp.len() as u64)
+        .saturating_add(moov_len_32)
+        .saturating_add(8)
+        .saturating_add(mdat_payload)
+        > u32::MAX as u64;
+    let moov_len = if use_co64 {
+        moov_box(tracks, &offsets, true).len() as u64
+    } else {
+        moov_len_32
+    };
+    let mdat_header: u64 = if use_co64 { 16 } else { 8 };
     let mut pos = ftyp.len() as u64 + moov_len + mdat_header;
     let mut chunk_index: Vec<usize> = vec![0; tracks.len()];
     for c in &chunks {
@@ -925,17 +1260,21 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
             .map(|s| s.data.len() as u64)
             .sum::<u64>();
     }
-    let moov = moov_box(tracks, &offsets);
+    let moov = moov_box(tracks, &offsets, use_co64);
 
-    let file = File::create(path).map_err(|e| e.to_string())?;
-    let mut w = std::io::BufWriter::new(file);
     let io = |e: std::io::Error| e.to_string();
     w.write_all(&ftyp).map_err(io)?;
     w.write_all(&moov).map_err(io)?;
-    w.write_all(&1u32.to_be_bytes()).map_err(io)?;
-    w.write_all(b"mdat").map_err(io)?;
-    w.write_all(&(mdat_payload + mdat_header).to_be_bytes())
-        .map_err(io)?;
+    if use_co64 {
+        w.write_all(&1u32.to_be_bytes()).map_err(io)?;
+        w.write_all(b"mdat").map_err(io)?;
+        w.write_all(&(mdat_payload + mdat_header).to_be_bytes())
+            .map_err(io)?;
+    } else {
+        w.write_all(&((mdat_payload + mdat_header) as u32).to_be_bytes())
+            .map_err(io)?;
+        w.write_all(b"mdat").map_err(io)?;
+    }
     for c in &chunks {
         for s in &tracks[c.track].samples[c.first..c.first + c.count] {
             w.write_all(&s.data).map_err(io)?;
@@ -943,6 +1282,13 @@ pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
     }
     w.flush().map_err(io)?;
     Ok(())
+}
+
+/// Write the tracks as a fast-start MP4: ftyp, moov, then the samples, interleaved chunk by chunk.
+pub fn write_movie(path: &Path, tracks: &[OutTrack]) -> Result<(), String> {
+    let file = File::create(path).map_err(|e| e.to_string())?;
+    let mut w = std::io::BufWriter::new(file);
+    write_movie_to_writer(&mut w, tracks)
 }
 
 // ---------------------------------------------------------------- sample entries for freshly encoded streams
@@ -1039,6 +1385,143 @@ mod tests {
             ..track
         };
         assert!(audio.avc_config().is_none());
+    }
+
+    #[test]
+    fn strip_h264_eos_nals_removes_type_10_and_11_only() {
+        // Slice NAL (type 5, 4 bytes) + End-of-Sequence NAL (type 10, 1 byte)
+        let mut sample = Vec::new();
+        sample.extend_from_slice(&4u32.to_be_bytes());
+        sample.extend_from_slice(&[0x65, 0x88, 0x84, 0x00]);
+        sample.extend_from_slice(&1u32.to_be_bytes());
+        sample.push(0x0A); // NAL type 10
+        let stripped = strip_h264_eos_nals(&sample, 4).unwrap();
+        assert_eq!(stripped, [0, 0, 0, 4, 0x65, 0x88, 0x84, 0x00]);
+
+        // Also strips NAL type 11 (End of Stream)
+        let mut sample11 = stripped.clone();
+        sample11.extend_from_slice(&1u32.to_be_bytes());
+        sample11.push(0x0B);
+        assert_eq!(strip_h264_eos_nals(&sample11, 4).unwrap(), stripped);
+
+        // Clean sample returns None (no reallocation needed)
+        assert!(strip_h264_eos_nals(&stripped, 4).is_none());
+
+        // EOS-only sample is never stripped to empty
+        let eos_only = [0, 0, 0, 1, 0x0A];
+        assert!(strip_h264_eos_nals(&eos_only, 4).is_none());
+
+        // Malformed sample is left untouched
+        let bad = [0, 0, 0, 99, 0x0A];
+        assert!(strip_h264_eos_nals(&bad, 4).is_none());
+    }
+
+    #[test]
+    fn write_movie_uses_standard_32bit_boxes_and_ctts_v0() {
+        let sps = vec![0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9];
+        let pps = vec![0x68, 0xEE, 0x3C, 0x80];
+        let mut slice_with_eos = Vec::new();
+        slice_with_eos.extend_from_slice(&4u32.to_be_bytes());
+        slice_with_eos.extend_from_slice(&[0x65, 0x88, 0x84, 0x00]);
+        slice_with_eos.extend_from_slice(&1u32.to_be_bytes());
+        slice_with_eos.push(0x0A);
+
+        let track = OutTrack {
+            handler: *b"vide",
+            timescale: 12800,
+            sample_entry: avc1_entry(1920, 1080, &sps, &pps),
+            width: 1920,
+            height: 1080,
+            edits: vec![(1000, 512)],
+            samples: vec![
+                OutSample {
+                    data: slice_with_eos,
+                    duration: 512,
+                    cts: 512,
+                    sync: true,
+                },
+                OutSample {
+                    data: vec![0, 0, 0, 3, 0x41, 0x9A, 0x01],
+                    duration: 512,
+                    cts: 0,
+                    sync: false,
+                },
+            ],
+        };
+        let mut buf = Vec::new();
+        write_movie_to_writer(&mut buf, &[track]).unwrap();
+
+        // Top-level mdat must be 32-bit (size != 1)
+        let top = children(&buf);
+        let mdat = top.iter().find(|c| &c.0 == b"mdat").unwrap();
+        assert_ne!(rd_u32(&buf, mdat.3), 1);
+
+        // moov boxes must be v0 + stco + ctts v0
+        let moov = top.iter().find(|c| &c.0 == b"moov").unwrap();
+        let moov_body = &buf[moov.1..moov.2];
+        assert_eq!(find(moov_body, b"mvhd").unwrap()[0], 0);
+        let trak = find(moov_body, b"trak").unwrap();
+        assert_eq!(find(trak, b"tkhd").unwrap()[0], 0);
+        assert_eq!(find(find(trak, b"edts").unwrap(), b"elst").unwrap()[0], 0);
+        let mdia = find(trak, b"mdia").unwrap();
+        assert_eq!(find(mdia, b"mdhd").unwrap()[0], 0);
+        let stbl = find(find(mdia, b"minf").unwrap(), b"stbl").unwrap();
+        assert!(find(stbl, b"stco").is_some());
+        assert!(find(stbl, b"co64").is_none());
+        assert_eq!(find(stbl, b"ctts").unwrap()[0], 0);
+
+        // Round-trips cleanly through read_movie_bytes
+        let movie = read_movie_bytes(&buf).unwrap();
+        assert_eq!(movie.tracks.len(), 1);
+        assert_eq!(movie.tracks[0].samples.len(), 2);
+        assert_eq!(movie.tracks[0].edits, vec![(1000, 512)]);
+        assert_eq!(movie.tracks[0].samples[0].cts, 512);
+
+        // normalize_for_powerpoint detects the NAL 10 and strips it
+        assert!(needs_powerpoint_normalization(&buf, &movie));
+        let tmp = std::env::temp_dir().join("singalong_mp4_norm_test.mp4");
+        std::fs::write(&tmp, &buf).unwrap();
+        let norm = normalize_for_powerpoint(&tmp).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        let norm_movie = read_movie_bytes(&norm).unwrap();
+        assert!(!needs_powerpoint_normalization(&norm, &norm_movie));
+        assert_eq!(norm_movie.tracks[0].samples[0].size, 8); // 13 bytes -> 8 bytes (5-byte EOS NAL stripped)
+    }
+
+    #[test]
+    fn write_movie_uses_ctts_v1_when_negative_cts_present() {
+        let sps = vec![0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9];
+        let pps = vec![0x68, 0xEE, 0x3C, 0x80];
+        let track = OutTrack {
+            handler: *b"vide",
+            timescale: 30000,
+            sample_entry: avc1_entry(1280, 720, &sps, &pps),
+            width: 1280,
+            height: 720,
+            edits: Vec::new(),
+            samples: vec![OutSample {
+                data: vec![0, 0, 0, 3, 0x65, 0x88, 0x84],
+                duration: 1001,
+                cts: -1001,
+                sync: true,
+            }],
+        };
+        let mut buf = Vec::new();
+        write_movie_to_writer(&mut buf, &[track]).unwrap();
+        let moov = find(&buf, b"moov").unwrap();
+        let stbl = find(
+            find(
+                find(find(moov, b"trak").unwrap(), b"mdia").unwrap(),
+                b"minf",
+            )
+            .unwrap(),
+            b"stbl",
+        )
+        .unwrap();
+        assert_eq!(find(stbl, b"ctts").unwrap()[0], 1);
+        let movie = read_movie_bytes(&buf).unwrap();
+        assert_eq!(movie.tracks[0].samples[0].cts, -1001);
+        assert!(!needs_powerpoint_normalization(&buf, &movie));
     }
 
     /// Joins the video-only and audio-only fragmented MP4 files named in MERGE_VIDEO and MERGE_AUDIO (as YouTube serves
