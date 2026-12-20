@@ -1,7 +1,7 @@
 // The song in the studio as a whole: autosaving it as it is edited, opening a saved one, starting a new one.
 import { errorDetail } from "./api.ts";
 import { clearStudioArtistSuggestions } from "./artist-picker.ts";
-import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
+import { DEFAULT_TEXT_BG_COLOR, defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
 import { clampPitchSemitones } from "./pitch.ts";
@@ -648,7 +648,7 @@ export function resetStudio(): void {
   studio.theme = "blank";
   studio.lyricsDisplay = "scroll";
   studio.colors = defaultSongColors();
-  studio.textBg = null;
+  studio.textBg = DEFAULT_TEXT_BG_COLOR;
   studio.brightness = null;
   studio.background = null;
   studio.transcript = null;

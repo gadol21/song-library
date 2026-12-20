@@ -3419,6 +3419,14 @@ fn save_working_song(
     {
         song.text_color = Some(run.text_color.clone());
     }
+    if !existed_before
+        && !song
+            .text_bg_color
+            .as_deref()
+            .is_some_and(crate::theme::is_hex_color)
+    {
+        song.text_bg_color = Some(crate::theme::DEFAULT_TEXT_BG_COLOR.into());
+    }
     if bg_bytes.is_some() {
         song.theme = Some("ai".into());
         song.background_text_color = Some(run.text_color.clone());
@@ -3934,6 +3942,10 @@ mod tests {
             saved.background_text_color.as_deref(),
             Some(chosen_text_color.as_str())
         );
+        assert_eq!(
+            saved.text_bg_color.as_deref(),
+            Some(crate::theme::DEFAULT_TEXT_BG_COLOR)
+        );
         assert!(saved.extra.is_empty());
         // Verify the dark color was chosen BEFORE generating the background and included in the Gemini image prompt
         {
@@ -3968,7 +3980,7 @@ mod tests {
         assert_eq!(session.latest_lyrics, "Hello world again");
         assert!(!session.conversation.is_empty());
 
-        // Conversational retry round 2: verify history, text_color, and typed youtube_url are preserved
+        // Conversational retry round 2: verify history, text_color, text_bg_color, and typed youtube_url are preserved
         let retry_res = run_retry_song(
             "",
             RetrySongRequest {
@@ -3992,6 +4004,10 @@ mod tests {
         assert_eq!(
             saved_after_retry.background_text_color.as_deref(),
             Some(chosen_text_color.as_str())
+        );
+        assert_eq!(
+            saved_after_retry.text_bg_color.as_deref(),
+            Some(crate::theme::DEFAULT_TEXT_BG_COLOR)
         );
         assert!(saved_after_retry.extra.is_empty());
         assert_eq!(
