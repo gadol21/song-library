@@ -24,6 +24,7 @@ export interface Verse {
 }
 
 export type SongTheme = "blank" | "aurora" | "spotlight" | "ai";
+export type LyricsDisplay = "verse" | "scroll";
 export type AudioMode = "singer_only" | "two_versions";
 export type ColorKey = "bg_color" | "text_color" | "title_color" | "glow_color" | "light_color";
 export type HidaDifficulty = "easy" | "hard";
@@ -107,6 +108,8 @@ export interface Song {
   highlight_color?: string;
   stage_brightness?: number;
   background_text_color?: string;
+  /** "verse" (default, verse-by-verse) or "scroll" (step-up scrolling window) */
+  lyrics_display?: LyricsDisplay;
   youtube_url?: string;
   singer_youtube_url?: string;
   audio_mode?: AudioMode;

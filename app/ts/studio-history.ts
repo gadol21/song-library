@@ -18,7 +18,7 @@ import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import type { TimingSource } from "./timing-results.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import type { AudioMode, ColorKey, Hida, SongTheme, Verse } from "./types.ts";
+import type { AudioMode, ColorKey, Hida, LyricsDisplay, SongTheme, Verse } from "./types.ts";
 import { cancelPendingVerseSync, flushPendingVerseSync, forgetRemovedVerses } from "./verse-sync.ts";
 import { verseHasWords, verseWords } from "./words.ts";
 
@@ -40,6 +40,7 @@ export interface StudioSnapshot {
   cut: { from: number; to: number | null };
   pitchSemitones: number;
   theme: SongTheme;
+  lyricsDisplay: LyricsDisplay;
   colors: Record<ColorKey, string | null>;
   textBg: string | null;
   brightness: number | null;
@@ -67,6 +68,7 @@ function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
     cut: { from: s.cut.from, to: s.cut.to },
     pitchSemitones: s.pitchSemitones,
     theme: s.theme,
+    lyricsDisplay: s.lyricsDisplay,
     colors: { ...s.colors },
     textBg: s.textBg,
     brightness: s.brightness,
@@ -87,6 +89,7 @@ function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
     a.activeTimingSource !== b.activeTimingSource ||
     a.audioMode !== b.audioMode ||
     a.theme !== b.theme ||
+    a.lyricsDisplay !== b.lyricsDisplay ||
     a.textBg !== b.textBg ||
     a.brightness !== b.brightness ||
     a.cut.from !== b.cut.from ||
@@ -128,6 +131,7 @@ function captureStudioSnapshot(): StudioSnapshot {
     cut: studio.cut,
     pitchSemitones: studio.pitchSemitones,
     theme: studio.theme,
+    lyricsDisplay: studio.lyricsDisplay,
     colors: studio.colors,
     textBg: studio.textBg,
     brightness: studio.brightness,
@@ -246,6 +250,7 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   const pitchChanged = studio.pitchSemitones !== snap.pitchSemitones;
   studio.pitchSemitones = snap.pitchSemitones;
   studio.theme = snap.theme;
+  studio.lyricsDisplay = snap.lyricsDisplay;
   for (const key of COLOR_KEYS) {
     studio.colors[key] = snap.colors[key];
   }

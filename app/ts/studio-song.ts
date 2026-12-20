@@ -5,6 +5,7 @@ import { defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
 import { clampPitchSemitones } from "./pitch.ts";
+import { songLyricsDisplay } from "./scroll-lyrics.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
@@ -230,6 +231,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     light_color: studio.theme === "spotlight" ? studio.colors.light_color || undefined : undefined,
     stage_brightness: studio.theme === "spotlight" && studio.brightness !== null ? studio.brightness : undefined,
     background_text_color: studio.background && studio.background.textColor ? studio.background.textColor : undefined,
+    lyrics_display: studio.lyricsDisplay === "verse" ? "verse" : undefined,
     theme_prompt: $("theme-prompt").value.trim() || undefined,
     youtube_url: studio.youtubeUrl || undefined,
     singer_youtube_url: studio.singerUrl || undefined,
@@ -554,6 +556,7 @@ export function loadSongIntoStudio(song: Song, options?: { returnTab?: TabId; si
   $("karaoke-url").value = studio.youtubeUrl || "";
   $("singer-url").value = studio.singerUrl || "";
   studio.theme = songTheme(song.theme);
+  studio.lyricsDisplay = songLyricsDisplay(song.lyrics_display);
   studio.brightness = validBrightness(song.stage_brightness);
   studio.textBg = validHex(song.text_bg_color);
   for (const key of COLOR_KEYS) {
@@ -643,6 +646,7 @@ export function resetStudio(): void {
   showSourceTab("source-karaoke", "file");
   showSourceTab("source-singer", "file");
   studio.theme = "blank";
+  studio.lyricsDisplay = "scroll";
   studio.colors = defaultSongColors();
   studio.textBg = null;
   studio.brightness = null;

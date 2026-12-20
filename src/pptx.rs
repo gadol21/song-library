@@ -15,6 +15,7 @@ use crate::background;
 use crate::config::paths;
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
+use crate::scroll::{self, ScrollLine};
 use crate::slides::{self, CustomSlide, RectPx, ResolvedItem};
 use crate::song::{Hida, Song, Verse};
 use crate::storage::{self, detect_language};
@@ -340,6 +341,25 @@ impl SlideXml {
             id = id,
             n = id - 1,
             c = hex(color)
+        ));
+        id
+    }
+
+    /// Rounded translucent band shape (fill alpha + thin border alpha in 1/1000ths of a percent, e.g. 10000 = 10%).
+    fn focus_band_rect(
+        &mut self,
+        (x, y, cx, cy): (i64, i64, i64, i64),
+        color: &str,
+        fill_alpha: u32,
+        border_alpha: u32,
+    ) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.shapes.push_str(&format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Focus Band {n}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 12000"/></a:avLst></a:prstGeom><a:solidFill><a:srgbClr val="{c}"><a:alpha val="{fill_alpha}"/></a:srgbClr></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="{c}"><a:alpha val="{border_alpha}"/></a:srgbClr></a:solidFill></a:ln></p:spPr></p:sp>"#,
+            id = id,
+            n = id - 1,
+            c = hex(color),
         ));
         id
     }
@@ -896,14 +916,57 @@ fn rasterize_path(
     }))
 }
 
-/// Rasterize the base verse text (and optional per-line rounded background pills) into one transparent RGBA PNG.
+/// Rasterize the base verse/line text (and optional rounded background pills) into one transparent RGBA PNG.
 fn rasterize_base_verse(
     text_path: &tiny_skia::Path,
     text_rgb: (u8, u8, u8),
     bg_path: Option<(&tiny_skia::Path, (u8, u8, u8))>,
 ) -> Result<Option<RasterImage>, String> {
+    rasterize_base_verse_alpha(text_path, text_rgb, bg_path, 1.0)
+}
+
+/// Rasterize text (and optional background pills) into a transparent RGBA PNG scaled by `alpha_scale` in `(0..=1]`.
+fn rasterize_base_verse_alpha(
+    text_path: &tiny_skia::Path,
+    text_rgb: (u8, u8, u8),
+    bg_path: Option<(&tiny_skia::Path, (u8, u8, u8))>,
+    alpha_scale: f32,
+) -> Result<Option<RasterImage>, String> {
+    let scale_a = |a: f32| (a * alpha_scale * 255.0).round().clamp(0.0, 255.0) as u8;
     let Some((bg, bg_rgb)) = bg_path else {
-        return rasterize_path(text_path, text_rgb);
+        if (alpha_scale - 1.0).abs() < 1e-4 {
+            return rasterize_path(text_path, text_rgb);
+        }
+        let b = text_path.bounds();
+        let left = (b.left() as f64).floor() as i64 - 1;
+        let top = (b.top() as f64).floor() as i64 - 1;
+        let right = (b.right() as f64).ceil() as i64 + 1;
+        let bottom = (b.bottom() as f64).ceil() as i64 + 1;
+        let (w, h) = (
+            (right - left).max(1) as usize,
+            (bottom - top).max(1) as usize,
+        );
+        let Some(mut mask) = tiny_skia::Mask::new(w as u32, h as u32) else {
+            return Ok(None);
+        };
+        let transform = tiny_skia::Transform::from_translate(-left as f32, -top as f32);
+        mask.fill_path(text_path, tiny_skia::FillRule::Winding, true, transform);
+        let mut rgba = vec![0u8; w * h * 4];
+        for (px, &a) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.data()) {
+            if a != 0 {
+                px[0] = text_rgb.0;
+                px[1] = text_rgb.1;
+                px[2] = text_rgb.2;
+                px[3] = scale_a(a as f32 / 255.0);
+            }
+        }
+        return Ok(Some(RasterImage {
+            left,
+            top,
+            w,
+            h,
+            png: encode_rgba_png(&rgba, w, h)?,
+        }));
     };
     let tb = text_path.bounds();
     let bb = bg.bounds();
@@ -947,7 +1010,7 @@ fn rasterize_base_verse(
             px[0] = blend(text_rgb.0, bg_rgb.0);
             px[1] = blend(text_rgb.1, bg_rgb.1);
             px[2] = blend(text_rgb.2, bg_rgb.2);
-            px[3] = (a_out * 255.0).round() as u8;
+            px[3] = scale_a(a_out);
         }
     }
     Ok(Some(RasterImage {
@@ -1309,6 +1372,29 @@ enum SlideEffect {
         grp_id: u32,
         delay_ms: i64,
     },
+    /// Smooth Fade entrance (`presetID="10" presetClass="entr"`).
+    FadeIn {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+        dur_ms: i64,
+    },
+    /// Smooth Fade exit (`presetID="10" presetClass="exit"`).
+    FadeOut {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+        dur_ms: i64,
+    },
+    /// Smooth vertical motion path (`origin="layout"`, `M 0 y_from L 0 y_to `) in slide-height fractions.
+    MoveY {
+        spid: u32,
+        grp_id: u32,
+        delay_ms: i64,
+        dur_ms: i64,
+        y_from: f64,
+        y_to: f64,
+    },
     /// Tight per-word Wipe (`presetID="22" presetClass="entr"`) so only the active word fills and the next stays hidden.
     Wipe {
         spid: u32,
@@ -1324,6 +1410,9 @@ impl SlideEffect {
         match *self {
             SlideEffect::Show { delay_ms, .. }
             | SlideEffect::Hide { delay_ms, .. }
+            | SlideEffect::FadeIn { delay_ms, .. }
+            | SlideEffect::FadeOut { delay_ms, .. }
+            | SlideEffect::MoveY { delay_ms, .. }
             | SlideEffect::Wipe { delay_ms, .. } => delay_ms,
         }
     }
@@ -1605,6 +1694,744 @@ fn bookmark_song_slide(
     Ok(s)
 }
 
+/// 1080p canvas geometry for Step-Up Scrolling Window PowerPoint slides (matches `video.rs` pixel-for-pixel).
+/// Note: `SLIDE_HEIGHT (6,858,000 EMU) / 1080 = 6,350 EMU/px` (exact integer), so `165 px = 1,047,750 EMU` exactly!
+const PPTX_SCROLL_FOCUS_Y: f64 = 470.0;
+const PPTX_SCROLL_ROW_PITCH: f64 = 165.0;
+const PPTX_SCROLL_ROW_DY: f64 = PPTX_SCROLL_ROW_PITCH / RASTER_H;
+const PPTX_SCROLL_MAX_PT: f64 = 56.0;
+const PPTX_SCROLL_UPCOMING_ALPHA: f32 = 0.78;
+const PPTX_SCROLL_PAST_ALPHA: f32 = 0.38;
+
+/// Rasterized PNG assets for one line of a scrolling PowerPoint slide.
+struct RasterScrollLine {
+    active_base: RasterImage,
+    upcoming: Option<RasterImage>,
+    past: Option<RasterImage>,
+    words: Vec<RasterWord>,
+}
+
+/// Rasterize one scrolling line's active PNG (Lane 0), per-word highlight PNGs (Lane 0, 0.0 px aligned),
+/// optional dimmed upcoming PNG (placed at its entry lane), and optional dimmed past/sung PNG (placed at Lane 0).
+#[allow(clippy::too_many_arguments)]
+fn rasterize_scroll_line(
+    line: &ScrollLine,
+    size_pt: f64,
+    text_color: &str,
+    highlight_color: &str,
+    text_bg_color: Option<&str>,
+    upcoming_lane: Option<i64>,
+    need_past: bool,
+    min_time: f64,
+    max_time: Option<f64>,
+) -> Result<Option<RasterScrollLine>, String> {
+    let Some(font) = bold_font() else {
+        return Ok(None);
+    };
+    let face = ttf_parser::Face::parse(font.data, 0).map_err(|e| e.to_string())?;
+    let font_px = size_pt * (PX_PER_IN / 72.0); // 2.0 px per pt on 1920x1080
+    let scale = font_px / font.upem;
+    let asc = font.ascender * scale;
+    let desc = font.descender * scale;
+    let line_h = size_pt * line_height_em() * (PX_PER_IN / 72.0);
+    let box_center_x = (VERSE_BOX.0 + VERSE_BOX.2 / 2.0) * PX_PER_IN;
+
+    let rtl = detect_language(&line.text) == "he";
+    let (glyphs, width_units) = shape_pptx_line(font, &line.text, rtl);
+    let width_px = width_units * scale;
+    let x0 = box_center_x - width_px / 2.0;
+
+    let build_paths_at_cy = |cy: f64| -> (Option<tiny_skia::Path>, Option<tiny_skia::Path>) {
+        let baseline = cy + (asc - desc) / 2.0;
+        let mut text_pb = tiny_skia::PathBuilder::new();
+        for g in &glyphs {
+            let mut sink = GlyphSink {
+                pb: &mut text_pb,
+                x: (x0 + (g.x + g.dx) * scale) as f32,
+                y: (baseline - g.dy * scale) as f32,
+                scale: scale as f32,
+            };
+            face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+        }
+        let bg_path = text_bg_color.and_then(|_| {
+            if line.text.trim().is_empty() || width_px <= 0.0 {
+                return None;
+            }
+            let pad_x = line_h * 0.25;
+            let pad_y = line_h * 0.04;
+            let rect = tiny_skia::Rect::from_ltrb(
+                (x0 - pad_x) as f32,
+                (baseline - asc - pad_y) as f32,
+                (x0 + width_px + pad_x) as f32,
+                (baseline + desc + pad_y) as f32,
+            )?;
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.push_rect(rect);
+            pb.finish()
+        });
+        (text_pb.finish(), bg_path)
+    };
+
+    let text_rgb = hex_to_rgb(text_color);
+    let hi_rgb = hex_to_rgb(highlight_color);
+    let bg_rgb = text_bg_color.map(hex_to_rgb);
+
+    let (Some(active_path), active_bg) = build_paths_at_cy(PPTX_SCROLL_FOCUS_Y) else {
+        return Ok(None);
+    };
+    let active_bg_arg = active_bg.as_ref().zip(bg_rgb);
+    let Some(active_base) = rasterize_base_verse_alpha(&active_path, text_rgb, active_bg_arg, 1.0)?
+    else {
+        return Ok(None);
+    };
+
+    let past = if need_past {
+        rasterize_base_verse_alpha(&active_path, hi_rgb, active_bg_arg, PPTX_SCROLL_PAST_ALPHA)?
+    } else {
+        None
+    };
+
+    let upcoming = if let Some(lane) = upcoming_lane {
+        let up_cy = PPTX_SCROLL_FOCUS_Y + lane as f64 * PPTX_SCROLL_ROW_PITCH;
+        let (up_path, up_bg) = build_paths_at_cy(up_cy);
+        match up_path {
+            Some(p) => rasterize_base_verse_alpha(
+                &p,
+                text_rgb,
+                up_bg.as_ref().zip(bg_rgb),
+                PPTX_SCROLL_UPCOMING_ALPHA,
+            )?,
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let active_baseline = PPTX_SCROLL_FOCUS_Y + (asc - desc) / 2.0;
+    let clamp_t = |t: f64| {
+        let t = t.max(min_time);
+        max_time.map_or(t, |hi| t.min(hi))
+    };
+    let mut words = Vec::with_capacity(line.spans.len());
+    for span in &line.spans {
+        let start_s = span.start.max(min_time);
+        if max_time.is_some_and(|hi| start_s >= hi) {
+            continue;
+        }
+        let end_s = clamp_t(span.end).max(start_s);
+        let mut w_pb = tiny_skia::PathBuilder::new();
+        for g in &glyphs {
+            if g.cluster >= span.byte_start && g.cluster < span.byte_end {
+                let mut sink = GlyphSink {
+                    pb: &mut w_pb,
+                    x: (x0 + (g.x + g.dx) * scale) as f32,
+                    y: (active_baseline - g.dy * scale) as f32,
+                    scale: scale as f32,
+                };
+                face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+            }
+        }
+        if let Some(w_path) = w_pb.finish() {
+            if let Some(image) = rasterize_path(&w_path, hi_rgb)? {
+                let word_text = &line.text[span.byte_start..span.byte_end];
+                let word_rtl = if rtl {
+                    detect_language(word_text) == "he"
+                        || !word_text.chars().any(|c| c.is_ascii_alphanumeric())
+                } else {
+                    false
+                };
+                words.push(RasterWord {
+                    image,
+                    start_s,
+                    end_s,
+                    rtl: word_rtl,
+                });
+            }
+        }
+    }
+
+    Ok(Some(RasterScrollLine {
+        active_base,
+        upcoming,
+        past,
+        words,
+    }))
+}
+
+/// Build one bookmark-driven slide for a song in Step-Up Scrolling Window mode:
+/// lines glide smoothly upward (`<p:animMotion origin="layout">` with ease-in-out) between singing lines,
+/// while the active line stays completely stationary at Lane 0 for crisp 0.0 px per-word highlight wipes.
+#[allow(clippy::too_many_arguments)]
+fn bookmark_scroll_song_slide(
+    song: &Song,
+    theme: &Theme,
+    sizes: &Sizes,
+    bg: Option<&str>,
+    plan: &SlidePlan,
+    scroll_plan: &scroll::ScrollPlan,
+    audio_name: &str,
+    media: &mut Vec<Media>,
+    img_seq: &mut usize,
+) -> Result<SlideXml, String> {
+    let mut s = SlideXml::new();
+    match bg {
+        Some(name) => s.set_background(name),
+        None => {
+            s.rect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT, &theme.bg_color);
+        }
+    }
+    s.music_notes(theme);
+
+    let mut grp_counts: HashMap<u32, u32> = HashMap::new();
+    let mut builds: Vec<(u32, u32)> = Vec::new();
+    let mut raw_cues: Vec<(i64, u8, SlideEffect)> = Vec::new();
+
+    let alloc_grp =
+        |grp_counts: &mut HashMap<u32, u32>, builds: &mut Vec<(u32, u32)>, spid: u32| -> u32 {
+            let g = *grp_counts.entry(spid).or_insert(0);
+            *grp_counts.get_mut(&spid).unwrap() += 1;
+            builds.push((spid, g));
+            g
+        };
+
+    let mut push_png = |slide: &mut SlideXml, img: RasterImage| -> u32 {
+        *img_seq += 1;
+        let name = format!("karaoke{}.png", *img_seq);
+        let (x, y, cx, cy) = img.emu_rect();
+        let spid = slide.pic(&name, x, y, cx, cy);
+        media.push(Media {
+            name,
+            content_type: Some("image/png"),
+            data: img.png,
+        });
+        spid
+    };
+
+    let v0_s = plan.verse_appears[0];
+    let v0_ms = py::round_int((v0_s * 1000.0).max(0.0));
+    let initially_visible = !plan.audio_on_title;
+
+    if plan.audio_on_title {
+        for spid in add_title_content(&mut s, song, theme, sizes)? {
+            let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
+            raw_cues.push((
+                v0_ms,
+                0,
+                SlideEffect::Hide {
+                    spid,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
+        }
+    }
+
+    // Header divider + subtle translucent focus band behind Lane 0
+    let divider_spid = s.rect(
+        inches(1.0),
+        inches(1.3),
+        inches(11.333),
+        inches(0.02),
+        &theme.title_color,
+    );
+    let sx = SLIDE_WIDTH as f64 / RASTER_W;
+    let sy = SLIDE_HEIGHT as f64 / RASTER_H;
+    let band_spid = s.focus_band_rect(
+        (
+            (120.0 * sx).round() as i64,
+            ((PPTX_SCROLL_FOCUS_Y - 72.0) * sy).round() as i64,
+            (1680.0 * sx).round() as i64,
+            (144.0 * sy).round() as i64,
+        ),
+        &theme.title_color,
+        10_000,
+        22_000,
+    );
+    if !initially_visible {
+        for spid in [divider_spid, band_spid] {
+            let grp_id = alloc_grp(&mut grp_counts, &mut builds, spid);
+            raw_cues.push((
+                v0_ms,
+                1,
+                SlideEffect::Show {
+                    spid,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
+        }
+    }
+
+    // Verse headers ("Song Title • Verse X of Y"), swapped whenever the active line enters a new verse
+    let mut timed_verses: Vec<&Verse> = song.verses.iter().filter(|v| v.is_timed()).collect();
+    timed_verses.sort_by(|a, b| {
+        a.start()
+            .partial_cmp(&b.start())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut header_spids: Vec<u32> = Vec::with_capacity(timed_verses.len());
+    for (vi, verse) in timed_verses.iter().enumerate() {
+        let header = header_text(song, verse, vi + 1, timed_verses.len());
+        let header_p = paragraph(&Para {
+            text: &header,
+            size_pt: sizes.header,
+            bold: true,
+            color: &theme.title_color,
+            highlight: theme.text_bg_color.as_deref(),
+            space_before_pt: None,
+            line_spacing: None,
+        })?;
+        let spid = s.textbox(HEADER_BOX, &[header_p]);
+        header_spids.push(spid);
+    }
+    if let Some(&first_hdr) = header_spids.first() {
+        if !initially_visible {
+            let grp_id = alloc_grp(&mut grp_counts, &mut builds, first_hdr);
+            raw_cues.push((
+                v0_ms,
+                1,
+                SlideEffect::Show {
+                    spid: first_hdr,
+                    grp_id,
+                    delay_ms: 0,
+                },
+            ));
+        }
+    }
+
+    // Uniform single-line font size fitting every line cleanly inside VERSE_BOX width and 1-row pitch
+    let line_blocks: Vec<Vec<String>> = scroll_plan
+        .lines
+        .iter()
+        .map(|l| vec![l.text.clone()])
+        .collect();
+    let scroll_pt = MIN_VERSE_PT.max(fit_pt(
+        &line_blocks,
+        VERSE_BOX.2,
+        (PPTX_SCROLL_ROW_PITCH * 0.72) / PX_PER_IN,
+        1.0,
+        PPTX_SCROLL_MAX_PT,
+    ));
+
+    let n = scroll_plan.lines.len();
+    let highlight_color = crate::theme::highlight_color(song, &theme.text_color);
+
+    // Precompute step transition timestamps (ms), clamped so every step lands cleanly before next line's first word
+    let step_ms: Vec<(i64, i64)> = scroll_plan
+        .steps
+        .iter()
+        .map(|st| {
+            let start_ms = py::round_int((st.slide_start * 1000.0).max(0.0)).max(v0_ms);
+            let next_line_ms =
+                py::round_int((scroll_plan.lines[st.from_index + 1].start * 1000.0).max(0.0));
+            let raw_dur = py::round_int((st.slide_dur * 1000.0).max(0.0));
+            let dur_ms = if next_line_ms > start_ms {
+                raw_dur.min(next_line_ms - start_ms)
+            } else {
+                0
+            };
+            (start_ms, dur_ms)
+        })
+        .collect();
+
+    // Rasterize all lines up front so we can emit shapes in clean Z-order (upcoming/past below active + word wipes)
+    let mut raster_lines: Vec<Option<RasterScrollLine>> = Vec::with_capacity(n);
+    for (k, line) in scroll_plan.lines.iter().enumerate() {
+        let upcoming_lane = match k {
+            0 => None,
+            1 => Some(1),
+            _ => Some(2),
+        };
+        let need_past = k + 1 < n;
+        let min_t = if k == 0 {
+            v0_s
+        } else {
+            scroll_plan.steps[k - 1].slide_end().max(v0_s)
+        };
+        let max_t = scroll_plan.steps.get(k).map(|st| st.slide_start);
+        raster_lines.push(rasterize_scroll_line(
+            line,
+            scroll_pt,
+            &theme.text_color,
+            &highlight_color,
+            theme.text_bg_color.as_deref(),
+            upcoming_lane,
+            need_past,
+            min_t,
+            max_t,
+        )?);
+    }
+
+    // Place shapes in Z-order: (1) upcoming & past PNGs, (2) active base PNG + per-word highlight PNGs
+    struct LineShapeIds {
+        upcoming: Option<u32>,
+        past: Option<u32>,
+        active_base: u32,
+        words: Vec<(u32, f64, f64, bool)>,
+    }
+    let mut up_spids: Vec<Option<u32>> = vec![None; n];
+    let mut past_spids: Vec<Option<u32>> = vec![None; n];
+    for (k, rl) in raster_lines.iter_mut().enumerate() {
+        if let Some(rl) = rl {
+            if let Some(img) = rl.upcoming.take() {
+                up_spids[k] = Some(push_png(&mut s, img));
+            }
+            if let Some(img) = rl.past.take() {
+                past_spids[k] = Some(push_png(&mut s, img));
+            }
+        }
+    }
+    let mut line_shapes: Vec<Option<LineShapeIds>> = Vec::with_capacity(n);
+    for (k, rl) in raster_lines.into_iter().enumerate() {
+        if let Some(rl) = rl {
+            let active_base = push_png(&mut s, rl.active_base);
+            let mut words = Vec::with_capacity(rl.words.len());
+            for w in rl.words {
+                let spid = push_png(&mut s, w.image);
+                words.push((spid, w.start_s, w.end_s, w.rtl));
+            }
+            line_shapes.push(Some(LineShapeIds {
+                upcoming: up_spids[k],
+                past: past_spids[k],
+                active_base,
+                words,
+            }));
+        } else {
+            line_shapes.push(None);
+        }
+    }
+
+    // Schedule header swaps at verse boundaries
+    for k in 1..n {
+        let prev_v = scroll_plan.lines[k - 1].verse_index;
+        let cur_v = scroll_plan.lines[k].verse_index;
+        if cur_v != prev_v {
+            let (step_t, _) = step_ms[k - 1];
+            if let Some(&prev_hdr) = header_spids.get(prev_v) {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, prev_hdr);
+                raw_cues.push((
+                    step_t,
+                    0,
+                    SlideEffect::Hide {
+                        spid: prev_hdr,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+            if let Some(&cur_hdr) = header_spids.get(cur_v) {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, cur_hdr);
+                raw_cues.push((
+                    step_t,
+                    1,
+                    SlideEffect::Show {
+                        spid: cur_hdr,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+        }
+    }
+
+    // Schedule every line's full Step-Up lifecycle:
+    //   Lane +2 enter -> Lane +1 glide -> Lane 0 handoff -> stationary word wipes -> Lane -1 past glide -> fade out
+    for (k, shapes) in line_shapes.iter().enumerate() {
+        let Some(sh) = shapes else {
+            continue;
+        };
+
+        // 1. Entry & upcoming glides
+        if k == 0 {
+            if !initially_visible {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, sh.active_base);
+                raw_cues.push((
+                    v0_ms,
+                    1,
+                    SlideEffect::Show {
+                        spid: sh.active_base,
+                        grp_id,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+        } else if let Some(up_spid) = sh.upcoming {
+            if k <= 2 {
+                // Lines 1 & 2 are present right when the lyrics window opens (at Lane +1 and Lane +2)
+                if !initially_visible {
+                    let grp_id = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                    raw_cues.push((
+                        v0_ms,
+                        1,
+                        SlideEffect::Show {
+                            spid: up_spid,
+                            grp_id,
+                            delay_ms: 0,
+                        },
+                    ));
+                }
+            } else {
+                // Lines k >= 3 enter Lane +2 at step (k - 3), gliding up smoothly from Lane +3 while fading in
+                let (enter_t, enter_dur) = step_ms[k - 3];
+                if enter_dur >= MIN_WIPE_MS {
+                    let g_fade = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                    raw_cues.push((
+                        enter_t,
+                        1,
+                        SlideEffect::FadeIn {
+                            spid: up_spid,
+                            grp_id: g_fade,
+                            delay_ms: 0,
+                            dur_ms: enter_dur,
+                        },
+                    ));
+                    let g_move = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                    raw_cues.push((
+                        enter_t,
+                        1,
+                        SlideEffect::MoveY {
+                            spid: up_spid,
+                            grp_id: g_move,
+                            delay_ms: 0,
+                            dur_ms: enter_dur,
+                            y_from: PPTX_SCROLL_ROW_DY,
+                            y_to: 0.0,
+                        },
+                    ));
+                } else {
+                    let g_show = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                    raw_cues.push((
+                        enter_t,
+                        1,
+                        SlideEffect::Show {
+                            spid: up_spid,
+                            grp_id: g_show,
+                            delay_ms: 0,
+                        },
+                    ));
+                }
+            }
+
+            // Lane +2 -> Lane +1 (at step k - 2, for k >= 2)
+            if k >= 2 {
+                let (step_t, dur_ms) = step_ms[k - 2];
+                let g_move = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                raw_cues.push((
+                    step_t,
+                    1,
+                    SlideEffect::MoveY {
+                        spid: up_spid,
+                        grp_id: g_move,
+                        delay_ms: 0,
+                        dur_ms: dur_ms.max(1),
+                        y_from: 0.0,
+                        y_to: -PPTX_SCROLL_ROW_DY,
+                    },
+                ));
+            }
+
+            // Lane +1 -> Lane 0 (at step k - 1), then seamless handoff to stationary active_base PNG
+            let (arrive_t, arrive_dur) = step_ms[k - 1];
+            let (y_from, y_to) = if k == 1 {
+                (0.0, -PPTX_SCROLL_ROW_DY)
+            } else {
+                (-PPTX_SCROLL_ROW_DY, -2.0 * PPTX_SCROLL_ROW_DY)
+            };
+            if arrive_dur >= MIN_WIPE_MS {
+                let g_move = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+                raw_cues.push((
+                    arrive_t,
+                    1,
+                    SlideEffect::MoveY {
+                        spid: up_spid,
+                        grp_id: g_move,
+                        delay_ms: 0,
+                        dur_ms: arrive_dur,
+                        y_from,
+                        y_to,
+                    },
+                ));
+            }
+            let g_hide = alloc_grp(&mut grp_counts, &mut builds, up_spid);
+            raw_cues.push((
+                arrive_t,
+                0,
+                SlideEffect::Hide {
+                    spid: up_spid,
+                    grp_id: g_hide,
+                    delay_ms: arrive_dur,
+                },
+            ));
+            let g_show = alloc_grp(&mut grp_counts, &mut builds, sh.active_base);
+            raw_cues.push((
+                arrive_t,
+                1,
+                SlideEffect::Show {
+                    spid: sh.active_base,
+                    grp_id: g_show,
+                    delay_ms: arrive_dur,
+                },
+            ));
+        }
+
+        // 2. Stationary per-word highlight wipes at Lane 0 (1 bookmark per line start)
+        if !sh.words.is_empty() {
+            let line_start_ms = py::round_int((sh.words[0].1 * 1000.0).max(0.0));
+            for &(word_spid, start_s, end_s, rtl) in &sh.words {
+                let grp_id = alloc_grp(&mut grp_counts, &mut builds, word_spid);
+                let start_ms = py::round_int((start_s * 1000.0).max(0.0));
+                let end_ms = py::round_int((end_s * 1000.0).max(0.0)).max(start_ms);
+                let delay_ms = (start_ms - line_start_ms).max(0);
+                let dur_ms = end_ms - start_ms;
+                let eff = if dur_ms >= MIN_WIPE_MS {
+                    SlideEffect::Wipe {
+                        spid: word_spid,
+                        grp_id,
+                        delay_ms,
+                        dur_ms,
+                        rtl,
+                    }
+                } else {
+                    SlideEffect::Show {
+                        spid: word_spid,
+                        grp_id,
+                        delay_ms,
+                    }
+                };
+                raw_cues.push((line_start_ms, 2, eff));
+            }
+        }
+
+        // 3. Exit Lane 0 -> Lane -1 (at step k) and fade out Lane -1 -> Lane -2 (at step k + 1)
+        if k + 1 < n {
+            let (leave_t, leave_dur) = step_ms[k];
+            let g_hide_base = alloc_grp(&mut grp_counts, &mut builds, sh.active_base);
+            raw_cues.push((
+                leave_t,
+                0,
+                SlideEffect::Hide {
+                    spid: sh.active_base,
+                    grp_id: g_hide_base,
+                    delay_ms: 0,
+                },
+            ));
+            for &(word_spid, _, _, _) in &sh.words {
+                let g_hide_w = alloc_grp(&mut grp_counts, &mut builds, word_spid);
+                raw_cues.push((
+                    leave_t,
+                    0,
+                    SlideEffect::Hide {
+                        spid: word_spid,
+                        grp_id: g_hide_w,
+                        delay_ms: 0,
+                    },
+                ));
+            }
+            if let Some(past_spid) = sh.past {
+                let g_show_p = alloc_grp(&mut grp_counts, &mut builds, past_spid);
+                raw_cues.push((
+                    leave_t,
+                    1,
+                    SlideEffect::Show {
+                        spid: past_spid,
+                        grp_id: g_show_p,
+                        delay_ms: 0,
+                    },
+                ));
+                let g_move_p = alloc_grp(&mut grp_counts, &mut builds, past_spid);
+                raw_cues.push((
+                    leave_t,
+                    1,
+                    SlideEffect::MoveY {
+                        spid: past_spid,
+                        grp_id: g_move_p,
+                        delay_ms: 0,
+                        dur_ms: leave_dur.max(1),
+                        y_from: 0.0,
+                        y_to: -PPTX_SCROLL_ROW_DY,
+                    },
+                ));
+
+                if k + 2 < n {
+                    let (exit_t, exit_dur) = step_ms[k + 1];
+                    if exit_dur >= MIN_WIPE_MS {
+                        let g_move2 = alloc_grp(&mut grp_counts, &mut builds, past_spid);
+                        raw_cues.push((
+                            exit_t,
+                            1,
+                            SlideEffect::MoveY {
+                                spid: past_spid,
+                                grp_id: g_move2,
+                                delay_ms: 0,
+                                dur_ms: exit_dur,
+                                y_from: -PPTX_SCROLL_ROW_DY,
+                                y_to: -2.0 * PPTX_SCROLL_ROW_DY,
+                            },
+                        ));
+                        let g_fade_out = alloc_grp(&mut grp_counts, &mut builds, past_spid);
+                        raw_cues.push((
+                            exit_t,
+                            0,
+                            SlideEffect::FadeOut {
+                                spid: past_spid,
+                                grp_id: g_fade_out,
+                                delay_ms: 0,
+                                dur_ms: exit_dur,
+                            },
+                        ));
+                    } else {
+                        let g_hide_p = alloc_grp(&mut grp_counts, &mut builds, past_spid);
+                        raw_cues.push((
+                            exit_t,
+                            0,
+                            SlideEffect::Hide {
+                                spid: past_spid,
+                                grp_id: g_hide_p,
+                                delay_ms: 0,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Merge simultaneous cues into timestamped audio-bookmark buckets (chronological delay order first so
+    // delay=0 exits/glides always precede delay=arrive_dur handoffs, and idx=0 clickEffect always has delay=0).
+    raw_cues.sort_by_key(|(t, prio, eff)| (*t, eff.delay_ms(), *prio));
+    let mut cues: Vec<TimedCue> = Vec::new();
+    for (time_ms, _, eff) in raw_cues {
+        if let Some(last) = cues.last_mut().filter(|c| c.time_ms == time_ms) {
+            last.effects.push(eff);
+        } else {
+            cues.push(TimedCue {
+                time_ms,
+                effects: vec![eff],
+            });
+        }
+    }
+
+    let bookmarks: Vec<(String, i64)> = cues
+        .iter()
+        .filter(|c| c.time_ms >= MIN_BOOKMARK_MS)
+        .enumerate()
+        .map(|(k, c)| (format!("B{}", k + 1), c.time_ms))
+        .collect();
+    let audio_spid = embed_audio_with_bookmarks(&mut s, audio_name, &bookmarks);
+
+    let song_dur_s =
+        if plan.audio_on_title { plan.title } else { 0.0 } + plan.verses.iter().sum::<f64>();
+    let audio_dur_ms = py::round_int(song_dur_s * 1000.0).max(1);
+    s.song_timeline = Some(SongTimeline {
+        audio_spid,
+        audio_dur_ms,
+        cues,
+        builds,
+    });
+    s.transition = Some(auto_advance(song_dur_s));
+    Ok(s)
+}
+
 /// Format one `SlideEffect` node inside a timing container.
 fn effect_xml(
     eff: &SlideEffect,
@@ -1624,6 +2451,63 @@ fn effect_xml(
             a = next(),
             b = next(),
         ),
+        SlideEffect::FadeIn {
+            spid,
+            grp_id,
+            dur_ms,
+            ..
+        } => {
+            let dur = (*dur_ms).max(1);
+            format!(
+                r#"<p:par><p:cTn id="{a}" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="{b}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{c}" dur="{dur}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#,
+                a = next(),
+                b = next(),
+                c = next(),
+            )
+        }
+        SlideEffect::FadeOut {
+            spid,
+            grp_id,
+            dur_ms,
+            ..
+        } => {
+            let dur = (*dur_ms).max(1);
+            format!(
+                r#"<p:par><p:cTn id="{a}" presetID="10" presetClass="exit" presetSubtype="0" fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animEffect transition="out" filter="fade"><p:cBhvr><p:cTn id="{b}" dur="{dur}"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect><p:set><p:cBhvr><p:cTn id="{c}" dur="1" fill="hold"><p:stCondLst><p:cond delay="{dur}"/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set></p:childTnLst></p:cTn></p:par>"#,
+                a = next(),
+                b = next(),
+                c = next(),
+            )
+        }
+        SlideEffect::MoveY {
+            spid,
+            grp_id,
+            dur_ms,
+            y_from,
+            y_to,
+            ..
+        } => {
+            let dur = (*dur_ms).max(1);
+            let ease = if dur >= MIN_WIPE_MS {
+                r#" accel="50000" decel="50000""#
+            } else {
+                ""
+            };
+            let fmt_coord = |v: f64| {
+                if v.abs() < 1e-9 {
+                    "0".to_string()
+                } else {
+                    format!("{v:.5}")
+                }
+            };
+            let yf = fmt_coord(*y_from);
+            let yt = fmt_coord(*y_to);
+            format!(
+                r#"<p:par><p:cTn id="{a}" presetID="42" presetClass="path" presetSubtype="0"{ease} fill="hold" grpId="{grp_id}" nodeType="{node_type}"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst><p:animMotion origin="layout" path="M 0 {yf} L 0 {yt} E" pathEditMode="relative" ptsTypes=""><p:cBhvr><p:cTn id="{b}" dur="{dur}" fill="hold"/><p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion></p:childTnLst></p:cTn></p:par>"#,
+                a = next(),
+                b = next(),
+            )
+        }
         SlideEffect::Wipe {
             spid,
             grp_id,
@@ -2452,16 +3336,38 @@ pub fn generate_presentation_items(
                     }
                     slides.push(intro);
                 }
-                slides.push(bookmark_song_slide(
-                    song,
-                    &theme,
-                    &sizes,
-                    bg,
-                    plan,
-                    &name,
-                    &mut media,
-                    &mut img_seq,
-                )?);
+                let scroll_slide = if song.uses_scrolling_lyrics() && bold_font().is_some() {
+                    scroll::build_scroll_plan(&song.verses)
+                        .map(|sp| {
+                            bookmark_scroll_song_slide(
+                                song,
+                                &theme,
+                                &sizes,
+                                bg,
+                                plan,
+                                &sp,
+                                &name,
+                                &mut media,
+                                &mut img_seq,
+                            )
+                        })
+                        .transpose()?
+                } else {
+                    None
+                };
+                match scroll_slide {
+                    Some(slide) => slides.push(slide),
+                    None => slides.push(bookmark_song_slide(
+                        song,
+                        &theme,
+                        &sizes,
+                        bg,
+                        plan,
+                        &name,
+                        &mut media,
+                        &mut img_seq,
+                    )?),
+                }
                 media.push(Media {
                     name,
                     content_type: content_type_for(&ext),
@@ -3177,5 +4083,82 @@ mod tests {
             assert!(archive.by_name("ppt/media/karaoke1.png").is_ok());
         }
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn scrolling_song_slide_emits_smooth_motion_paths_and_stationary_word_wipes() {
+        let Some(_) = bold_font() else {
+            return;
+        };
+        // Omit `lyrics_display` to verify legacy songs default to scrolling mode, and use contiguous
+        // intra-verse word end times (`line[i].end == line[i+1].start`) matching real `word_timing.rs` output.
+        let song = Song::from_value(serde_json::json!({
+            "title": "שיר גלילה",
+            "artist": "Test Artist",
+            "verses": [
+                {
+                    "text": "One two\nThree four\nעוד לא תמו\nכל פלאייך",
+                    "start_time": 2.5, "end_time": 11.0,
+                    "lines": [
+                        {"text": "One two", "start_time": 2.5, "end_time": 4.5, "words": [
+                            {"text": "One", "start_time": 2.5, "end_time": 3.2},
+                            {"text": "two", "start_time": 3.2, "end_time": 4.5}
+                        ]},
+                        {"text": "Three four", "start_time": 4.5, "end_time": 6.5, "words": [
+                            {"text": "Three", "start_time": 4.5, "end_time": 5.2},
+                            {"text": "four", "start_time": 5.2, "end_time": 6.5}
+                        ]},
+                        {"text": "עוד לא תמו", "start_time": 6.5, "end_time": 8.8, "words": [
+                            {"text": "עוד", "start_time": 6.5, "end_time": 7.0},
+                            {"text": "לא", "start_time": 7.0, "end_time": 7.5},
+                            {"text": "תמו", "start_time": 7.5, "end_time": 8.8}
+                        ]},
+                        {"text": "כל פלאייך", "start_time": 8.8, "end_time": 10.4, "words": [
+                            {"text": "כל", "start_time": 8.8, "end_time": 9.4},
+                            {"text": "פלאייך", "start_time": 9.4, "end_time": 10.4}
+                        ]}
+                    ]
+                }
+            ]
+        }));
+        assert!(song.uses_scrolling_lyrics());
+        let verse_only = Song::from_value(serde_json::json!({"lyrics_display": "verse"}));
+        assert!(!verse_only.uses_scrolling_lyrics());
+
+        let theme = resolve_theme(None);
+        let sizes = song_font_sizes(&song);
+        let plan = slide_durations(&song, 12.0).unwrap();
+        let scroll_plan = scroll::build_scroll_plan(&song.verses).unwrap();
+        let mut media = Vec::new();
+        let mut img_seq = 0;
+        let slide = bookmark_scroll_song_slide(
+            &song,
+            &theme,
+            &sizes,
+            None,
+            &plan,
+            &scroll_plan,
+            "audio1.mp3",
+            &mut media,
+            &mut img_seq,
+        )
+        .unwrap();
+        let xml = slide.xml();
+
+        // Bookmarks + focus band + smooth ease-in-out vertical motion paths + fade-in/out + LTR & RTL wipes
+        assert!(xml.contains("<p14:bmkLst>") && xml.contains("<p14:bmkTgt "));
+        assert!(xml.contains(r#"name="Focus Band "#));
+        assert!(xml.contains(
+            r#"<p:animMotion origin="layout" path="M 0 0 L 0 -0.15278 E" pathEditMode="relative" ptsTypes="">"#
+        ));
+        assert!(xml.contains(
+            r#"<p:animMotion origin="layout" path="M 0 -0.15278 L 0 -0.30556 E" pathEditMode="relative" ptsTypes="">"#
+        ));
+        assert!(xml.contains(r#"accel="50000" decel="50000""#));
+        assert!(xml.contains(r#"transition="in" filter="fade""#));
+        assert!(xml.contains(r#"transition="out" filter="fade""#));
+        assert!(xml.contains(r#"filter="wipe(left)""#));
+        assert!(xml.contains(r#"filter="wipe(right)""#));
+        assert!(img_seq >= 15);
     }
 }

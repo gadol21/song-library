@@ -20,6 +20,7 @@ use crate::h264;
 use crate::mp4::{self, OutSample, OutTrack};
 use crate::notes::{self, Seg};
 use crate::py::{self, Dict};
+use crate::scroll::{self, ScrollPlan};
 use crate::slides::{self, CustomSlide, ResolvedItem, VideoSlideDurations};
 use crate::song::{Song, Verse};
 use crate::storage::{self, detect_language};
@@ -1555,10 +1556,746 @@ struct LyricsSong {
     frames: usize,
 }
 
+// ---------------------------------------------------------------- Step-Up Scrolling Window (Option 2)
+
+const SCROLL_FOCUS_Y: f64 = 470.0;
+const SCROLL_ROW_PITCH: f64 = 165.0;
+const SCROLL_TOP_CLIP: i64 = 195;
+const SCROLL_TOP_FADE_END: f64 = 265.0;
+const SCROLL_BOT_FADE_START: f64 = 945.0;
+const SCROLL_BOT_CLIP: i64 = 1020;
+const SCROLL_MAX_ASS_SIZE: f64 = 88.0; // 132 px on 1080p, fits cleanly inside 165 px row pitch
+
+/// One timed word's highlight coverage mask in line-centered 1080p pixel coordinates.
+struct ScrollWordMask {
+    left: i64,
+    top: i64,
+    w: usize,
+    h: usize,
+    start: f64,
+    end: f64,
+    rtl: bool,
+    mask: Vec<u8>,
+}
+
+/// Straight-alpha RGBA sprite positioned relative to its line's `(center_x, center_y)`.
+struct LineSprite {
+    left: i64,
+    top: i64,
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+}
+
+/// Pre-rasterized assets for one line of a scrolling karaoke song.
+struct ScrollLineAsset {
+    plain: LineSprite,
+    sung: LineSprite,
+    words: Vec<ScrollWordMask>,
+}
+
+/// A song rendered in Step-Up Scrolling Window mode on 1920x1080.
+struct ScrollingSong {
+    plan: ScrollPlan,
+    /// Backdrop with song header (shown before `plan.window_appears`).
+    intro_backdrop: Frame,
+    /// Backdrop with song header + subtle translucent focus band behind Lane 0.
+    lyrics_backdrop: Frame,
+    lines: Vec<ScrollLineAsset>,
+    highlight_color: (u8, u8, u8, u8),
+    fps: f64,
+    frames: usize,
+}
+
+/// Shape a line visually (handling RTL Hebrew + embedded LTR numbers/English) while preserving exact UTF-8 byte
+/// offsets in `Placed::cluster` so spans map directly to glyphs.
+fn shape_scroll_line(font: &Font, text: &str, is_rtl: bool) -> ShapedLine {
+    let face = font.face();
+    let mut glyphs = Vec::new();
+    let mut pen = 0.0;
+    let mut push_run = |slice: &str, byte_offset: usize, rtl: bool| {
+        if slice.is_empty() {
+            return;
+        }
+        let mut buf = rustybuzz::UnicodeBuffer::new();
+        buf.push_str(slice);
+        buf.set_direction(if rtl {
+            rustybuzz::Direction::RightToLeft
+        } else {
+            rustybuzz::Direction::LeftToRight
+        });
+        let out = rustybuzz::shape(&face, &[], buf);
+        for (info, pos) in out.glyph_infos().iter().zip(out.glyph_positions()) {
+            glyphs.push(Placed {
+                glyph: info.glyph_id as u16,
+                x: pen,
+                dx: pos.x_offset as f64,
+                dy: pos.y_offset as f64,
+                cluster: byte_offset + info.cluster as usize,
+            });
+            pen += pos.x_advance as f64;
+        }
+    };
+    if is_rtl && text.chars().any(|c| c.is_ascii_alphanumeric()) {
+        for (s, e, rtl) in split_card_rtl_runs(text).into_iter().rev() {
+            push_run(&text[s..e], s, rtl);
+        }
+    } else {
+        push_run(text, 0, is_rtl);
+    }
+    ShapedLine { glyphs, width: pen }
+}
+
+/// Straight-alpha source-over blend of a coverage mask onto an RGBA sprite buffer.
+fn blend_mask_onto_rgba(
+    rgba: &mut [u8],
+    (sw, sh): (usize, usize),
+    mask: &[u8],
+    (mw, mh): (usize, usize),
+    (dst_x, dst_y): (i64, i64),
+    color: (u8, u8, u8, u8),
+) {
+    let src_op = (255 - color.3 as u32) as f32 / 255.0;
+    if src_op <= 0.0 {
+        return;
+    }
+    for my in 0..mh {
+        let y = dst_y + my as i64;
+        if y < 0 || y >= sh as i64 {
+            continue;
+        }
+        for mx in 0..mw {
+            let m = mask[my * mw + mx];
+            if m == 0 {
+                continue;
+            }
+            let x = dst_x + mx as i64;
+            if x < 0 || x >= sw as i64 {
+                continue;
+            }
+            let sa = (m as f32 / 255.0) * src_op;
+            let p = (y as usize * sw + x as usize) * 4;
+            let da = rgba[p + 3] as f32 / 255.0;
+            let out_a = sa + da * (1.0 - sa);
+            if out_a > 0.0 {
+                let mix = |sc: u8, dc: u8| {
+                    ((sc as f32 * sa + dc as f32 * da * (1.0 - sa)) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                rgba[p] = mix(color.0, rgba[p]);
+                rgba[p + 1] = mix(color.1, rgba[p + 1]);
+                rgba[p + 2] = mix(color.2, rgba[p + 2]);
+                rgba[p + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// Smooth vertical edge attenuation inside the scroll viewport `[SCROLL_TOP_CLIP, SCROLL_BOT_CLIP]`.
+fn scroll_edge_fade(y: i64) -> f32 {
+    if !(SCROLL_TOP_CLIP..SCROLL_BOT_CLIP).contains(&y) {
+        return 0.0;
+    }
+    let yf = y as f64;
+    if yf < SCROLL_TOP_FADE_END {
+        ((yf - SCROLL_TOP_CLIP as f64) / (SCROLL_TOP_FADE_END - SCROLL_TOP_CLIP as f64)) as f32
+    } else if yf > SCROLL_BOT_FADE_START {
+        ((SCROLL_BOT_CLIP as f64 - yf) / (SCROLL_BOT_CLIP as f64 - SCROLL_BOT_FADE_START)) as f32
+    } else {
+        1.0
+    }
+}
+
+/// Opacity of a scrolling line as a function of `rel = line_index - step_pos` (matches `scroll-lyrics.ts`).
+fn scroll_lane_opacity(rel: f64) -> f32 {
+    if !(-1.5..=2.6).contains(&rel) {
+        return 0.0;
+    }
+    if rel < -0.5 {
+        let fade = (1.0 - (-rel - 1.0) / 0.5).clamp(0.0, 1.0);
+        (0.36 * fade) as f32
+    } else if rel <= 0.5 {
+        (1.0 - rel.abs() * 0.22) as f32
+    } else if rel <= 1.5 {
+        let u = rel - 0.5;
+        (0.86 - u * 0.14) as f32
+    } else {
+        let fade = (1.0 - (rel - 2.0) / 0.6).clamp(0.0, 1.0);
+        (0.44 * fade) as f32
+    }
+}
+
+/// Composite a pre-rasterized RGBA sprite centered at `(cx, cy)` onto `frame` with `opacity` and viewport edge fade.
+fn composite_scroll_sprite(frame: &mut Frame, sprite: &LineSprite, cx: i64, cy: i64, opacity: f32) {
+    if opacity <= 0.004 || sprite.w == 0 || sprite.h == 0 {
+        return;
+    }
+    let base_x = cx + sprite.left;
+    let base_y = cy + sprite.top;
+    for sy in 0..sprite.h {
+        let y = base_y + sy as i64;
+        let ef = scroll_edge_fade(y);
+        if ef <= 0.0 {
+            continue;
+        }
+        let row_op = opacity * ef;
+        let dst_row = y as usize * OUTPUT_W;
+        let src_row = sy * sprite.w;
+        for sx in 0..sprite.w {
+            let sp = (src_row + sx) * 4;
+            let a = sprite.rgba[sp + 3];
+            if a == 0 {
+                continue;
+            }
+            let x = base_x + sx as i64;
+            if x < 0 || x >= OUTPUT_W as i64 {
+                continue;
+            }
+            let alpha = (a as f32 / 255.0) * row_op;
+            let dp = (dst_row + x as usize) * 3;
+            for c in 0..3 {
+                let old = frame.rgb[dp + c] as f32;
+                frame.rgb[dp + c] =
+                    (old + (sprite.rgba[sp + c] as f32 - old) * alpha).round() as u8;
+            }
+        }
+    }
+}
+
+/// Blend a single word's highlight mask at `(cx, cy)` clipped to `fill` (0..=1) in its reading direction.
+fn draw_scroll_word_mask(
+    frame: &mut Frame,
+    wm: &ScrollWordMask,
+    cx: i64,
+    cy: i64,
+    fill: f64,
+    color: (u8, u8, u8, u8),
+) {
+    if fill <= 0.0 || wm.w == 0 || wm.h == 0 {
+        return;
+    }
+    let left = cx + wm.left;
+    let top = cy + wm.top;
+    if fill >= 1.0 {
+        frame.blend(&wm.mask, wm.w, wm.h, left, top, color);
+        return;
+    }
+    let cut = ((wm.w as f64 * fill).round() as usize).min(wm.w);
+    if cut == 0 {
+        return;
+    }
+    let mut clipped = wm.mask.clone();
+    if wm.rtl {
+        let keep_from = wm.w - cut;
+        for row in clipped.chunks_mut(wm.w) {
+            row[..keep_from].fill(0);
+        }
+    } else {
+        for row in clipped.chunks_mut(wm.w) {
+            row[cut..].fill(0);
+        }
+    }
+    frame.blend(&clipped, wm.w, wm.h, left, top, color);
+}
+
+fn scroll_word_rect(wm: &ScrollWordMask, cx: i64, cy: i64) -> Option<Rect> {
+    let l = (cx + wm.left).max(0);
+    let t = (cy + wm.top).max(0);
+    let r = (cx + wm.left + wm.w as i64).min(OUTPUT_W as i64);
+    let b = (cy + wm.top + wm.h as i64).min(OUTPUT_H as i64);
+    (r > l && b > t).then_some((l as usize, t as usize, r as usize, b as usize))
+}
+
+/// Draw a subtle horizontal focus band behind Lane 0 (`SCROLL_FOCUS_Y`) onto the lyrics backdrop.
+fn draw_focus_band(frame: &mut Frame, title_hex: &str) {
+    let (tr, tg, tb) = hex_to_rgb(title_hex);
+    let y0 = (SCROLL_FOCUS_Y - 72.0).round().max(0.0) as usize;
+    let y1 = (SCROLL_FOCUS_Y + 72.0).round().min(OUTPUT_H as f64) as usize;
+    let x0 = 120usize;
+    let x1 = OUTPUT_W - 120;
+    let fade_w = 200.0_f32;
+    for y in y0..y1 {
+        let is_border = y < y0 + 2 || y + 2 >= y1;
+        let base_a = if is_border { 0.22_f32 } else { 0.09_f32 };
+        let row = y * OUTPUT_W;
+        for x in x0..x1 {
+            let edge_l = ((x - x0) as f32 / fade_w).min(1.0);
+            let edge_r = ((x1 - 1 - x) as f32 / fade_w).min(1.0);
+            let a = base_a * edge_l.min(edge_r);
+            let p = (row + x) * 3;
+            frame.rgb[p] =
+                (frame.rgb[p] as f32 + (tr as f32 - frame.rgb[p] as f32) * a).round() as u8;
+            frame.rgb[p + 1] =
+                (frame.rgb[p + 1] as f32 + (tg as f32 - frame.rgb[p + 1] as f32) * a).round() as u8;
+            frame.rgb[p + 2] =
+                (frame.rgb[p + 2] as f32 + (tb as f32 - frame.rgb[p + 2] as f32) * a).round() as u8;
+        }
+    }
+}
+
+/// Pre-rasterize all sprites and backdrops for a song in Step-Up Scrolling Window mode.
+/// Returns `Ok(None)` when the song has no usable per-line/word timing (caller falls back to verse-by-verse).
+fn build_scrolling_song(
+    song: &Song,
+    theme: &Theme,
+    base_backdrop: Frame,
+    duration: f64,
+    fps: f64,
+) -> Result<Option<ScrollingSong>, String> {
+    let Some(plan) = scroll::build_scroll_plan(&song.verses) else {
+        return Ok(None);
+    };
+    let bold_font = font(true)?;
+    let face = ttf_parser::Face::parse(bold_font.data, 0).map_err(|e| e.to_string())?;
+
+    // Header on backdrop (matches generate_ass_subtitles Header style)
+    let title = song.title();
+    let artist = song.artist();
+    let header_text = if artist.is_empty() {
+        title.to_string()
+    } else {
+        format!("{} - {}", title, artist)
+    };
+    let header_size = fit_ass_font_size(
+        &[vec![header_text.clone()]],
+        VIDEO_W - 2.0 * HEADER_MARGIN_X as f64,
+        HEADER_HEIGHT,
+        MAX_HEADER_SIZE,
+    );
+    let title_rgb = hex_to_rgb(&theme.title_color);
+    let text_rgb = hex_to_rgb(&theme.text_color);
+    let hi_rgb = hex_to_rgb(&crate::theme::highlight_color(song, &theme.text_color));
+    let dark_title = is_dark(&theme.title_color);
+    let dark_text = is_dark(&theme.text_color);
+    let text_box_col = theme.text_bg_color.as_deref().map(|c| {
+        let (r, g, b) = hex_to_rgb(c);
+        (r, g, b, 0u8)
+    });
+
+    let header_style = Style {
+        name: "Header".into(),
+        size: header_size as f64,
+        bold: true,
+        primary: (title_rgb.0, title_rgb.1, title_rgb.2, 0),
+        secondary: (0, 0, 0, 0),
+        outline_color: (0, 0, 0, 0),
+        back: (0, 0, 0, 0x80),
+        outline: if dark_title { 1.0 } else { 2.0 },
+        shadow: if dark_title { 0.0 } else { 1.0 },
+        alignment: 8,
+        margin_l: HEADER_MARGIN_X as f64,
+        margin_r: HEADER_MARGIN_X as f64,
+        margin_v: HEADER_MARGIN_TOP as f64,
+        text_box: text_box_col,
+    };
+    let mut intro_backdrop = base_backdrop;
+    let _ = draw_event(&mut intro_backdrop, &header_style, &header_text)?;
+    let mut lyrics_backdrop = intro_backdrop.clone();
+    draw_focus_band(&mut lyrics_backdrop, &theme.title_color);
+
+    // One uniform font size fitting every single line cleanly within the 16:9 width and 1-row height
+    let blocks: Vec<Vec<String>> = plan.lines.iter().map(|l| vec![l.text.clone()]).collect();
+    let ass_size = MIN_VERSE_SIZE.max(fit_ass_font_size(
+        &blocks,
+        VIDEO_W - 2.0 * VERSE_MARGIN_X as f64,
+        SCROLL_MAX_ASS_SIZE,
+        SCROLL_MAX_ASS_SIZE,
+    ));
+    let scale = OUTPUT_H as f64 / VIDEO_H;
+    let font_px = ass_size as f64 * scale;
+    let units_to_px = font_px / (bold_font.win_ascent + bold_font.win_descent);
+    let asc = bold_font.win_ascent * units_to_px;
+    let desc = bold_font.win_descent * units_to_px;
+    let baseline = (asc - desc) / 2.0; // line-centered vertical coordinate
+    let border = if dark_text { 1.0 } else { 3.0 } * scale;
+    let shadow = if dark_text { 0.0 } else { 2.0 } * scale;
+    let primary_col = (text_rgb.0, text_rgb.1, text_rgb.2, 0u8);
+    let highlight_col = (hi_rgb.0, hi_rgb.1, hi_rgb.2, 0u8);
+    let outline_col = (0u8, 0u8, 0u8, 0u8);
+    let shadow_col = (0u8, 0u8, 0u8, 0xA0u8);
+
+    let mut line_assets = Vec::with_capacity(plan.lines.len());
+    for line in &plan.lines {
+        let is_rtl = detect_language(&line.text) == "he";
+        let shaped = shape_scroll_line(bold_font, &line.text, is_rtl);
+        let width_px = shaped.width * units_to_px;
+        let x0 = -width_px / 2.0;
+
+        let mut pb = tiny_skia::PathBuilder::new();
+        for g in &shaped.glyphs {
+            let mut sink = PathSink {
+                pb: &mut pb,
+                x: (x0 + (g.x + g.dx) * units_to_px) as f32,
+                y: (baseline - g.dy * units_to_px) as f32,
+                scale: units_to_px as f32,
+            };
+            face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+        }
+
+        let (plain, sung) = if let Some(path) = pb.finish() {
+            let b = path.bounds();
+            let pad = border + shadow + 3.0;
+            let mut left = (b.left() as f64 - pad).floor() as i64;
+            let mut top = (b.top() as f64 - pad).floor() as i64;
+            let mut right = (b.right() as f64 + pad).ceil() as i64;
+            let mut bottom = (b.bottom() as f64 + pad).ceil() as i64;
+
+            // Optional rounded pill behind the line
+            let pill = text_box_col.and_then(|col| {
+                let pad_x = font_px * 0.3;
+                let pad_y = font_px * 0.04;
+                let pl = (x0 - pad_x).floor() as i64;
+                let pt = (baseline - asc - pad_y).floor() as i64;
+                let pr = (x0 + width_px + pad_x).ceil() as i64;
+                let pb_y = (baseline - asc + font_px + pad_y).ceil() as i64;
+                let pw = (pr - pl).max(0) as usize;
+                let ph = (pb_y - pt).max(0) as usize;
+                if pw == 0 || ph == 0 {
+                    return None;
+                }
+                left = left.min(pl);
+                top = top.min(pt);
+                right = right.max(pr);
+                bottom = bottom.max(pb_y);
+                let mut rpb = tiny_skia::PathBuilder::new();
+                let rr = ((font_px * 0.22) as f32)
+                    .min(pw as f32 / 2.0)
+                    .min(ph as f32 / 2.0);
+                let (wf, hf) = (pw as f32, ph as f32);
+                rpb.move_to(rr, 0.0);
+                rpb.line_to(wf - rr, 0.0);
+                rpb.quad_to(wf, 0.0, wf, rr);
+                rpb.line_to(wf, hf - rr);
+                rpb.quad_to(wf, hf, wf - rr, hf);
+                rpb.line_to(rr, hf);
+                rpb.quad_to(0.0, hf, 0.0, hf - rr);
+                rpb.line_to(0.0, rr);
+                rpb.quad_to(0.0, 0.0, rr, 0.0);
+                rpb.close();
+                rpb.finish()
+                    .map(|p| (coverage(&p, None, pw, ph, 0.0, 0.0), pl, pt, pw, ph, col))
+            });
+
+            let w = (right - left).max(1) as usize;
+            let h = (bottom - top).max(1) as usize;
+            let (dx, dy) = (-left as f32, -top as f32);
+
+            let glyph_mask = coverage(&path, None, w, h, dx, dy);
+            let mut outline_mask = glyph_mask.clone();
+            if border > 0.0 {
+                let ring = coverage(&path, Some((2.0 * border) as f32), w, h, dx, dy);
+                for (o, r) in outline_mask.iter_mut().zip(ring) {
+                    *o = (*o).max(r);
+                }
+            }
+
+            let mut base_rgba = vec![0u8; w * h * 4];
+            if let Some((pmask, pl, pt, pw, ph, pcol)) = pill {
+                blend_mask_onto_rgba(
+                    &mut base_rgba,
+                    (w, h),
+                    &pmask,
+                    (pw, ph),
+                    (pl - left, pt - top),
+                    pcol,
+                );
+            }
+            if shadow > 0.0 && border > 0.0 {
+                let mut shadow_mask =
+                    coverage(&path, None, w, h, dx + shadow as f32, dy + shadow as f32);
+                let ring = coverage(
+                    &path,
+                    Some((2.0 * border) as f32),
+                    w,
+                    h,
+                    dx + shadow as f32,
+                    dy + shadow as f32,
+                );
+                for (s, r) in shadow_mask.iter_mut().zip(ring) {
+                    *s = (*s).max(r);
+                }
+                blend_mask_onto_rgba(
+                    &mut base_rgba,
+                    (w, h),
+                    &shadow_mask,
+                    (w, h),
+                    (0, 0),
+                    shadow_col,
+                );
+            }
+            if border > 0.0 {
+                blend_mask_onto_rgba(
+                    &mut base_rgba,
+                    (w, h),
+                    &outline_mask,
+                    (w, h),
+                    (0, 0),
+                    outline_col,
+                );
+            }
+            let mut plain_rgba = base_rgba.clone();
+            let mut sung_rgba = base_rgba;
+            blend_mask_onto_rgba(
+                &mut plain_rgba,
+                (w, h),
+                &glyph_mask,
+                (w, h),
+                (0, 0),
+                primary_col,
+            );
+            blend_mask_onto_rgba(
+                &mut sung_rgba,
+                (w, h),
+                &glyph_mask,
+                (w, h),
+                (0, 0),
+                highlight_col,
+            );
+            (
+                LineSprite {
+                    left,
+                    top,
+                    w,
+                    h,
+                    rgba: plain_rgba,
+                },
+                LineSprite {
+                    left,
+                    top,
+                    w,
+                    h,
+                    rgba: sung_rgba,
+                },
+            )
+        } else {
+            (
+                LineSprite {
+                    left: 0,
+                    top: 0,
+                    w: 0,
+                    h: 0,
+                    rgba: Vec::new(),
+                },
+                LineSprite {
+                    left: 0,
+                    top: 0,
+                    w: 0,
+                    h: 0,
+                    rgba: Vec::new(),
+                },
+            )
+        };
+
+        // Per-word highlight masks (0.0 px aligned with the stationary active line)
+        let mut word_masks = Vec::with_capacity(line.spans.len());
+        for span in &line.spans {
+            let mut w_pb = tiny_skia::PathBuilder::new();
+            for g in &shaped.glyphs {
+                if g.cluster >= span.byte_start && g.cluster < span.byte_end {
+                    let mut sink = PathSink {
+                        pb: &mut w_pb,
+                        x: (x0 + (g.x + g.dx) * units_to_px) as f32,
+                        y: (baseline - g.dy * units_to_px) as f32,
+                        scale: units_to_px as f32,
+                    };
+                    face.outline_glyph(ttf_parser::GlyphId(g.glyph), &mut sink);
+                }
+            }
+            if let Some(w_path) = w_pb.finish() {
+                let wb = w_path.bounds();
+                let wl = (wb.left() as f64).floor() as i64 - 1;
+                let wt = (wb.top() as f64).floor() as i64 - 1;
+                let ww = ((wb.right() as f64).ceil() as i64 - wl + 1).max(1) as usize;
+                let wh = ((wb.bottom() as f64).ceil() as i64 - wt + 1).max(1) as usize;
+                let word_text = &line.text[span.byte_start..span.byte_end];
+                let word_rtl = if is_rtl {
+                    detect_language(word_text) == "he"
+                        || !word_text.chars().any(|c| c.is_ascii_alphanumeric())
+                } else {
+                    false
+                };
+                word_masks.push(ScrollWordMask {
+                    left: wl,
+                    top: wt,
+                    w: ww,
+                    h: wh,
+                    start: span.start,
+                    end: span.end,
+                    rtl: word_rtl,
+                    mask: coverage(&w_path, None, ww, wh, -wl as f32, -wt as f32),
+                });
+            }
+        }
+
+        line_assets.push(ScrollLineAsset {
+            plain,
+            sung,
+            words: word_masks,
+        });
+    }
+
+    let frames = ((duration * fps) - 1e-9).ceil().max(1.0) as usize;
+    Ok(Some(ScrollingSong {
+        plan,
+        intro_backdrop,
+        lyrics_backdrop,
+        lines: line_assets,
+        highlight_color: highlight_col,
+        fps,
+        frames,
+    }))
+}
+
+/// Worker-local cache for rendering consecutive frames of a `ScrollingSong` with minimal YUV conversions.
+#[derive(Default)]
+struct ScrollRenderCache {
+    intro_yuv: Option<Vec<u8>>,
+    lyrics_bg_yuv: Option<Vec<u8>>,
+    cached_step: Option<usize>,
+    step_base_rgb: Option<Frame>,
+    step_base_yuv: Vec<u8>,
+    work_rgb: Option<Frame>,
+    current_yuv: Vec<u8>,
+    applied_words: usize,
+    partial_rect: Option<Rect>,
+    scratch_rgb: Option<Frame>,
+}
+
+impl ScrollingSong {
+    /// Render frame `frame_idx` as a YUV 4:2:0 buffer. Stationary frames reuse the cached 4-row step layout and only
+    /// update the active word's dirty rectangle; transition frames composite the 4-5 gliding sprites cleanly.
+    fn render_frame_yuv(&self, frame_idx: usize, cache: &mut ScrollRenderCache) -> Vec<u8> {
+        let t = (frame_idx as f64 + 0.5) / self.fps;
+        if t < self.plan.window_appears {
+            return cache
+                .intro_yuv
+                .get_or_insert_with(|| to_yuv420(&self.intro_backdrop))
+                .clone();
+        }
+
+        let cx = (OUTPUT_W / 2) as i64;
+        let (pos, active_step, in_transition) = self.plan.position_at(t);
+
+        if !in_transition {
+            // Rebuild the 4-row stationary base only when the active step index changes
+            if cache.cached_step != Some(active_step) || cache.step_base_rgb.is_none() {
+                let mut base = self.lyrics_backdrop.clone();
+                for offset in -1isize..=2isize {
+                    let li = active_step as isize + offset;
+                    if li < 0 || li >= self.lines.len() as isize {
+                        continue;
+                    }
+                    let asset = &self.lines[li as usize];
+                    let sprite = if offset < 0 {
+                        &asset.sung
+                    } else {
+                        &asset.plain
+                    };
+                    let cy = (SCROLL_FOCUS_Y + offset as f64 * SCROLL_ROW_PITCH).round() as i64;
+                    let op = scroll_lane_opacity(offset as f64);
+                    composite_scroll_sprite(&mut base, sprite, cx, cy, op);
+                }
+                let base_yuv = to_yuv420(&base);
+                cache.work_rgb = Some(base.clone());
+                cache.step_base_rgb = Some(base);
+                cache.step_base_yuv = base_yuv.clone();
+                cache.current_yuv = base_yuv;
+                cache.cached_step = Some(active_step);
+                cache.applied_words = 0;
+                cache.partial_rect = None;
+            }
+
+            let words = &self.lines[active_step].words;
+            let done_count = words.iter().take_while(|w| t >= w.end).count();
+            if done_count < cache.applied_words {
+                cache.work_rgb = cache.step_base_rgb.clone();
+                cache.current_yuv = cache.step_base_yuv.clone();
+                cache.applied_words = 0;
+                cache.partial_rect = None;
+            }
+
+            let cy = SCROLL_FOCUS_Y.round() as i64;
+            let work = cache.work_rgb.as_mut().expect("work_rgb initialized");
+            let mut dirty = cache.partial_rect.take();
+            for wm in &words[cache.applied_words..done_count] {
+                draw_scroll_word_mask(work, wm, cx, cy, 1.0, self.highlight_color);
+                if let Some(r) = scroll_word_rect(wm, cx, cy) {
+                    dirty = Some(union(dirty, r));
+                }
+            }
+            cache.applied_words = done_count;
+
+            // Any words currently mid-sweep (usually at most 1)
+            let mut saved: Vec<(Rect, Vec<u8>)> = Vec::new();
+            for wm in &words[done_count..] {
+                if t > wm.start && t < wm.end {
+                    let fill = ((t - wm.start) / (wm.end - wm.start).max(1e-6)).clamp(0.0, 1.0);
+                    if let Some(rect) = scroll_word_rect(wm, cx, cy) {
+                        saved.push((rect, copy_rect(&work.rgb, rect)));
+                        draw_scroll_word_mask(work, wm, cx, cy, fill, self.highlight_color);
+                        dirty = Some(union(dirty, rect));
+                    }
+                }
+            }
+
+            if let Some(rect) = dirty {
+                convert_region(&work.rgb, &mut cache.current_yuv, rect);
+            }
+            let out = cache.current_yuv.clone();
+            if !saved.is_empty() {
+                let mut combined: Option<Rect> = None;
+                for (rect, plain) in saved.into_iter().rev() {
+                    paste_rect(&mut work.rgb, rect, &plain);
+                    combined = Some(union(combined, rect));
+                }
+                cache.partial_rect = combined;
+            }
+            return out;
+        }
+
+        // Smooth glide frame (only ~9 frames per line transition): composite 4-5 visible lines onto lyrics_backdrop
+        let bg_yuv = cache
+            .lyrics_bg_yuv
+            .get_or_insert_with(|| to_yuv420(&self.lyrics_backdrop));
+        let scratch = cache
+            .scratch_rgb
+            .get_or_insert_with(|| self.lyrics_backdrop.clone());
+        let band_y0 = (SCROLL_TOP_CLIP.max(0) as usize) & !1;
+        let band_y1 = ((SCROLL_BOT_CLIP as usize + 1) & !1).min(OUTPUT_H);
+        let row_bytes = OUTPUT_W * 3;
+        scratch.rgb[band_y0 * row_bytes..band_y1 * row_bytes]
+            .copy_from_slice(&self.lyrics_backdrop.rgb[band_y0 * row_bytes..band_y1 * row_bytes]);
+
+        let first = active_step.saturating_sub(1);
+        let last = (active_step + 3).min(self.lines.len().saturating_sub(1));
+        for (li, asset) in self.lines.iter().enumerate().take(last + 1).skip(first) {
+            let rel = li as f64 - pos;
+            let op = scroll_lane_opacity(rel);
+            if op <= 0.004 {
+                continue;
+            }
+            let sprite = if li <= active_step {
+                &asset.sung
+            } else {
+                &asset.plain
+            };
+            let cy = (SCROLL_FOCUS_Y + rel * SCROLL_ROW_PITCH).round() as i64;
+            composite_scroll_sprite(scratch, sprite, cx, cy, op);
+        }
+
+        let mut out = bg_yuv.clone();
+        convert_region(&scratch.rgb, &mut out, (0, band_y0, OUTPUT_W, band_y1));
+        out
+    }
+}
+
 /// A stretch of the movie
 enum Segment {
     /// A song's lyrics screens, drawn while the movie is encoded
     Lyrics(LyricsSong),
+    /// A song in Step-Up Scrolling Window mode, drawn frame-by-frame from pre-rasterized line sprites
+    ScrollingLyrics(ScrollingSong),
     /// A karaoke video imported as it is: its pictures are decoded and fitted while the movie is encoded, so that a
     /// whole song of different pictures never has to be held in memory at once. `frames` pictures at the movie's rate.
     Imported { path: PathBuf, frames: usize },
@@ -1571,6 +2308,12 @@ enum Work<'a> {
     /// Frames `start..end` of a song's lyrics screens, drawn right before they are encoded
     Lyrics {
         song: &'a LyricsSong,
+        start: usize,
+        end: usize,
+    },
+    /// Frames `start..end` of a Step-Up Scrolling Window song
+    ScrollingLyrics {
+        song: &'a ScrollingSong,
         start: usize,
         end: usize,
     },
@@ -1646,6 +2389,13 @@ fn encode_group(
                     encode_frame(&mut encoder, &yuv)?;
                 }
                 n += take;
+            }
+        }
+        Work::ScrollingLyrics { song, start, end } => {
+            let mut cache = ScrollRenderCache::default();
+            for n in *start..*end {
+                let yuv = song.render_frame_yuv(n, &mut cache);
+                encode_frame(&mut encoder, &yuv)?;
             }
         }
         Work::Video(frames) => {
@@ -1724,6 +2474,7 @@ impl Movie {
             .iter()
             .map(|s| match s {
                 Segment::Lyrics(song) => song.frames,
+                Segment::ScrollingLyrics(song) => song.frames,
                 Segment::Imported { frames, .. } => *frames,
                 Segment::Still { frames, .. } => *frames,
             })
@@ -1813,6 +2564,22 @@ impl Movie {
                 Segment::Lyrics(song) => {
                     for start in (0..song.frames).step_by(keyint) {
                         let work = Work::Lyrics {
+                            song,
+                            start,
+                            end: (start + keyint).min(song.frames),
+                        };
+                        if !send(Group {
+                            work,
+                            keyframe_interval: keyint as u32,
+                            imported: false,
+                        }) {
+                            return Ok(());
+                        }
+                    }
+                }
+                Segment::ScrollingLyrics(song) => {
+                    for start in (0..song.frames).step_by(keyint) {
+                        let work = Work::ScrollingLyrics {
                             song,
                             start,
                             end: (start + keyint).min(song.frames),
@@ -1931,6 +2698,32 @@ impl Movie {
         self.video_time += frames as u64 * FRAME_TICKS;
         self.add_audio(segment_start, pcm);
         Ok(())
+    }
+
+    /// Add one regular song (Step-Up Scrolling Window when enabled & line-timed, else classic verse-by-verse).
+    fn add_lyrics_song(
+        &mut self,
+        song: &Song,
+        song_theme: &Theme,
+        duration: f64,
+        pcm: Option<&audio::Pcm>,
+    ) -> Result<(), String> {
+        let bd = backdrop(song_theme, background::render(song, song_theme));
+        if song.uses_scrolling_lyrics() {
+            if let Some(scrolling) =
+                build_scrolling_song(song, song_theme, bd.clone(), duration, self.fps)?
+            {
+                let segment_start = self.video_time;
+                let frames = scrolling.frames;
+                self.segments.push(Segment::ScrollingLyrics(scrolling));
+                self.video_time += frames as u64 * FRAME_TICKS;
+                self.add_audio(segment_start, pcm);
+                return Ok(());
+            }
+        }
+        let script = generate_ass_subtitles(song, duration, song_theme);
+        let plan = ScreenPlan::new(&script);
+        self.add_song(plan, bd, duration, pcm)
     }
 
     /// Add a karaoke video as it is, for `length` seconds, with its own sound (padded or cut to the same length).
@@ -2164,10 +2957,7 @@ fn render_songs(
             continue;
         }
         let theme = &theme.for_song(song);
-        let backdrop = backdrop(theme, background::render(song, theme));
-        let script = generate_ass_subtitles(song, *duration, theme);
-        let plan = ScreenPlan::new(&script);
-        movie.add_song(plan, backdrop, *duration, pcm.as_ref())?;
+        movie.add_lyrics_song(song, theme, *duration, pcm.as_ref())?;
     }
     movie.finish(out_path, bitrate)
 }
@@ -2628,10 +3418,7 @@ pub fn generate_performance_video_items(
                     continue;
                 }
                 let song_theme = theme.for_song(song);
-                let bd = backdrop(&song_theme, background::render(song, &song_theme));
-                let script = generate_ass_subtitles(song, *dur, &song_theme);
-                let plan = ScreenPlan::new(&script);
-                movie.add_song(plan, bd, *dur, pcm.as_ref())?;
+                movie.add_lyrics_song(song, &song_theme, *dur, pcm.as_ref())?;
             }
             _ => {}
         }
@@ -2965,5 +3752,61 @@ mod tests {
     #[test]
     fn event_text() {
         assert_eq!(event_lines("a\\Nb{\\i1}c\\hd"), vec!["a", "bc\u{a0}d"]);
+    }
+
+    #[test]
+    fn scrolling_song_renders_intro_stationary_and_gliding_frames() {
+        if font(true).is_err() {
+            return;
+        }
+        let song = Song::from_value(serde_json::json!({
+            "title": "שיר גלילה",
+            "artist": "Test Artist",
+            "lyrics_display": "scroll",
+            "verses": [
+                {
+                    "text": "One two\nעוד לא תמו",
+                    "start_time": 4.0, "end_time": 8.0,
+                    "lines": [
+                        {"text": "One two", "start_time": 4.0, "end_time": 5.2, "words": [
+                            {"text": "One", "start_time": 4.0, "end_time": 4.5},
+                            {"text": "two", "start_time": 4.6, "end_time": 5.2}
+                        ]},
+                        {"text": "עוד לא תמו", "start_time": 6.0, "end_time": 7.6, "words": [
+                            {"text": "עוד", "start_time": 6.0, "end_time": 6.4},
+                            {"text": "לא", "start_time": 6.5, "end_time": 7.0},
+                            {"text": "תמו", "start_time": 7.1, "end_time": 7.6}
+                        ]}
+                    ]
+                }
+            ]
+        }));
+        let theme = Theme::default();
+        let bd = backdrop(&theme, None);
+        let scrolling = build_scrolling_song(&song, &theme, bd, 9.0, KARAOKE_FRAME_RATE)
+            .unwrap()
+            .expect("scrolling song");
+        assert_eq!(scrolling.lines.len(), 2);
+
+        let mut cache = ScrollRenderCache::default();
+        let expected_len = OUTPUT_W * OUTPUT_H * 3 / 2;
+        // Intro (t ~ 0.2s < window_appears 1.0s)
+        let f_intro = scrolling.render_frame_yuv(5, &mut cache);
+        // Stationary before singing (t ~ 2.0s)
+        let f_ready = scrolling.render_frame_yuv(50, &mut cache);
+        // Mid first word (t ~ 4.25s)
+        let f_singing = scrolling.render_frame_yuv(106, &mut cache);
+        // Mid glide between line 0 and line 1 (t ~ 5.5s)
+        let f_glide = scrolling.render_frame_yuv(137, &mut cache);
+        // Stationary on line 1 Hebrew mid-word (t ~ 6.75s)
+        let f_hebrew = scrolling.render_frame_yuv(168, &mut cache);
+
+        for f in [&f_intro, &f_ready, &f_singing, &f_glide, &f_hebrew] {
+            assert_eq!(f.len(), expected_len);
+        }
+        assert_ne!(f_intro, f_ready, "lyrics window should appear after intro");
+        assert_ne!(f_ready, f_singing, "word highlight should update pixels");
+        assert_ne!(f_singing, f_glide, "vertical glide should move lines");
+        assert_ne!(f_glide, f_hebrew, "Hebrew line should land and highlight");
     }
 }

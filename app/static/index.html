@@ -627,6 +627,24 @@
                     <small id="color-settings-hint"></small>
                   </div>
 
+                  <!-- Lyrics display mode (per-song): verse-by-verse vs step-up scrolling window -->
+                  <div class="lyrics-display-settings" id="lyrics-display-settings">
+                    <div class="lyrics-display-heading">תצוגת מילים</div>
+                    <div class="lyrics-display-options" role="radiogroup" aria-label="תצוגת מילים">
+                      <label class="lyrics-display-card">
+                        <input type="radio" name="song-lyrics-display" value="scroll" checked>
+                        <span class="lyrics-display-title">גלילת שורות</span>
+                        <small>השורה הפעילה במרכז והשורות הבאות עולות בהדרגה</small>
+                      </label>
+                      <label class="lyrics-display-card">
+                        <input type="radio" name="song-lyrics-display" value="verse">
+                        <span class="lyrics-display-title">בית אחרי בית</span>
+                        <small>מציג בית שלם ומחליף בבת אחת</small>
+                      </label>
+                    </div>
+                    <small class="audio-option-help" id="lyrics-display-hint">חל בהופעה החיה, בתצוגה המקדימה, בסרטון MP4 ובמצגת PowerPoint. בשירים ללא תזמון מילים מוצג בית אחרי בית.</small>
+                  </div>
+
                   <div class="ai-background-status" id="ai-background-status" hidden>
                     <span class="ai-spinner-inline" aria-hidden="true"></span>
                     <span>יוצר רקע מותאם למילים ברקע...</span>

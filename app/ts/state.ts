@@ -1,6 +1,6 @@
 import { DEFAULT_PERF_COLORS, defaultSongColors } from "./colors.ts";
 import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
-import type { AudioMode, CustomSlide, Hida, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
+import type { AudioMode, CustomSlide, Hida, LyricsDisplay, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
 
@@ -61,6 +61,8 @@ export const studio = {
   deriveBusy: false,
   /** the song's background: blank, aurora, spotlight or ai */
   theme: "blank" as SongTheme,
+  /** how lyrics advance: "verse" (verse-by-verse) or "scroll" (step-up scrolling window) */
+  lyricsDisplay: "scroll" as LyricsDisplay,
   /** Spotlight Stage: how bright the stage is, 0-200 (% of the background color); null = the default */
   brightness: null as number | null,
   /** the song's own colors (#rrggbb); null = the default (new songs start with a randomized dark text color) */

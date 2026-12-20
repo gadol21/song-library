@@ -2,6 +2,8 @@ import { songHighlightColor } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { formatTime, textDirection } from "./format.ts";
 import { SafeHtml, html, joinHtml, setHtml } from "./html.ts";
+import { buildScrollPlan, createScrollWindowCache, fitScrollFontPx, renderScrollWindow, resetScrollWindowCache } from "./scroll-lyrics.ts";
+import type { ScrollPlan } from "./scroll-lyrics.ts";
 import { studio } from "./state.ts";
 import { effectiveTextColor } from "./studio-theme.ts";
 import { updateTimelinePlayhead } from "./studio-verses.ts";
@@ -87,6 +89,8 @@ export function renderWordFill(box: HTMLElement, verse: VerseWithWords, curTime:
 }
 
 const previewWords: WordFillCache = { key: null, els: [] };
+const previewScroll = createScrollWindowCache();
+let activeScrollPlan: ScrollPlan | null = null;
 
 function renderPreviewWords(box: HTMLElement, verse: VerseWithWords, curTime: number): void {
   const sel = selectedWordContext();
@@ -108,6 +112,18 @@ export function startPreviewLoop(): void {
 // falls outside the box. Redone only when the text or the box size changed.
 let fittedKey = "";
 function fitPreviewLyrics(box: HTMLElement, lyrics: HTMLElement): void {
+  if (activeScrollPlan && lyrics.classList.contains("scroll-lyrics-stage")) {
+    const key = `scroll|${previewScroll.key}|${box.clientWidth}x${box.clientHeight}`;
+    if (key === fittedKey) return;
+    fittedKey = key;
+    const style = getComputedStyle(box);
+    const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const w = Math.max(100, box.clientWidth - padX);
+    const h = Math.max(80, box.clientHeight - padY - 26);
+    lyrics.style.fontSize = `${fitScrollFontPx(lyrics, activeScrollPlan, w, h)}px`;
+    return;
+  }
   const key = `${lyrics.textContent}|${lyrics.getAttribute("dir")}|${box.clientWidth}x${box.clientHeight}`;
   if (key === fittedKey) return;
   fittedKey = key;
@@ -140,17 +156,31 @@ export function updateLivePreview(curTime: number): void {
   fitPreviewLyrics($("stage-preview-box"), $("stage-preview-text"));
 }
 
+function exitScrollPreview(stageBox: HTMLElement, previewLyrics: HTMLElement): void {
+  activeScrollPlan = null;
+  if (previewLyrics.classList.contains("scroll-lyrics-stage")) {
+    previewLyrics.classList.remove("scroll-lyrics-stage");
+    stageBox.classList.remove("has-scroll-lyrics");
+    resetScrollWindowCache(previewScroll);
+    previewWords.key = null;
+    forgetPreviewText(previewLyrics);
+    fittedKey = "";
+  }
+}
+
 function updateLivePreviewContent(curTime: number): void {
   const title = $("song-title").value || "שם השיר";
   const artist = $("song-artist").value;
   setPreviewText($("stage-preview-title"), artist ? `${title} • ${artist}` : title);
 
+  const stageBox = $("stage-preview-box");
   const previewLyrics = $("stage-preview-text");
   const previewNext = $("stage-preview-next");
-  $("stage-preview-box").style.setProperty("--prev-highlight", previewHighlightColor());
+  stageBox.style.setProperty("--prev-highlight", previewHighlightColor());
   updateTimelinePlayhead(curTime);
 
   if (!studio.verses || studio.verses.length === 0) {
+    exitScrollPreview(stageBox, previewLyrics);
     setPreviewText(previewLyrics, "המילים יופיעו כאן בזמן אמת...");
     setPreviewText(previewNext, "");
     return;
@@ -159,11 +189,51 @@ function updateLivePreviewContent(curTime: number): void {
   // If no verses are timed yet, show the first verse as waiting to start!
   const firstTimed = studio.verses.find(isVerseTimed);
   if (!firstTimed) {
+    exitScrollPreview(stageBox, previewLyrics);
     const firstV = studio.verses[0]!;
     setPreviewText(previewLyrics, firstV.text, textDirection(firstV.text));
     setPreviewText(previewNext, 'לחץ על "סמן תחילת מילה" כדי לסמן את תחילת הבית הראשון');
     return;
   }
+
+  // Step-Up Scrolling Window mode when enabled on the song and line timing is available
+  if (studio.lyricsDisplay === "scroll") {
+    const plan = buildScrollPlan(studio.verses);
+    if (plan) {
+      if (curTime < plan.windowAppears) {
+        exitScrollPreview(stageBox, previewLyrics);
+        setPreviewText(previewLyrics, "מוזיקת פתיחה...", "rtl");
+        const firstLine = plan.lines[0]!.text;
+        setPreviewText(previewNext, `בית ראשון מתחיל ב: ${formatTime(plan.lines[0]!.start)} ("${firstLine}")`);
+        return;
+      }
+      if (!previewLyrics.classList.contains("scroll-lyrics-stage")) {
+        previewLyrics.classList.add("scroll-lyrics-stage");
+        stageBox.classList.add("has-scroll-lyrics");
+        previewWords.key = null;
+        forgetPreviewText(previewLyrics);
+        fittedKey = "";
+      }
+      activeScrollPlan = plan;
+      const sel = selectedWordContext();
+      const versesById = new Map(studio.verses.map((v) => [v.id, v]));
+      renderScrollWindow(previewLyrics, plan, curTime, previewScroll, {
+        isEditing: (verseId, ref) => !!sel && sel.verse.id === verseId && sel.ref.li === ref.li && sel.ref.wi === ref.wi,
+        isUntapped: (verseId, ref) => {
+          const v = versesById.get(verseId);
+          if (!v || !v.lines) return false;
+          const untapped = firstUntappedWord(v);
+          let flatIdx = 0;
+          for (let li = 0; li < ref.li; li++) flatIdx += v.lines[li]?.words.length ?? 0;
+          return flatIdx + ref.wi >= untapped;
+        },
+      });
+      setPreviewText(previewNext, "");
+      return;
+    }
+  }
+
+  exitScrollPreview(stageBox, previewLyrics);
 
   // If the audio is currently playing before the first timed verse starts
   if (curTime < firstTimed.start_time!) {
