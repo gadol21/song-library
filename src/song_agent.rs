@@ -5,7 +5,7 @@
 //!   1. Deterministic Fast Path: fetch lyrics, resolve/download YouTube audio (or use user-provided audio),
 //!      expand minified ellipsis verses, and run ElevenLabs Scribe v2 + Forced Alignment (`auto_timing`).
 //!   2. Two-Part Verification Gate: Layer 1 deterministic diagnostics (`agent_diagnostics`) + always-on
-//!      lightweight Gemini 3.8 Flash audio QA pass (~$0.01/song) with all repair tools registered on Turn 1.
+//!      lightweight Gemini Helium audio QA pass with all repair tools registered on Turn 1.
 //!   3. Multi-Turn Gemini Tool-Calling Repair Loop: seamlessly continues from Turn 1 whenever Layer 1 or QA
 //!      detects an issue, enforcing pinning rules, duplicate-action guards, and safety caps in Rust.
 //!   4. Deterministic Post-Pass Finalization (only on clean pass): runs `htdemucs` vocal removal (through

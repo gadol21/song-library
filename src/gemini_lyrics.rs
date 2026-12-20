@@ -19,7 +19,7 @@ use crate::log;
 use crate::py;
 
 /// Grounding with Google Search is billed per search query Gemini runs, on top of the tokens: the first 5,000 queries
-/// a month (shared by all Gemini 3.x models) are free, then $14 per 1,000. https://ai.google.dev/gemini-api/docs/pricing
+/// a month (shared across all Gemini 3 and newer models) are free, then $14 per 1,000. https://ai.google.dev/gemini-api/docs/pricing
 const SEARCH_PRICE_PER_1000: f64 = 14.0;
 const SEARCH_FREE_PER_MONTH: i64 = 5000;
 

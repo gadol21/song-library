@@ -9,13 +9,13 @@ use serde_json::{json, Map, Value};
 use crate::py;
 use crate::py_tables::{MIME_ENCODINGS_MAP, MIME_SUFFIX_MAP, MIME_TYPES};
 
-pub const GEMINI_MODEL: &str = "gemini-3.8-flash";
+pub const GEMINI_MODEL: &str = "gemini-helium";
 
-/// Reasoning effort: "low", "medium" or "high" (override with GEMINI_THINKING_LEVEL in .env).
-/// Default is "medium" for more careful extraction/verification (e.g. lyrics); set
-/// GEMINI_THINKING_LEVEL=low for faster/cheaper runs, or high if needed.
-const THINKING_LEVEL_DEFAULT: &str = "medium";
-const THINKING_LEVELS: [&str; 3] = ["low", "medium", "high"];
+/// Reasoning effort: "minimal", "low", "medium", "high" or "xhigh" (override with GEMINI_THINKING_LEVEL in .env).
+/// Default is "high" (matching Gemini Helium's recommended default) for careful extraction/verification; set
+/// GEMINI_THINKING_LEVEL=minimal, low or medium for faster/cheaper runs, or xhigh if needed.
+const THINKING_LEVEL_DEFAULT: &str = "high";
+const THINKING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 pub fn thinking_level() -> String {
     let level = std::env::var("GEMINI_THINKING_LEVEL")
@@ -34,10 +34,12 @@ pub fn thinking_config() -> Value {
     json!({"thinking_level": thinking_level().to_uppercase()})
 }
 
-/// Paid-tier price in USD per 1M tokens: (valid through this date, input, output). Output includes
-/// thinking tokens. Source: https://ai.google.dev/gemini-api/docs/pricing (introductory price until the end of 2026).
-type PriceStep = (Option<(i32, u32, u32)>, f64, f64);
-const PRICE_SCHEDULE: [PriceStep; 2] = [(Some((2026, 12, 31)), 0.75, 3.75), (None, 1.50, 7.50)];
+/// Paid-tier prices of `gemini-helium` in USD per 1M tokens. Output includes thinking tokens;
+/// implicit context caching applies automatically to repeated prompt prefixes (>= 4,096 tokens).
+/// Source: https://ai.google.dev/gemini-api/docs/pricing
+const INPUT_PRICE_PER_MILLION: f64 = 1.50;
+const CACHED_INPUT_PRICE_PER_MILLION: f64 = 0.075;
+const OUTPUT_PRICE_PER_MILLION: f64 = 7.50;
 
 /// Env var holding the key (first one set wins)
 pub const API_KEY_VARS: [&str; 3] = ["GOOGLE_AI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"];
@@ -71,32 +73,16 @@ pub struct ApiError {
 
 // ---------------------------------------------------------------- cost
 
-fn today() -> (i32, u32, u32) {
-    use chrono::Datelike;
-    let d = chrono::Local::now().date_naive();
-    (d.year(), d.month(), d.day())
-}
-
-/// (price valid through, input $/1M tokens, output $/1M tokens) in effect on a given day.
-fn price_on(day: (i32, u32, u32)) -> (Option<(i32, u32, u32)>, f64, f64) {
-    for (through, input, output) in PRICE_SCHEDULE {
-        match through {
-            Some(t) if day <= t => return (Some(t), input, output),
-            None => return (None, input, output),
-            _ => {}
-        }
-    }
-    unreachable!()
-}
-
 fn int_field(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
 /// Cost of one request from Gemini's usage metadata (same keys, order and arithmetic as the Python dict).
 pub fn compute_cost(usage: &Value) -> Map<String, Value> {
-    let (through, input_price, output_price) = price_on(today());
     let input_tokens = int_field(usage, "promptTokenCount");
+    // `promptTokenCount` includes tokens served from implicit cache (`cachedContentTokenCount`).
+    let cached_input_tokens = int_field(usage, "cachedContentTokenCount").clamp(0, input_tokens);
+    let uncached_input_tokens = input_tokens - cached_input_tokens;
     let answer_tokens = int_field(usage, "candidatesTokenCount");
     let thinking_tokens = int_field(usage, "thoughtsTokenCount");
     // Thinking is billed as output. Trust Gemini's own total when it reports more than the parts add up to.
@@ -116,8 +102,9 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
             by_modality.insert(name, json!(prev + count));
         }
     }
-    let input_cost = input_tokens as f64 / 1_000_000.0 * input_price;
-    let output_cost = output_tokens as f64 / 1_000_000.0 * output_price;
+    let input_cost = uncached_input_tokens as f64 / 1_000_000.0 * INPUT_PRICE_PER_MILLION
+        + cached_input_tokens as f64 / 1_000_000.0 * CACHED_INPUT_PRICE_PER_MILLION;
+    let output_cost = output_tokens as f64 / 1_000_000.0 * OUTPUT_PRICE_PER_MILLION;
     let mut cost = Map::new();
     cost.insert("model".into(), json!(GEMINI_MODEL));
     cost.insert("input_tokens".into(), json!(input_tokens));
@@ -130,14 +117,15 @@ pub fn compute_cost(usage: &Value) -> Map<String, Value> {
         json!(output_tokens - thinking_tokens),
     );
     cost.insert("thinking_tokens".into(), json!(thinking_tokens));
-    cost.insert("input_price_per_million".into(), json!(input_price));
-    cost.insert("output_price_per_million".into(), json!(output_price));
     cost.insert(
-        "price_valid_through".into(),
-        through.map_or(Value::Null, |(y, m, d)| {
-            json!(format!("{:04}-{:02}-{:02}", y, m, d))
-        }),
+        "input_price_per_million".into(),
+        json!(INPUT_PRICE_PER_MILLION),
     );
+    cost.insert(
+        "output_price_per_million".into(),
+        json!(OUTPUT_PRICE_PER_MILLION),
+    );
+    cost.insert("price_valid_through".into(), Value::Null);
     cost.insert("input_cost_usd".into(), json!(input_cost));
     cost.insert("output_cost_usd".into(), json!(output_cost));
     cost.insert("total_cost_usd".into(), json!(input_cost + output_cost));
@@ -621,7 +609,7 @@ pub fn response_function_calls(response: &Value) -> Vec<FunctionCall> {
 }
 
 /// Return the raw `candidates[0].content` turn (ensuring `"role": "model"`), preserving `thoughtSignature` and all
-/// parts required by Gemini 3.x multi-turn function calling.
+/// parts required by Gemini multi-turn function calling.
 pub fn response_model_content(response: &Value) -> Option<Value> {
     let mut content = response.get("candidates")?.get(0)?.get("content")?.clone();
     if let Some(obj) = content.as_object_mut() {
@@ -795,5 +783,48 @@ mod tests {
             .unwrap()
             .contains("audio/mpeg"));
         assert!(turns[1]["parts"][1].get("fileData").is_none());
+    }
+
+    #[test]
+    fn compute_cost_matches_gemini_helium_price_list() {
+        let usage = json!({
+            "promptTokenCount": 100_000,
+            "candidatesTokenCount": 2_000,
+            "thoughtsTokenCount": 8_000,
+            "totalTokenCount": 110_000,
+            "promptTokensDetails": [
+                {"modality": "TEXT", "tokenCount": 20_000},
+                {"modality": "AUDIO", "tokenCount": 80_000}
+            ]
+        });
+        let c = compute_cost(&usage);
+        assert_eq!(c["model"], json!("gemini-helium"));
+        assert_eq!(c["input_tokens"], json!(100_000));
+        assert_eq!(c["output_tokens"], json!(2_000));
+        assert_eq!(c["thinking_tokens"], json!(8_000));
+        assert_eq!(c["input_price_per_million"], json!(1.50));
+        assert_eq!(c["output_price_per_million"], json!(7.50));
+        assert_eq!(c["price_valid_through"], Value::Null);
+        // 100k * $1.50/1M = $0.15; (2k + 8k) * $7.50/1M = $0.075
+        assert!((c["input_cost_usd"].as_f64().unwrap() - 0.15).abs() < 1e-12);
+        assert!((c["output_cost_usd"].as_f64().unwrap() - 0.075).abs() < 1e-12);
+        assert!((c["total_cost_usd"].as_f64().unwrap() - 0.225).abs() < 1e-12);
+    }
+
+    #[test]
+    fn compute_cost_discounts_implicit_cached_input() {
+        let usage = json!({
+            "promptTokenCount": 100_000,
+            "cachedContentTokenCount": 80_000,
+            "candidatesTokenCount": 1_000,
+            "thoughtsTokenCount": 1_000,
+            "totalTokenCount": 102_000
+        });
+        let c = compute_cost(&usage);
+        // 20k * $1.50/1M = $0.03 + 80k * $0.075/1M = $0.006 -> $0.036
+        assert!((c["input_cost_usd"].as_f64().unwrap() - 0.036).abs() < 1e-12);
+        // 2k * $7.50/1M = $0.015
+        assert!((c["output_cost_usd"].as_f64().unwrap() - 0.015).abs() < 1e-12);
+        assert!((c["total_cost_usd"].as_f64().unwrap() - 0.051).abs() < 1e-12);
     }
 }
