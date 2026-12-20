@@ -2,6 +2,7 @@ import { AI_DIALOG_BACKGROUND, renderAiCost, setAiDialogText, showAiError, showA
 import { errorDetail, sendJson } from "./api.ts";
 import { shouldApplyAutoBackground, shouldAutoGenerateBackground } from "./auto-background.ts";
 import {
+  DEFAULT_TEXT_BG_COLOR,
   backgroundIsStale,
   colorLuminance,
   defaultSongColors,
@@ -82,7 +83,7 @@ export function updateSongThemeUi(): void {
   $("btn-reset-colors").hidden = !(Object.values(studio.colors).some(Boolean) || studio.brightness !== null || studio.textBg !== null);
   $("song-text-bg-on").checked = studio.textBg !== null;
   $("song-text-bg-color").disabled = studio.textBg === null;
-  setColorValue($("song-text-bg-color"), studio.textBg ?? "#000000");
+  setColorValue($("song-text-bg-color"), studio.textBg ?? DEFAULT_TEXT_BG_COLOR);
   $("color-settings-hint").innerText = THEME_COLOR_HINTS[studio.theme];
   $("song-bg-color-label").innerText = studio.theme === "spotlight" ? "צבע הבמה" : "צבע רקע";
   const warning = $("ai-background-warning");
@@ -281,7 +282,7 @@ export function setupSongTheme(): void {
   });
   $("btn-reset-colors").addEventListener("click", () => {
     studio.colors = defaultSongColors();
-    studio.textBg = null;
+    studio.textBg = DEFAULT_TEXT_BG_COLOR;
     studio.brightness = null;
     updateSongThemeUi();
     recordStudioChange();

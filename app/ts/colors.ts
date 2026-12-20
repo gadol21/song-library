@@ -10,6 +10,9 @@ export const DEFAULT_PERF_COLORS = {
   title_color: "#38bdf8",
 };
 
+/** Default text background color for new songs (keep in sync with DEFAULT_TEXT_BG_COLOR in src/theme.rs) */
+export const DEFAULT_TEXT_BG_COLOR = "#ffffff";
+
 /** The color if it is #rrggbb, else null */
 export function validHex(value: string | null | undefined): string | null {
   return /^#[0-9a-f]{6}$/i.test(value || "") ? (value as string) : null;

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_TEXT_BG_COLOR,
   backgroundIsStale,
   colorLuminance,
   defaultSongColors,
@@ -109,6 +110,8 @@ test("randomDarkColor varies across calls and defaultSongColors uses it for text
   assert.equal(colors.light_color, null);
   assert.ok(colors.text_color && validHex(colors.text_color));
   assert.ok(colorLuminance(colors.text_color!) < 0.25);
+  assert.equal(DEFAULT_TEXT_BG_COLOR, "#ffffff");
+  assert.equal(colorLuminance(DEFAULT_TEXT_BG_COLOR), 1);
   assert.equal(effectiveBrightness(colors, null), 150);
   assert.equal(songHighlightColor(null, colors.text_color!), "#D81B60");
 });

@@ -5,6 +5,9 @@ use serde_json::Value;
 use crate::py::Dict;
 use crate::song::Song;
 
+/// Default text background color for newly created songs (keep in sync with `DEFAULT_TEXT_BG_COLOR` in `app/ts/colors.ts`).
+pub const DEFAULT_TEXT_BG_COLOR: &str = "#ffffff";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub bg_color: String,

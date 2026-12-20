@@ -1,4 +1,4 @@
-import { DEFAULT_PERF_COLORS, defaultSongColors } from "./colors.ts";
+import { DEFAULT_PERF_COLORS, DEFAULT_TEXT_BG_COLOR, defaultSongColors } from "./colors.ts";
 import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
 import type { AudioMode, CustomSlide, Hida, LyricsDisplay, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
 
@@ -67,8 +67,8 @@ export const studio = {
   brightness: null as number | null,
   /** the song's own colors (#rrggbb); null = the default (new songs start with a randomized dark text color) */
   colors: defaultSongColors(),
-  /** color of a box behind the text (#rrggbb); null = transparent */
-  textBg: null as string | null,
+  /** color of a box behind the text (#rrggbb); null = transparent (new songs start with a white text background) */
+  textBg: DEFAULT_TEXT_BG_COLOR as string | null,
   /** the raw speech-to-text response of the last automatic timing, sent with the next save */
   transcript: null as unknown,
   /** true while the latest transcript came from automatic timing in this session and has not been reviewed yet */
