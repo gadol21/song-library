@@ -11,6 +11,7 @@ import { retimeVerseWithAi } from "./studio-ai.ts";
 import { updateTimingLock } from "./studio-audio.ts";
 import { openStudioDrawer } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
+import { renderDawPitchLane, updatePitchPlayhead } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { drawWaveform, setWaveformPlayheadRatio } from "./studio-waveform.ts";
@@ -124,6 +125,7 @@ function focusVerse(verse: Verse, seek: boolean): void {
   }
   renderWordStrip(true);
   updateLivePreview(audio.currentTime);
+  updatePitchPlayhead(audio.currentTime, false);
 }
 
 function moveVerseAndSave(verse: Verse, newStart: number): void {
@@ -378,6 +380,7 @@ export function updateTimelinePlayhead(curTime: number): void {
     $("timeline-playhead").style.left = pctStr;
   }
   setWaveformPlayheadRatio(pct / 100);
+  updatePitchPlayhead(curTime, false);
 
   const audio = $("studio-audio");
   const playingIdx = activeVerseIndex(studio.verses, curTime);
@@ -495,6 +498,7 @@ export function renderVersesList(): void {
   }
 
   renderWordStrip(true);
+  renderDawPitchLane();
   updateTimingLock();
   updateTimelinePlayhead(audio.currentTime || 0);
 }

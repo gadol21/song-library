@@ -1,6 +1,7 @@
 // Right-edge icon rail, dismissible slide-over drawer, and topbar overflow menu for the DAW Studio.
 
 import { $ } from "./dom.ts";
+import { hasPitchShift } from "./pitch.ts";
 import { app, studio } from "./state.ts";
 import { studioHasKaraoke, studioHasPlayableAudio, studioHasSinger } from "./studio-audio.ts";
 import { cutToSave } from "./studio-cut.ts";
@@ -113,7 +114,8 @@ export function updateStudioRailStatus(): void {
     verseCount: studio.verses.length,
     theme: studio.theme,
     hidotCount: studio.hidot.length,
-    pitchSemitones: studio.pitchSemitones,
+    pitchSemitones: 0,
+    hasPitchShift: hasPitchShift(studio.pitchSegments),
     hasPendingCut: !!cutToSave(),
   });
   applyDot($("rail-dot-audio"), status.audioDot);

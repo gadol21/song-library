@@ -4,7 +4,7 @@ import { clearStudioArtistSuggestions } from "./artist-picker.ts";
 import { DEFAULT_TEXT_BG_COLOR, defaultSongColors, validBrightness, validHex } from "./colors.ts";
 import { $ } from "./dom.ts";
 import { switchTab } from "./navigation.ts";
-import { clampPitchSemitones } from "./pitch.ts";
+import { defaultPitchSegments, hasPitchShift, pitchSegmentsFromSong, songPitchPayload } from "./pitch.ts";
 import { songLyricsDisplay } from "./scroll-lyrics.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
@@ -25,7 +25,7 @@ import {
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { openStudioDrawer, syncInitialStudioDrawer, updateStudioRailForVideoMode, updateStudioRailStatus } from "./studio-drawer.ts";
 import { ensureStudioBackgroundCached, rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
-import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, updatePitchUi } from "./studio-pitch.ts";
+import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, syncAppliedPitchProfile, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
 import { clearStudioReviewBanner, refreshStudioReviewBanner } from "./studio-review-banner.ts";
@@ -204,7 +204,7 @@ function songIsReadyToSave(title: string): boolean {
 
 /** The song as the studio sends it (what is left undefined is not sent) */
 function songToSave(title: string, artist: string, newDuration: number | null): SongSavePayload {
-  const pitchSemitones = clampPitchSemitones(studio.pitchSemitones);
+  const pitchFields = songPitchPayload(studio.pitchSegments);
   if (studio.videoSongMode && studio.song) {
     return {
       id: studio.song.id,
@@ -213,7 +213,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
       source: "video",
       duration: studio.song.duration,
       youtube_url: studio.song.youtube_url || undefined,
-      pitch_semitones: pitchSemitones || undefined,
+      ...pitchFields,
       verses: [],
       hidot: studio.hidot,
     };
@@ -239,7 +239,7 @@ function songToSave(title: string, artist: string, newDuration: number | null): 
     karaoke_from_singer: studio.karaokeDerived || undefined,
     singer_recorded: (studio.singerRecorded && !studio.recordingStale) || undefined,
     convert_from_video: studio.convertingVideoSong || undefined,
-    pitch_semitones: pitchSemitones || undefined,
+    ...pitchFields,
     duration: songDurationForSave(newDuration, $("studio-audio").duration, studio.verses, studio.song?.duration),
     verses: studio.verses,
     hidot: studio.hidot,
@@ -296,7 +296,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
   const sentBackgroundBase64 = sentBackground?.base64 ?? null;
   const sentBackgroundMime = sentBackground?.mimeType ?? "image/png";
   const removeBackground = !sentBackground && !!studio.song?.has_background;
-  const sentPitch = clampPitchSemitones(studio.pitchSemitones);
+  const sentHasPitch = hasPitchShift(studio.pitchSegments);
   cancelPendingPitchTimer();
   const sentHidaImages = new Map<string, File>();
   for (const [key, entry] of studio.pendingHidaImages.entries()) {
@@ -402,6 +402,9 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       studio.recordingTrimSeconds = null;
       studio.recordingTrimApplied = null;
       studio.verses = JSON.parse(JSON.stringify(saved.verses || []));
+      studio.pitchSegments = pitchSegmentsFromSong(saved);
+      studio.selectedPitchIndex = 0;
+      syncAppliedPitchProfile(studio.pitchSegments);
       studio.nextUntimedIndex = firstUntimedVerseIndex(studio.verses);
       studio.selectedWord = null;
       studio.expandedVerseId = null;
@@ -412,7 +415,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       updateLivePreview(0);
       resetStudioHistory();
     }
-    if (trimSeconds !== null || restoreFull || cut || (sentKaraokeFile && sentPitch !== 0 && saved.has_audio)) {
+    if (trimSeconds !== null || restoreFull || cut || (sentKaraokeFile && sentHasPitch && saved.has_audio)) {
       // The server modified the stored audio (cut, trim, restore, or pitch-shifted a newly uploaded karaoke track)
       const track: "karaoke" | "singer" = cut && cutTarget === "singer" ? "singer" : "karaoke";
       const endpoint = track === "singer" ? "singer" : "audio";
@@ -531,7 +534,9 @@ export function loadSongIntoStudio(song: Song, options?: { returnTab?: TabId; si
   studio.song = song;
   updateStudioDeleteUi();
   studio.videoSongMode = isVideoSong(song);
-  studio.pitchSemitones = clampPitchSemitones(song.pitch_semitones);
+  studio.pitchSegments = pitchSegmentsFromSong(song);
+  studio.selectedPitchIndex = 0;
+  syncAppliedPitchProfile(studio.pitchSegments);
   studio.hidot = JSON.parse(JSON.stringify(song.hidot || []));
   $("song-title").value = song.title || "";
   $("song-artist").value = song.artist || "";
@@ -610,7 +615,8 @@ export function resetStudio(): void {
   updateStudioReturnUi();
   studio.convertingVideoSong = false;
   studio.videoSongMode = false;
-  studio.pitchSemitones = 0;
+  studio.pitchSegments = defaultPitchSegments(0);
+  studio.selectedPitchIndex = 0;
   studio.hidot = [];
   clearPendingHidaImages();
   updateVideoSongStudioMode();

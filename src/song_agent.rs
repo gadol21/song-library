@@ -3374,8 +3374,8 @@ fn save_working_song(
     let existed_before = existing_before.is_some();
     let old_pitch = existing_before
         .as_ref()
-        .map(Song::pitch_semitones)
-        .unwrap_or(0);
+        .map(Song::pitch_profile)
+        .unwrap_or_else(|| crate::pitch::uniform_profile(0));
     let mut song = existing_before.unwrap_or_default();
 
     song.title = Some(run.title.clone());

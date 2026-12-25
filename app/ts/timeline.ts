@@ -323,6 +323,7 @@ export interface RailStatusFacts {
   theme: string;
   hidotCount: number;
   pitchSemitones: number;
+  hasPitchShift?: boolean;
   hasPendingCut: boolean;
 }
 
@@ -350,6 +351,6 @@ export function computeRailStatus(facts: RailStatusFacts): RailStatus {
     lyricsDot: facts.verseCount > 0 ? "ok" : "none",
     themeDot: facts.theme !== "blank" ? "accent" : "none",
     hidotBadge: facts.hidotCount > 0 ? String(facts.hidotCount) : "",
-    toolsDot: facts.pitchSemitones !== 0 || facts.hasPendingCut ? "accent" : "none",
+    toolsDot: facts.hasPitchShift || facts.pitchSemitones !== 0 || facts.hasPendingCut ? "accent" : "none",
   };
 }

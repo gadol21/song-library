@@ -680,9 +680,12 @@ fn update_bpm(song_id: &str, bpm: Option<f64>, overwrite: bool) -> std::io::Resu
     Ok(true)
 }
 
-/// Persist the song's karaoke pitch shift in semitones (`0` removes the field), bump `updated_at` so players bust
-/// cached audio/video URLs, and return the refreshed song.
-pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Option<Song>> {
+/// Persist the song's karaoke pitch profile (uniform or multi-part), bump `updated_at` so players bust cached
+/// audio/video URLs, and return the refreshed song.
+pub fn set_pitch_profile(
+    song_id: &str,
+    profile: &[crate::pitch::PitchPoint],
+) -> std::io::Result<Option<Song>> {
     let json_file = paths().songs.join(song_id).join("song.json");
     {
         let _guard = song_file_lock();
@@ -690,12 +693,16 @@ pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Opt
         let Ok(mut data) = read_song(&json_file) else {
             return Ok(None);
         };
-        let clamped = crate::pitch::clamp_semitones(semitones);
-        data.pitch_semitones = (clamped != 0).then_some(clamped);
+        data.set_pitch_profile(profile);
         data.updated_at = Some(py::time_now());
         write_text(&json_file, &py::json_pretty(&data.to_value()))?;
     }
     Ok(get_song(song_id))
+}
+
+/// Persist a uniform karaoke pitch shift in semitones (`0` removes the field), bump `updated_at`, and return the song.
+pub fn set_pitch_semitones(song_id: &str, semitones: i32) -> std::io::Result<Option<Song>> {
+    set_pitch_profile(song_id, &crate::pitch::uniform_profile(semitones))
 }
 
 /// Clear temporary AI review metadata once the user approves the song, returning the refreshed song.
@@ -810,9 +817,8 @@ pub fn save_song(
         }
     }
 
-    // Normalize pitch_semitones (0 = absent so song.json stays clean for unshifted songs)
-    let clamped_pitch = song.pitch_semitones();
-    song.pitch_semitones = (clamped_pitch != 0).then_some(clamped_pitch);
+    // Normalize pitch_semitones / pitch_segments into canonical storage form
+    song.normalize_pitch();
 
     // An imported karaoke video turned into a regular song: the video and its mark go
     if song.convert_from_video.take().unwrap_or(false) {
@@ -907,7 +913,7 @@ pub enum SidecarUpdate<T> {
 
 /// Post-save sidecar, pitch-sync, and BPM options shared by Studio saves (`server.rs`) and AI agent saves (`song_agent.rs`).
 pub struct FinalizeSavedSong<'a> {
-    pub old_pitch: i32,
+    pub old_pitch: Vec<crate::pitch::PitchPoint>,
     pub audio_written: bool,
     pub background: SidecarUpdate<&'a [u8]>,
     pub transcript: SidecarUpdate<&'a Value>,
@@ -920,9 +926,10 @@ pub struct FinalizeSavedSong<'a> {
 /// 3. Refreshes `has_audio`, `has_background`, and `has_transcript` from disk.
 /// 4. Enqueues background BPM detection if the song has audio and no tempo yet.
 pub fn finalize_saved_song(saved: &mut Song, opts: FinalizeSavedSong<'_>) -> std::io::Result<()> {
-    let new_pitch = saved.pitch_semitones();
-    let needs_pitch_sync = if new_pitch == 0 {
-        opts.old_pitch != 0
+    let new_pitch = saved.pitch_profile();
+    let has_shift = crate::pitch::has_shift(&new_pitch);
+    let needs_pitch_sync = if !has_shift {
+        crate::pitch::has_shift(&opts.old_pitch)
             || saved.pitched_audio_path.is_some()
             || saved.pitched_video_path.is_some()
     } else {
@@ -932,7 +939,8 @@ pub fn finalize_saved_song(saved: &mut Song, opts: FinalizeSavedSong<'_>) -> std
             || (!saved.is_video() && saved.has_audio() && saved.pitched_audio_path.is_none())
     };
     if needs_pitch_sync {
-        crate::pitch::sync_song_media(&saved.id, new_pitch).map_err(std::io::Error::other)?;
+        crate::pitch::sync_song_media_profile(&saved.id, &new_pitch)
+            .map_err(std::io::Error::other)?;
         if let Some(refreshed) = get_song(&saved.id) {
             *saved = refreshed;
         }

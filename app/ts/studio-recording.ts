@@ -1,6 +1,7 @@
 import { $, icon, setIcon } from "./dom.ts";
 import { formatClock, formatTime, textDirection } from "./format.ts";
 import { NO_HTML, html, setHtml } from "./html.ts";
+import { hasPitchShift } from "./pitch.ts";
 import {
   COUNT_IN_SECONDS,
   MIN_SLICE_SECONDS,
@@ -245,7 +246,7 @@ export function isRecording(): boolean {
 function desiredPreviewKaraokeSrc(): string {
   if (studio.karaokeFile) return $("studio-audio").src;
   if (studio.song && studio.song.has_audio) {
-    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && studio.pitchSemitones === 0 ? "audio-full" : "audio";
+    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && !hasPitchShift(studio.pitchSegments) ? "audio-full" : "audio";
     return `/api/songs/${encodeURIComponent(studio.song.id)}/${which}?v=${Math.floor(studio.song.updated_at || 0)}`;
   }
   return $("studio-audio").src;
@@ -451,7 +452,7 @@ async function karaokeBytes(): Promise<ArrayBuffer> {
   if (studio.karaokeFile) {
     // During video conversion with a live pitch preview, #studio-audio holds the pitch-shifted blob URL
     const currentSrc = $("studio-audio").src;
-    if (studio.pitchSemitones !== 0 && currentSrc) {
+    if (hasPitchShift(studio.pitchSegments) && currentSrc) {
       const res = await fetch(currentSrc, { cache: "no-store" });
       if (res.ok) return await res.arrayBuffer();
     }
@@ -459,7 +460,7 @@ async function karaokeBytes(): Promise<ArrayBuffer> {
   }
   if (studio.song && studio.song.has_audio) {
     // A saved song whose start was cut has its verse times on the cut audio; a pitched song uses /audio (which serves the shifted copy)
-    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && studio.pitchSemitones === 0 ? "audio-full" : "audio";
+    const which = studio.song.has_full_audio && !studio.song.audio_trim_start && !hasPitchShift(studio.pitchSegments) ? "audio-full" : "audio";
     const res = await fetch(`/api/songs/${encodeURIComponent(studio.song.id)}/${which}?v=${Math.floor(studio.song.updated_at || 0)}`, {
       cache: "no-store",
     });

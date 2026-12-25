@@ -273,8 +273,8 @@ async fn save_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         let existed_before = existing_before.is_some();
         let old_pitch = existing_before
             .as_ref()
-            .map(Song::pitch_semitones)
-            .unwrap_or(0);
+            .map(Song::pitch_profile)
+            .unwrap_or_else(|| pitch::uniform_profile(0));
         let singer_replaced = if transcript.is_none() && !song.id.is_empty() {
             if let Some(new_hash) = &uploaded_singer_hash {
                 let old_hash = existing_before
@@ -534,6 +534,7 @@ fn plan_audio(
                     for verse in song.verses.iter_mut() {
                         verse.shift_times(request.cut_from, length);
                     }
+                    song.shift_pitch_times(request.cut_from, length);
                     cut_from = request.cut_from;
                     singer_cut = true;
                 }
@@ -546,6 +547,7 @@ fn plan_audio(
                     for verse in song.verses.iter_mut() {
                         verse.shift_times(request.cut_from, length);
                     }
+                    song.shift_pitch_times(request.cut_from, length);
                     start += request.cut_from;
                     cut_from = request.cut_from;
                     if uploaded || existing_full.is_none() {
@@ -589,6 +591,7 @@ fn plan_audio(
                 Some((mp3, length)) => {
                     *audio = Some((mp3, ".mp3".to_string()));
                     song.duration = Some(py::round_to(length, 1));
+                    song.shift_pitch_times(0.0, length);
                     if uploaded || existing_full.is_none() {
                         full = FullAudio::Store(source);
                     }
@@ -755,37 +758,92 @@ async fn song_full_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> Ap
     song_recording(&id, |s| &s.full_audio_path, "audio/mpeg", false, &headers).await
 }
 
-/// Sets the karaoke key shift (`pitch_semitones` in -6..=6, or null/0 for original pitch) for a saved song (works
+/// Validates and normalizes a `pitch_segments` JSON array (`[{start_time, semitones}, ...]`).
+fn parse_pitch_segments_value(value: &Value) -> ApiResult<Vec<pitch::PitchPoint>> {
+    let Some(items) = value.as_array() else {
+        return Err(bad_request("רשימת מקטעי הטון אינה תקינה"));
+    };
+    if items.is_empty() {
+        return Ok(pitch::uniform_profile(0));
+    }
+    if items.len() > pitch::MAX_SEGMENTS {
+        return Err(bad_request(format!(
+            "ניתן להגדיר עד {} מקטעי טון בשיר",
+            pitch::MAX_SEGMENTS
+        )));
+    }
+    let mut points = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err(bad_request("מקטע טון חייב להיות אובייקט"));
+        };
+        let Some(start_time) = obj
+            .get("start_time")
+            .and_then(Value::as_f64)
+            .filter(|t| t.is_finite() && *t >= 0.0)
+        else {
+            return Err(bad_request(
+                "זמן התחלה של מקטע טון חייב להיות מספר לא שלילי",
+            ));
+        };
+        let Some(semitones) = obj
+            .get("semitones")
+            .and_then(Value::as_i64)
+            .filter(|n| *n >= pitch::MIN_SEMITONES as i64 && *n <= pitch::MAX_SEMITONES as i64)
+            .map(|n| n as i32)
+        else {
+            return Err(bad_request(format!(
+                "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
+                pitch::MIN_SEMITONES,
+                pitch::MAX_SEMITONES
+            )));
+        };
+        points.push(pitch::PitchPoint {
+            start_time,
+            semitones,
+        });
+    }
+    Ok(pitch::normalize_profile(&points, 0))
+}
+
+/// Sets the karaoke key shift (`pitch_segments` list or uniform `pitch_semitones` in -6..=6) for a saved song (works
 /// for two-versions karaoke, vocal-removed singer-only karaoke, and imported karaoke videos).
 async fn set_song_pitch(
     UrlPath(id): UrlPath<String>,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
     let body = parse_body(&body)?;
-    let semitones = match body.get("pitch_semitones") {
-        Some(Value::Null) => 0,
-        Some(v) => match v
-            .as_i64()
-            .filter(|n| *n >= pitch::MIN_SEMITONES as i64 && *n <= pitch::MAX_SEMITONES as i64)
-        {
-            Some(n) => n as i32,
+    let profile = match body.get("pitch_segments") {
+        Some(v) if !v.is_null() => parse_pitch_segments_value(v)?,
+        _ => match body.get("pitch_semitones") {
+            Some(Value::Null) => pitch::uniform_profile(0),
+            Some(v) => match v
+                .as_i64()
+                .filter(|n| *n >= pitch::MIN_SEMITONES as i64 && *n <= pitch::MAX_SEMITONES as i64)
+            {
+                Some(n) => pitch::uniform_profile(n as i32),
+                None => {
+                    return Err(bad_request(format!(
+                        "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
+                        pitch::MIN_SEMITONES,
+                        pitch::MAX_SEMITONES
+                    )))
+                }
+            },
             None => {
-                return Err(bad_request(format!(
-                    "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
-                    pitch::MIN_SEMITONES,
-                    pitch::MAX_SEMITONES
-                )))
+                return Err(unprocessable(
+                    "Field required: pitch_semitones or pitch_segments",
+                ))
             }
         },
-        None => return Err(unprocessable("Field required: pitch_semitones")),
     };
     let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
     if !song.has_audio() && !song.is_video() {
         return Err(bad_request("לשיר אין גרסת קריוקי שניתן לשנות לה טון"));
     }
     let updated = tokio::task::spawn_blocking(move || -> Result<Option<Song>, String> {
-        pitch::sync_song_media(&id, semitones)?;
-        storage::set_pitch_semitones(&id, semitones).map_err(|e| e.to_string())
+        pitch::sync_song_media_profile(&id, &profile)?;
+        storage::set_pitch_profile(&id, &profile).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| internal(e.to_string()))?
@@ -803,19 +861,27 @@ async fn audio_pitch_shift(multipart: Multipart) -> ApiResult<Response> {
     let Some((bytes, ext)) = form.audio("audio") else {
         return Err(bad_request("לא נשלח קובץ שמע"));
     };
-    let semitones = form
-        .text("semitones")
-        .trim()
-        .parse::<i32>()
-        .ok()
-        .filter(|n| (pitch::MIN_SEMITONES..=pitch::MAX_SEMITONES).contains(n))
-        .ok_or_else(|| {
-            bad_request(format!(
-                "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
-                pitch::MIN_SEMITONES,
-                pitch::MAX_SEMITONES
-            ))
-        })?;
+    let segs_text = form.text("pitch_segments").trim().to_string();
+    let profile = if !segs_text.is_empty() {
+        let parsed: Value = serde_json::from_str(&segs_text)
+            .map_err(|_| bad_request("רשימת מקטעי הטון אינה תקינה"))?;
+        parse_pitch_segments_value(&parsed)?
+    } else {
+        let semitones = form
+            .text("semitones")
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|n| (pitch::MIN_SEMITONES..=pitch::MAX_SEMITONES).contains(n))
+            .ok_or_else(|| {
+                bad_request(format!(
+                    "שינוי הטון צריך להיות מספר שלם בין {} ל-{}",
+                    pitch::MIN_SEMITONES,
+                    pitch::MAX_SEMITONES
+                ))
+            })?;
+        pitch::uniform_profile(semitones)
+    };
     let mp3 = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, String> {
         let work = tempfile::Builder::new()
             .prefix("singalong-pitch-")
@@ -823,7 +889,7 @@ async fn audio_pitch_shift(multipart: Multipart) -> ApiResult<Response> {
             .map_err(|e| e.to_string())?;
         let path = work.path().join(format!("audio{}", ext));
         std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
-        pitch::shift_audio_to_mp3(&path, semitones, 192)
+        pitch::shift_audio_profile_to_mp3(&path, &profile, 192)
     })
     .await
     .map_err(|e| internal(e.to_string()))?

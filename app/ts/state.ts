@@ -1,6 +1,19 @@
 import { DEFAULT_PERF_COLORS, DEFAULT_TEXT_BG_COLOR, defaultSongColors } from "./colors.ts";
 import type { ForcedAlignmentQuality, TimingSource, TimingVersions } from "./timing-results.ts";
-import type { AudioMode, CustomSlide, Hida, LyricsDisplay, LyricsAudit, Performance, Song, SongTheme, UiSettings, Verse, WordRef } from "./types.ts";
+import type {
+  AudioMode,
+  CustomSlide,
+  Hida,
+  LyricsDisplay,
+  LyricsAudit,
+  Performance,
+  PitchSegment,
+  Song,
+  SongTheme,
+  UiSettings,
+  Verse,
+  WordRef,
+} from "./types.ts";
 
 // What the page keeps while it runs. State that only one module needs lives in that module; what several need is here.
 
@@ -49,8 +62,10 @@ export const studio = {
   timingNeeded: true,
   /** the cut asked for by hand: the song will start at `from` and end at `to` (null: its end), applied when it is saved */
   cut: { from: 0, to: null } as { from: number; to: number | null },
-  /** karaoke key transposition in semitones (-6..=6), 0 = original pitch */
-  pitchSemitones: 0,
+  /** karaoke pitch profile sections (always >= 1 entry starting at 0; single entry = whole-song uniform pitch) */
+  pitchSegments: [{ start_time: 0, semitones: 0 }] as PitchSegment[],
+  /** currently focused pitch section index in the studio UI */
+  selectedPitchIndex: 0,
   /** where the song would be cut after the last recording (it stopped much earlier than the song); null: nothing to offer */
   recordingTrimSeconds: null as number | null,
   /** trim length already applied on the server in this session (null when full audio is stored) */
