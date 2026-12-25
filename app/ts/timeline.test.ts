@@ -213,15 +213,12 @@ test("computeRailStatus reflects readiness dots and badges accurately", () => {
     verseCount: 4,
     theme: "aurora",
     hidotCount: 2,
-    pitchSemitones: -2,
-    hasPendingCut: false,
   });
   assert.deepEqual(ready, {
     audioDot: "ok",
     lyricsDot: "ok",
     themeDot: "accent",
     hidotBadge: "2",
-    toolsDot: "accent",
   });
 
   const needsDerive = computeRailStatus({
@@ -233,29 +230,11 @@ test("computeRailStatus reflects readiness dots and badges accurately", () => {
     verseCount: 0,
     theme: "blank",
     hidotCount: 0,
-    pitchSemitones: 0,
-    hasPendingCut: false,
   });
   assert.deepEqual(needsDerive, {
     audioDot: "warn",
     lyricsDot: "none",
     themeDot: "none",
     hidotBadge: "",
-    toolsDot: "none",
   });
-
-  const multiPartPitch = computeRailStatus({
-    hasKaraoke: true,
-    hasSinger: true,
-    audioMode: "two_versions",
-    karaokeStale: false,
-    recordingStale: false,
-    verseCount: 2,
-    theme: "blank",
-    hidotCount: 0,
-    pitchSemitones: 0,
-    hasPitchShift: true,
-    hasPendingCut: false,
-  });
-  assert.equal(multiPartPitch.toolsDot, "accent");
 });

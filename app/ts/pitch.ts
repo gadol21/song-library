@@ -1,6 +1,7 @@
 // Pure pitch-shift (karaoke key transposition) logic shared across the studio, DAW timeline, and library UI.
 // Supports both uniform whole-song transposition and piecewise multi-part pitch sections.
 
+import { type AudioCut, MIN_KEPT_SECONDS, cutProblem, effectiveCut } from "./audio-cut.ts";
 import type { PitchSegment, Song } from "./types.ts";
 
 export type { PitchSegment };
@@ -472,4 +473,201 @@ export function pitchBadgeMeta(song: Pick<Song, "pitch_semitones" | "pitch_segme
     title: `טון משתנה לפי חלקי השיר (${canon.length} חלקים):\n${lines.join("\n")}`,
     isVariable: true,
   };
+}
+
+/**
+ * Returns `"start"` if clip `0` is currently marked for staged removal, `"end"` if the last clip is marked for
+ * staged removal, or `null` when clip `index` is kept.
+ */
+export function edgeClipDeletedKind(segments: readonly PitchSegment[], index: number, cut: AudioCut, duration: number): "start" | "end" | null {
+  if (segments.length < 2 || !(duration > 0)) return null;
+  const eff = effectiveCut(cut, duration);
+  if (!eff) return null;
+  if (index === 0 && eff.from > 0 && Math.abs(eff.from - segments[1]!.start_time) < 0.1) {
+    return "start";
+  }
+  if (index === segments.length - 1 && eff.to !== null && Math.abs(eff.to - segments[segments.length - 1]!.start_time) < 0.1) {
+    return "end";
+  }
+  return null;
+}
+
+/**
+ * Marks or restores the first or last clip as staged for trimming (`AudioCut`), enforcing `MIN_KEPT_SECONDS`.
+ * Middle clips cannot be deleted (returns an explanatory Hebrew error).
+ */
+export function toggleEdgeClipDeleted(
+  segments: readonly PitchSegment[],
+  index: number,
+  cut: AudioCut,
+  duration: number,
+): { cut: AudioCut; deleted: boolean } | { error: string } {
+  const norm = normalizePitchSegments(segments, 0, false);
+  if (norm.length < 2) {
+    return { error: "פצל קודם את השיר כדי להסיר חלק התחלתי או סופי" };
+  }
+  if (index !== 0 && index !== norm.length - 1) {
+    return { error: "ניתן להסיר רק את החלק הראשון או האחרון של השיר" };
+  }
+  const current = edgeClipDeletedKind(norm, index, cut, duration);
+  if (current === "start") {
+    return { cut: { from: 0, to: cut.to }, deleted: false };
+  }
+  if (current === "end") {
+    return { cut: { from: cut.from, to: null }, deleted: false };
+  }
+  const candidate: AudioCut = index === 0 ? { from: norm[1]!.start_time, to: cut.to } : { from: cut.from, to: norm[norm.length - 1]!.start_time };
+  const problem = cutProblem(candidate, duration);
+  if (problem) return { error: problem };
+  return { cut: candidate, deleted: true };
+}
+
+/** Checks whether `time` is a valid split point inside the non-deleted portion of the song. */
+export function canSplitClipAt(segments: readonly PitchSegment[], time: number, cut: AudioCut, duration: number): boolean {
+  if (!canSplitPitchAt(segments, time, duration)) return false;
+  const eff = effectiveCut(cut, duration);
+  if (!eff) return true;
+  if (eff.from > 0 && time <= eff.from + MIN_PITCH_SEGMENT_SECONDS - 1e-6) return false;
+  if (eff.to !== null && time >= eff.to - MIN_PITCH_SEGMENT_SECONDS + 1e-6) return false;
+  return true;
+}
+
+/**
+ * Splits `segments` at `preferredTime` if inside a non-deleted region, else falls back to splitting the selected
+ * (or longest) non-deleted clip at its midpoint.
+ */
+export function splitClipSegments(
+  segments: readonly PitchSegment[],
+  preferredTime: number,
+  cut: AudioCut,
+  duration: number,
+  selectedIndex = 0,
+): { segments: PitchSegment[]; newIndex: number; splitTime: number; usedFallback: boolean } | { error: string } {
+  const norm = normalizePitchSegments(segments, 0, false);
+  if (norm.length >= MAX_PITCH_SEGMENTS) {
+    return { error: `ניתן להגדיר עד ${MAX_PITCH_SEGMENTS} חלקים בשיר` };
+  }
+  if (!Number.isFinite(duration) || duration < MIN_PITCH_SEGMENT_SECONDS * 2) {
+    return { error: "השיר קצר מדי לפיצול" };
+  }
+
+  const preferred = round2(preferredTime);
+  if (canSplitClipAt(norm, preferred, cut, duration)) {
+    const hostIdx = activePitchSegmentIndex(norm, preferred);
+    const inherited = norm[hostIdx]!.semitones;
+    const next = norm.map((s) => ({ ...s }));
+    next.splice(hostIdx + 1, 0, { start_time: preferred, semitones: inherited });
+    return { segments: next, newIndex: hostIdx + 1, splitTime: preferred, usedFallback: false };
+  }
+
+  // Fallback: split selected (or longest) non-deleted clip at its midpoint
+  const tryOrder: number[] = [];
+  if (selectedIndex >= 0 && selectedIndex < norm.length) tryOrder.push(selectedIndex);
+  const byLength = norm
+    .map((_, i) => {
+      const b = pitchSegmentBounds(norm, i, duration);
+      return { i, len: b.end - b.start };
+    })
+    .sort((a, b) => b.len - a.len)
+    .map((x) => x.i);
+  for (const i of byLength) {
+    if (!tryOrder.includes(i)) tryOrder.push(i);
+  }
+
+  for (const i of tryOrder) {
+    if (edgeClipDeletedKind(norm, i, cut, duration) !== null) continue;
+    const { start, end } = pitchSegmentBounds(norm, i, duration);
+    if (end - start >= MIN_PITCH_SEGMENT_SECONDS * 2) {
+      const mid = round2((start + end) / 2);
+      if (canSplitClipAt(norm, mid, cut, duration)) {
+        const next = norm.map((s) => ({ ...s }));
+        next.splice(i + 1, 0, { start_time: mid, semitones: norm[i]!.semitones });
+        return { segments: next, newIndex: i + 1, splitTime: mid, usedFallback: true };
+      }
+    }
+  }
+
+  return { error: "אין מקום פנוי לפיצול נוסף בחלקים הפעילים" };
+}
+
+/**
+ * Moves divider `index`, keeping any staged start/end trim edge attached to that divider and respecting
+ * `MIN_KEPT_SECONDS` whenever the divider borders a deleted first or last clip.
+ */
+export function movePitchBoundaryWithCut(
+  segments: readonly PitchSegment[],
+  index: number,
+  rawTime: number,
+  cut: AudioCut,
+  duration: number,
+  snapTargets?: readonly PitchSnapTarget[],
+): { segments: PitchSegment[]; cut: AudioCut; time: number; snappedLabel: string | null } {
+  const norm = normalizePitchSegments(segments, 0, false);
+  if (index <= 0 || index >= norm.length) {
+    return { segments: norm, cut: { ...cut }, time: norm[index]?.start_time ?? 0, snappedLabel: null };
+  }
+  const startDeleted = edgeClipDeletedKind(norm, 0, cut, duration) === "start";
+  const endDeleted = edgeClipDeletedKind(norm, norm.length - 1, cut, duration) === "end";
+  const movesStartCut = startDeleted && index === 1;
+  const movesEndCut = endDeleted && index === norm.length - 1;
+
+  let effectiveRaw = Number.isFinite(rawTime) ? rawTime : norm[index]!.start_time;
+  const keepEnd = cut.to ?? duration;
+  const keepStart = cut.from;
+
+  if (movesStartCut) {
+    const maxAllowed = round2(Math.max(norm[0]!.start_time + MIN_PITCH_SEGMENT_SECONDS, keepEnd - MIN_KEPT_SECONDS));
+    effectiveRaw = Math.min(effectiveRaw, maxAllowed);
+  }
+  if (movesEndCut) {
+    const minAllowed = round2(Math.min(duration - MIN_PITCH_SEGMENT_SECONDS, keepStart + MIN_KEPT_SECONDS));
+    effectiveRaw = Math.max(effectiveRaw, minAllowed);
+  }
+
+  // Filter snap targets so snapping never violates MIN_KEPT_SECONDS on a trim boundary
+  const safeTargets =
+    snapTargets && (movesStartCut || movesEndCut)
+      ? snapTargets.filter((t) => {
+          if (movesStartCut && keepEnd - t.time < MIN_KEPT_SECONDS - 1e-6) return false;
+          if (movesEndCut && t.time - keepStart < MIN_KEPT_SECONDS - 1e-6) return false;
+          return true;
+        })
+      : snapTargets;
+
+  const moved = movePitchBoundary(norm, index, effectiveRaw, duration, safeTargets);
+  const nextCut: AudioCut = { ...cut };
+  if (movesStartCut) nextCut.from = moved.time;
+  if (movesEndCut) nextCut.to = moved.time;
+  return { segments: moved.segments, cut: nextCut, time: moved.time, snappedLabel: moved.snappedLabel };
+}
+
+/**
+ * Merges clip `index` with its neighbor (un-splitting without deleting audio) and cleanly clears any staged trim
+ * that was anchored to the removed boundary.
+ */
+export function removePitchSegmentWithCut(
+  segments: readonly PitchSegment[],
+  index: number,
+  cut: AudioCut,
+  duration: number,
+): { segments: PitchSegment[]; selectedIndex: number; cut: AudioCut } {
+  const norm = normalizePitchSegments(segments, 0, false);
+  const startDeleted = edgeClipDeletedKind(norm, 0, cut, duration) === "start";
+  const endDeleted = edgeClipDeletedKind(norm, norm.length - 1, cut, duration) === "end";
+  const nextCut: AudioCut = { ...cut };
+
+  if (norm.length <= 2) {
+    // Merging down to 1 clip removes all boundaries, so no staged trim can remain
+    nextCut.from = 0;
+    nextCut.to = null;
+  } else {
+    if (startDeleted && (index === 0 || index === 1)) {
+      nextCut.from = 0;
+    }
+    if (endDeleted && index === norm.length - 1) {
+      nextCut.to = null;
+    }
+  }
+  const merged = removePitchSegment(norm, index);
+  return { ...merged, cut: nextCut };
 }

@@ -1,4 +1,5 @@
 import { errorDetail, sendJson } from "./api.ts";
+import { NO_CUT } from "./audio-cut.ts";
 import { $, icon } from "./dom.ts";
 import { formatTime } from "./format.ts";
 import { NO_HTML, SafeHtml, html, setHtml } from "./html.ts";
@@ -10,28 +11,30 @@ import {
   type PitchSegment,
   type PitchSnapTarget,
   activePitchSegmentIndex,
-  canSplitPitchAt,
+  canSplitClipAt,
   canonicalPitchSegments,
   clampPitchSemitones,
   defaultPitchSegments,
+  edgeClipDeletedKind,
   formatPitchClock,
   formatPitchLabel,
   formatPitchShort,
   hasPitchShift,
   isolatePitchRange,
-  movePitchBoundary,
+  movePitchBoundaryWithCut,
   normalizePitchSegments,
   parsePitchTimeInput,
   pitchProfileEquals,
   pitchSegmentBounds,
-  removePitchSegment,
+  removePitchSegmentWithCut,
   setPitchSegmentSemitones,
-  splitPitchSegments,
+  splitClipSegments,
   stepPitchSemitones,
+  toggleEdgeClipDeleted,
 } from "./pitch.ts";
 import { app, studio } from "./state.ts";
 import { loadStudioAudioFromUrl, studioHasKaraoke, studioHasPlayableAudio, studioPlaysSinger } from "./studio-audio.ts";
-import { activeStudioDrawer, openStudioDrawer, updateStudioRailStatus } from "./studio-drawer.ts";
+import { applyStagedCut, isPendingRecordingCut, setCutChangedListener, updateCutUi } from "./studio-cut.ts";
 import { recordStudioChange } from "./studio-history.ts";
 import { flushSongSave, setSongSaveStatus } from "./studio-song.ts";
 import { computeVerseBlocks, effectiveTimelineDuration, pixelToTime, timeToPercent } from "./timeline.ts";
@@ -39,10 +42,11 @@ import { showToast } from "./toast.ts";
 import type { Song } from "./types.ts";
 import { activeVerseIndex, isVerseTimed } from "./verses.ts";
 
-// Karaoke key transposition (pitch shift in semitones, -6..+6) in the Studio — whole song or piecewise per section.
+// Unified Audio Clips (Pitch + Staged Edge Trim) in the Studio — directly on the DAW timeline and in a
+// proportional clip track for imported karaoke videos. Clicking any clip opens an anchored top-layer popover.
 // Works uniformly for all three karaoke types:
 // 1. Two-versions mode (uploaded / YouTube karaoke file)
-// 2. Singer-only mode (karaoke derived by vocal removal)
+// 2. Singer-only mode (karaoke derived by vocal removal; edge trimming also works before vocal removal)
 // 3. Imported karaoke video (MP4 remuxed with piecewise pitch-shifted AAC audio, lossless video copy)
 
 const PITCH_DEBOUNCE_MS = 400;
@@ -54,14 +58,16 @@ let pitchRequestSeq = 0;
 let activePitchPromise: Promise<void> = Promise.resolve();
 let lastAppliedProfile: PitchSegment[] = defaultPitchSegments(0);
 
+// Top-layer clip popover state
+let popoverOpen = false;
+let popoverVideoMode = false;
+
 // Playhead sync caches (avoid DOM writes at 60fps when nothing changed)
-let lastRegularPlayheadPct = "";
 let lastVideoPlayheadPct = "";
 let lastRegularPlayingIdx = -1;
 let lastVideoPlayingIdx = -1;
 let lastRegularSplitLabel = "";
 let lastVideoSplitLabel = "";
-let lastIsolateVerseKey = "";
 let isDraggingBoundary = false;
 
 function clearPitchTimer(): void {
@@ -76,20 +82,36 @@ export function syncAppliedPitchProfile(segments: readonly PitchSegment[]): void
   lastAppliedProfile = canonicalPitchSegments(segments);
 }
 
+/** Closes the anchored Audio Clip popover if it is currently open. */
+export function closeClipPopover(): void {
+  const pop = $("clip-popover");
+  popoverOpen = false;
+  pop.classList.remove("is-open", "is-below");
+  if ("hidePopover" in pop && typeof pop.hidePopover === "function") {
+    try {
+      if (pop.matches(":popover-open")) {
+        pop.hidePopover();
+      }
+    } catch {
+      // Ignore if already closed
+    }
+  }
+  syncBlockSelectionAria();
+}
+
 /** Cancels any pending pitch work (called when loading another song or resetting the studio). */
 export function resetPitchState(): void {
   clearPitchTimer();
+  closeClipPopover();
   pitchRequestSeq++;
   pitchBusy = false;
   pitchError = "";
   lastAppliedProfile = defaultPitchSegments(0);
-  lastRegularPlayheadPct = "";
   lastVideoPlayheadPct = "";
   lastRegularPlayingIdx = -1;
   lastVideoPlayingIdx = -1;
   lastRegularSplitLabel = "";
   lastVideoSplitLabel = "";
-  lastIsolateVerseKey = "";
 }
 
 /** Cancels only a pending debounce timer (used when an explicit save is about to persist `studio.pitchSegments`). */
@@ -135,6 +157,21 @@ function pitchToneClass(semitones: number): string {
   if (n > 0) return "is-up";
   if (n < 0) return "is-down";
   return "is-neutral";
+}
+
+function pitchAdjustCapability(videoMode: boolean): { canAdjust: boolean; blockedReason: string } {
+  if (videoMode) {
+    const ok = studio.videoSongMode && !!studio.song?.id && !!studio.song.has_video;
+    return { canAdjust: ok, blockedReason: "" };
+  }
+  const hasKaraoke = studioHasKaraoke() && !studio.karaokeStale;
+  const waitingForVocalRemoval = studioPlaysSinger() || (studio.audioMode === "singer_only" && !hasKaraoke);
+  const blockedReason = studio.deriveBusy
+    ? "הסרת השירה עדיין רצה..."
+    : waitingForVocalRemoval
+      ? 'לחץ קודם "הסר שירה" במגירת השמע כדי לשנות את טון הקריוקי'
+      : "";
+  return { canAdjust: hasKaraoke && !studio.deriveBusy, blockedReason };
 }
 
 function verseSnapTargets(duration: number): PitchSnapTarget[] {
@@ -190,11 +227,373 @@ function reloadMediaPreservingPosition(media: HTMLMediaElement, src: string, kin
   }
 }
 
-function renderMiniTrack(blocksEl: HTMLElement, playheadEl: HTMLElement, videoMode: boolean, canAdjust: boolean, duration: number): void {
+function syncBlockSelectionAria(): void {
+  const lane = $("timeline-pitch-lane");
+  lane.querySelectorAll<HTMLElement>("[data-daw-pitch-idx]").forEach((el) => {
+    const idx = Number(el.dataset.dawPitchIdx);
+    const active = popoverOpen && !popoverVideoMode && studio.selectedPitchIndex === idx;
+    el.classList.toggle("selected", active);
+    el.setAttribute("aria-expanded", String(active));
+  });
+  const videoBlocks = $("video-pitch-mini-blocks");
+  videoBlocks.querySelectorAll<HTMLElement>("[data-pitch-idx]").forEach((el) => {
+    const idx = Number(el.dataset.pitchIdx);
+    const active = popoverOpen && popoverVideoMode && studio.selectedPitchIndex === idx;
+    el.classList.toggle("selected", active);
+    el.setAttribute("aria-expanded", String(active));
+  });
+}
+
+function anchorElementForPopover(): HTMLElement | null {
+  const idx = studio.selectedPitchIndex;
+  if (popoverVideoMode) {
+    return $("video-pitch-mini-blocks").querySelector<HTMLElement>(`[data-pitch-idx="${idx}"]`);
+  }
+  return $("timeline-pitch-lane").querySelector<HTMLElement>(`[data-daw-pitch-idx="${idx}"]`);
+}
+
+/** Positions the open clip popover above (or below if tight) the currently selected clip, clamped inside the viewport. */
+export function repositionClipPopover(): void {
+  if (!popoverOpen) return;
+  const pop = $("clip-popover");
+  const anchor = anchorElementForPopover();
+  if (!anchor) {
+    closeClipPopover();
+    return;
+  }
+  const rect = anchor.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    closeClipPopover();
+    return;
+  }
+
+  let anchorCenterX = rect.left + rect.width / 2;
+  if (!popoverVideoMode) {
+    const vpRect = $("timeline-viewport").getBoundingClientRect();
+    const visLeft = Math.max(rect.left, vpRect.left);
+    const visRight = Math.min(rect.right, vpRect.right);
+    if (visRight <= visLeft + 2) {
+      closeClipPopover();
+      return;
+    }
+    anchorCenterX = (visLeft + visRight) / 2;
+  }
+
+  const popW = pop.offsetWidth || 320;
+  const popH = pop.offsetHeight || 110;
+  const margin = 12;
+  const gap = 10;
+
+  let top = rect.top - popH - gap;
+  let below = false;
+  if (top < margin) {
+    top = Math.min(window.innerHeight - popH - margin, rect.bottom + gap);
+    below = true;
+  }
+  const left = Math.max(margin, Math.min(window.innerWidth - popW - margin, anchorCenterX - popW / 2));
+  const caretX = Math.max(18, Math.min(popW - 18, anchorCenterX - left));
+
+  pop.classList.toggle("is-below", below);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.setProperty("--caret-x", `${Math.round(caretX)}px`);
+}
+
+function renderClipPopover(): void {
+  const pop = $("clip-popover");
+  if (!popoverOpen) return;
+  const segs = ensureSegmentsValid();
+  const idx = studio.selectedPitchIndex;
+  const seg = segs[idx];
+  if (!seg) {
+    closeClipPopover();
+    return;
+  }
+
+  const videoMode = popoverVideoMode;
+  const dur = pitchDuration(videoMode);
+  const effectiveDur = dur > 0 ? dur : Math.max(1, (segs[segs.length - 1]?.start_time ?? 0) + 10);
+  const { start, end } = pitchSegmentBounds(segs, idx, effectiveDur);
+  const startStr = formatPitchClock(start);
+  const endStr = idx === segs.length - 1 && dur <= 0 ? "סוף" : formatPitchClock(end);
+  const deletedKind = videoMode ? null : edgeClipDeletedKind(segs, idx, studio.cut, effectiveDur);
+  const tone = deletedKind ? "is-deleted" : pitchToneClass(seg.semitones);
+  const titleText = segs.length === 1 ? "כל השיר" : `חלק ${idx + 1}`;
+  const { canAdjust, blockedReason } = pitchAdjustCapability(videoMode);
+  const pitchDisabled = !canAdjust || pitchBusy;
+  const downDisabled = pitchDisabled || seg.semitones <= MIN_PITCH_SEMITONES;
+  const upDisabled = pitchDisabled || seg.semitones >= MAX_PITCH_SEMITONES;
+  const isEdge = !videoMode && segs.length > 1 && (idx === 0 || idx === segs.length - 1);
+  const recCutBlocking = !videoMode && isPendingRecordingCut();
+  const focusedVerse = !videoMode && !deletedKind ? focusedTimedVerseRange(dur) : null;
+  const canIsolateVerse = !!focusedVerse && !pitchBusy && segs.length < MAX_PITCH_SEGMENTS;
+
+  const bodyHtml = deletedKind
+    ? html`
+        <div class="clip-pop-deleted-banner">
+          <span>חלק זה מסומן להסרה בחיתוך</span>
+        </div>
+        <div class="clip-pop-body">
+          <div class="clip-pop-actions">
+            <button type="button" class="clip-pop-btn" data-clip-act="toggle-delete" ${pitchBusy ? "disabled" : ""}>
+              ${icon("restart")}<span>שחזר חלק</span>
+            </button>
+            <button type="button" class="clip-pop-btn is-primary" data-clip-act="apply-cut" ${pitchBusy ? "disabled" : ""}>
+              ${icon("check")}<span>החל חיתוך</span>
+            </button>
+          </div>
+        </div>
+      `
+    : html`
+        <div class="clip-pop-body">
+          <div class="clip-pop-pitch-group">
+            <span class="clip-pop-field-label">טון:</span>
+            <div class="pitch-seg pitch-seg-compact" role="group" aria-label="שינוי טון ל${titleText}">
+              <button
+                type="button"
+                class="pitch-seg-btn"
+                data-clip-act="down"
+                title="הנמך בחצי טון"
+                aria-label="הנמך בחצי טון"
+                ${downDisabled ? "disabled" : ""}
+              >${icon("minus")}</button>
+              <span
+                class="pitch-seg-val ${seg.semitones !== 0 ? tone : ""}"
+                dir="ltr"
+                title="${formatPitchLabel(seg.semitones)}"
+              >${formatPitchShort(seg.semitones)}</span>
+              <button
+                type="button"
+                class="pitch-seg-btn"
+                data-clip-act="up"
+                title="העלה בחצי טון"
+                aria-label="העלה בחצי טון"
+                ${upDisabled ? "disabled" : ""}
+              >${icon("plus")}</button>
+            </div>
+          </div>
+
+          <div class="clip-pop-actions">
+            <button
+              type="button"
+              class="clip-pop-btn"
+              data-clip-act="play"
+              title="השמע מתחילת ${titleText}"
+              ${pitchBusy ? "disabled" : ""}
+            >${icon("play")}<span>נגן</span></button>
+            ${
+              idx > 0
+                ? html`<button
+                    type="button"
+                    class="clip-pop-btn"
+                    data-clip-act="snap-now"
+                    title="העבר את תחילת החלק למיקום הנגן הנוכחי"
+                    ${pitchBusy ? "disabled" : ""}
+                  >${icon("timer")}<span>לכאן</span></button>`
+                : NO_HTML
+            }
+            ${
+              segs.length > 1
+                ? html`<button
+                    type="button"
+                    class="clip-pop-btn"
+                    data-clip-act="merge"
+                    title="מזג חלק זה בחזרה בלי למחוק שמע"
+                    ${pitchBusy ? "disabled" : ""}
+                  >${icon("link")}<span>מזג</span></button>`
+                : NO_HTML
+            }
+            ${
+              isEdge
+                ? html`<button
+                    type="button"
+                    class="clip-pop-btn is-danger"
+                    data-clip-act="toggle-delete"
+                    title="${recCutBlocking ? "החיתוך לפי ההקלטה פעיל — בטל אותו במגירת השמע" : "סמן חלק קצה זה להסרה בחיתוך השמע"}"
+                    ${pitchBusy || recCutBlocking ? "disabled" : ""}
+                  >${icon("trash")}<span>הסר</span></button>`
+                : NO_HTML
+            }
+          </div>
+        </div>
+      `;
+
+  let footerNote: SafeHtml = NO_HTML;
+  if (pitchError) {
+    footerNote = html`<span class="clip-pop-note is-error">${pitchError}</span>`;
+  } else if (!canAdjust && blockedReason && !deletedKind) {
+    footerNote = html`<span class="clip-pop-note is-warn">${blockedReason}</span>`;
+  } else if (isEdge && recCutBlocking && !deletedKind) {
+    footerNote = html`<span class="clip-pop-note is-warn">החיתוך לפי ההקלטה פעיל — בטל אותו במגירת השמע כדי לחתוך ידנית.</span>`;
+  }
+
+  const isolateBtn =
+    canIsolateVerse && focusedVerse
+      ? html`<button
+          type="button"
+          class="clip-pop-btn"
+          data-clip-act="isolate-verse"
+          title="פצל אוטומטית סביב בית ${focusedVerse.verseNum} (${formatPitchClock(focusedVerse.start)}–${formatPitchClock(focusedVerse.end)})"
+        >${icon("split")}<span>פצל סביב בית ${focusedVerse.verseNum}</span></button>`
+      : NO_HTML;
+
+  const hasFooter = footerNote !== NO_HTML || isolateBtn !== NO_HTML;
+
+  setHtml(
+    pop,
+    html`
+      <div class="clip-pop-head">
+        <span class="clip-pop-title">
+          <span class="pitch-part-dot ${tone}" aria-hidden="true"></span>
+          <span>${titleText}</span>
+        </span>
+        <div class="clip-pop-head-end">
+          <span class="pitch-part-range">
+            ${
+              idx === 0
+                ? html`<span>${startStr}</span>`
+                : html`<input
+                    type="text"
+                    class="pitch-time-input"
+                    data-pitch-time="${idx}"
+                    value="${startStr}"
+                    aria-label="זמן התחלה של חלק ${idx + 1}"
+                    title="ערוך זמן התחלה (MM:SS) · חצים למעלה/למטה להזזה"
+                    ${pitchBusy ? "disabled" : ""}
+                  />`
+            }
+            <span aria-hidden="true">–</span>
+            <span>${endStr}</span>
+          </span>
+          <button type="button" class="clip-pop-close" data-clip-act="close" title="סגור (Esc)" aria-label="סגור">
+            ${icon("x")}
+          </button>
+        </div>
+      </div>
+      ${bodyHtml}
+      ${hasFooter ? html`<div class="clip-pop-footer">${isolateBtn}${footerNote}</div>` : NO_HTML}
+    `,
+  );
+
+  wirePopoverControls(pop, idx, videoMode);
+  repositionClipPopover();
+}
+
+function wirePopoverControls(pop: HTMLElement, idx: number, videoMode: boolean): void {
+  const media = activeMediaElement(videoMode);
+
+  pop.querySelectorAll<HTMLButtonElement>("[data-clip-act]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      btn.blur();
+      const act = btn.dataset.clipAct;
+      const cur = ensureSegmentsValid();
+      const seg = cur[idx];
+      if (act === "close") {
+        closeClipPopover();
+        return;
+      }
+      if (!seg) return;
+
+      if (act === "down" || act === "up") {
+        updateSegmentSemitones(idx, stepPitchSemitones(seg.semitones, act === "up" ? 1 : -1));
+      } else if (act === "play") {
+        media.currentTime = seg.start_time;
+        void media.play().catch(() => {});
+      } else if (act === "snap-now") {
+        const now = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+        const d = pitchDuration(videoMode);
+        const prevStart = cur[idx - 1]?.start_time ?? 0;
+        const nextStart = cur[idx + 1]?.start_time ?? d;
+        if (now < prevStart + MIN_PITCH_SEGMENT_SECONDS - 0.05 || now > nextStart - MIN_PITCH_SEGMENT_SECONDS + 0.05) {
+          showToast(
+            `מיקום הנגן (${formatPitchClock(now)}) מחוץ לטווח של חלק ${idx + 1} (${formatPitchClock(prevStart + MIN_PITCH_SEGMENT_SECONDS)}–${formatPitchClock(nextStart - MIN_PITCH_SEGMENT_SECONDS)})`,
+            "error",
+          );
+          return;
+        }
+        commitBoundaryMove(idx, now, d, false, videoMode);
+      } else if (act === "merge") {
+        mergePitchSegment(idx, videoMode);
+      } else if (act === "toggle-delete") {
+        toggleDeleteEdgeClip(idx);
+      } else if (act === "apply-cut") {
+        closeClipPopover();
+        void flushPendingPitch().then(() => applyStagedCut());
+      } else if (act === "isolate-verse") {
+        isolateFocusedVerse();
+      }
+    });
+  });
+
+  const timeInput = pop.querySelector<HTMLInputElement>("[data-pitch-time]");
+  if (timeInput) {
+    const commitInput = () => {
+      const parsed = parsePitchTimeInput(timeInput.value);
+      const cur = ensureSegmentsValid();
+      const seg = cur[idx];
+      if (!seg) return;
+      if (parsed === null) {
+        timeInput.value = formatPitchClock(seg.start_time);
+        return;
+      }
+      commitBoundaryMove(idx, parsed, pitchDuration(videoMode), false, videoMode);
+    };
+    timeInput.addEventListener("click", (e) => e.stopPropagation());
+    timeInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitInput();
+        timeInput.blur();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        const seg = ensureSegmentsValid()[idx];
+        if (seg) timeInput.value = formatPitchClock(seg.start_time);
+        timeInput.blur();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const step = e.shiftKey ? 2.0 : 0.5;
+        const delta = e.key === "ArrowUp" ? step : -step;
+        const seg = ensureSegmentsValid()[idx];
+        if (!seg) return;
+        commitBoundaryMove(idx, seg.start_time + delta, pitchDuration(videoMode), false, videoMode);
+        pop.querySelector<HTMLInputElement>(`[data-pitch-time="${idx}"]`)?.focus();
+      }
+    });
+    timeInput.addEventListener("blur", commitInput);
+  }
+}
+
+function openClipPopover(index: number, videoMode: boolean): void {
+  const segs = ensureSegmentsValid();
+  if (index < 0 || index >= segs.length) return;
+  studio.selectedPitchIndex = index;
+  popoverOpen = true;
+  popoverVideoMode = videoMode;
+
+  const pop = $("clip-popover");
+  if ("showPopover" in pop && typeof pop.showPopover === "function") {
+    try {
+      if (!pop.matches(":popover-open")) {
+        pop.showPopover();
+      }
+    } catch {
+      pop.classList.add("is-open");
+    }
+  } else {
+    pop.classList.add("is-open");
+  }
+  pop.classList.add("is-open");
+  syncBlockSelectionAria();
+  renderClipPopover();
+}
+
+function renderVideoMiniTrack(blocksEl: HTMLElement, playheadEl: HTMLElement, canAdjust: boolean, duration: number): void {
   const segs = ensureSegmentsValid();
   const dur = duration > 0 ? duration : Math.max(1, (segs[segs.length - 1]?.start_time ?? 0) + 10);
-  const media = activeMediaElement(videoMode);
-  const curTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+  const vid = $("studio-video-preview");
+  const curTime = Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
   const playingIdx = activePitchSegmentIndex(segs, curTime);
   const disabled = !canAdjust || pitchBusy;
 
@@ -206,10 +605,17 @@ function renderMiniTrack(blocksEl: HTMLElement, playheadEl: HTMLElement, videoMo
     const rightPct = i === segs.length - 1 ? 100 : timeToPercent(end, dur);
     const widthPct = Math.max(1, rightPct - leftPct);
     const tone = pitchToneClass(seg.semitones);
-    const isSelected = studio.selectedPitchIndex === i;
-    const isPlaying = playingIdx === i;
+    const isSelected = popoverOpen && popoverVideoMode && studio.selectedPitchIndex === i;
+    const isPlaying = segs.length > 1 && playingIdx === i;
     const shortVal = formatPitchShort(seg.semitones);
-    const title = `חלק ${i + 1} (${formatPitchClock(start)}–${formatPitchClock(end)}): ${formatPitchLabel(seg.semitones)}`;
+    const labelHtml =
+      segs.length === 1
+        ? html`${icon("music")}<span>טון: </span><span dir="ltr">${shortVal}</span>${seg.semitones === 0 ? html`<span class="daw-pitch-block-hint">· לחץ לעריכה</span>` : NO_HTML}`
+        : html`${icon("music")}<span dir="ltr">${shortVal}</span>`;
+    const title =
+      segs.length === 1
+        ? `טון כל הסרטון: ${formatPitchLabel(seg.semitones)} · לחץ לשינוי טון`
+        : `חלק ${i + 1} (${formatPitchClock(start)}–${formatPitchClock(end)}): ${formatPitchLabel(seg.semitones)} · לחץ לעריכה`;
 
     partsHtml.push(html`
       <button
@@ -219,20 +625,32 @@ function renderMiniTrack(blocksEl: HTMLElement, playheadEl: HTMLElement, videoMo
         style="left:${leftPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%"
         title="${title}"
         aria-label="${title}"
-        aria-pressed="${String(isSelected)}"
-      ><span dir="ltr">${shortVal}</span></button>
+        aria-expanded="${String(isSelected)}"
+      >${labelHtml}</button>
     `);
   }
 
-  // Draggable/keyboard-accessible dividers sit on the track element (sibling of blocks) so grips aren't clipped
   const track = blocksEl.parentElement!;
   track.querySelectorAll(".pitch-mini-divider").forEach((el) => el.remove());
   setHtml(blocksEl, html`${partsHtml}`);
 
   blocksEl.querySelectorAll<HTMLButtonElement>(".pitch-mini-block").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.dataset.pitchIdx);
-      selectPitchSegment(idx, true, videoMode);
+    const idx = Number(btn.dataset.pitchIdx);
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      btn.blur();
+      if (popoverOpen && popoverVideoMode && studio.selectedPitchIndex === idx) {
+        closeClipPopover();
+      } else {
+        openClipPopover(idx, true);
+      }
+    });
+    btn.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      const seg = ensureSegmentsValid()[idx];
+      if (!seg) return;
+      vid.currentTime = seg.start_time;
+      void vid.play().catch(() => {});
     });
   });
 
@@ -254,319 +672,125 @@ function renderMiniTrack(blocksEl: HTMLElement, playheadEl: HTMLElement, videoMo
       div.setAttribute("aria-valuenow", String(seg.start_time));
       div.setAttribute("aria-valuetext", formatPitchClock(seg.start_time));
       div.title = `גרור להזזת הגבול (${formatPitchClock(seg.start_time)}) · חצים להזזה מדויקת`;
-      wireBoundaryHandle(div, i, track, videoMode, false);
+      wireBoundaryHandle(div, i, track, true, false);
       track.appendChild(div);
     }
   }
 
   const playPct = `${timeToPercent(curTime, dur).toFixed(2)}%`;
   playheadEl.style.left = playPct;
-  if (videoMode) {
-    lastVideoPlayheadPct = playPct;
-    lastVideoPlayingIdx = playingIdx;
-  } else {
-    lastRegularPlayheadPct = playPct;
-    lastRegularPlayingIdx = playingIdx;
-  }
+  lastVideoPlayheadPct = playPct;
+  lastVideoPlayingIdx = playingIdx;
 }
 
-function renderPartsList(listEl: HTMLElement, videoMode: boolean, canAdjust: boolean, duration: number): void {
-  const segs = ensureSegmentsValid();
-  const dur = duration > 0 ? duration : Math.max(1, (segs[segs.length - 1]?.start_time ?? 0) + 10);
-  const media = activeMediaElement(videoMode);
-  const curTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
-  const playingIdx = activePitchSegmentIndex(segs, curTime);
-  const disabled = !canAdjust || pitchBusy;
-
-  const rows = segs.map((seg, i) => {
-    const { start, end } = pitchSegmentBounds(segs, i, dur);
-    const tone = pitchToneClass(seg.semitones);
-    const isSelected = studio.selectedPitchIndex === i;
-    const isPlaying = playingIdx === i;
-    const startStr = formatPitchClock(start);
-    const endStr = i === segs.length - 1 && duration <= 0 ? "סוף" : formatPitchClock(end);
-    const downDisabled = disabled || seg.semitones <= MIN_PITCH_SEMITONES;
-    const upDisabled = disabled || seg.semitones >= MAX_PITCH_SEMITONES;
-
-    return html`
-      <li
-        class="pitch-part-row${isSelected ? " selected" : ""}${isPlaying ? " is-playing" : ""}"
-        data-pitch-row="${i}"
-      >
-        <div class="pitch-part-head">
-          <span class="pitch-part-title">
-            <span class="pitch-part-dot ${tone}" aria-hidden="true"></span>
-            <span>חלק ${i + 1}</span>
-          </span>
-          <span class="pitch-part-range">
-            ${
-              i === 0
-                ? html`<span>${startStr}</span>`
-                : html`<input
-                    type="text"
-                    class="pitch-time-input"
-                    data-pitch-time="${i}"
-                    value="${startStr}"
-                    aria-label="זמן התחלה של חלק ${i + 1}"
-                    title="ערוך זמן התחלה (MM:SS) · חצים למעלה/למטה להזזה"
-                    ${disabled ? "disabled" : ""}
-                  />`
-            }
-            <span aria-hidden="true">–</span>
-            <span>${endStr}</span>
-          </span>
-        </div>
-        <div class="pitch-part-controls">
-          <div class="pitch-seg pitch-seg-compact" role="group" aria-label="שינוי טון לחלק ${i + 1}">
-            <button
-              type="button"
-              class="pitch-seg-btn"
-              data-pitch-act="down"
-              data-pitch-idx="${i}"
-              title="הנמך את חלק ${i + 1} בחצי טון"
-              aria-label="הנמך חלק ${i + 1} בחצי טון"
-              ${downDisabled ? "disabled" : ""}
-            >${icon("minus")}</button>
-            <span
-              class="pitch-seg-val ${seg.semitones !== 0 ? tone : ""}"
-              dir="ltr"
-              title="${formatPitchLabel(seg.semitones)}"
-            >${formatPitchShort(seg.semitones)}</span>
-            <button
-              type="button"
-              class="pitch-seg-btn"
-              data-pitch-act="up"
-              data-pitch-idx="${i}"
-              title="העלה את חלק ${i + 1} בחצי טון"
-              aria-label="העלה חלק ${i + 1} בחצי טון"
-              ${upDisabled ? "disabled" : ""}
-            >${icon("plus")}</button>
-          </div>
-          <div class="pitch-part-actions">
-            ${
-              i > 0
-                ? html`<button
-                    type="button"
-                    class="pitch-part-icon-btn"
-                    data-pitch-act="snap-now"
-                    data-pitch-idx="${i}"
-                    title="העבר את תחילת חלק ${i + 1} למיקום הנגן הנוכחי"
-                    aria-label="קבע התחלת חלק ${i + 1} לזמן הנגן"
-                    ${disabled ? "disabled" : ""}
-                  >${icon("timer")}</button>`
-                : NO_HTML
-            }
-            <button
-              type="button"
-              class="pitch-part-icon-btn"
-              data-pitch-act="play"
-              data-pitch-idx="${i}"
-              title="השמע מחלק ${i + 1}"
-              aria-label="השמע מחלק ${i + 1}"
-              ${pitchBusy ? "disabled" : ""}
-            >${icon("play")}</button>
-            <button
-              type="button"
-              class="pitch-part-icon-btn is-remove"
-              data-pitch-act="remove"
-              data-pitch-idx="${i}"
-              title="מזג והסר את חלק ${i + 1}"
-              aria-label="הסר את חלק ${i + 1}"
-              ${disabled ? "disabled" : ""}
-            >${icon("x")}</button>
-          </div>
-        </div>
-      </li>
-    `;
-  });
-
-  setHtml(listEl, html`${rows}`);
-
-  // Wire row selection, steppers, play, snap-to-playhead, remove, and inline start-time editing
-  listEl.querySelectorAll<HTMLElement>("[data-pitch-row]").forEach((row) => {
-    row.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("button, input")) return;
-      const idx = Number(row.dataset.pitchRow);
-      selectPitchSegment(idx, true, videoMode);
-    });
-  });
-
-  listEl.querySelectorAll<HTMLButtonElement>("[data-pitch-act]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      btn.blur();
-      const idx = Number(btn.dataset.pitchIdx);
-      const act = btn.dataset.pitchAct;
-      const cur = ensureSegmentsValid();
-      if (act === "down" || act === "up") {
-        const seg = cur[idx];
-        if (!seg) return;
-        const nextVal = stepPitchSemitones(seg.semitones, act === "up" ? 1 : -1);
-        updateSegmentSemitones(idx, nextVal);
-      } else if (act === "play") {
-        const seg = cur[idx];
-        if (!seg) return;
-        studio.selectedPitchIndex = idx;
-        media.currentTime = seg.start_time;
-        void media.play().catch(() => {});
-        updatePitchUi();
-      } else if (act === "snap-now") {
-        const now = Number.isFinite(media.currentTime) ? media.currentTime : 0;
-        const d = pitchDuration(videoMode);
-        const prevStart = cur[idx - 1]?.start_time ?? 0;
-        const nextStart = cur[idx + 1]?.start_time ?? d;
-        if (now < prevStart + MIN_PITCH_SEGMENT_SECONDS - 0.05 || now > nextStart - MIN_PITCH_SEGMENT_SECONDS + 0.05) {
-          showToast(
-            `מיקום הנגן (${formatPitchClock(now)}) מחוץ לטווח של חלק ${iLabel(idx)} (${formatPitchClock(prevStart + MIN_PITCH_SEGMENT_SECONDS)}–${formatPitchClock(nextStart - MIN_PITCH_SEGMENT_SECONDS)})`,
-            "error",
-          );
-          return;
-        }
-        commitBoundaryMove(idx, now, d, false);
-      } else if (act === "remove") {
-        deletePitchSegment(idx);
-      }
-    });
-  });
-
-  listEl.querySelectorAll<HTMLInputElement>("[data-pitch-time]").forEach((input) => {
-    const idx = Number(input.dataset.pitchTime);
-    const commitInput = () => {
-      const parsed = parsePitchTimeInput(input.value);
-      const cur = ensureSegmentsValid();
-      const seg = cur[idx];
-      if (!seg) return;
-      if (parsed === null) {
-        input.value = formatPitchClock(seg.start_time);
-        return;
-      }
-      const d = pitchDuration(videoMode);
-      commitBoundaryMove(idx, parsed, d, false);
-    };
-    input.addEventListener("click", (e) => e.stopPropagation());
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commitInput();
-        input.blur();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        const seg = ensureSegmentsValid()[idx];
-        if (seg) input.value = formatPitchClock(seg.start_time);
-        input.blur();
-      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        e.preventDefault();
-        const step = e.shiftKey ? 2.0 : 0.5;
-        const delta = e.key === "ArrowUp" ? step : -step;
-        const seg = ensureSegmentsValid()[idx];
-        if (!seg) return;
-        commitBoundaryMove(idx, seg.start_time + delta, pitchDuration(videoMode), false);
-        const refreshed = listEl.querySelector<HTMLInputElement>(`[data-pitch-time="${idx}"]`);
-        refreshed?.focus();
-      }
-    });
-    input.addEventListener("blur", commitInput);
-  });
-}
-
-function iLabel(idx: number): string {
-  return String(idx + 1);
-}
-
-/** Renders the full-width DAW Timeline Pitch Lane synced 1:1 with the Ruler, Verses, Waveform, and Playhead. */
+/** Renders the unified Audio Clips lane on the DAW timeline synced 1:1 with the Ruler, Verses, Waveform, and Playhead. */
 export function renderDawPitchLane(): void {
   const lane = $("timeline-pitch-lane");
-  const hasKaraoke = studioHasKaraoke() && !studio.karaokeStale;
-  const segs = ensureSegmentsValid();
-  const visible = !studio.videoSongMode && hasKaraoke && (segs.length > 1 || activeStudioDrawer() === "tools");
+  const visible = !studio.videoSongMode && studioHasPlayableAudio();
   lane.hidden = !visible;
-  if (!visible) return;
+  if (!visible) {
+    if (popoverOpen && !popoverVideoMode) closeClipPopover();
+    return;
+  }
 
+  const segs = ensureSegmentsValid();
   const dur = pitchDuration(false);
   const effectiveDur = dur > 0 ? dur : Math.max(1, (segs[segs.length - 1]?.start_time ?? 0) + 10);
   const audio = $("studio-audio");
   const curTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
   const playingIdx = activePitchSegmentIndex(segs, curTime);
-  const canAdjust = hasKaraoke && !studio.deriveBusy && !pitchBusy;
 
   const blocksHtml = segs.map((seg, i) => {
     const { start, end } = pitchSegmentBounds(segs, i, effectiveDur);
     const leftPct = timeToPercent(start, effectiveDur);
     const rightPct = i === segs.length - 1 ? 100 : timeToPercent(end, effectiveDur);
     const widthPct = Math.max(0.8, rightPct - leftPct);
-    const tone = pitchToneClass(seg.semitones);
-    const isSelected = segs.length > 1 && studio.selectedPitchIndex === i;
-    const isPlaying = segs.length > 1 && playingIdx === i;
-    const label = segs.length === 1 ? `טון: ${formatPitchShort(seg.semitones)}` : formatPitchShort(seg.semitones);
-    const title =
-      segs.length === 1
-        ? `טון כל השיר: ${formatPitchLabel(seg.semitones)} · לחץ לניווט ופתיחת כלי הטון`
-        : `חלק ${i + 1} (${formatPitchClock(start)}–${formatPitchClock(end)}): ${formatPitchLabel(seg.semitones)} · לחץ לבחירה · לחיצה כפולה להשמעה`;
+    const deletedKind = edgeClipDeletedKind(segs, i, studio.cut, effectiveDur);
+    const tone = deletedKind ? "is-deleted" : pitchToneClass(seg.semitones);
+    const isSelected = popoverOpen && !popoverVideoMode && studio.selectedPitchIndex === i;
+    const isPlaying = !deletedKind && segs.length > 1 && playingIdx === i;
+
+    let labelHtml: SafeHtml;
+    let title: string;
+    if (deletedKind) {
+      labelHtml = html`<span class="daw-pitch-block-label" dir="rtl">${icon("scissors")}<span>יוסר</span></span>`;
+      title = `חלק ${i + 1} (${formatPitchClock(start)}–${formatPitchClock(end)}) מסומן להסרה · לחץ לשחזור או להחלת החיתוך`;
+    } else if (segs.length === 1) {
+      const shortVal = formatPitchShort(seg.semitones);
+      labelHtml = html`<span class="daw-pitch-block-label" dir="rtl">${icon("music")}<span>טון: </span><span dir="ltr">${shortVal}</span>${seg.semitones === 0 ? html`<span class="daw-pitch-block-hint">· לחץ לעריכה</span>` : NO_HTML}</span>`;
+      title = `טון כל השיר: ${formatPitchLabel(seg.semitones)} · לחץ לשינוי טון או פיצול`;
+    } else {
+      labelHtml = html`<span class="daw-pitch-block-label" dir="rtl">${icon("music")}<span dir="ltr">${formatPitchShort(seg.semitones)}</span></span>`;
+      title = `חלק ${i + 1} (${formatPitchClock(start)}–${formatPitchClock(end)}): ${formatPitchLabel(seg.semitones)} · לחץ לעריכה · לחיצה כפולה להשמעה`;
+    }
 
     return html`
-      <div
+      <button
+        type="button"
         class="daw-pitch-block ${tone}${isSelected ? " selected" : ""}${isPlaying ? " is-playing" : ""}"
         data-daw-pitch-idx="${i}"
         style="left:${leftPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%"
         title="${title}"
-      >
-        <span class="daw-pitch-block-label" dir="rtl">${icon("music")}<span dir="ltr">${label}</span></span>
-      </div>
+        aria-label="${title}"
+        aria-expanded="${String(isSelected)}"
+      >${labelHtml}</button>
     `;
   });
 
   setHtml(lane, html`${blocksHtml}`);
 
-  lane.querySelectorAll<HTMLElement>("[data-daw-pitch-idx]").forEach((el) => {
-    const idx = Number(el.dataset.dawPitchIdx);
-    el.addEventListener("click", (e) => {
+  lane.querySelectorAll<HTMLButtonElement>("[data-daw-pitch-idx]").forEach((btn) => {
+    const idx = Number(btn.dataset.dawPitchIdx);
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      // Seek to clicked position along the timeline and select this pitch part
-      const rect = $("timeline-track-content").getBoundingClientRect();
-      if (rect.width > 0 && dur > 0) {
-        const clickedTime = pixelToTime(e.clientX, rect.left, rect.width, dur);
-        if (Number.isFinite(audio.duration) && audio.duration > 0) {
-          audio.currentTime = Math.min(audio.duration, clickedTime);
-        }
+      btn.blur();
+      if (popoverOpen && !popoverVideoMode && studio.selectedPitchIndex === idx) {
+        closeClipPopover();
+      } else {
+        openClipPopover(idx, false);
       }
-      studio.selectedPitchIndex = idx;
-      if (activeStudioDrawer() !== "tools") {
-        openStudioDrawer("tools");
-      }
-      updatePitchUi();
     });
-    el.addEventListener("dblclick", (e) => {
+    btn.addEventListener("dblclick", (e) => {
       e.stopPropagation();
       const seg = ensureSegmentsValid()[idx];
       if (!seg) return;
-      studio.selectedPitchIndex = idx;
+      if (edgeClipDeletedKind(ensureSegmentsValid(), idx, studio.cut, effectiveDur)) return;
       audio.currentTime = seg.start_time;
       void audio.play().catch(() => {});
-      updatePitchUi();
     });
   });
 
-  if (canAdjust && dur > 0) {
+  if (!pitchBusy && dur > 0) {
+    const firstDeleted = edgeClipDeletedKind(segs, 0, studio.cut, effectiveDur) === "start";
+    const lastDeleted = edgeClipDeletedKind(segs, segs.length - 1, studio.cut, effectiveDur) === "end";
     for (let i = 1; i < segs.length; i++) {
       const seg = segs[i]!;
       const leftPct = timeToPercent(seg.start_time, effectiveDur);
       const minT = segs[i - 1]!.start_time + MIN_PITCH_SEGMENT_SECONDS;
       const maxT = (segs[i + 1]?.start_time ?? effectiveDur) - MIN_PITCH_SEGMENT_SECONDS;
+      const isCutEdge = (i === 1 && firstDeleted) || (i === segs.length - 1 && lastDeleted);
       const div = document.createElement("button");
       div.type = "button";
-      div.className = "daw-pitch-divider";
+      div.className = `daw-pitch-divider${isCutEdge ? " is-cut-edge" : ""}`;
       div.dataset.pitchDivider = String(i);
       div.style.left = `${leftPct.toFixed(3)}%`;
       div.setAttribute("role", "slider");
-      div.setAttribute("aria-label", `גבול בין חלק טון ${i} לחלק ${i + 1}`);
+      div.setAttribute("aria-label", `גבול בין חלק ${i} לחלק ${i + 1}`);
       div.setAttribute("aria-valuemin", String(Math.round(minT * 10) / 10));
       div.setAttribute("aria-valuemax", String(Math.round(Math.max(minT, maxT) * 10) / 10));
       div.setAttribute("aria-valuenow", String(seg.start_time));
       div.setAttribute("aria-valuetext", formatPitchClock(seg.start_time));
-      div.title = `גרור להזזת נקודת שינוי הטון (${formatPitchClock(seg.start_time)}) · Shift לביטול הצמדה לבתים`;
+      div.title = isCutEdge
+        ? `גרור לדיוק נקודת החיתוך (${formatPitchClock(seg.start_time)}) · Shift לביטול הצמדה לבתים`
+        : `גרור להזזת נקודת הפיצול (${formatPitchClock(seg.start_time)}) · Shift לביטול הצמדה לבתים`;
       wireBoundaryHandle(div, i, $("timeline-track-content"), false, true);
       lane.appendChild(div);
     }
+  }
+
+  lastRegularPlayingIdx = playingIdx;
+  if (popoverOpen && !popoverVideoMode) {
+    renderClipPopover();
   }
 }
 
@@ -580,8 +804,7 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
     const delta = e.key === "ArrowRight" ? step : -step;
     const cur = ensureSegmentsValid()[index];
     if (!cur) return;
-    commitBoundaryMove(index, cur.start_time + delta, pitchDuration(videoMode), false);
-    // Restore focus to the rebuilt divider handle so repeated Arrow taps keep working smoothly
+    commitBoundaryMove(index, cur.start_time + delta, pitchDuration(videoMode), false, videoMode);
     const container = isDawLane ? $("timeline-pitch-lane") : trackEl;
     container.querySelector<HTMLElement>(`[data-pitch-divider="${index}"]`)?.focus();
   });
@@ -594,6 +817,7 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
     const dur = pitchDuration(videoMode);
     if (!(dur > 0)) return;
     const preDragSegments = structuredClone(ensureSegmentsValid());
+    const preDragCut = { from: studio.cut.from, to: studio.cut.to };
     const snapTargets = isDawLane ? verseSnapTargets(dur) : [];
     const tooltip = isDawLane ? $("timeline-drag-tooltip") : null;
     let moved = false;
@@ -620,6 +844,8 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
 
       if (cancelled) {
         studio.pitchSegments = preDragSegments;
+        studio.cut = preDragCut;
+        if (!videoMode) updateCutUi();
         updatePitchUi();
         return;
       }
@@ -627,9 +853,11 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
       if (moved) {
         const prevT = preDragSegments[index]?.start_time;
         const nextT = studio.pitchSegments[index]?.start_time;
-        if (prevT !== nextT) {
+        const cutChanged = studio.cut.from !== preDragCut.from || studio.cut.to !== preDragCut.to;
+        if (prevT !== nextT || cutChanged) {
           studio.selectedPitchIndex = index;
           recordStudioChange("pitch-boundary");
+          if (!videoMode) updateCutUi();
           updatePitchUi();
           maybeSchedulePitchApply();
           return;
@@ -651,8 +879,13 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
       if (!(rect.width > 0)) return;
       const rawTime = pixelToTime(ev.clientX, rect.left, rect.width, dur);
       const targets = ev.shiftKey ? [] : snapTargets;
-      const res = movePitchBoundary(studio.pitchSegments, index, rawTime, dur, targets);
+      const currentCut = videoMode ? NO_CUT : studio.cut;
+      const res = movePitchBoundaryWithCut(studio.pitchSegments, index, rawTime, currentCut, dur, targets);
       studio.pitchSegments = res.segments;
+      if (!videoMode && (res.cut.from !== studio.cut.from || res.cut.to !== studio.cut.to)) {
+        studio.cut = res.cut;
+        updateCutUi();
+      }
 
       // Update visuals in place without rebuilding the DOM while dragging
       const pct = timeToPercent(res.time, dur);
@@ -677,10 +910,12 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
         rightBlock.style.width = `${Math.max(0.8, nextRight - pct).toFixed(3)}%`;
       }
 
-      // Live-update the matching input value in the parts list
-      const listId = videoMode ? "video-pitch-parts-list" : "pitch-parts-list";
-      const timeInput = $(listId).querySelector<HTMLInputElement>(`[data-pitch-time="${index}"]`);
-      if (timeInput) timeInput.value = formatPitchClock(res.time);
+      // Live-update the matching input value in the open popover if visible
+      if (popoverOpen) {
+        const timeInput = $("clip-popover").querySelector<HTMLInputElement>(`[data-pitch-time="${index}"]`);
+        if (timeInput) timeInput.value = formatPitchClock(res.time);
+        repositionClipPopover();
+      }
 
       if (tooltip) {
         tooltip.hidden = false;
@@ -701,8 +936,9 @@ function wireBoundaryHandle(handle: HTMLButtonElement, index: number, trackEl: H
 
 function updateSplitButtonLabel(videoMode: boolean, curTime: number, dur: number): void {
   const segs = ensureSegmentsValid();
-  const canSplitNow = canSplitPitchAt(segs, curTime, dur);
-  const label = canSplitNow ? `פצל ב-${formatPitchClock(curTime)}` : segs.length > 1 ? "פצל מקטע" : "פצל לחלקים";
+  const cut = videoMode ? NO_CUT : studio.cut;
+  const canSplitNow = canSplitClipAt(segs, curTime, cut, dur);
+  const label = canSplitNow ? `פצל ב-${formatPitchClock(curTime)}` : segs.length > 1 ? "פצל חלק" : "פצל כאן";
   if (videoMode) {
     if (label !== lastVideoSplitLabel) {
       lastVideoSplitLabel = label;
@@ -711,26 +947,9 @@ function updateSplitButtonLabel(videoMode: boolean, curTime: number, dur: number
   } else {
     if (label !== lastRegularSplitLabel) {
       lastRegularSplitLabel = label;
-      $("pitch-split-label").textContent = label;
+      $("clip-split-label").textContent = label;
     }
   }
-}
-
-function updateIsolateVerseButton(canAdjust: boolean, dur: number): void {
-  const btn = $("btn-pitch-isolate-verse");
-  const focused = canAdjust ? focusedTimedVerseRange(dur) : null;
-  const key = focused ? `${focused.verseNum}:${focused.start}:${focused.end}:${pitchBusy ? 1 : 0}` : "none";
-  if (key === lastIsolateVerseKey) return;
-  lastIsolateVerseKey = key;
-
-  if (!focused) {
-    btn.hidden = true;
-    return;
-  }
-  btn.hidden = false;
-  btn.disabled = pitchBusy || ensureSegmentsValid().length >= MAX_PITCH_SEGMENTS;
-  $("pitch-isolate-verse-label").textContent = `מקטע לבית ${focused.verseNum}`;
-  btn.title = `צור מקטע טון נפרד לבית ${focused.verseNum} (${formatPitchClock(focused.start)}–${formatPitchClock(focused.end)})`;
 }
 
 /** Lightweight O(1) playhead updater called during playback without rebuilding DOM. */
@@ -742,10 +961,6 @@ export function updatePitchPlayhead(curTime: number, videoMode = studio.videoSon
 
   if (dur > 0) {
     updateSplitButtonLabel(videoMode, safeTime, dur);
-  }
-  if (!videoMode) {
-    const canAdjust = studioHasKaraoke() && !studio.karaokeStale && !studio.deriveBusy;
-    updateIsolateVerseButton(canAdjust, dur);
   }
 
   if (segs.length <= 1 || !(dur > 0)) return;
@@ -763,185 +978,102 @@ export function updatePitchPlayhead(curTime: number, videoMode = studio.videoSon
       $("video-pitch-mini-blocks")
         .querySelectorAll<HTMLElement>("[data-pitch-idx]")
         .forEach((el) => el.classList.toggle("is-playing", Number(el.dataset.pitchIdx) === playingIdx));
-      $("video-pitch-parts-list")
-        .querySelectorAll<HTMLElement>("[data-pitch-row]")
-        .forEach((el) => el.classList.toggle("is-playing", Number(el.dataset.pitchRow) === playingIdx));
     }
-  } else {
-    if (pctStr !== lastRegularPlayheadPct) {
-      lastRegularPlayheadPct = pctStr;
-      $("pitch-mini-playhead").style.left = pctStr;
-    }
-    if (playingIdx !== lastRegularPlayingIdx) {
-      lastRegularPlayingIdx = playingIdx;
-      $("pitch-mini-blocks")
-        .querySelectorAll<HTMLElement>("[data-pitch-idx]")
-        .forEach((el) => el.classList.toggle("is-playing", Number(el.dataset.pitchIdx) === playingIdx));
-      $("pitch-parts-list")
-        .querySelectorAll<HTMLElement>("[data-pitch-row]")
-        .forEach((el) => el.classList.toggle("is-playing", Number(el.dataset.pitchRow) === playingIdx));
-      $("timeline-pitch-lane")
-        .querySelectorAll<HTMLElement>("[data-daw-pitch-idx]")
-        .forEach((el) => el.classList.toggle("is-playing", Number(el.dataset.dawPitchIdx) === playingIdx));
-    }
+  } else if (playingIdx !== lastRegularPlayingIdx) {
+    lastRegularPlayingIdx = playingIdx;
+    $("timeline-pitch-lane")
+      .querySelectorAll<HTMLElement>("[data-daw-pitch-idx]")
+      .forEach((el) => {
+        const idx = Number(el.dataset.dawPitchIdx);
+        const deleted = el.classList.contains("is-deleted");
+        el.classList.toggle("is-playing", !deleted && idx === playingIdx);
+      });
   }
 }
 
-function renderPitchBox(opts: {
-  videoMode: boolean;
-  boxId: "pitch-box" | "video-pitch-box";
-  singleRowId: "pitch-single-row" | "video-pitch-single-row";
-  multiWrapId: "pitch-mini-wrap" | "video-pitch-multi-wrap";
-  miniBlocksId: "pitch-mini-blocks" | "video-pitch-mini-blocks";
-  miniPlayheadId: "pitch-mini-playhead" | "video-pitch-mini-playhead";
-  partsListId: "pitch-parts-list" | "video-pitch-parts-list";
-  splitBtnId: "btn-pitch-split" | "btn-video-pitch-split";
-  downId: "btn-pitch-down" | "btn-video-pitch-down";
-  upId: "btn-pitch-up" | "btn-video-pitch-up";
-  resetId: "btn-pitch-reset" | "btn-video-pitch-reset";
-  valueId: "pitch-value" | "video-pitch-value";
-  busyId: "pitch-busy" | "video-pitch-busy";
-  helpId: "pitch-help" | "video-pitch-help";
-  statusId: "pitch-status" | "video-pitch-status";
-  visible: boolean;
-  canAdjust: boolean;
-  blockedReason: string;
-}): void {
-  const box = $(opts.boxId);
-  box.hidden = !opts.visible;
-  const statusEl = $(opts.statusId);
-  if (!opts.visible) {
-    $(opts.busyId).hidden = true;
-    statusEl.hidden = true;
-    statusEl.textContent = "";
+function renderTransportControls(): void {
+  const visible = !studio.videoSongMode && studioHasPlayableAudio();
+  const splitBtn = $("btn-clip-split");
+  const resetBtn = $("btn-pitch-reset");
+  const busyEl = $("pitch-busy");
+
+  splitBtn.hidden = !visible;
+  if (!visible) {
+    resetBtn.hidden = true;
+    busyEl.hidden = true;
     return;
   }
 
   const segs = ensureSegmentsValid();
-  const isMulti = segs.length > 1;
-  const dur = pitchDuration(opts.videoMode);
-  const media = activeMediaElement(opts.videoMode);
-  const curTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
-  const disabled = !opts.canAdjust || pitchBusy;
+  const dur = pitchDuration(false);
+  const audio = $("studio-audio");
+  const curTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const canSplitAny = !pitchBusy && dur >= MIN_PITCH_SEGMENT_SECONDS * 2 && segs.length < MAX_PITCH_SEGMENTS;
+  splitBtn.disabled = !canSplitAny;
+  lastRegularSplitLabel = "";
+  updateSplitButtonLabel(false, curTime, dur);
 
-  // Toggle single-segment fast stepper vs multi-part interactive editor
-  $(opts.singleRowId).hidden = isMulti;
-  $(opts.multiWrapId).hidden = !isMulti;
-  if (!opts.videoMode) {
-    $(opts.partsListId).hidden = !isMulti;
+  busyEl.hidden = !pitchBusy;
+  const canReset = hasPitchShift(segs) || segs.length > 1;
+  resetBtn.hidden = !canReset || pitchBusy;
+  resetBtn.disabled = pitchBusy;
+}
+
+function renderVideoPitchBox(): void {
+  const visible = studio.videoSongMode && !!studio.song?.has_video;
+  const box = $("video-pitch-box");
+  box.hidden = !visible;
+  const statusEl = $("video-pitch-status");
+  if (!visible) {
+    $("video-pitch-busy").hidden = true;
+    statusEl.hidden = true;
+    statusEl.textContent = "";
+    if (popoverOpen && popoverVideoMode) closeClipPopover();
+    return;
   }
 
-  if (!isMulti) {
-    const semitones = clampPitchSemitones(segs[0]?.semitones ?? 0);
-    const valueEl = $(opts.valueId);
-    valueEl.textContent = formatPitchShort(semitones);
-    valueEl.classList.toggle("is-shifted", semitones !== 0);
-    valueEl.classList.toggle("is-up", semitones > 0);
-    valueEl.classList.toggle("is-down", semitones < 0);
-    valueEl.title = formatPitchLabel(semitones);
-    $(opts.downId).disabled = disabled || semitones <= MIN_PITCH_SEMITONES;
-    $(opts.upId).disabled = disabled || semitones >= MAX_PITCH_SEMITONES;
-  } else {
-    renderMiniTrack($(opts.miniBlocksId), $(opts.miniPlayheadId), opts.videoMode, opts.canAdjust, dur);
-    renderPartsList($(opts.partsListId), opts.videoMode, opts.canAdjust, dur);
-  }
+  const segs = ensureSegmentsValid();
+  const dur = pitchDuration(true);
+  const vid = $("studio-video-preview");
+  const curTime = Number.isFinite(vid.currentTime) ? vid.currentTime : 0;
+  const { canAdjust } = pitchAdjustCapability(true);
+  const disabled = !canAdjust || pitchBusy;
 
-  // Split button & verse-isolate button
+  renderVideoMiniTrack($("video-pitch-mini-blocks"), $("video-pitch-mini-playhead"), canAdjust, dur);
+
   const canSplitAny = !disabled && dur >= MIN_PITCH_SEGMENT_SECONDS * 2 && segs.length < MAX_PITCH_SEGMENTS;
-  $(opts.splitBtnId).disabled = !canSplitAny;
-  // Reset cached label so single<->multi text updates immediately
-  if (opts.videoMode) lastVideoSplitLabel = "";
-  else lastRegularSplitLabel = "";
-  updateSplitButtonLabel(opts.videoMode, curTime, dur);
+  $("btn-video-pitch-split").disabled = !canSplitAny;
+  lastVideoSplitLabel = "";
+  updateSplitButtonLabel(true, curTime, dur);
 
-  if (!opts.videoMode) {
-    lastIsolateVerseKey = "";
-    updateIsolateVerseButton(opts.canAdjust, dur);
-  }
-
-  // Busy & Reset controls
-  $(opts.busyId).hidden = !pitchBusy;
-  const resetBtn = $(opts.resetId);
-  const canReset = hasPitchShift(segs) || isMulti;
+  $("video-pitch-busy").hidden = !pitchBusy;
+  const resetBtn = $("btn-video-pitch-reset");
+  const canReset = hasPitchShift(segs) || segs.length > 1;
   resetBtn.hidden = !canReset || pitchBusy;
   resetBtn.disabled = disabled;
 
-  // Helper copy
-  const helpEl = $(opts.helpId);
-  if (isMulti) {
-    helpEl.textContent = opts.videoMode
-      ? `${segs.length} חלקים · גרור את הגבולות על הפס או ערוך זמן וטון לכל חלק.`
-      : `${segs.length} חלקים · מעבר חלק בין הטונים. גרור גבולות בציר הזמן או ערוך כאן.`;
-  } else {
-    helpEl.textContent = opts.videoMode ? "חצאי טון (±6), לכל השיר או לפי חלקים" : "חצאי טון (±6) לכל השיר, או פצל לחלקים עם טון שונה לכל קטע.";
-  }
+  $("video-pitch-help").textContent =
+    segs.length > 1 ? `${segs.length} חלקים · לחץ על חלק לשינוי טון או גרור את הגבולות` : "לחץ על הפס לשינוי טון (±6), או פצל לחלקים במיקום הנגן";
 
-  // Error / blocked status line
   if (pitchError) {
     statusEl.textContent = pitchError;
     statusEl.className = "audio-tools-note derive-status error";
-    statusEl.hidden = false;
-  } else if (!pitchBusy && !opts.canAdjust && opts.blockedReason) {
-    statusEl.textContent = opts.blockedReason;
-    statusEl.className = "audio-tools-note derive-status warn";
     statusEl.hidden = false;
   } else {
     statusEl.textContent = "";
     statusEl.className = "audio-tools-note derive-status";
     statusEl.hidden = true;
   }
+
+  if (popoverOpen && popoverVideoMode) {
+    renderClipPopover();
+  }
 }
 
 export function updatePitchUi(): void {
-  const hasKaraoke = studioHasKaraoke() && !studio.karaokeStale;
-  const waitingForVocalRemoval = studioPlaysSinger() || (studio.audioMode === "singer_only" && !hasKaraoke);
-  const blockedReason = studio.deriveBusy ? "הסרת השירה עדיין רצה..." : waitingForVocalRemoval ? 'לחץ קודם "הסר שירה" כדי לשנות את טון גרסת הקריוקי' : "";
-
-  renderPitchBox({
-    videoMode: false,
-    boxId: "pitch-box",
-    singleRowId: "pitch-single-row",
-    multiWrapId: "pitch-mini-wrap",
-    miniBlocksId: "pitch-mini-blocks",
-    miniPlayheadId: "pitch-mini-playhead",
-    partsListId: "pitch-parts-list",
-    splitBtnId: "btn-pitch-split",
-    downId: "btn-pitch-down",
-    upId: "btn-pitch-up",
-    resetId: "btn-pitch-reset",
-    valueId: "pitch-value",
-    busyId: "pitch-busy",
-    helpId: "pitch-help",
-    statusId: "pitch-status",
-    visible: !studio.videoSongMode && studioHasPlayableAudio(),
-    canAdjust: hasKaraoke && !studio.deriveBusy,
-    blockedReason,
-  });
-  $("audio-tools-bar").hidden = $("pitch-box").hidden && $("cut-box").hidden;
-
-  renderPitchBox({
-    videoMode: true,
-    boxId: "video-pitch-box",
-    singleRowId: "video-pitch-single-row",
-    multiWrapId: "video-pitch-multi-wrap",
-    miniBlocksId: "video-pitch-mini-blocks",
-    miniPlayheadId: "video-pitch-mini-playhead",
-    partsListId: "video-pitch-parts-list",
-    splitBtnId: "btn-video-pitch-split",
-    downId: "btn-video-pitch-down",
-    upId: "btn-video-pitch-up",
-    resetId: "btn-video-pitch-reset",
-    valueId: "video-pitch-value",
-    busyId: "video-pitch-busy",
-    helpId: "video-pitch-help",
-    statusId: "video-pitch-status",
-    visible: studio.videoSongMode && !!studio.song?.has_video,
-    canAdjust: studio.videoSongMode && !!studio.song?.id && !!studio.song.has_video,
-    blockedReason: "",
-  });
-
+  renderTransportControls();
   renderDawPitchLane();
-  updateStudioRailStatus();
+  renderVideoPitchBox();
 }
 
 /** Persists (or previews, for unsaved conversions) the current `studio.pitchSegments` on the karaoke media. */
@@ -1062,20 +1194,6 @@ function maybeSchedulePitchApply(): void {
   schedulePitchApply();
 }
 
-function selectPitchSegment(index: number, seek: boolean, videoMode: boolean): void {
-  const segs = ensureSegmentsValid();
-  if (index < 0 || index >= segs.length) return;
-  studio.selectedPitchIndex = index;
-  if (seek) {
-    const media = activeMediaElement(videoMode);
-    const seg = segs[index]!;
-    if (Number.isFinite(media.duration) && media.duration > 0) {
-      media.currentTime = Math.min(media.duration, seg.start_time);
-    }
-  }
-  updatePitchUi();
-}
-
 function updateSegmentSemitones(index: number, nextSemitones: number): void {
   const segs = ensureSegmentsValid();
   const seg = segs[index];
@@ -1093,7 +1211,8 @@ function splitAtCurrentPlayhead(videoMode: boolean): void {
   const dur = pitchDuration(videoMode);
   const media = activeMediaElement(videoMode);
   const curTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
-  const result = splitPitchSegments(segs, curTime, dur, studio.selectedPitchIndex);
+  const cut = videoMode ? NO_CUT : studio.cut;
+  const result = splitClipSegments(segs, curTime, cut, dur, studio.selectedPitchIndex);
   if ("error" in result) {
     showToast(result.error, "error");
     return;
@@ -1102,8 +1221,9 @@ function splitAtCurrentPlayhead(videoMode: boolean): void {
   studio.selectedPitchIndex = result.newIndex;
   recordStudioChange();
   updatePitchUi();
+  openClipPopover(result.newIndex, videoMode);
   if (result.usedFallback) {
-    showToast(`נוסף פיצול ב-${formatPitchClock(result.splitTime)} — שנה את הטון או גרור את הגבול`, "info");
+    showToast(`נוסף פיצול ב-${formatPitchClock(result.splitTime)} — שנה טון, הסר קצה או גרור את הגבול`, "info");
   }
 }
 
@@ -1120,79 +1240,132 @@ function isolateFocusedVerse(): void {
   studio.selectedPitchIndex = result.rangeIndex;
   recordStudioChange();
   updatePitchUi();
-  showToast(`נוצר מקטע נפרד לבית ${focused.verseNum} (${formatPitchClock(focused.start)}–${formatPitchClock(focused.end)})`, "info");
+  openClipPopover(result.rangeIndex, false);
+  showToast(`נוצר חלק נפרד לבית ${focused.verseNum} (${formatPitchClock(focused.start)}–${formatPitchClock(focused.end)})`, "info");
 }
 
-function commitBoundaryMove(index: number, targetTime: number, duration: number, allowSnap: boolean): void {
+function commitBoundaryMove(index: number, targetTime: number, duration: number, allowSnap: boolean, videoMode: boolean): void {
   const segs = ensureSegmentsValid();
   if (index <= 0 || index >= segs.length) return;
-  const targets = allowSnap ? verseSnapTargets(duration) : [];
-  const res = movePitchBoundary(segs, index, targetTime, duration, targets);
-  if (Math.abs(res.time - segs[index]!.start_time) < 0.005) {
+  const targets = allowSnap && !videoMode ? verseSnapTargets(duration) : [];
+  const currentCut = videoMode ? NO_CUT : studio.cut;
+  const res = movePitchBoundaryWithCut(segs, index, targetTime, currentCut, duration, targets);
+  const cutChanged = !videoMode && (res.cut.from !== studio.cut.from || res.cut.to !== studio.cut.to);
+  if (Math.abs(res.time - segs[index]!.start_time) < 0.005 && !cutChanged) {
     updatePitchUi();
     return;
   }
   studio.pitchSegments = normalizePitchSegments(res.segments, 0, false);
+  if (cutChanged) {
+    studio.cut = res.cut;
+    updateCutUi();
+  }
   studio.selectedPitchIndex = index;
   recordStudioChange("pitch-boundary");
   maybeSchedulePitchApply();
 }
 
-function deletePitchSegment(index: number): void {
+function mergePitchSegment(index: number, videoMode: boolean): void {
   const segs = ensureSegmentsValid();
-  const res = removePitchSegment(segs, index);
+  const dur = pitchDuration(videoMode);
+  const currentCut = videoMode ? NO_CUT : studio.cut;
+  const res = removePitchSegmentWithCut(segs, index, currentCut, dur);
   studio.pitchSegments = res.segments;
+  if (!videoMode && (res.cut.from !== studio.cut.from || res.cut.to !== studio.cut.to)) {
+    studio.cut = res.cut;
+    updateCutUi();
+  }
   studio.selectedPitchIndex = res.selectedIndex;
   recordStudioChange();
   maybeSchedulePitchApply();
+  if (popoverOpen) {
+    openClipPopover(res.selectedIndex, videoMode);
+  }
 }
 
-function resetAllPitch(): void {
+function toggleDeleteEdgeClip(index: number): void {
+  if (studio.videoSongMode) return;
+  if (isPendingRecordingCut()) {
+    showToast("החיתוך לפי ההקלטה פעיל. בטל אותו במגירת השמע כדי לחתוך ידנית.", "error");
+    return;
+  }
   const segs = ensureSegmentsValid();
-  if (segs.length === 1 && segs[0]!.semitones === 0) return;
+  const dur = pitchDuration(false);
+  const res = toggleEdgeClipDeleted(segs, index, studio.cut, dur);
+  if ("error" in res) {
+    showToast(res.error, "error");
+    return;
+  }
+  studio.cut = res.cut;
+  updateCutUi();
+  recordStudioChange();
+  updatePitchUi();
+}
+
+function resetAllPitch(videoMode: boolean): void {
+  const segs = ensureSegmentsValid();
+  const hadCut = !videoMode && (studio.cut.from > 0 || studio.cut.to !== null);
+  if (segs.length === 1 && segs[0]!.semitones === 0 && !hadCut) return;
   studio.pitchSegments = defaultPitchSegments(0);
   studio.selectedPitchIndex = 0;
+  if (hadCut) {
+    studio.cut = { ...NO_CUT };
+    updateCutUi();
+  }
+  closeClipPopover();
   recordStudioChange();
   maybeSchedulePitchApply();
 }
 
 export function setupAudioPitch(): void {
-  const wire = (
-    videoMode: boolean,
-    downId: "btn-pitch-down" | "btn-video-pitch-down",
-    upId: "btn-pitch-up" | "btn-video-pitch-up",
-    resetId: "btn-pitch-reset" | "btn-video-pitch-reset",
-    splitId: "btn-pitch-split" | "btn-video-pitch-split",
-  ) => {
-    $(downId).addEventListener("click", () => {
-      $(downId).blur();
-      const cur = ensureSegmentsValid()[0]?.semitones ?? 0;
-      updateSegmentSemitones(0, stepPitchSemitones(cur, -1));
-    });
-    $(upId).addEventListener("click", () => {
-      $(upId).blur();
-      const cur = ensureSegmentsValid()[0]?.semitones ?? 0;
-      updateSegmentSemitones(0, stepPitchSemitones(cur, 1));
-    });
-    $(resetId).addEventListener("click", () => {
-      $(resetId).blur();
-      resetAllPitch();
-    });
-    $(splitId).addEventListener("click", () => {
-      $(splitId).blur();
-      splitAtCurrentPlayhead(videoMode);
-    });
-  };
-
-  wire(false, "btn-pitch-down", "btn-pitch-up", "btn-pitch-reset", "btn-pitch-split");
-  wire(true, "btn-video-pitch-down", "btn-video-pitch-up", "btn-video-pitch-reset", "btn-video-pitch-split");
-
-  $("btn-pitch-isolate-verse").addEventListener("click", () => {
-    $("btn-pitch-isolate-verse").blur();
-    isolateFocusedVerse();
+  $("btn-clip-split").addEventListener("click", () => {
+    $("btn-clip-split").blur();
+    splitAtCurrentPlayhead(false);
+  });
+  $("btn-pitch-reset").addEventListener("click", () => {
+    $("btn-pitch-reset").blur();
+    resetAllPitch(false);
+  });
+  $("btn-video-pitch-split").addEventListener("click", () => {
+    $("btn-video-pitch-split").blur();
+    splitAtCurrentPlayhead(true);
+  });
+  $("btn-video-pitch-reset").addEventListener("click", () => {
+    $("btn-video-pitch-reset").blur();
+    resetAllPitch(true);
   });
 
-  // Keep video mode pitch bar & split button synced with <video id="studio-video-preview">
+  // Refresh clips lane & popover whenever staged cut is cleared or recording-trim toggled from studio-cut.ts
+  setCutChangedListener(() => {
+    updatePitchUi();
+  });
+
+  // Dismiss clip popover on outside pointerdown or Escape key
+  document.addEventListener("pointerdown", (e) => {
+    if (!popoverOpen) return;
+    const target = e.target as Element | null;
+    if (
+      target?.closest("#clip-popover") ||
+      target?.closest("[data-daw-pitch-idx]") ||
+      target?.closest("[data-pitch-idx]") ||
+      target?.closest("#btn-clip-split") ||
+      target?.closest("#btn-video-pitch-split")
+    ) {
+      return;
+    }
+    closeClipPopover();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (!popoverOpen || e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault();
+    closeClipPopover();
+  });
+
+  $("timeline-viewport").addEventListener("scroll", () => repositionClipPopover(), { passive: true });
+  window.addEventListener("resize", () => repositionClipPopover(), { passive: true });
+
+  // Keep video mode clip bar & split button synced with <video id="studio-video-preview">
   const videoEl = $("studio-video-preview");
   videoEl.addEventListener("loadedmetadata", () => {
     if (studio.videoSongMode) updatePitchUi();
@@ -1204,7 +1377,7 @@ export function setupAudioPitch(): void {
     if (studio.videoSongMode) updatePitchPlayhead(videoEl.currentTime, true);
   });
 
-  // Also refresh regular pitch UI when audio metadata finishes loading so duration-dependent controls enable
+  // Also refresh regular clips UI when audio metadata finishes loading so duration-dependent controls enable
   $("studio-audio").addEventListener("loadedmetadata", () => {
     if (!studio.videoSongMode) updatePitchUi();
   });

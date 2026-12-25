@@ -25,7 +25,7 @@ import {
 import { clearCut, cutToSave } from "./studio-cut.ts";
 import { openStudioDrawer, syncInitialStudioDrawer, updateStudioRailForVideoMode, updateStudioRailStatus } from "./studio-drawer.ts";
 import { ensureStudioBackgroundCached, rememberSavedStudioBackground, resetStudioHistory } from "./studio-history.ts";
-import { cancelPendingPitchTimer, flushPendingPitch, resetPitchState, syncAppliedPitchProfile, updatePitchUi } from "./studio-pitch.ts";
+import { cancelPendingPitchTimer, closeClipPopover, flushPendingPitch, resetPitchState, syncAppliedPitchProfile, updatePitchUi } from "./studio-pitch.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { reloadRecordingPreviewFromServer, resetRecordingUi } from "./studio-recording.ts";
 import { clearStudioReviewBanner, refreshStudioReviewBanner } from "./studio-review-banner.ts";
@@ -411,6 +411,7 @@ async function persistSong(sessionId: number, options: PersistOptions): Promise<
       studio.tapProgress = null;
       clearTimingVersions();
       clearCut();
+      closeClipPopover();
       renderVersesList();
       updateLivePreview(0);
       resetStudioHistory();
