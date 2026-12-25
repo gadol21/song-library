@@ -127,12 +127,20 @@ export interface Song {
   has_transcript?: boolean;
   has_video?: boolean;
   audio_filename?: string;
-  /** karaoke pitch shift in semitones (-6..=6); absent or 0 = original key */
+  /** karaoke pitch shift in semitones (-6..=6); absent or 0 = original key (used for uniform single-pitch songs) */
   pitch_semitones?: number;
+  /** multi-part karaoke pitch sections (contiguous piecewise-constant pitch map); absent when uniform or unshifted */
+  pitch_segments?: PitchSegment[];
   /** Temporary AI preparation review badge ("needs_review" | "needs_attention"); cleared on approval */
   ai_review_status?: AiReviewStatus;
   /** Short Hebrew summary from the AI preparation agent; cleared on approval */
   ai_review_summary?: string;
+}
+
+/** One contiguous section of a song's karaoke pitch map starting at `start_time` seconds */
+export interface PitchSegment {
+  start_time: number;
+  semitones: number;
 }
 
 /** Payload sent as `song_json` to POST /api/songs (includes optional id for new songs and transient save flags) */

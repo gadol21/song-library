@@ -389,6 +389,25 @@ impl Verse {
     }
 }
 
+/// One section of a song's piecewise-constant karaoke pitch profile (from `start_time` until the next segment or end).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PitchSegment {
+    #[serde(
+        default,
+        deserialize_with = "lenient::float",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_time: Option<f64>,
+    #[serde(
+        default,
+        deserialize_with = "lenient::integer",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub semitones: Option<i32>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
 /// A song. Unknown fields are kept in `extra` for backwards/forward compatibility and written back untouched.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Song {
@@ -632,13 +651,20 @@ pub struct Song {
     )]
     pub video_path: Option<String>,
 
-    /// Karaoke key transposition in semitones (-6..=6); absent or 0 = original pitch
+    /// Karaoke key transposition in semitones (-6..=6); absent or 0 = original pitch (used for uniform single-pitch songs)
     #[serde(
         default,
         deserialize_with = "lenient::integer",
         skip_serializing_if = "Option::is_none"
     )]
     pub pitch_semitones: Option<i32>,
+    /// Multi-part karaoke pitch sections (contiguous piecewise-constant pitch map); absent when uniform or unshifted
+    #[serde(
+        default,
+        deserialize_with = "lenient::list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pitch_segments: Option<Vec<PitchSegment>>,
     #[serde(skip)]
     pub pitched_audio_path: Option<String>,
     #[serde(skip)]
@@ -722,9 +748,72 @@ impl Song {
             .unwrap_or(0.0)
     }
 
-    /// Karaoke key shift in semitones (`-6..=6`), `0` when original pitch
+    /// Karaoke key shift in semitones (`-6..=6`), `0` when original pitch (or when multi-part `pitch_segments` is used)
     pub fn pitch_semitones(&self) -> i32 {
         crate::pitch::clamp_semitones(self.pitch_semitones.unwrap_or(0))
+    }
+
+    /// Canonical piecewise-constant karaoke pitch profile for the song (always >= 1 entry starting at `0.0`).
+    pub fn pitch_profile(&self) -> Vec<crate::pitch::PitchPoint> {
+        let base = self.pitch_semitones();
+        if let Some(segs) = &self.pitch_segments {
+            let points: Vec<crate::pitch::PitchPoint> = segs
+                .iter()
+                .filter_map(|s| {
+                    let t = s.start_time.filter(|v| v.is_finite() && *v >= 0.0)?;
+                    let semi = crate::pitch::clamp_semitones(s.semitones.unwrap_or(0));
+                    Some(crate::pitch::PitchPoint {
+                        start_time: t,
+                        semitones: semi,
+                    })
+                })
+                .collect();
+            if !points.is_empty() {
+                return crate::pitch::normalize_profile(&points, base);
+            }
+        }
+        crate::pitch::uniform_profile(base)
+    }
+
+    /// True when any part of the song has a non-zero pitch shift.
+    pub fn has_pitch_shift(&self) -> bool {
+        crate::pitch::has_shift(&self.pitch_profile())
+    }
+
+    /// Stores a canonical pitch profile onto `pitch_semitones` / `pitch_segments`:
+    /// - unshifted (`[0.0: 0]`): both fields omitted
+    /// - uniform (`[0.0: s]`): `pitch_semitones = Some(s)`, `pitch_segments = None`
+    /// - multi-part (>= 2 distinct sections): `pitch_semitones = None`, `pitch_segments = Some(...)`
+    pub fn set_pitch_profile(&mut self, profile: &[crate::pitch::PitchPoint]) {
+        let norm = crate::pitch::normalize_profile(profile, 0);
+        if norm.len() <= 1 {
+            let s = norm.first().map_or(0, |p| p.semitones);
+            self.pitch_semitones = (s != 0).then_some(s);
+            self.pitch_segments = None;
+        } else {
+            self.pitch_semitones = None;
+            self.pitch_segments = Some(
+                norm.into_iter()
+                    .map(|p| PitchSegment {
+                        start_time: Some(p.start_time),
+                        semitones: Some(p.semitones),
+                        extra: Map::new(),
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// Normalizes `pitch_semitones` and `pitch_segments` into canonical storage form.
+    pub fn normalize_pitch(&mut self) {
+        let profile = self.pitch_profile();
+        self.set_pitch_profile(&profile);
+    }
+
+    /// Shifts `pitch_segments` after the first `cut_from` seconds of audio are removed and `length` seconds remain.
+    pub fn shift_pitch_times(&mut self, cut_from: f64, length: f64) {
+        let shifted = crate::pitch::shift_profile_times(&self.pitch_profile(), cut_from, length);
+        self.set_pitch_profile(&shifted);
     }
 
     /// A karaoke video imported as it is (`source` "video" and the file found): shown and exported as it is, with no
@@ -745,13 +834,13 @@ impl Song {
             .filter(|p| p.exists())
     }
 
-    /// The imported video file to play or export: the pitch-shifted copy when `pitch_semitones != 0` and present, else
-    /// the original video file.
+    /// The imported video file to play or export: the pitch-shifted copy when the song has a pitch shift and it is
+    /// present, else the original video file.
     pub fn effective_video_file(&self) -> Option<PathBuf> {
         if !self.is_video() {
             return None;
         }
-        if self.pitch_semitones() != 0 {
+        if self.has_pitch_shift() {
             if let Some(p) = self
                 .pitched_video_path
                 .as_deref()
@@ -772,10 +861,10 @@ impl Song {
             .filter(|p| p.exists())
     }
 
-    /// The karaoke audio file to play or export: the pitch-shifted copy when `pitch_semitones != 0` and present, else
-    /// the original karaoke audio.
+    /// The karaoke audio file to play or export: the pitch-shifted copy when the song has a pitch shift and it is
+    /// present, else the original karaoke audio.
     pub fn effective_audio_file(&self) -> Option<PathBuf> {
-        if self.pitch_semitones() != 0 {
+        if self.has_pitch_shift() {
             if let Some(p) = self
                 .pitched_audio_path
                 .as_deref()
@@ -1104,5 +1193,57 @@ mod tests {
         // Missing pitched copy falls back cleanly to original
         s.pitched_audio_path = None;
         assert_eq!(s.effective_audio_file().as_deref(), Some(orig.as_path()));
+    }
+
+    #[test]
+    fn pitch_segments_parse_normalize_shift_and_select_effective_media() {
+        let mut s = song(json!({
+            "pitch_segments": [
+                {"start_time": "45.5", "semitones": "-2"},
+                {"start_time": 0, "semitones": 0},
+                {"start_time": 90, "semitones": 99}
+            ]
+        }));
+        assert!(s.has_pitch_shift());
+        s.normalize_pitch();
+        assert_eq!(s.pitch_semitones, None);
+        let segs = s.pitch_segments.as_ref().unwrap();
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].start_time, Some(0.0));
+        assert_eq!(segs[0].semitones, Some(0));
+        assert_eq!(segs[1].start_time, Some(45.5));
+        assert_eq!(segs[1].semitones, Some(-2));
+        assert_eq!(segs[2].start_time, Some(90.0));
+        assert_eq!(segs[2].semitones, Some(6));
+
+        // Audio cut from 50s, keeping 60s -> starts at -2, transitions to +6 at 40s
+        s.shift_pitch_times(50.0, 60.0);
+        let segs = s.pitch_segments.as_ref().unwrap();
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].start_time, Some(0.0));
+        assert_eq!(segs[0].semitones, Some(-2));
+        assert_eq!(segs[1].start_time, Some(40.0));
+        assert_eq!(segs[1].semitones, Some(6));
+
+        // Effective audio selects pitched file even though pitch_semitones is None
+        let dir = tempfile::tempdir().unwrap();
+        let orig = dir.path().join("audio.mp3");
+        let pitched = dir.path().join("audio-pitched.mp3");
+        std::fs::write(&orig, b"orig").unwrap();
+        std::fs::write(&pitched, b"pitched").unwrap();
+        s.audio_path = Some(orig.to_string_lossy().into_owned());
+        s.pitched_audio_path = Some(pitched.to_string_lossy().into_owned());
+        assert_eq!(s.effective_audio_file().as_deref(), Some(pitched.as_path()));
+
+        // Uniform multi-segment list collapses cleanly back into pitch_semitones
+        let mut uniform = song(json!({
+            "pitch_segments": [
+                {"start_time": 0, "semitones": -3},
+                {"start_time": 30, "semitones": -3}
+            ]
+        }));
+        uniform.normalize_pitch();
+        assert_eq!(uniform.pitch_semitones, Some(-3));
+        assert_eq!(uniform.pitch_segments, None);
     }
 }

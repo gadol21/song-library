@@ -243,4 +243,19 @@ test("computeRailStatus reflects readiness dots and badges accurately", () => {
     hidotBadge: "",
     toolsDot: "none",
   });
+
+  const multiPartPitch = computeRailStatus({
+    hasKaraoke: true,
+    hasSinger: true,
+    audioMode: "two_versions",
+    karaokeStale: false,
+    recordingStale: false,
+    verseCount: 2,
+    theme: "blank",
+    hidotCount: 0,
+    pitchSemitones: 0,
+    hasPitchShift: true,
+    hasPendingCut: false,
+  });
+  assert.equal(multiPartPitch.toolsDot, "accent");
 });

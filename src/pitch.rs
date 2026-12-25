@@ -12,20 +12,136 @@
 //! 2. **Windowed-sinc resampling** (`resample_to_frames`): resamples the stretched signal back to the exact original
 //!    frame count with a 64-tap Blackman-Harris windowed-sinc filter (anti-aliased when pitching up).
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::path::Path;
 
 use rustfft::{num_complex::Complex, FftPlanner};
 
 use crate::audio::{self, AacEncoder, Pcm};
 use crate::mp4::{self, OutSample, OutTrack};
+use crate::py;
 
 pub const MIN_SEMITONES: i32 = -6;
 pub const MAX_SEMITONES: i32 = 6;
+pub const MAX_SEGMENTS: usize = 32;
+/// Half-width of the equal-power crossfade centered on every segment boundary (40 ms total).
+const CROSSFADE_HALF_SECONDS: f64 = 0.020;
+
+/// One contiguous section of a piecewise-constant karaoke pitch profile starting at `start_time` seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PitchPoint {
+    pub start_time: f64,
+    pub semitones: i32,
+}
 
 /// Clamps a semitone shift to the supported karaoke transposition range (`-6..=6`).
 pub fn clamp_semitones(semitones: i32) -> i32 {
     semitones.clamp(MIN_SEMITONES, MAX_SEMITONES)
+}
+
+/// A single-section uniform pitch profile starting at `0.0`.
+pub fn uniform_profile(semitones: i32) -> Vec<PitchPoint> {
+    vec![PitchPoint {
+        start_time: 0.0,
+        semitones: clamp_semitones(semitones),
+    }]
+}
+
+/// Canonicalizes a pitch profile: finite non-negative times rounded to 0.01 s, clamped semitones, sorted ascending,
+/// deduplicated at identical times (last wins), anchored at `0.0` using `fallback_start`, adjacent equal pitches merged.
+pub fn normalize_profile(points: &[PitchPoint], fallback_start: i32) -> Vec<PitchPoint> {
+    let fallback = clamp_semitones(fallback_start);
+    let mut cleaned: Vec<PitchPoint> = points
+        .iter()
+        .filter(|p| p.start_time.is_finite() && p.start_time >= 0.0)
+        .map(|p| PitchPoint {
+            start_time: py::round_to(p.start_time.max(0.0), 2),
+            semitones: clamp_semitones(p.semitones),
+        })
+        .collect();
+    if cleaned.is_empty() {
+        return uniform_profile(fallback);
+    }
+    cleaned.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
+
+    // Collapse identical timestamps (within 0.005 s); later entry wins.
+    let mut dedup: Vec<PitchPoint> = Vec::with_capacity(cleaned.len() + 1);
+    for pt in cleaned {
+        if let Some(last) = dedup.last_mut() {
+            if (pt.start_time - last.start_time).abs() < 0.005 {
+                last.semitones = pt.semitones;
+                continue;
+            }
+        }
+        dedup.push(pt);
+    }
+    if dedup.first().is_none_or(|p| p.start_time > 0.0) {
+        dedup.insert(
+            0,
+            PitchPoint {
+                start_time: 0.0,
+                semitones: fallback,
+            },
+        );
+    }
+
+    // Merge adjacent segments with identical semitones.
+    let mut merged: Vec<PitchPoint> = Vec::with_capacity(dedup.len());
+    for pt in dedup {
+        if merged
+            .last()
+            .is_some_and(|last| last.semitones == pt.semitones)
+        {
+            continue;
+        }
+        merged.push(pt);
+        if merged.len() >= MAX_SEGMENTS {
+            break;
+        }
+    }
+    if merged.is_empty() {
+        uniform_profile(fallback)
+    } else {
+        merged
+    }
+}
+
+/// True when any section of the pitch profile shifts the pitch away from original (`0`).
+pub fn has_shift(profile: &[PitchPoint]) -> bool {
+    profile.iter().any(|p| clamp_semitones(p.semitones) != 0)
+}
+
+/// Moves a pitch profile after cutting the first `cut_from` seconds off the audio, keeping `length` seconds.
+pub fn shift_profile_times(profile: &[PitchPoint], cut_from: f64, length: f64) -> Vec<PitchPoint> {
+    let norm = normalize_profile(profile, 0);
+    let from = if cut_from.is_finite() {
+        cut_from.max(0.0)
+    } else {
+        0.0
+    };
+    let len = if length.is_finite() {
+        length.max(0.0)
+    } else {
+        0.0
+    };
+    let active_at_start = norm
+        .iter()
+        .rfind(|p| p.start_time <= from + 1e-6)
+        .map_or(0, |p| p.semitones);
+    let mut shifted = Vec::with_capacity(norm.len());
+    shifted.push(PitchPoint {
+        start_time: 0.0,
+        semitones: active_at_start,
+    });
+    for pt in &norm {
+        if pt.start_time > from + 1e-6 && pt.start_time < from + len - 1e-6 {
+            shifted.push(PitchPoint {
+                start_time: py::round_to((pt.start_time - from).max(0.0), 2),
+                semitones: pt.semitones,
+            });
+        }
+    }
+    normalize_profile(&shifted, active_at_start)
 }
 
 /// Frequency multiplier for `semitones` half-steps (`2^(semitones / 12)`).
@@ -432,8 +548,9 @@ fn resample_to_frames(pcm: &Pcm, input_step: f64, frames_out: usize) -> Pcm {
     }
 }
 
-/// Shifts the musical pitch of `pcm` by `semitones` (`-6..=6`) while preserving its exact frame count and sample rate.
-pub fn shift_pcm(pcm: &Pcm, semitones: i32) -> Pcm {
+/// Shifts `pcm` by `semitones` without peak limiting (used internally so multi-segment assembly applies one uniform
+/// gain across the whole song).
+fn shift_pcm_raw(pcm: &Pcm, semitones: i32) -> Pcm {
     let semitones = clamp_semitones(semitones);
     if semitones == 0 || pcm.samples.is_empty() {
         return Pcm {
@@ -444,31 +561,206 @@ pub fn shift_pcm(pcm: &Pcm, semitones: i32) -> Pcm {
     }
     let ratio = pitch_ratio(semitones);
     let stretched = time_stretch(pcm, ratio);
-    let mut shifted = resample_to_frames(&stretched, ratio, pcm.frames());
+    resample_to_frames(&stretched, ratio, pcm.frames())
+}
 
-    // Prevent inter-sample clipping on loud mastered tracks without distorting dynamics.
-    let peak = shifted.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+/// Prevents inter-sample clipping on loud mastered tracks without distorting dynamics.
+fn apply_peak_limit(samples: &mut [f32]) {
+    let peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
     if peak > 0.99 {
         let gain = 0.99 / peak;
-        for s in &mut shifted.samples {
+        for s in samples {
             *s *= gain;
         }
     }
+}
+
+/// Shifts the musical pitch of `pcm` by `semitones` (`-6..=6`) while preserving its exact frame count and sample rate.
+pub fn shift_pcm(pcm: &Pcm, semitones: i32) -> Pcm {
+    let semitones = clamp_semitones(semitones);
+    if semitones == 0 || pcm.samples.is_empty() {
+        return Pcm {
+            rate: pcm.rate,
+            channels: pcm.channels,
+            samples: pcm.samples.clone(),
+        };
+    }
+    let mut shifted = shift_pcm_raw(pcm, semitones);
+    apply_peak_limit(&mut shifted.samples);
     shifted
 }
 
-/// Decodes `path`, shifts its pitch by `semitones`, and encodes the result as a constant-bitrate MP3.
-pub fn shift_audio_to_mp3(path: &Path, semitones: i32, kbps: u32) -> Result<Vec<u8>, String> {
+/// Shifts `pcm` according to a piecewise-constant pitch `profile`, using STFT context padding around each section and
+/// a 40 ms equal-power crossfade centered on every transition boundary so section changes are click-free and stay
+/// sample-accurately locked to the original timeline.
+pub fn shift_pcm_profile(pcm: &Pcm, profile: &[PitchPoint]) -> Pcm {
+    let norm = normalize_profile(profile, 0);
+    if !has_shift(&norm) || pcm.samples.is_empty() {
+        return Pcm {
+            rate: pcm.rate,
+            channels: pcm.channels,
+            samples: pcm.samples.clone(),
+        };
+    }
+    if norm.len() == 1 {
+        return shift_pcm(pcm, norm[0].semitones);
+    }
+
+    let ch = pcm.channels.max(1);
+    let total_frames = pcm.frames();
+    let rate = pcm.rate as f64;
+
+    // Convert timestamps into non-empty, contiguous frame spans within [0, total_frames), merging any adjacent spans
+    // that collapse to the same semitone value.
+    let mut spans: Vec<(usize, usize, i32)> = Vec::with_capacity(norm.len());
+    for (idx, pt) in norm.iter().enumerate() {
+        let start = if idx == 0 {
+            0
+        } else {
+            ((pt.start_time * rate).round() as usize).min(total_frames)
+        };
+        let end = if idx + 1 < norm.len() {
+            ((norm[idx + 1].start_time * rate).round() as usize).min(total_frames)
+        } else {
+            total_frames
+        };
+        if end <= start {
+            continue;
+        }
+        if let Some(last) = spans.last_mut() {
+            if last.2 == pt.semitones {
+                last.1 = end;
+                continue;
+            }
+        }
+        spans.push((start, end, pt.semitones));
+    }
+
+    if spans.is_empty() {
+        return Pcm {
+            rate: pcm.rate,
+            channels: pcm.channels,
+            samples: pcm.samples.clone(),
+        };
+    }
+    if spans.len() == 1 {
+        return shift_pcm(pcm, spans[0].2);
+    }
+
+    // Equal-power crossfade half-width per internal boundary, clamped so adjacent fades never overlap inside a segment.
+    let max_fade_half = (rate * CROSSFADE_HALF_SECONDS).round() as usize;
+    let fade_halves: Vec<usize> = (0..spans.len() - 1)
+        .map(|b| {
+            let left_len = spans[b].1 - spans[b].0;
+            let right_len = spans[b + 1].1 - spans[b + 1].0;
+            max_fade_half.min(left_len / 2).min(right_len / 2)
+        })
+        .collect();
+
+    // Context padding >= 1 STFT window so analysis/synthesis windows have full audio around every transition.
+    let pad_frames: usize = if pcm.rate >= 32_000 { 4096 } else { 2048 };
+    let mut out_samples = vec![0.0f32; total_frames * ch];
+
+    for (idx, &(seg_start, seg_end, semitones)) in spans.iter().enumerate() {
+        let left_fade = if idx > 0 { fade_halves[idx - 1] } else { 0 };
+        let right_fade = if idx + 1 < spans.len() {
+            fade_halves[idx]
+        } else {
+            0
+        };
+        let need_start = seg_start - left_fade;
+        let need_end = seg_end + right_fade;
+
+        let shifted_slice: Option<(usize, Pcm)> = if semitones == 0 {
+            None
+        } else {
+            let ctx_start = need_start.saturating_sub(pad_frames);
+            let ctx_end = (need_end + pad_frames).min(total_frames);
+            let slice_pcm = Pcm {
+                rate: pcm.rate,
+                channels: pcm.channels,
+                samples: pcm.samples[ctx_start * ch..ctx_end * ch].to_vec(),
+            };
+            Some((ctx_start, shift_pcm_raw(&slice_pcm, semitones)))
+        };
+
+        let (src_base, src_samples): (usize, &[f32]) = match &shifted_slice {
+            Some((ctx_start, shifted)) => (*ctx_start, shifted.samples.as_slice()),
+            None => (0, pcm.samples.as_slice()),
+        };
+
+        // 1. Left equal-power fade-in: [seg_start - left_fade, seg_start + left_fade)
+        let interior_start = seg_start + left_fade;
+        if left_fade > 0 {
+            let fade_len = (2 * left_fade) as f64;
+            for f in need_start..interior_start {
+                let u = ((f - need_start) as f64 + 0.5) / fade_len;
+                let w = (FRAC_PI_2 * u).sin() as f32;
+                let src_off = (f - src_base) * ch;
+                let dst_off = f * ch;
+                for c in 0..ch {
+                    out_samples[dst_off + c] += w * src_samples[src_off + c];
+                }
+            }
+        }
+
+        // 2. Unblended interior: [seg_start + left_fade, seg_end - right_fade)
+        let interior_end = seg_end - right_fade;
+        if interior_end > interior_start {
+            let src_start = (interior_start - src_base) * ch;
+            let src_end = (interior_end - src_base) * ch;
+            out_samples[interior_start * ch..interior_end * ch]
+                .copy_from_slice(&src_samples[src_start..src_end]);
+        }
+
+        // 3. Right equal-power fade-out: [seg_end - right_fade, seg_end + right_fade)
+        if right_fade > 0 {
+            let fade_len = (2 * right_fade) as f64;
+            for f in interior_end..need_end {
+                let u = ((f - interior_end) as f64 + 0.5) / fade_len;
+                let w = (FRAC_PI_2 * u).cos() as f32;
+                let src_off = (f - src_base) * ch;
+                let dst_off = f * ch;
+                for c in 0..ch {
+                    out_samples[dst_off + c] += w * src_samples[src_off + c];
+                }
+            }
+        }
+    }
+
+    apply_peak_limit(&mut out_samples);
+    Pcm {
+        rate: pcm.rate,
+        channels: pcm.channels,
+        samples: out_samples,
+    }
+}
+
+/// Decodes `path`, shifts its pitch by `profile`, and encodes the result as a constant-bitrate MP3.
+pub fn shift_audio_profile_to_mp3(
+    path: &Path,
+    profile: &[PitchPoint],
+    kbps: u32,
+) -> Result<Vec<u8>, String> {
     let pcm = audio::to_stereo_or_mono(audio::decode(path)?);
-    let shifted = shift_pcm(&pcm, semitones);
+    let shifted = shift_pcm_profile(&pcm, profile);
     audio::encode_mp3(&shifted, kbps)
 }
 
+/// Decodes `path`, shifts its pitch uniformly by `semitones`, and encodes the result as a constant-bitrate MP3.
+pub fn shift_audio_to_mp3(path: &Path, semitones: i32, kbps: u32) -> Result<Vec<u8>, String> {
+    shift_audio_profile_to_mp3(path, &uniform_profile(semitones), kbps)
+}
+
 /// Remuxes an imported karaoke video MP4, keeping its H.264 video stream untouched while replacing its audio stream
-/// with a pitch-shifted AAC-LC version.
-pub fn shift_video_audio_mp4(src: &Path, target: &Path, semitones: i32) -> Result<(), String> {
+/// with a piecewise pitch-shifted AAC-LC version.
+pub fn shift_video_audio_profile_mp4(
+    src: &Path,
+    target: &Path,
+    profile: &[PitchPoint],
+) -> Result<(), String> {
     let pcm = audio::to_stereo_or_mono(audio::decode(src)?);
-    let shifted = shift_pcm(&pcm, semitones);
+    let shifted = shift_pcm_profile(&pcm, profile);
     let audio_bitrate = 192_000u32;
     let mut aac = AacEncoder::new(shifted.rate, shifted.channels, audio_bitrate)?;
     let frames = shifted.frames();
@@ -500,11 +792,17 @@ pub fn shift_video_audio_mp4(src: &Path, target: &Path, semitones: i32) -> Resul
     mp4::replace_audio_track(src, target, audio_track)
 }
 
-/// Regenerates (or deletes, when `semitones == 0`) the song's pitch-shifted karaoke audio or video copy from its
+/// Remuxes an imported karaoke video MP4, keeping its H.264 video stream untouched while replacing its audio stream
+/// with a uniformly pitch-shifted AAC-LC version.
+pub fn shift_video_audio_mp4(src: &Path, target: &Path, semitones: i32) -> Result<(), String> {
+    shift_video_audio_profile_mp4(src, target, &uniform_profile(semitones))
+}
+
+/// Regenerates (or deletes, when `profile` has no shift) the song's pitch-shifted karaoke audio or video copy from its
 /// unshifted original. Shared by Studio saves, key-shift updates, and AI agent retries.
-pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
-    let semitones = clamp_semitones(semitones);
-    if semitones == 0 {
+pub fn sync_song_media_profile(song_id: &str, profile: &[PitchPoint]) -> Result<(), String> {
+    let norm = normalize_profile(profile, 0);
+    if !has_shift(&norm) {
         crate::storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
         crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
         return Ok(());
@@ -514,7 +812,7 @@ pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
     };
     if let Some(video_path) = song.imported_video_path() {
         let tmp = crate::storage::pitched_video_temp_path(song_id);
-        let res = shift_video_audio_mp4(&video_path, &tmp, semitones);
+        let res = shift_video_audio_profile_mp4(&video_path, &tmp, &norm);
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!("שינוי הטון של הסרטון נכשל: {}", e));
@@ -523,7 +821,7 @@ pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         crate::storage::set_pitched_audio(song_id, None).map_err(|e| e.to_string())?;
     } else if let Some(audio_path) = song.audio_file() {
-        let mp3 = shift_audio_to_mp3(&audio_path, semitones, 192)
+        let mp3 = shift_audio_profile_to_mp3(&audio_path, &norm, 192)
             .map_err(|e| format!("שינוי הטון של השמע נכשל: {}", e))?;
         crate::storage::set_pitched_audio(song_id, Some(&mp3)).map_err(|e| e.to_string())?;
         crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
@@ -532,6 +830,12 @@ pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
         crate::storage::set_pitched_video_from_temp(song_id, None).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Regenerates (or deletes, when `semitones == 0`) the song's pitch-shifted karaoke audio or video copy from its
+/// unshifted original.
+pub fn sync_song_media(song_id: &str, semitones: i32) -> Result<(), String> {
+    sync_song_media_profile(song_id, &uniform_profile(semitones))
 }
 
 #[cfg(test)]
@@ -761,5 +1065,253 @@ mod tests {
             measured,
             cents_err
         );
+    }
+
+    /// Estimates the dominant frequency in Hz inside a slice `[start_sec, end_sec)` of `pcm`.
+    fn dominant_hz_window(pcm: &Pcm, channel: usize, start_sec: f64, end_sec: f64) -> f64 {
+        let rate = pcm.rate as f64;
+        let f0 = ((start_sec * rate).round() as usize).min(pcm.frames());
+        let f1 = ((end_sec * rate).round() as usize).min(pcm.frames());
+        let sub = Pcm {
+            rate: pcm.rate,
+            channels: pcm.channels,
+            samples: pcm.samples[f0 * pcm.channels..f1 * pcm.channels].to_vec(),
+        };
+        dominant_hz(&sub, channel)
+    }
+
+    #[test]
+    fn normalize_profile_sorts_merges_clamps_and_anchors_zero() {
+        let norm = normalize_profile(
+            &[
+                PitchPoint {
+                    start_time: 60.0,
+                    semitones: -99,
+                },
+                PitchPoint {
+                    start_time: 10.0,
+                    semitones: 2,
+                },
+                PitchPoint {
+                    start_time: 30.0,
+                    semitones: 2, // same as previous -> merged
+                },
+                PitchPoint {
+                    start_time: 60.0,
+                    semitones: -3, // duplicate timestamp -> last wins
+                },
+                PitchPoint {
+                    start_time: -5.0, // negative -> dropped
+                    semitones: 4,
+                },
+            ],
+            0,
+        );
+        assert_eq!(
+            norm,
+            vec![
+                PitchPoint {
+                    start_time: 0.0,
+                    semitones: 0,
+                },
+                PitchPoint {
+                    start_time: 10.0,
+                    semitones: 2,
+                },
+                PitchPoint {
+                    start_time: 60.0,
+                    semitones: -3,
+                },
+            ]
+        );
+        assert!(has_shift(&norm));
+        assert!(!has_shift(&uniform_profile(0)));
+    }
+
+    #[test]
+    fn shift_profile_times_tracks_audio_cuts_accurately() {
+        let profile = vec![
+            PitchPoint {
+                start_time: 0.0,
+                semitones: 0,
+            },
+            PitchPoint {
+                start_time: 30.0,
+                semitones: -2,
+            },
+            PitchPoint {
+                start_time: 80.0,
+                semitones: 3,
+            },
+            PitchPoint {
+                start_time: 120.0,
+                semitones: 1,
+            },
+        ];
+        // Cut first 40s, keep 60s (covers original 40s..100s)
+        let cut = shift_profile_times(&profile, 40.0, 60.0);
+        assert_eq!(
+            cut,
+            vec![
+                PitchPoint {
+                    start_time: 0.0,
+                    semitones: -2,
+                },
+                PitchPoint {
+                    start_time: 40.0,
+                    semitones: 3,
+                },
+            ]
+        );
+        // Cut to only original 0s..20s -> collapses to single unshifted segment
+        let head = shift_profile_times(&profile, 0.0, 20.0);
+        assert_eq!(head, uniform_profile(0));
+    }
+
+    #[test]
+    fn shift_pcm_profile_shifts_each_section_smoothly_and_preserves_length() {
+        let rate = 44_100u32;
+        let base_hz = 440.0;
+        let pcm = sine_pcm(rate, base_hz, 3.0, 2);
+        let profile = vec![
+            PitchPoint {
+                start_time: 0.0,
+                semitones: 0,
+            },
+            PitchPoint {
+                start_time: 1.0,
+                semitones: 4,
+            },
+            PitchPoint {
+                start_time: 2.0,
+                semitones: -3,
+            },
+        ];
+        let out = shift_pcm_profile(&pcm, &profile);
+        assert_eq!(out.rate, rate);
+        assert_eq!(out.channels, 2);
+        assert_eq!(out.frames(), pcm.frames());
+
+        // Section 1 (0..1s): original untouched interior
+        let mid_idx = (rate as usize / 2) * 2;
+        assert_eq!(out.samples[mid_idx], pcm.samples[mid_idx]);
+
+        // Verify each section's dominant frequency well away from the 40ms boundary crossfades
+        for (start, end, semi) in [(0.15, 0.85, 0), (1.15, 1.85, 4), (2.15, 2.85, -3)] {
+            let expected = base_hz * pitch_ratio(semi);
+            let measured = dominant_hz_window(&out, 0, start, end);
+            let cents_err = 1200.0 * (measured / expected).log2().abs();
+            assert!(
+                cents_err < 12.0,
+                "section [{:.2}, {:.2}] semi={}: expected {:.2} Hz, got {:.2} Hz ({:.2} cents off)",
+                start,
+                end,
+                semi,
+                expected,
+                measured,
+                cents_err
+            );
+        }
+
+        // Verify no hard sample-to-sample clicks across either transition boundary
+        for boundary_sec in [1.0, 2.0] {
+            let center = (boundary_sec * rate as f64).round() as usize;
+            let mut max_step = 0.0f32;
+            for f in (center - 2000)..(center + 2000) {
+                let d = (out.samples[f * 2] - out.samples[(f - 1) * 2]).abs();
+                if d > max_step {
+                    max_step = d;
+                }
+            }
+            // A 440*2^(4/12) ≈ 554 Hz sine at amplitude 0.5 has max sample delta ~0.04; a click would jump > 0.3
+            assert!(
+                max_step < 0.15,
+                "possible click near t={:.1}s: max sample delta = {:.4}",
+                boundary_sec,
+                max_step
+            );
+        }
+    }
+
+    #[test]
+    fn shift_video_audio_profile_mp4_shifts_parts_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("orig_multi.mp4");
+        let dst = dir.path().join("pitched_multi.mp4");
+
+        let pcm = sine_pcm(44_100, 440.0, 2.4, 2);
+        let mut aac = AacEncoder::new(44_100, 2, 128_000).unwrap();
+        let units = aac.encode_all(&pcm.samples).unwrap();
+        let audio_samples: Vec<OutSample> = units
+            .into_iter()
+            .map(|data| OutSample {
+                data,
+                duration: 1024,
+                cts: 0,
+                sync: true,
+            })
+            .collect();
+        let sps = vec![0x67, 0x64, 0x00, 0x28, 0xAC, 0xD9];
+        let pps = vec![0x68, 0xEE, 0x3C, 0x80];
+        let video_payload = vec![0x00, 0x00, 0x00, 0x02, 0x65, 0x88];
+        let video_track = OutTrack {
+            handler: *b"vide",
+            timescale: 1000,
+            sample_entry: mp4::avc1_entry(640, 360, &sps, &pps),
+            width: 640,
+            height: 360,
+            edits: Vec::new(),
+            samples: (0..4)
+                .map(|_| OutSample {
+                    data: video_payload.clone(),
+                    duration: 600,
+                    cts: 0,
+                    sync: true,
+                })
+                .collect(),
+        };
+        let audio_track = OutTrack {
+            handler: *b"soun",
+            timescale: 44_100,
+            sample_entry: mp4::mp4a_entry(2, 44_100, &aac.config, 128_000),
+            width: 0,
+            height: 0,
+            edits: vec![(2400, aac.delay as i64)],
+            samples: audio_samples,
+        };
+        mp4::write_movie(&src, &[video_track, audio_track]).unwrap();
+
+        let profile = vec![
+            PitchPoint {
+                start_time: 0.0,
+                semitones: 2,
+            },
+            PitchPoint {
+                start_time: 1.2,
+                semitones: -4,
+            },
+        ];
+        shift_video_audio_profile_mp4(&src, &dst, &profile).unwrap();
+
+        let out_movie = mp4::read_movie(&dst).unwrap();
+        let out_video = out_movie.tracks.iter().find(|t| t.is_video()).unwrap();
+        assert_eq!(out_video.samples.len(), 4);
+
+        let decoded = audio::decode(&dst).unwrap();
+        for (start, end, semi) in [(0.2, 1.0, 2), (1.4, 2.2, -4)] {
+            let expected = 440.0 * pitch_ratio(semi);
+            let measured = dominant_hz_window(&decoded, 0, start, end);
+            let cents_err = 1200.0 * (measured / expected).log2().abs();
+            assert!(
+                cents_err < 15.0,
+                "MP4 section [{:.1}, {:.1}] semi={}: expected {:.2} Hz, got {:.2} Hz ({:.2} cents off)",
+                start,
+                end,
+                semi,
+                expected,
+                measured,
+                cents_err
+            );
+        }
     }
 }

@@ -8,6 +8,7 @@ import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import { clearCut, cutToSave, updateCutUi } from "./studio-cut.ts";
 import { updateStudioRailStatus } from "./studio-drawer.ts";
 import { recordStudioChange } from "./studio-history.ts";
+import { defaultPitchSegments } from "./pitch.ts";
 import { resetPitchState, updatePitchUi } from "./studio-pitch.ts";
 import { updateRecordingUi } from "./studio-recording.ts";
 import { saveCurrentSong, scheduleSongSave } from "./studio-song.ts";
@@ -211,7 +212,8 @@ export function setKaraoke(file: File, url: string | null, derived = false): voi
   studio.karaokeStale = false;
   studio.recordingTrimApplied = null;
   if (!derived) {
-    studio.pitchSemitones = 0;
+    studio.pitchSegments = defaultPitchSegments(0);
+    studio.selectedPitchIndex = 0;
     resetPitchState();
     clearCut();
     clearTimingVersions();

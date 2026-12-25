@@ -62,6 +62,14 @@
   --warning-soft: rgba(255, 209, 102, 0.1);
   --warning-border: rgba(255, 209, 102, 0.35);
 
+  /* Pitch transposition accents (up = sky, down = violet; avoids cut-red and playhead-gold) */
+  --pitch-up: #6cb6ff;
+  --pitch-up-bg: rgba(108, 182, 255, 0.16);
+  --pitch-up-border: rgba(108, 182, 255, 0.5);
+  --pitch-down: #c4b5fd;
+  --pitch-down-bg: rgba(184, 164, 255, 0.16);
+  --pitch-down-border: rgba(184, 164, 255, 0.5);
+
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4);
@@ -109,6 +117,13 @@
   --warning: #b45309;
   --warning-soft: #fffbeb;
   --warning-border: #fde68a;
+
+  --pitch-up: #0369a1;
+  --pitch-up-bg: rgba(2, 132, 199, 0.11);
+  --pitch-up-border: rgba(2, 132, 199, 0.45);
+  --pitch-down: #6d28d9;
+  --pitch-down-bg: rgba(124, 58, 237, 0.11);
+  --pitch-down-border: rgba(124, 58, 237, 0.45);
 
   --highlight: 0 0 #0000;
   --shadow-xs: 0 1px 2px rgba(16, 16, 20, 0.05);
@@ -160,6 +175,13 @@
   --warning: #f59e0b;
   --warning-soft: rgba(245, 158, 11, 0.1);
   --warning-border: #f59e0b;
+
+  --pitch-up: #38bdf8;
+  --pitch-up-bg: rgba(56, 189, 248, 0.17);
+  --pitch-up-border: rgba(56, 189, 248, 0.55);
+  --pitch-down: #c4b5fd;
+  --pitch-down-bg: rgba(167, 139, 250, 0.17);
+  --pitch-down-border: rgba(167, 139, 250, 0.55);
 
   --highlight: 0 0 #0000;
   --shadow-xs: 0 0 #0000;
@@ -1563,7 +1585,66 @@ textarea[dir="auto"]:placeholder-shown,
   color: var(--on-primary);
 }
 
+.pitch-seg-val.is-up {
+  background: var(--pitch-up-bg);
+  color: var(--pitch-up);
+}
+
+.pitch-seg-val.is-down {
+  background: var(--pitch-down-bg);
+  color: var(--pitch-down);
+}
+
+.pitch-seg-compact {
+  height: 26px;
+}
+
+.pitch-seg-compact .pitch-seg-btn {
+  min-inline-size: 26px;
+  min-block-size: 24px;
+  width: 26px;
+}
+
+.pitch-seg-compact .pitch-seg-val {
+  min-width: 2.6rem;
+  padding: 0 0.35rem;
+  font-size: 0.76rem;
+}
+
+.pitch-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.pitch-scope-tag {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.pitch-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.pitch-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-block-size: 28px;
+}
+
+.pitch-action-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
 .pitch-reset-btn {
+  min-inline-size: 28px;
+  min-block-size: 28px;
   width: 28px;
   padding: 0;
   justify-content: center;
@@ -1587,6 +1668,354 @@ textarea[dir="auto"]:placeholder-shown,
 .pitch-busy .ai-spinner-inline {
   width: 13px;
   height: 13px;
+}
+
+/* Interactive proportional pitch overview bar (used in Studio Tools drawer & Imported Video mode) */
+.pitch-mini-wrap {
+  display: block;
+}
+
+.video-pitch-multi {
+  margin-top: 0.55rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.pitch-mini-track {
+  position: relative;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  border: 1px solid var(--border-strong);
+  overflow: visible;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.pitch-mini-blocks {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: calc(var(--radius-sm) - 1px);
+  overflow: hidden;
+}
+
+.pitch-mini-block {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: none;
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  padding: 0 0.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pitch-mini-block:last-of-type {
+  border-inline-end: none;
+}
+
+.pitch-mini-block.is-up {
+  background: var(--pitch-up-bg);
+  color: var(--pitch-up);
+}
+
+.pitch-mini-block.is-down {
+  background: var(--pitch-down-bg);
+  color: var(--pitch-down);
+}
+
+.pitch-mini-block.selected {
+  box-shadow: inset 0 0 0 1.5px var(--focus);
+  z-index: 2;
+}
+
+.pitch-mini-block.is-playing::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--warning);
+}
+
+@media (hover: hover) {
+  .pitch-mini-block:hover {
+    filter: brightness(1.08);
+  }
+}
+
+.pitch-mini-divider {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 14px;
+  margin-left: -7px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: ew-resize;
+  z-index: 5;
+  touch-action: none;
+}
+
+.pitch-mini-divider::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--border-hover);
+  border-radius: 2px;
+}
+
+.pitch-mini-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 3px;
+  background: var(--surface-raised);
+  border: 1.5px solid var(--border-hover);
+}
+
+.pitch-mini-divider:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.pitch-mini-divider.is-dragging::before,
+.pitch-mini-divider.is-dragging::after {
+  border-color: var(--focus);
+  background: var(--focus);
+}
+
+@media (hover: hover) {
+  .pitch-mini-divider:hover::before {
+    background: var(--focus);
+  }
+  .pitch-mini-divider:hover::after {
+    border-color: var(--focus);
+  }
+}
+
+.pitch-mini-playhead {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 0;
+  width: 2px;
+  background: var(--warning);
+  pointer-events: none;
+  z-index: 4;
+  transform: translateX(-1px);
+}
+
+/* Multi-part pitch list: flat divided rows inside one container (no nested card clutter) */
+.pitch-parts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.pitch-parts-list-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.45rem;
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+
+.pitch-part-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.48rem 0.58rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.pitch-parts-list:not(.pitch-parts-list-grid) .pitch-part-row:last-child {
+  border-bottom: none;
+}
+
+.pitch-parts-list-grid .pitch-part-row {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.pitch-part-row.selected {
+  background: color-mix(in srgb, var(--focus) 8%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 45%, transparent);
+}
+
+.pitch-part-row.is-playing .pitch-part-dot {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 28%, transparent);
+}
+
+@media (hover: hover) {
+  .pitch-part-row:hover:not(.selected) {
+    background: var(--surface-hover);
+  }
+}
+
+.pitch-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.pitch-part-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.pitch-part-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-hover);
+  flex-shrink: 0;
+}
+
+.pitch-part-dot.is-up {
+  background: var(--pitch-up);
+}
+
+.pitch-part-dot.is-down {
+  background: var(--pitch-down);
+}
+
+.pitch-part-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  direction: ltr;
+}
+
+.pitch-time-input {
+  width: 4.35rem;
+  height: 22px;
+  padding: 0 0.3rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--field);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+.pitch-time-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-color: var(--focus);
+}
+
+.pitch-time-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pitch-part-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.pitch-part-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.pitch-part-icon-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  min-inline-size: 26px;
+  min-block-size: 26px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pitch-part-icon-btn .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.pitch-part-icon-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .pitch-part-icon-btn:hover:not(:disabled) {
+    background: var(--fill);
+    color: var(--text);
+  }
+  .pitch-part-icon-btn.is-remove:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+}
+
+@media (pointer: coarse) {
+  .pitch-seg-btn,
+  .pitch-part-icon-btn,
+  .pitch-reset-btn {
+    min-inline-size: 32px;
+    min-block-size: 32px;
+  }
+  .pitch-mini-divider,
+  .daw-pitch-divider {
+    width: 22px;
+    margin-left: -11px;
+  }
 }
 
 .audio-tools-sub {
@@ -9380,6 +9809,154 @@ body:has(#tab-studio.active):not(:has(#fullscreen-stage.active)) #toast-containe
 .vblock-warn .icon {
   width: 13px;
   height: 13px;
+}
+
+/* Pitch Sections Lane on the DAW Timeline (shown when multi-part pitch is active or Tools drawer is open) */
+.daw-pitch-lane {
+  position: relative;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--fill) 45%, var(--field));
+  border: 1px solid var(--border);
+  overflow: visible;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.daw-pitch-block {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  padding: 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.daw-pitch-block.is-up {
+  background: var(--pitch-up-bg);
+  border-color: var(--pitch-up-border);
+  color: var(--pitch-up);
+}
+
+.daw-pitch-block.is-down {
+  background: var(--pitch-down-bg);
+  border-color: var(--pitch-down-border);
+  color: var(--pitch-down);
+}
+
+.daw-pitch-block.selected {
+  box-shadow: 0 0 0 1.5px var(--focus);
+  z-index: 3;
+}
+
+.daw-pitch-block.is-playing {
+  border-color: var(--warning);
+  z-index: 4;
+}
+
+@media (hover: hover) {
+  .daw-pitch-block:hover {
+    filter: brightness(1.08);
+    z-index: 2;
+  }
+}
+
+.daw-pitch-block-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.daw-pitch-block-label .icon {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.daw-pitch-divider {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 14px;
+  margin-left: -7px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: ew-resize;
+  z-index: 6;
+  touch-action: none;
+}
+
+.daw-pitch-divider::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--border-hover);
+}
+
+.daw-pitch-divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 13px;
+  transform: translate(-50%, -50%);
+  border-radius: 3px;
+  background: var(--surface-raised);
+  border: 1.5px solid var(--border-hover);
+}
+
+.daw-pitch-divider:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.daw-pitch-divider.is-dragging::before,
+.daw-pitch-divider.is-dragging::after {
+  border-color: var(--focus);
+  background: var(--focus);
+}
+
+@media (hover: hover) {
+  .daw-pitch-divider:hover::before {
+    background: var(--focus);
+  }
+  .daw-pitch-divider:hover::after {
+    border-color: var(--focus);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pitch-mini-block,
+  .pitch-part-row,
+  .pitch-part-icon-btn,
+  .daw-pitch-block {
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
+  }
 }
 
 /* Audio Waveform Lane */

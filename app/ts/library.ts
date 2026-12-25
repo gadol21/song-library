@@ -6,7 +6,7 @@ import { exportSongPptx, exportSongVideo } from "./exports.ts";
 import { formatTime } from "./format.ts";
 import { html, setHtml } from "./html.ts";
 import { searchSongs } from "./performances.ts";
-import { pitchBadgeDelta } from "./pitch.ts";
+import { pitchBadgeMeta } from "./pitch.ts";
 import { openPreviewModal } from "./preview-modal.ts";
 import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { analyzeSongTiming } from "./song-readiness.ts";
@@ -159,7 +159,7 @@ export function renderSongCards(songs: Song[]): void {
     const hidaCount = song.hidot ? song.hidot.length : 0;
     const durationStr = formatTime(song.duration || 0).split(".")[0];
     const videoSong = isVideoSong(song);
-    const pitchDelta = pitchBadgeDelta(song.pitch_semitones);
+    const pitchBadge = pitchBadgeMeta(song);
 
     setHtml(
       card,
@@ -185,7 +185,7 @@ export function renderSongCards(songs: Song[]): void {
             ? html`<span class="chip">${icon("video")} מוצג כמו שהוא</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>`
             : html`<span class="chip">${icon("text")} ${verseCount} בתים</span><span class="chip">${icon("clock")} <span dir="ltr">${durationStr}</span></span>${song.has_audio ? "" : html`<span class="chip chip-muted">${icon("mute")} ללא שמע</span>`}`
         }
-        ${pitchDelta ? html`<span class="chip chip-pitch" title="שינוי טון (סולם) הקריוקי">${icon("music")}<span>טון</span><span dir="ltr">${pitchDelta}</span></span>` : ""}
+        ${pitchBadge ? html`<span class="chip chip-pitch${pitchBadge.isVariable ? " is-variable" : ""}" title="${pitchBadge.title}">${icon("music")}<span>${pitchBadge.text}</span>${pitchBadge.delta ? html`<span dir="ltr">${pitchBadge.delta}</span>` : ""}</span>` : ""}
         ${hidaCount > 0 ? html`<span class="chip chip-hida" title="חידות לקהל">${icon("help")} ${hidaCount === 1 ? "חידה 1" : `${hidaCount} חידות`}</span>` : ""}
         ${bpmBadgeHtml(song)}
       </div>

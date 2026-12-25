@@ -6,19 +6,20 @@ import { BackgroundHistoryCache, bytesToBase64, normalizeImageMime } from "./bac
 import { $ } from "./dom.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { UndoHistory, matchHistoryShortcut } from "./history.ts";
+import { pitchProfileEquals, pitchSegmentsExactEqual } from "./pitch.ts";
 import { app, studio } from "./state.ts";
 import type { StudioBackground } from "./state.ts";
 import { updateAiLyricsButton, updateTimingSourceUi } from "./studio-ai.ts";
 import { syncStudioAudioForMode, updateAudioUi } from "./studio-audio.ts";
 import { updateLivePreview } from "./studio-preview.ts";
 import { renderStudioHidot } from "./studio-hidot.ts";
-import { schedulePitchApply } from "./studio-pitch.ts";
+import { schedulePitchApply, updatePitchUi } from "./studio-pitch.ts";
 import { scheduleSongSave } from "./studio-song.ts";
 import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList } from "./studio-verses.ts";
 import type { TimingSource } from "./timing-results.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
-import type { AudioMode, ColorKey, Hida, LyricsDisplay, SongTheme, Verse } from "./types.ts";
+import type { AudioMode, ColorKey, Hida, LyricsDisplay, PitchSegment, SongTheme, Verse } from "./types.ts";
 import { cancelPendingVerseSync, flushPendingVerseSync, forgetRemovedVerses } from "./verse-sync.ts";
 import { verseHasWords, verseWords } from "./words.ts";
 
@@ -38,7 +39,7 @@ export interface StudioSnapshot {
   activeTimingSource: TimingSource | null;
   audioMode: AudioMode;
   cut: { from: number; to: number | null };
-  pitchSemitones: number;
+  pitchSegments: PitchSegment[];
   theme: SongTheme;
   lyricsDisplay: LyricsDisplay;
   colors: Record<ColorKey, string | null>;
@@ -66,7 +67,7 @@ function cloneSnapshot(s: StudioSnapshot): StudioSnapshot {
     activeTimingSource: s.activeTimingSource,
     audioMode: s.audioMode,
     cut: { from: s.cut.from, to: s.cut.to },
-    pitchSemitones: s.pitchSemitones,
+    pitchSegments: structuredClone(s.pitchSegments),
     theme: s.theme,
     lyricsDisplay: s.lyricsDisplay,
     colors: { ...s.colors },
@@ -94,7 +95,7 @@ function snapshotsEqual(a: StudioSnapshot, b: StudioSnapshot): boolean {
     a.brightness !== b.brightness ||
     a.cut.from !== b.cut.from ||
     a.cut.to !== b.cut.to ||
-    a.pitchSemitones !== b.pitchSemitones
+    !pitchSegmentsExactEqual(a.pitchSegments, b.pitchSegments)
   ) {
     return false;
   }
@@ -129,7 +130,7 @@ function captureStudioSnapshot(): StudioSnapshot {
     activeTimingSource: studio.activeTimingSource,
     audioMode: studio.audioMode,
     cut: studio.cut,
-    pitchSemitones: studio.pitchSemitones,
+    pitchSegments: studio.pitchSegments,
     theme: studio.theme,
     lyricsDisplay: studio.lyricsDisplay,
     colors: studio.colors,
@@ -247,8 +248,10 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   studio.audioMode = snap.audioMode;
   if (prev?.audioMode !== snap.audioMode) syncStudioAudioForMode();
   studio.cut = { from: snap.cut.from, to: snap.cut.to };
-  const pitchChanged = studio.pitchSemitones !== snap.pitchSemitones;
-  studio.pitchSemitones = snap.pitchSemitones;
+  const pitchExactChanged = !pitchSegmentsExactEqual(studio.pitchSegments, snap.pitchSegments);
+  const pitchProfileChanged = !pitchProfileEquals(studio.pitchSegments, snap.pitchSegments);
+  studio.pitchSegments = structuredClone(snap.pitchSegments);
+  studio.selectedPitchIndex = Math.max(0, Math.min(studio.pitchSegments.length - 1, studio.selectedPitchIndex));
   studio.theme = snap.theme;
   studio.lyricsDisplay = snap.lyricsDisplay;
   for (const key of COLOR_KEYS) {
@@ -274,10 +277,12 @@ function applyStudioSnapshot(snap: StudioSnapshot, prev: StudioSnapshot | null):
   updateLivePreview($("studio-audio").currentTime);
   void refreshTranscriptReview();
   void refreshForcedAlignmentReview();
-  if (pitchChanged) {
+  if (pitchProfileChanged) {
     schedulePitchApply();
+  } else if (pitchExactChanged) {
+    updatePitchUi();
   }
-  if (!pitchChanged || bgChanged) {
+  if (!pitchProfileChanged || bgChanged) {
     scheduleSongSave();
   }
   updateStudioHistoryButtons();
