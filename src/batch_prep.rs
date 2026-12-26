@@ -130,9 +130,13 @@ struct BatchRow {
     issues_he: Vec<String>,
     error: Option<String>,
     cost_usd: f64,
+    /// Cumulative cost from earlier attempts not already included in the active checkpoint's CostBreakdown.
+    base_cost_usd: f64,
     started_at: Option<Instant>,
     elapsed_seconds: f64,
     bot_check_blocked: bool,
+    /// Saved in-memory checkpoint when a row fails, is cancelled, or pauses on YouTube bot-check.
+    checkpoint: Option<Box<song_agent::PrepareCheckpoint>>,
 }
 
 impl BatchRow {
@@ -181,7 +185,7 @@ impl BatchRow {
                         }
                         if let Some(c) = d.get("cost_usd").and_then(Value::as_f64) {
                             if c.is_finite() {
-                                self.cost_usd = c;
+                                self.cost_usd = self.cost_usd.max(self.base_cost_usd + c);
                             }
                         }
                     }
@@ -243,6 +247,7 @@ impl BatchRow {
             "cost_usd": (self.cost_usd * 10_000.0).round() / 10_000.0,
             "elapsed_seconds": (self.elapsed_seconds * 10.0).round() / 10.0,
             "bot_check_blocked": self.bot_check_blocked,
+            "has_checkpoint": self.checkpoint.is_some(),
         })
     }
 }
@@ -476,9 +481,11 @@ pub fn start_batch_with_hooks(
             issues_he: Vec::new(),
             error: None,
             cost_usd: 0.0,
+            base_cost_usd: 0.0,
             started_at: None,
             elapsed_seconds: 0.0,
             bot_check_blocked: false,
+            checkpoint: None,
         });
     }
 
@@ -692,21 +699,31 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
                     .iter_mut()
                     .find(|r| r.status == RowStatus::Queued)
                     .map(|row| {
-                        let job_id = jobs::create("מתחיל הכנה אוטומטית...");
+                        let checkpoint = row.checkpoint.take();
+                        let initial_stage = if checkpoint.is_some() {
+                            "ממשיך הכנה מהנקודה שנעצרה..."
+                        } else {
+                            "מתחיל הכנה אוטומטית..."
+                        };
+                        row.base_cost_usd = match checkpoint.as_ref() {
+                            Some(cp) => (row.cost_usd - cp.cost_usd()).max(0.0),
+                            None => row.cost_usd,
+                        };
+                        let job_id = jobs::create(initial_stage);
                         row.status = RowStatus::InProgress;
                         row.job_id = Some(job_id.clone());
-                        row.stage = "מתחיל הכנה אוטומטית...".into();
+                        row.stage = initial_stage.into();
                         row.progress = None;
                         row.error = None;
                         row.bot_check_blocked = false;
                         row.started_at = Some(Instant::now());
                         let req = row.to_prepare_request(&batch_id);
-                        (row.row_index, job_id, req)
+                        (row.row_index, job_id, req, checkpoint)
                     })
             }
         };
 
-        let Some((row_index, job_id, req)) = claimed else {
+        let Some((row_index, job_id, req, checkpoint)) = claimed else {
             drop(permit);
             continue;
         };
@@ -716,7 +733,7 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
             let _permit = permit;
             let res = youtube::with_batch_download_guard(
                 h.bot_check_paused.clone(),
-                song_agent::run_prepare_song(&job_id, req, &h.hooks),
+                song_agent::run_prepare_song_with_checkpoint(&job_id, req, checkpoint, &h.hooks),
             )
             .await;
             let mut hit_bot_check: Option<String> = None;
@@ -730,6 +747,14 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
                     }
                     match res {
                         Ok(val) => {
+                            if let Some(c) = val.get("cost_usd").and_then(Value::as_f64) {
+                                if c.is_finite() {
+                                    row.cost_usd = row.cost_usd.max(row.base_cost_usd + c);
+                                }
+                            }
+                            row.base_cost_usd = row.cost_usd;
+                            row.checkpoint = None;
+
                             if let Some(bot_err) = is_bot_check_escalation(&val) {
                                 // Clean up the empty audio-less partial song and re-queue for resume after YouTube login
                                 if let Some(sid) = val.get("song_id").and_then(Value::as_str) {
@@ -764,11 +789,6 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
                                             .collect()
                                     })
                                     .unwrap_or_default();
-                                if let Some(c) = val.get("cost_usd").and_then(Value::as_f64) {
-                                    if c.is_finite() {
-                                        row.cost_usd = c;
-                                    }
-                                }
                                 row.progress = Some(1.0);
                                 if review_status == "needs_attention" {
                                     row.status = RowStatus::NeedsAttention;
@@ -780,7 +800,17 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
                                 jobs::finish_with_type(&job_id, Vec::new(), "application/json");
                             }
                         }
-                        Err(err) => {
+                        Err(prep_err) => {
+                            if prep_err.cost_usd.is_finite() {
+                                row.cost_usd =
+                                    row.cost_usd.max(row.base_cost_usd + prep_err.cost_usd);
+                            }
+                            if let Some(ref cp) = prep_err.checkpoint {
+                                row.turn = cp.turns_used();
+                            }
+                            row.checkpoint = prep_err.checkpoint;
+                            let err = prep_err.message;
+
                             if batch_cancelled || jobs::cancel_requested(&job_id) {
                                 row.status = RowStatus::Cancelled;
                                 row.stage = "בוטל".into();
@@ -962,9 +992,13 @@ pub fn retry_row(batch_id: &str, row_id: &str) -> Result<Value, String> {
         row.job_id = None;
         row.error = None;
         row.progress = None;
-        row.turn = 0;
+        row.turn = row.checkpoint.as_ref().map_or(0, |c| c.turns_used());
         row.bot_check_blocked = false;
-        row.stage = "ממתין בתור...".into();
+        row.stage = if row.checkpoint.is_some() {
+            "ממתין בתור להמשך...".into()
+        } else {
+            "ממתין בתור...".into()
+        };
 
         g.cancelled = false;
         g.finished_at = None;
@@ -1475,6 +1509,349 @@ mod tests {
         assert_eq!(song.audio_mode(), Some("two_versions"));
         assert_eq!(song.has_audio, Some(true));
         assert_eq!(song.has_singer, Some(true));
+
+        crate::agent_sessions::remove(&sid);
+        let _ = storage::delete_song(&sid);
+    }
+
+    #[tokio::test]
+    async fn retry_row_resumes_from_checkpoint_without_redoing_stage1_or_resetting_cost() {
+        let _guard = TEST_ENV_LOCK.lock().await;
+        let dir = std::env::temp_dir().join(format!("singalong-batch-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        crate::config::init(dir);
+        std::env::set_var("GOOGLE_AI_API_KEY", "test-gemini-key");
+        std::env::set_var("ELEVENLABS_API_KEY", "test-el-key");
+        std::env::set_var("YOUTUBE_API_KEY", "test-yt-key");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let png_b64 = make_test_png_b64();
+
+        let gemini_calls = Arc::new(AtomicUsize::new(0));
+        let scribe_calls = Arc::new(AtomicUsize::new(0));
+        let resumed_contents_valid = Arc::new(AtomicBool::new(false));
+
+        let app = Router::new()
+            .route(
+                "/upload/v1beta/files",
+                post({
+                    let base = base.clone();
+                    move || {
+                        let base = base.clone();
+                        async move {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                "x-goog-upload-url",
+                                format!("{}/upload/session", base).parse().unwrap(),
+                            );
+                            (StatusCode::OK, h, "{}")
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/upload/session",
+                post(|| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-status", "final".parse().unwrap());
+                    (
+                        StatusCode::OK,
+                        h,
+                        r#"{"file":{"name":"files/mock-audio","uri":"https://mock/files/mock-audio","mimeType":"audio/wav","state":"ACTIVE"}}"#,
+                    )
+                }),
+            )
+            .route("/v1beta/files/{id}", delete(|| async move { "{}" }))
+            .route(
+                "/v1beta/models/{model_action}",
+                post({
+                    let png_b64 = png_b64.clone();
+                    let gemini_calls = gemini_calls.clone();
+                    let resumed_contents_valid = resumed_contents_valid.clone();
+                    move |axum::extract::Path(model_action): axum::extract::Path<String>,
+                          body: String| {
+                        let png_b64 = png_b64.clone();
+                        let gemini_calls = gemini_calls.clone();
+                        let resumed_contents_valid = resumed_contents_valid.clone();
+                        async move {
+                            if model_action.contains("nano-banana") {
+                                return (
+                                    StatusCode::OK,
+                                    HeaderMap::new(),
+                                    json!({
+                                        "candidates": [{
+                                            "finishReason": "STOP",
+                                            "content": {
+                                                "parts": [{"inlineData": {"mimeType": "image/png", "data": png_b64}}]
+                                            }
+                                        }],
+                                        "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 1290}
+                                    })
+                                    .to_string(),
+                                );
+                            }
+                            let n = gemini_calls.fetch_add(1, Ordering::SeqCst);
+                            if n == 0 {
+                                // Turn 1: edit lyrics with significant token spend so cost > $0.15
+                                return (
+                                    StatusCode::OK,
+                                    HeaderMap::new(),
+                                    json!({
+                                        "candidates": [{
+                                            "finishReason": "STOP",
+                                            "content": {
+                                                "role": "model",
+                                                "parts": [{
+                                                    "functionCall": {
+                                                        "name": "edit_lyrics",
+                                                        "args": {
+                                                            "operations": [{
+                                                                "kind": "replace",
+                                                                "from_verse": 1,
+                                                                "to_verse": 1,
+                                                                "verses": ["Hello world"]
+                                                            }],
+                                                            "reason_he": "אימות מילים"
+                                                        }
+                                                    },
+                                                    "thoughtSignature": "sig-turn-1"
+                                                }]
+                                            }
+                                        }],
+                                        "usageMetadata": {"promptTokenCount": 100000, "candidatesTokenCount": 2000}
+                                    })
+                                    .to_string(),
+                                );
+                            }
+                            if n == 1 {
+                                // Turn 2 (before retry): simulate quota error so the row fails mid-loop
+                                let mut h = HeaderMap::new();
+                                h.insert("retry-after", "300".parse().unwrap());
+                                return (
+                                    StatusCode::TOO_MANY_REQUESTS,
+                                    h,
+                                    json!({
+                                        "error": {
+                                            "code": 429,
+                                            "status": "RESOURCE_EXHAUSTED",
+                                            "message": "Resource exhausted"
+                                        }
+                                    })
+                                    .to_string(),
+                                );
+                            }
+                            if n == 2 {
+                                // Turn 2 (after retry_row): must receive full Turn 1 history + re-attached audio
+                                let parsed: Value =
+                                    serde_json::from_str(&body).unwrap_or(Value::Null);
+                                let contents = parsed["contents"].as_array();
+                                let ok = contents.is_some_and(|turns| {
+                                    turns.len() == 3
+                                        && turns[0]["role"] == json!("user")
+                                        && turns[1]["role"] == json!("model")
+                                        && turns[2]["role"] == json!("user")
+                                        && turns[2]["parts"].as_array().is_some_and(|parts| {
+                                            let has_fr = parts
+                                                .iter()
+                                                .any(|p| p.get("functionResponse").is_some());
+                                            let has_file = parts
+                                                .iter()
+                                                .any(|p| p.get("fileData").is_some());
+                                            has_fr && has_file
+                                        })
+                                });
+                                if ok {
+                                    resumed_contents_valid.store(true, Ordering::SeqCst);
+                                }
+                                return (
+                                    StatusCode::OK,
+                                    HeaderMap::new(),
+                                    json!({
+                                        "candidates": [{
+                                            "finishReason": "STOP",
+                                            "content": {
+                                                "role": "model",
+                                                "parts": [{
+                                                    "functionCall": {
+                                                        "name": "retime",
+                                                        "args": {"scope": "full"}
+                                                    },
+                                                    "thoughtSignature": "sig-turn-2"
+                                                }]
+                                            }
+                                        }],
+                                        "usageMetadata": {"promptTokenCount": 50000, "candidatesTokenCount": 1000}
+                                    })
+                                    .to_string(),
+                                );
+                            }
+                            // Turn 3: finish cleanly
+                            (
+                                StatusCode::OK,
+                                HeaderMap::new(),
+                                json!({
+                                    "candidates": [{
+                                        "finishReason": "STOP",
+                                        "content": {
+                                            "role": "model",
+                                            "parts": [{
+                                                "functionCall": {
+                                                    "name": "finish",
+                                                    "args": {"summary_he": "הושלם לאחר המשך מנקודת העצירה"}
+                                                },
+                                                "thoughtSignature": "sig-turn-3"
+                                            }]
+                                        }
+                                    }],
+                                    "usageMetadata": {"promptTokenCount": 50000, "candidatesTokenCount": 1000}
+                                })
+                                .to_string(),
+                            )
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/speech-to-text",
+                post({
+                    let scribe_calls = scribe_calls.clone();
+                    move || {
+                        let scribe_calls = scribe_calls.clone();
+                        async move {
+                            scribe_calls.fetch_add(1, Ordering::SeqCst);
+                            json!({
+                                "language_code": "eng",
+                                "audio_duration_secs": 6.0,
+                                "words": [
+                                    {"text": "Hello", "start": 1.0, "end": 1.5, "type": "word"},
+                                    {"text": "world", "start": 1.6, "end": 2.2, "type": "word"}
+                                ]
+                            })
+                            .to_string()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(|| async move {
+                    json!({
+                        "loss": 0.15,
+                        "words": [
+                            {"text": "Hello", "start": 1.0, "end": 1.5, "loss": 0.1},
+                            {"text": "world", "start": 1.6, "end": 2.2, "loss": 0.15}
+                        ]
+                    })
+                    .to_string()
+                }),
+            );
+
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", &base);
+        std::env::set_var("ELEVENLABS_API_BASE_URL", &base);
+        std::env::set_var("YOUTUBE_API_BASE_URL", &base);
+
+        let wav = make_test_wav(6.3);
+        let download_calls = Arc::new(AtomicUsize::new(0));
+        let hooks = Arc::new(AgentHooks {
+            download_audio: Arc::new({
+                let w = wav.clone();
+                let dc = download_calls.clone();
+                move |_| {
+                    let w = w.clone();
+                    let dc = dc.clone();
+                    Box::pin(async move {
+                        dc.fetch_add(1, Ordering::SeqCst);
+                        Ok((w, "Mock Singer Video".into()))
+                    })
+                }
+            }),
+            remove_vocals: Arc::new({
+                let w = wav.clone();
+                move |_, _, _| {
+                    let w = w.clone();
+                    Box::pin(async move { Ok((w, 0)) })
+                }
+            }),
+        });
+
+        let tag = telemetry::new_attempt_id();
+        let started = start_batch_with_hooks(
+            vec![BatchItemRequest {
+                title: format!("Checkpoint Song {tag}"),
+                artist: "Mock Artist".into(),
+                audio_mode: Some("singer_only".into()),
+                singer_url: Some("https://www.youtube.com/watch?v=chk11111111".into()),
+                lyrics: Some("Hello world".into()),
+                ..Default::default()
+            }],
+            1,
+            hooks,
+        )
+        .unwrap();
+
+        let batch_id = started["batch_id"].as_str().unwrap().to_string();
+        let first_done = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(first_done["counts"]["failed"], json!(1));
+        assert_eq!(first_done["rows"][0]["status"], json!("failed"));
+        assert_eq!(first_done["rows"][0]["has_checkpoint"], json!(true));
+        assert_eq!(first_done["rows"][0]["turn"], json!(1));
+        let cost_after_fail = first_done["rows"][0]["cost_usd"].as_f64().unwrap();
+        assert!(
+            cost_after_fail > 0.15,
+            "expected Turn 1 Gemini cost to be recorded on failure, got {}",
+            cost_after_fail
+        );
+        assert_eq!(download_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(scribe_calls.load(Ordering::SeqCst), 1);
+
+        // Click "Try again": cost must NOT reset and row must resume from checkpoint
+        let retried = retry_row(&batch_id, "row-1").unwrap();
+        assert_eq!(
+            retried["rows"][0]["cost_usd"].as_f64().unwrap(),
+            cost_after_fail
+        );
+        assert_eq!(retried["rows"][0]["turn"], json!(1));
+
+        let final_done = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(final_done["counts"]["needs_review"], json!(1));
+        assert_eq!(final_done["rows"][0]["status"], json!("needs_review"));
+        assert_eq!(final_done["rows"][0]["has_checkpoint"], json!(false));
+        assert!(
+            resumed_contents_valid.load(Ordering::SeqCst),
+            "resumed Gemini call should carry Turn 1 history + functionResponse + re-attached audio"
+        );
+        assert_eq!(
+            download_calls.load(Ordering::SeqCst),
+            1,
+            "should not re-download singer audio on resume"
+        );
+        assert_eq!(
+            scribe_calls.load(Ordering::SeqCst),
+            1,
+            "should not re-run ElevenLabs Scribe on resume"
+        );
+        let final_cost = final_done["rows"][0]["cost_usd"].as_f64().unwrap();
+        assert!(
+            final_cost > cost_after_fail,
+            "cumulative cost must keep increasing across retry ({} <= {})",
+            final_cost,
+            cost_after_fail
+        );
+
+        let sid = final_done["rows"][0]["song_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let session = crate::agent_sessions::get(&sid).expect("agent session stored");
+        assert!(
+            session.cost.total() >= cost_after_fail,
+            "Studio session cost should preserve pre-retry spend"
+        );
 
         crate::agent_sessions::remove(&sid);
         let _ = storage::delete_song(&sid);
