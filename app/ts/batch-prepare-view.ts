@@ -6,6 +6,7 @@ import { canStartAiPrepare, DEFAULT_MAX_AGENT_TURNS, findDuplicateSong, formatPr
 import { LOOKUP_DEBOUNCE_MS, MIN_LOOKUP_TITLE_LEN, normalizeLookupKey, sameArtistName, shouldShowMatchedTitle } from "./artist-lookup.ts";
 import {
   batchRowStatusMeta,
+  computeDashTooltipPosition,
   findNextBatchReviewRow,
   formatBatchHeaderPill,
   formatOtherArtistWarning,
@@ -34,6 +35,8 @@ import type { ArtistSuggestion, AudioMode, BatchItemInput, BatchRowSnapshot, Bat
 
 const BATCH_POLL_INTERVAL_MS = 1000;
 const MAX_ARTIST_CACHE = 80;
+const DASH_TOOLTIP_SHOW_DELAY_MS = 160;
+const DASH_TOOLTIP_HIDE_DELAY_MS = 140;
 
 let nextDraftRowNum = 1;
 let defaultAudioMode: AudioMode = "singer_only";
@@ -45,6 +48,15 @@ let viewMode: "setup" | "dashboard" = "setup";
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let lastKnownSongUpdates = -1;
 let ytSignInPending = false;
+
+// Dashboard truncated-text tooltip state & per-row diff cache
+const dashRowHtmlCache = new WeakMap<HTMLTableRowElement, string>();
+let dashTooltipOpen = false;
+let dashTooltipRowId: string | null = null;
+let dashTooltipField: string | null = null;
+let dashTooltipAnchor: HTMLElement | null = null;
+let dashTooltipShowTimer: ReturnType<typeof setTimeout> | undefined;
+let dashTooltipHideTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Per-row debounced artist autocomplete state
 const artistCache = new Map<string, ArtistSuggestion[]>();
@@ -114,6 +126,11 @@ function setViewMode(mode: "setup" | "dashboard"): void {
   $("batch-dashboard-pane").hidden = mode !== "dashboard";
   $("btn-batch-show-active").hidden = mode !== "setup" || !activeBatch;
   $("btn-batch-new-list").hidden = mode !== "dashboard";
+  if (mode !== "dashboard") {
+    hideDashTooltip();
+  } else {
+    requestAnimationFrame(() => syncDashRowTruncation($("batch-dash-table-body")));
+  }
   syncBatchHeaderPill();
 }
 
@@ -127,6 +144,9 @@ export function syncBatchHeaderPill(): void {
   const pulseEl = $("header-ai-batch-pulse");
   const label = formatBatchHeaderPill(activeBatch);
   const viewingDashboard = app.activeTab === "batch" && viewMode === "dashboard";
+  if (!viewingDashboard) {
+    hideDashTooltip();
+  }
   if (!label || viewingDashboard) {
     pill.hidden = true;
     return;
@@ -853,6 +873,155 @@ function batchStateMeta(state: BatchSnapshot["state"]): { label: string; cssClas
   }
 }
 
+function isDashTooltipTargetTruncated(el: HTMLElement): boolean {
+  if (el.scrollWidth > el.clientWidth + 1) return true;
+  if (el.classList.contains("batch-song-cell")) {
+    const strong = el.querySelector<HTMLElement>("strong");
+    if (strong && strong.scrollWidth > strong.clientWidth + 1) return true;
+    const artist = el.querySelector<HTMLElement>(".batch-song-artist");
+    if (artist && artist.scrollWidth > artist.clientWidth + 1) return true;
+  }
+  return false;
+}
+
+function syncDashRowTruncation(root: ParentNode): void {
+  root.querySelectorAll<HTMLElement>("[data-dash-tooltip]").forEach((el) => {
+    const truncated = isDashTooltipTargetTruncated(el);
+    el.classList.toggle("is-truncated", truncated);
+    if (truncated) {
+      if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    } else if (el.hasAttribute("tabindex")) {
+      el.removeAttribute("tabindex");
+    }
+  });
+}
+
+function positionDashTooltip(anchor: HTMLElement, pop: HTMLElement): void {
+  const rect = anchor.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    hideDashTooltip();
+    return;
+  }
+  const rtl = getComputedStyle(anchor).direction === "rtl";
+  const pos = computeDashTooltipPosition({
+    trigger: rect,
+    tooltipWidth: pop.offsetWidth || 320,
+    tooltipHeight: pop.offsetHeight || 48,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    rtl,
+  });
+  pop.classList.toggle("is-below", pos.below);
+  pop.style.left = `${pos.left}px`;
+  pop.style.top = `${pos.top}px`;
+}
+
+function hideDashTooltip(): void {
+  clearTimeout(dashTooltipShowTimer);
+  clearTimeout(dashTooltipHideTimer);
+  dashTooltipShowTimer = undefined;
+  dashTooltipHideTimer = undefined;
+  dashTooltipOpen = false;
+  dashTooltipRowId = null;
+  dashTooltipField = null;
+  dashTooltipAnchor = null;
+
+  const pop = $("batch-dash-tooltip");
+  if ("hidePopover" in pop && typeof pop.hidePopover === "function") {
+    try {
+      if (pop.matches(":popover-open")) {
+        pop.hidePopover();
+      }
+    } catch {
+      // ignore if already closed
+    }
+  }
+  pop.classList.remove("is-open", "is-below");
+}
+
+function showDashTooltip(anchor: HTMLElement): void {
+  clearTimeout(dashTooltipShowTimer);
+  clearTimeout(dashTooltipHideTimer);
+  dashTooltipShowTimer = undefined;
+  dashTooltipHideTimer = undefined;
+
+  const text = anchor.dataset.dashTooltip?.trim() ?? "";
+  if (!text || !anchor.isConnected || !isDashTooltipTargetTruncated(anchor)) {
+    hideDashTooltip();
+    return;
+  }
+
+  const pop = $("batch-dash-tooltip");
+  dashTooltipAnchor = anchor;
+  dashTooltipRowId = anchor.closest<HTMLTableRowElement>("tr[data-dash-row-id]")?.dataset.dashRowId ?? null;
+  dashTooltipField = anchor.dataset.dashTooltipField ?? null;
+  pop.textContent = text;
+
+  if ("showPopover" in pop && typeof pop.showPopover === "function") {
+    try {
+      if (!pop.matches(":popover-open")) {
+        pop.showPopover();
+      }
+    } catch {
+      pop.classList.add("is-open");
+    }
+  }
+  pop.classList.add("is-open");
+  dashTooltipOpen = true;
+  positionDashTooltip(anchor, pop);
+}
+
+function scheduleShowDashTooltip(anchor: HTMLElement, immediate: boolean): void {
+  clearTimeout(dashTooltipHideTimer);
+  clearTimeout(dashTooltipShowTimer);
+  dashTooltipHideTimer = undefined;
+  if (immediate || dashTooltipOpen) {
+    showDashTooltip(anchor);
+    return;
+  }
+  dashTooltipShowTimer = setTimeout(() => {
+    dashTooltipShowTimer = undefined;
+    showDashTooltip(anchor);
+  }, DASH_TOOLTIP_SHOW_DELAY_MS);
+}
+
+function scheduleHideDashTooltip(): void {
+  clearTimeout(dashTooltipShowTimer);
+  clearTimeout(dashTooltipHideTimer);
+  dashTooltipShowTimer = undefined;
+  dashTooltipHideTimer = setTimeout(() => {
+    dashTooltipHideTimer = undefined;
+    hideDashTooltip();
+  }, DASH_TOOLTIP_HIDE_DELAY_MS);
+}
+
+function refreshActiveDashTooltip(): void {
+  if (!dashTooltipOpen) return;
+  let anchor = dashTooltipAnchor;
+  if ((!anchor || !anchor.isConnected) && dashTooltipRowId && dashTooltipField) {
+    const tbody = $("batch-dash-table-body");
+    const rowEl = Array.from(tbody.children).find(
+      (el): el is HTMLTableRowElement => el instanceof HTMLTableRowElement && el.dataset.dashRowId === dashTooltipRowId,
+    );
+    anchor = rowEl?.querySelector<HTMLElement>(`[data-dash-tooltip-field="${dashTooltipField}"]`) ?? null;
+  }
+  if (!anchor || !anchor.isConnected || !isDashTooltipTargetTruncated(anchor)) {
+    hideDashTooltip();
+    return;
+  }
+  const text = anchor.dataset.dashTooltip?.trim() ?? "";
+  if (!text) {
+    hideDashTooltip();
+    return;
+  }
+  dashTooltipAnchor = anchor;
+  const pop = $("batch-dash-tooltip");
+  if (pop.textContent !== text) {
+    pop.textContent = text;
+  }
+  positionDashTooltip(anchor, pop);
+}
+
 function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
   const meta = batchRowStatusMeta(row.status);
   const pct = typeof row.progress === "number" && Number.isFinite(row.progress) ? Math.max(0, Math.min(100, Math.round(row.progress * 100))) : null;
@@ -873,7 +1042,7 @@ function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
         </span>
         ${showTurn ? html`<span class="batch-turn-chip">צעד ${row.turn}/${row.max_turns || DEFAULT_MAX_AGENT_TURNS}</span>` : ""}
         ${row.bot_check_blocked ? html`<span class="batch-mini-badge is-warn">הוחזר לתור (אימות יוטיוב)</span>` : ""}
-        ${subText ? html`<span class="batch-stage-sub" dir="auto" title="${subText}">${subText}</span>` : ""}
+        ${subText ? html`<span class="batch-stage-sub" dir="auto" data-dash-tooltip="${subText}" data-dash-tooltip-field="stage">${subText}</span>` : ""}
       </div>
       ${
         row.status === "in_progress" && pct !== null
@@ -920,6 +1089,75 @@ function renderRowActionCell(row: BatchRowSnapshot): SafeHtml {
     return html`<span class="batch-action-muted">ממתין בתור</span>`;
   }
   return html`<span class="batch-action-muted">דולג</span>`;
+}
+
+function renderDashRowCells(row: BatchRowSnapshot): SafeHtml {
+  const costText = row.cost_usd > 0 ? formatPrepCost(row.cost_usd) : "—";
+  const elapsedText = row.elapsed_seconds > 0 ? formatClock(row.elapsed_seconds) : "—";
+  const modeLabel = row.audio_mode === "two_versions" ? "שתי גרסאות" : "הסרת שירה";
+  const songTooltip = `${row.title} — ${row.artist} (${modeLabel})`;
+  return html`
+    <td class="col-num">${row.row_index + 1}</td>
+    <td class="col-song">
+      <div class="batch-song-cell" data-dash-tooltip="${songTooltip}" data-dash-tooltip-field="song">
+        <strong dir="auto">${row.title}</strong>
+        <span class="batch-song-sep" aria-hidden="true">—</span>
+        <span class="batch-song-artist" dir="auto">${row.artist}</span>
+      </div>
+    </td>
+    <td class="col-stage">${renderRowStageCell(row)}</td>
+    <td class="col-elapsed"><bdi dir="ltr">${elapsedText}</bdi></td>
+    <td class="col-cost"><bdi dir="ltr">${costText}</bdi></td>
+    <td class="col-row-action">${renderRowActionCell(row)}</td>
+  `;
+}
+
+function renderDashboardRows(rows: BatchRowSnapshot[]): void {
+  const tbody = $("batch-dash-table-body");
+  const existingById = new Map<string, HTMLTableRowElement>();
+  for (const child of Array.from(tbody.children)) {
+    if (child instanceof HTMLTableRowElement && child.dataset.dashRowId) {
+      existingById.set(child.dataset.dashRowId, child);
+    }
+  }
+
+  const keepRows: HTMLTableRowElement[] = [];
+  const dirtyRows: HTMLTableRowElement[] = [];
+  for (const row of rows) {
+    const cellsHtml = renderDashRowCells(row);
+    const rowClass = `batch-dash-row is-${row.status}`;
+    const renderKey = `${rowClass}\0${cellsHtml.value}`;
+    let tr = existingById.get(row.row_id);
+    if (!tr) {
+      tr = document.createElement("tr");
+      tr.dataset.dashRowId = row.row_id;
+    }
+    if (dashRowHtmlCache.get(tr) !== renderKey) {
+      tr.className = rowClass;
+      setHtml(tr, cellsHtml);
+      dashRowHtmlCache.set(tr, renderKey);
+      dirtyRows.push(tr);
+    }
+    keepRows.push(tr);
+  }
+
+  const keepSet = new Set(keepRows);
+  for (const child of Array.from(tbody.children)) {
+    if (!(child instanceof HTMLTableRowElement) || !keepSet.has(child)) {
+      child.remove();
+    }
+  }
+  keepRows.forEach((tr, idx) => {
+    const current = tbody.children[idx];
+    if (current !== tr) {
+      tbody.insertBefore(tr, current ?? null);
+    }
+  });
+
+  for (const tr of dirtyRows) {
+    syncDashRowTruncation(tr);
+  }
+  refreshActiveDashTooltip();
 }
 
 function renderDashboard(): void {
@@ -1000,32 +1238,8 @@ function renderDashboard(): void {
       : html`${icon("activity")}<span>AI רץ במקביל לכל השירים · הורדות יוטיוב והסרת שירה בתור (1 בכל פעם)</span>`,
   );
 
-  // Dashboard table rows (compact single-line layout)
-  setHtml(
-    $("batch-dash-table-body"),
-    html`${batch.rows.map((row) => {
-      const costText = row.cost_usd > 0 ? formatPrepCost(row.cost_usd) : "—";
-      const elapsedText = row.elapsed_seconds > 0 ? formatClock(row.elapsed_seconds) : "—";
-      const modeLabel = row.audio_mode === "two_versions" ? "שתי גרסאות" : "הסרת שירה";
-      const songTooltip = `${row.title} — ${row.artist} (${modeLabel})`;
-      return html`
-        <tr class="batch-dash-row is-${row.status}">
-          <td class="col-num">${row.row_index + 1}</td>
-          <td class="col-song">
-            <div class="batch-song-cell" title="${songTooltip}">
-              <strong dir="auto">${row.title}</strong>
-              <span class="batch-song-sep" aria-hidden="true">—</span>
-              <span class="batch-song-artist" dir="auto">${row.artist}</span>
-            </div>
-          </td>
-          <td class="col-stage">${renderRowStageCell(row)}</td>
-          <td class="col-elapsed"><bdi dir="ltr">${elapsedText}</bdi></td>
-          <td class="col-cost"><bdi dir="ltr">${costText}</bdi></td>
-          <td class="col-row-action">${renderRowActionCell(row)}</td>
-        </tr>
-      `;
-    })}`,
-  );
+  // Dashboard table rows (compact single-line layout, patched in place to keep hover/focus stable)
+  renderDashboardRows(batch.rows);
 }
 
 export async function openBatchSongInStudio(songId: string, options?: { silent?: boolean }): Promise<void> {
@@ -1488,16 +1702,21 @@ export function setupBatchPrepareView(): void {
     void postBatchAction(`/api/ai/prepare-batch/${encodeURIComponent(activeBatch.batch_id)}/resume`, "חידוש הרשימה נכשל");
   });
 
-  // Dashboard row actions
-  $("batch-dash-table-body").addEventListener("click", (e) => {
+  // Dashboard row actions & truncated-text hover/focus popover tooltip
+  const dashBody = $("batch-dash-table-body");
+  const dashTooltip = $("batch-dash-tooltip");
+
+  dashBody.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     const openBtn = target.closest<HTMLButtonElement>("[data-open-song]");
     if (openBtn?.dataset.openSong) {
+      hideDashTooltip();
       void openBatchSongInStudio(openBtn.dataset.openSong);
       return;
     }
     const retryBtn = target.closest<HTMLButtonElement>("[data-retry-row]");
     if (retryBtn?.dataset.retryRow && activeBatch) {
+      hideDashTooltip();
       retryBtn.disabled = true;
       void postBatchAction(
         `/api/ai/prepare-batch/${encodeURIComponent(activeBatch.batch_id)}/rows/${encodeURIComponent(retryBtn.dataset.retryRow)}/retry`,
@@ -1505,6 +1724,76 @@ export function setupBatchPrepareView(): void {
       );
     }
   });
+
+  dashBody.addEventListener("pointerover", (e) => {
+    const trigger = (e.target as HTMLElement).closest<HTMLElement>("[data-dash-tooltip]");
+    if (!trigger || !isDashTooltipTargetTruncated(trigger)) return;
+    if (trigger === dashTooltipAnchor && dashTooltipOpen) {
+      clearTimeout(dashTooltipHideTimer);
+      dashTooltipHideTimer = undefined;
+      return;
+    }
+    scheduleShowDashTooltip(trigger, false);
+  });
+
+  dashBody.addEventListener("pointerout", (e) => {
+    const trigger = (e.target as HTMLElement).closest<HTMLElement>("[data-dash-tooltip]");
+    if (!trigger) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && (trigger.contains(related) || dashTooltip.contains(related))) return;
+    scheduleHideDashTooltip();
+  });
+
+  dashTooltip.addEventListener("pointerenter", () => {
+    clearTimeout(dashTooltipHideTimer);
+    dashTooltipHideTimer = undefined;
+  });
+
+  dashTooltip.addEventListener("pointerleave", (e) => {
+    const related = e.relatedTarget as Node | null;
+    if (related && dashTooltipAnchor?.contains(related)) return;
+    scheduleHideDashTooltip();
+  });
+
+  dashBody.addEventListener("focusin", (e) => {
+    const trigger = (e.target as HTMLElement).closest<HTMLElement>("[data-dash-tooltip]");
+    if (trigger && isDashTooltipTargetTruncated(trigger)) {
+      scheduleShowDashTooltip(trigger, true);
+    }
+  });
+
+  dashBody.addEventListener("focusout", (e) => {
+    const related = e.relatedTarget as Node | null;
+    if (related && dashTooltip.contains(related)) return;
+    hideDashTooltip();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && dashTooltipOpen) {
+      hideDashTooltip();
+    }
+  });
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (dashTooltipOpen) hideDashTooltip();
+    },
+    { passive: true, capture: true },
+  );
+
+  window.addEventListener("resize", () => {
+    if (dashTooltipOpen) hideDashTooltip();
+  });
+
+  if (typeof ResizeObserver !== "undefined") {
+    const dashTable = dashBody.closest("table") ?? dashBody;
+    const ro = new ResizeObserver(() => {
+      syncDashRowTruncation(dashBody);
+      refreshActiveDashTooltip();
+    });
+    ro.observe(dashTable);
+  }
 
   // Reconnect if a batch was already running before page refresh
   void reconnectActiveBatch();
