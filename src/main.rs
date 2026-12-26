@@ -57,9 +57,13 @@ fn run_server(host: String, port: u16) {
         };
         // After the bind: a second copy started by mistake (port taken) must not delete the running one's exports
         server::startup();
+        singalong::mcp::spawn_server().await;
         println!("==================================================");
         println!("  Sing-Along Studio | אולפן שירה בציבור וקריוקי");
         println!("  Starting server at http://localhost:{}", port);
+        if let Some(mcp_port) = config::mcp_port() {
+            println!("  Local MCP endpoint at http://127.0.0.1:{}/mcp", mcp_port);
+        }
         println!("==================================================");
         let _ = server::serve(listener, None).await;
     });

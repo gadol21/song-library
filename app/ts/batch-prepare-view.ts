@@ -1083,7 +1083,7 @@ async function handleYoutubeSignIn(): Promise<void> {
   }
 }
 
-async function reconnectActiveBatch(): Promise<void> {
+export async function reconnectActiveBatch(): Promise<void> {
   try {
     const res = await fetch("/api/ai/prepare-batch/active");
     if (!res.ok) return;

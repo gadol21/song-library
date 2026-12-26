@@ -7,6 +7,7 @@ import { setupCsvImport } from "./csv-import.ts";
 import { loadCustomSlides } from "./custom-slides.ts";
 import { setupHidaModal } from "./hida-modal.ts";
 import { loadSongs, setupLibrary } from "./library.ts";
+import { setupLiveSync } from "./live-sync.ts";
 import { setupNavigation } from "./navigation.ts";
 import { setupPreviewModal } from "./preview-modal.ts";
 import { loadPerformances, setupSetlist } from "./setlist.ts";
@@ -62,6 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupFullscreenStage();
   setupUpdateCheck();
   setupWindowChrome();
+  setupLiveSync();
   loadSongs();
   void loadCustomSlides().then(() => loadPerformances());
 });

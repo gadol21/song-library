@@ -522,6 +522,18 @@ export function setupSetlist(): void {
   });
 }
 
+/** Refresh the saved performances list in the background without disturbing an open editor. */
+export async function refreshPerformancesList(): Promise<void> {
+  try {
+    const res = await fetch("/api/performances");
+    if (!res.ok) return;
+    perfState.all = sortPerformances(await res.json());
+    renderPerformanceList();
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
 export async function loadPerformances(selectedId: string | null = null): Promise<void> {
   try {
     const res = await fetch("/api/performances");

@@ -247,6 +247,8 @@ pub fn run() {
         let rt = tokio::runtime::Runtime::new().expect("async runtime");
         rt.block_on(async move {
             server::startup();
+            // Localhost Streamable HTTP MCP server on a constant port (default 127.0.0.1:8765/mcp)
+            crate::mcp::spawn_server().await;
             // In the background: is a newer exe published? (the page asks for the answer)
             tokio::spawn(update::check_at_startup());
             let listener = tokio::net::TcpListener::from_std(listener).expect("listener");

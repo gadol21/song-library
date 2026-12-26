@@ -607,21 +607,23 @@ export function setupAiPrepareDialog(): void {
   });
 
   // On page load, reconnect any background single-song AI prepare jobs already running on the server
-  void (async () => {
-    try {
-      const res = await fetch("/api/ai/prepare-song/active");
-      if (!res.ok) return;
-      const data: { jobs?: { job_id: string; mode?: string; title?: string; artist?: string }[] } = await res.json();
-      for (const j of data.jobs ?? []) {
-        if (j.mode !== "retry") {
-          void followJob(j.job_id, { background: true, title: j.title, artist: j.artist });
-        }
-      }
-    } catch {
-      // Ignore
-    }
-  })();
+  void reconnectActivePrepJobs();
 
   // Keep reference to viewedResult clean across lint checks
   void viewedResult;
+}
+
+export async function reconnectActivePrepJobs(): Promise<void> {
+  try {
+    const res = await fetch("/api/ai/prepare-song/active");
+    if (!res.ok) return;
+    const data: { jobs?: { job_id: string; mode?: string; title?: string; artist?: string }[] } = await res.json();
+    for (const j of data.jobs ?? []) {
+      if (j.mode !== "retry") {
+        void followJob(j.job_id, { background: true, title: j.title, artist: j.artist });
+      }
+    }
+  } catch {
+    // Ignore
+  }
 }
