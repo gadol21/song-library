@@ -5,13 +5,15 @@
 //! page sends is stored as is. Performances are loose JSON objects.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Value};
 
+use crate::background;
 use crate::config::{ensure_dirs, paths};
 use crate::log;
 use crate::py::{self, Dict};
-use crate::song::{Bpm, Song, Verse};
+use crate::song::{Bpm, Hida, Song, Verse};
 
 pub fn detect_language(text: &str) -> &'static str {
     if text.chars().any(|c| ('\u{0590}'..='\u{05FF}').contains(&c)) {
@@ -731,6 +733,260 @@ pub fn set_ai_review(
     Ok(get_song(song_id))
 }
 
+/// Input for appending a new hida (audience question + answer) onto an existing song.
+#[derive(Clone, Debug, Default)]
+pub struct NewHidaInput {
+    pub question: Option<String>,
+    pub answer: Option<String>,
+    pub difficulty: Option<String>,
+    pub question_image: Option<Vec<u8>>,
+    pub answer_image: Option<Vec<u8>>,
+    pub answer_image_mode: Option<String>,
+}
+
+/// Input for updating an existing hida on a song. `None` fields are left untouched.
+#[derive(Clone, Debug, Default)]
+pub struct UpdateHidaInput {
+    pub question: Option<String>,
+    pub answer: Option<String>,
+    pub difficulty: Option<String>,
+    pub question_image: Option<Vec<u8>>,
+    pub answer_image: Option<Vec<u8>>,
+    pub clear_question_image: bool,
+    pub clear_answer_image: bool,
+    pub answer_image_mode: Option<String>,
+}
+
+static HIDA_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_hida_id() -> String {
+    let stamp = (py::time_now() * 1000.0) as u64;
+    let seq = HIDA_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("h-{}-{}", stamp, seq)
+}
+
+fn validate_hida_difficulty(diff: Option<String>) -> Result<Option<String>, String> {
+    match diff.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some("easy") => Ok(Some("easy".into())),
+        Some("hard") => Ok(Some("hard".into())),
+        Some(other) => Err(format!(
+            "Invalid hida difficulty '{}': expected 'easy' or 'hard'",
+            other
+        )),
+    }
+}
+
+fn validate_answer_image_mode(mode: Option<String>) -> Result<Option<String>, String> {
+    match mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some("reuse") => Ok(Some("reuse".into())),
+        Some("custom") => Ok(Some("custom".into())),
+        Some("none") => Ok(Some("none".into())),
+        Some(other) => Err(format!(
+            "Invalid answer_image_mode '{}': expected 'reuse', 'custom', or 'none'",
+            other
+        )),
+    }
+}
+
+fn validate_hida_image(bytes: &[u8]) -> Result<&'static str, String> {
+    if bytes.is_empty() {
+        return Err("Hida image file is empty".into());
+    }
+    background::image_dimensions(bytes)
+        .map_err(|e| format!("Invalid hida image (PNG or JPEG required): {}", e))?;
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Ok(".png")
+    } else {
+        Ok(".jpg")
+    }
+}
+
+fn build_hida_image_filename(hida_id: &str, is_answer: bool, ext: &str) -> String {
+    let safe_id: String = hida_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let safe_id = if safe_id.is_empty() {
+        "hida".to_string()
+    } else {
+        safe_id
+    };
+    let stamp = (py::time_now() * 1000.0) as u64;
+    let seq = HIDA_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "hida-{}-{}-{}-{}{}",
+        safe_id,
+        if is_answer { "a" } else { "q" },
+        stamp,
+        seq,
+        ext
+    )
+}
+
+/// Append a new hida to an existing song atomically under `SONG_FILE_LOCK`.
+/// Returns `Ok(None)` when the song does not exist.
+pub fn add_hida(song_id: &str, input: NewHidaInput) -> Result<Option<(Hida, Song)>, String> {
+    let difficulty = validate_hida_difficulty(input.difficulty)?.or_else(|| Some("easy".into()));
+    let mut answer_image_mode = validate_answer_image_mode(input.answer_image_mode)?;
+    let question = input
+        .question
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let answer = input
+        .answer
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if question.is_none() && input.question_image.is_none() {
+        return Err("Hida requires at least question text or a question image".into());
+    }
+    let q_ext = match input.question_image.as_deref() {
+        Some(bytes) => Some(validate_hida_image(bytes)?),
+        None => None,
+    };
+    let a_ext = match input.answer_image.as_deref() {
+        Some(bytes) => Some(validate_hida_image(bytes)?),
+        None => None,
+    };
+    if a_ext.is_some() && answer_image_mode.is_none() {
+        answer_image_mode = Some("custom".into());
+    }
+
+    let json_file = paths().songs.join(song_id).join("song.json");
+    let created = {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        let id = next_hida_id();
+        let mut hida = Hida {
+            id: id.clone(),
+            difficulty,
+            question,
+            answer,
+            question_image: None,
+            answer_image: None,
+            answer_image_mode,
+            extra: Default::default(),
+        };
+        if let (Some(bytes), Some(ext)) = (input.question_image.as_deref(), q_ext) {
+            let filename = build_hida_image_filename(&id, false, ext);
+            save_hida_image(song_id, &filename, bytes).map_err(|e| e.to_string())?;
+            hida.question_image = Some(filename);
+        }
+        if let (Some(bytes), Some(ext)) = (input.answer_image.as_deref(), a_ext) {
+            let filename = build_hida_image_filename(&id, true, ext);
+            save_hida_image(song_id, &filename, bytes).map_err(|e| e.to_string())?;
+            hida.answer_image = Some(filename);
+        }
+        data.hidot.push(hida.clone());
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value())).map_err(|e| e.to_string())?;
+        hida
+    };
+    let Some(song) = get_song(song_id) else {
+        return Ok(None);
+    };
+    Ok(Some((created, song)))
+}
+
+/// Update an existing hida on a song atomically under `SONG_FILE_LOCK`.
+/// Returns `Ok(None)` when either the song or the hida ID is not found.
+pub fn update_hida(
+    song_id: &str,
+    hida_id: &str,
+    input: UpdateHidaInput,
+) -> Result<Option<(Hida, Song)>, String> {
+    let difficulty = validate_hida_difficulty(input.difficulty)?;
+    let answer_image_mode = validate_answer_image_mode(input.answer_image_mode)?;
+    let q_ext = match input.question_image.as_deref() {
+        Some(bytes) => Some(validate_hida_image(bytes)?),
+        None => None,
+    };
+    let a_ext = match input.answer_image.as_deref() {
+        Some(bytes) => Some(validate_hida_image(bytes)?),
+        None => None,
+    };
+
+    let json_file = paths().songs.join(song_id).join("song.json");
+    let updated = {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        let Some(hida) = data.hidot.iter_mut().find(|h| h.id == hida_id) else {
+            return Ok(None);
+        };
+        if let Some(q) = input.question {
+            let t = q.trim().to_string();
+            hida.question = (!t.is_empty()).then_some(t);
+        }
+        if let Some(a) = input.answer {
+            let t = a.trim().to_string();
+            hida.answer = (!t.is_empty()).then_some(t);
+        }
+        if let Some(d) = difficulty {
+            hida.difficulty = Some(d);
+        }
+        if input.clear_question_image {
+            hida.question_image = None;
+        }
+        if let (Some(bytes), Some(ext)) = (input.question_image.as_deref(), q_ext) {
+            let filename = build_hida_image_filename(hida_id, false, ext);
+            save_hida_image(song_id, &filename, bytes).map_err(|e| e.to_string())?;
+            hida.question_image = Some(filename);
+        }
+        if input.clear_answer_image {
+            hida.answer_image = None;
+        }
+        if let (Some(bytes), Some(ext)) = (input.answer_image.as_deref(), a_ext) {
+            let filename = build_hida_image_filename(hida_id, true, ext);
+            save_hida_image(song_id, &filename, bytes).map_err(|e| e.to_string())?;
+            hida.answer_image = Some(filename);
+            if answer_image_mode.is_none() {
+                hida.answer_image_mode = Some("custom".into());
+            }
+        }
+        if let Some(mode) = answer_image_mode {
+            hida.answer_image_mode = Some(mode);
+        }
+        let result = hida.clone();
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value())).map_err(|e| e.to_string())?;
+        cleanup_unused_hida_images(song_id, &data.hidot);
+        result
+    };
+    let Some(song) = get_song(song_id) else {
+        return Ok(None);
+    };
+    Ok(Some((updated, song)))
+}
+
+/// Delete a hida from a song atomically under `SONG_FILE_LOCK`, removing orphaned hida images.
+/// Returns `Ok(None)` when the song or hida ID does not exist.
+pub fn delete_hida(song_id: &str, hida_id: &str) -> Result<Option<Song>, String> {
+    let json_file = paths().songs.join(song_id).join("song.json");
+    {
+        let _guard = song_file_lock();
+        let _refresh = RefreshOnDrop(song_id.to_string());
+        let Ok(mut data) = read_song(&json_file) else {
+            return Ok(None);
+        };
+        let before = data.hidot.len();
+        data.hidot.retain(|h| h.id != hida_id);
+        if data.hidot.len() == before {
+            return Ok(None);
+        }
+        data.updated_at = Some(py::time_now());
+        write_text(&json_file, &py::json_pretty(&data.to_value())).map_err(|e| e.to_string())?;
+        cleanup_unused_hida_images(song_id, &data.hidot);
+    }
+    Ok(get_song(song_id))
+}
+
 /// Find an existing song in the library matching this title and artist (case-insensitive).
 pub fn find_song_by(title: &str, artist: &str) -> Option<Song> {
     let same = |a: &str, b: &str| py::lower(a.trim()) == py::lower(b.trim());
@@ -889,6 +1145,10 @@ pub fn save_song(
         let lrc = generate_lrc(&song.verses, song.title(), song.artist());
         write_text(&folder.join("lyrics.lrc"), &lrc)?;
     }
+    crate::live_events::publish(crate::live_events::LiveEvent::SongsChanged {
+        song_id: Some(song.id.clone()),
+        reason: "song_saved".into(),
+    });
     Ok(song)
 }
 

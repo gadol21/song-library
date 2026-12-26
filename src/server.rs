@@ -3068,6 +3068,7 @@ pub fn router(extra: Option<Router>) -> Router {
             "/api/ui-settings",
             get(get_ui_settings).put(put_ui_settings),
         )
+        .route("/api/events", get(crate::live_events::sse_handler))
         .route("/static/{*path}", get(static_file))
         .route("/", get(index));
     if let Some(extra) = extra {

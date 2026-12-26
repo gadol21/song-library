@@ -5,6 +5,37 @@ use std::sync::OnceLock;
 
 pub const APP_NAME: &str = "Sing-Along Studio";
 
+/// Default constant localhost port for the Streamable HTTP MCP server (`http://127.0.0.1:8765/mcp`).
+pub const DEFAULT_MCP_PORT: u16 = 8765;
+
+/// Parse the configured MCP port from `SINGALONG_MCP_PORT` (loaded from `.env` or environment).
+/// Unset/empty uses `DEFAULT_MCP_PORT`; `"0"`, `"off"`, `"false"`, `"disabled"`, or `"none"` disables MCP.
+pub fn parse_mcp_port(raw: Option<&str>) -> Option<u16> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(DEFAULT_MCP_PORT);
+    };
+    let lower = val.to_ascii_lowercase();
+    if matches!(lower.as_str(), "0" | "off" | "false" | "disabled" | "none") {
+        return None;
+    }
+    match val.parse::<u16>() {
+        Ok(port) if port > 0 => Some(port),
+        _ => {
+            crate::log::warn(&format!(
+                "Invalid SINGALONG_MCP_PORT '{}'; falling back to default {}",
+                val, DEFAULT_MCP_PORT
+            ));
+            Some(DEFAULT_MCP_PORT)
+        }
+    }
+}
+
+/// Configured constant localhost port for the MCP server, or `None` if explicitly disabled.
+pub fn mcp_port() -> Option<u16> {
+    let raw = std::env::var("SINGALONG_MCP_PORT").ok();
+    parse_mcp_port(raw.as_deref())
+}
+
 pub struct Paths {
     /// Holds .env and bin/; relative data paths are relative to it
     pub home: PathBuf,
@@ -232,10 +263,22 @@ pub fn clear_exports() {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_env_line;
+    use super::{parse_env_line, parse_mcp_port, DEFAULT_MCP_PORT};
 
     fn p(l: &str) -> Option<(String, String)> {
         parse_env_line(l)
+    }
+
+    #[test]
+    fn mcp_port_parsing_handles_default_custom_and_disable() {
+        assert_eq!(parse_mcp_port(None), Some(DEFAULT_MCP_PORT));
+        assert_eq!(parse_mcp_port(Some("  ")), Some(DEFAULT_MCP_PORT));
+        assert_eq!(parse_mcp_port(Some("9123")), Some(9123));
+        assert_eq!(parse_mcp_port(Some("0")), None);
+        assert_eq!(parse_mcp_port(Some("off")), None);
+        assert_eq!(parse_mcp_port(Some("FALSE")), None);
+        assert_eq!(parse_mcp_port(Some("disabled")), None);
+        assert_eq!(parse_mcp_port(Some("not-a-port")), Some(DEFAULT_MCP_PORT));
     }
 
     #[test]
