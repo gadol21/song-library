@@ -45,8 +45,11 @@ Read `<scratch-dir>/pptx_extract/manifest.json`. Check `warnings` immediately:
 
 ### 2. Inspect slides and classify content
 
-Analyze `manifest.json` slide by slide (and call `read_file` on extracted images whenever a slide is
-image-only, contains a visual riddle/rebus, or has unclear text):
+Analyze `manifest.json` slide by slide.
+
+**Media safety rules for `read_file` (avoid `INVALID_MEDIA` errors):**
+- Only call `read_file` on standard raster images (`hida_image_supported: true`, i.e. `.png` / `.jpg` / `.jpeg`) — never on `.svg`, `.emf`, `.wmf`, or `.pptx` directly.
+- **Avoid calling `read_file` on extracted `.mp4` videos unless truly needed**, and NEVER pass `VideoOptions` with `ContentLayers: ["frames"]` unless `has_video_track: true` in `manifest.json` (PowerPoint often wraps audio-only tracks inside `.mp4`; `extract_pptx.py` reclassifies those to `.m4a` in `audio[]`). To tell what a video slide shows, inspect the slide's text and its poster image in `images[]` first — PowerPoint embeds a poster PNG right alongside every video.
 
 1. **Identify every song** (title + artist; infer artist from lyrics/Hebrew music knowledge if the
    slide omits it, and mark inferred artists clearly in the confirmation table):
@@ -77,8 +80,7 @@ image-only, contains a visual riddle/rebus, or has unclear text):
 Present a concise, clear summary table and ask for confirmation before calling `add_hida`,
 `prepare_song`, `prepare_batch`, or `create_performance`:
 
-- **New songs to prepare with AI**: title, artist, audio mode (`two_versions` with pinned extracted
-  karaoke file vs. `singer_only`), and any warnings.
+- **New songs to prepare with AI**: title, artist, audio mode (`two_versions` starting from the extracted karaoke track — left unlocked so the AI agent can swap or cut vocals from it if needed — vs. `singer_only`), and any warnings.
 - **Pre-existing songs matched**: matched `song_id` + title/artist.
   - If a pre-existing song ALSO has a specific karaoke file in the PPTX, explicitly highlight it and
     ask the user whether to skip creating a song, retry/update the existing song with that karaoke
@@ -93,10 +95,12 @@ Present a concise, clear summary table and ask for confirmation before calling `
    `question_image_path` / `answer_image_path` where applicable).
 2. **Launch AI song preparation for new songs**:
    - Use `prepare_batch` when importing 2+ songs (or `prepare_song` for a single song).
-   - Whenever a song has an extracted karaoke file from the PowerPoint, pass `karaoke_file_path`
-     (Sing-Along Studio automatically locks `audio_mode = "two_versions"` with that karaoke pinned,
-     finds the singer version on YouTube, syncs, times words, runs QA, and generates an AI
-     background).
+   - Whenever a song has an extracted audio/karaoke file from the PowerPoint, pass `karaoke_file_path`
+     (leave `pin_karaoke` omitted/`false` so the karaoke track is **not** locked: Sing-Along Studio
+     starts in `two_versions` with that track and searches YouTube for the singer version, but the AI
+     agent retains full freedom to swap to a different karaoke version, switch to vocal removal from
+     the YouTube singer, or promote the supplied file and strip its vocals directly if a singer
+     version was sent by mistake or no good match exists).
    - **Lyrics policy**: Omit `lyrics` by default so `song_agent` fetches clean, full lyrics from the
      web (manual slides often skip repeated choruses or contain typos). Only pass extracted PPTX
      lyrics as a fallback for rare/custom songs or if web lyrics search fails.

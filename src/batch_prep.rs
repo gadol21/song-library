@@ -52,6 +52,8 @@ pub struct BatchItemRequest {
     pub guidance: Option<String>,
     #[serde(default)]
     pub skip: bool,
+    #[serde(default)]
+    pub pin_karaoke: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,7 @@ struct BatchRow {
     singer_url: Option<String>,
     lyrics: Option<String>,
     guidance: Option<String>,
+    pin_karaoke: Option<bool>,
     status: RowStatus,
     job_id: Option<String>,
     song_id: Option<String>,
@@ -157,6 +160,7 @@ impl BatchRow {
             lyrics: self.lyrics.clone(),
             guidance: self.guidance.clone(),
             batch_id: Some(batch_id.to_string()),
+            pin_karaoke: self.pin_karaoke,
         }
     }
 
@@ -191,24 +195,27 @@ impl BatchRow {
             self.status,
             RowStatus::NeedsReview | RowStatus::NeedsAttention | RowStatus::Approved
         ) {
-            // Reconcile against live song.json so Studio approvals or conversational retries reflect immediately.
+            // Reconcile against the in-memory LIBRARY cache so Studio approvals or conversational retries reflect
+            // immediately without scanning disk on every 1-second poll.
             if let Some(sid) = self.song_id.as_deref() {
-                if let Some(song) = storage::get_song(sid) {
-                    match song.ai_review_status.as_deref() {
+                if let Some((ai_review_status, ai_review_summary)) = storage::cached_ai_review(sid)
+                {
+                    match ai_review_status.as_deref() {
                         None => {
                             self.status = RowStatus::Approved;
+                            self.error = None;
                             self.stage = "אושר ומוכן לשימוש".into();
                         }
-                        Some("needs_review") => {
+                        Some("needs_review") if self.error.is_none() => {
                             self.status = RowStatus::NeedsReview;
-                            if let Some(sum) = song.ai_review_summary {
+                            if let Some(sum) = ai_review_summary {
                                 self.summary_he = Some(sum);
                             }
                             self.stage = "מוכן לבדיקה בסטודיו".into();
                         }
-                        Some("needs_attention") => {
+                        Some("needs_attention") if self.error.is_none() => {
                             self.status = RowStatus::NeedsAttention;
-                            if let Some(sum) = song.ai_review_summary {
+                            if let Some(sum) = ai_review_summary {
                                 self.summary_he = Some(sum);
                             }
                             self.stage = "דורש טיפול בסטודיו".into();
@@ -335,12 +342,12 @@ impl BatchHandle {
 
     fn is_active_or_unapproved(&self) -> bool {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        // Trigger reconciliation for rows with song_id
+        // Trigger reconciliation for rows with song_id via the in-memory LIBRARY cache
         for r in &mut g.rows {
             if matches!(r.status, RowStatus::NeedsReview | RowStatus::NeedsAttention) {
                 if let Some(sid) = r.song_id.as_deref() {
-                    if let Some(song) = storage::get_song(sid) {
-                        if song.ai_review_status.is_none() {
+                    if let Some((ai_review_status, _)) = storage::cached_ai_review(sid) {
+                        if ai_review_status.is_none() {
                             r.status = RowStatus::Approved;
                             r.stage = "אושר ומוכן לשימוש".into();
                         }
@@ -465,6 +472,7 @@ pub fn start_batch_with_hooks(
             singer_url,
             lyrics,
             guidance,
+            pin_karaoke: item.pin_karaoke,
             status,
             job_id: None,
             song_id: None,
@@ -1046,8 +1054,142 @@ pub fn mark_song_approved(song_id: &str) {
         for r in &mut g.rows {
             if r.song_id.as_deref() == Some(song_id) {
                 r.status = RowStatus::Approved;
+                r.error = None;
                 r.stage = "אושר ומוכן לשימוש".into();
             }
+        }
+    }
+}
+
+/// Transition any batch row matching `song_id` into `InProgress` when a Studio conversational retry starts,
+/// so returning to the batch dashboard shows live progress immediately instead of waiting in the dialog.
+pub fn mark_song_retrying(song_id: &str, job_id: &str) {
+    let handles: Vec<Arc<BatchHandle>> = {
+        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.batches.values().cloned().collect()
+    };
+    for h in handles {
+        let mut g = h.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matched = false;
+        for r in &mut g.rows {
+            if r.song_id.as_deref() == Some(song_id) {
+                r.status = RowStatus::InProgress;
+                r.job_id = Some(job_id.to_string());
+                r.stage = "ממשיך עם הסוכן...".into();
+                r.progress = None;
+                r.turn = 0;
+                r.error = None;
+                r.bot_check_blocked = false;
+                r.started_at = Some(Instant::now());
+                matched = true;
+            }
+        }
+        if matched && !g.paused && !g.paused_bot_check {
+            g.state = BatchStatus::Running;
+            g.finished_at = None;
+        }
+    }
+}
+
+/// Reconcile any batch row tracking `job_id` once a Studio conversational retry finishes or fails.
+pub fn finish_song_retry(song_id: &str, job_id: &str, outcome: &Result<Value, String>) {
+    let handles: Vec<Arc<BatchHandle>> = {
+        let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+        reg.batches.values().cloned().collect()
+    };
+    for h in handles {
+        let notify = {
+            let mut g = h.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut matched = false;
+            for r in &mut g.rows {
+                if r.song_id.as_deref() == Some(song_id) && r.job_id.as_deref() == Some(job_id) {
+                    matched = true;
+                    if let Some(started) = r.started_at {
+                        r.elapsed_seconds = started.elapsed().as_secs_f64();
+                    }
+                    match outcome {
+                        Ok(val) => {
+                            let review_status = val
+                                .get("review_status")
+                                .and_then(Value::as_str)
+                                .unwrap_or("needs_review");
+                            r.summary_he = val
+                                .get("summary_he")
+                                .and_then(Value::as_str)
+                                .map(String::from);
+                            r.issues_he = val
+                                .get("issues_he")
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(String::from)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if let Some(c) = val.get("cost_usd").and_then(Value::as_f64) {
+                                if c.is_finite() {
+                                    r.cost_usd = r.cost_usd.max(r.base_cost_usd + c);
+                                }
+                            }
+                            r.error = None;
+                            r.progress = Some(1.0);
+                            if review_status == "needs_attention" {
+                                r.status = RowStatus::NeedsAttention;
+                                r.stage = "דורש טיפול בסטודיו".into();
+                            } else {
+                                r.status = RowStatus::NeedsReview;
+                                r.stage = "מוכן לבדיקה בסטודיו".into();
+                            }
+                        }
+                        Err(err) => {
+                            r.progress = Some(1.0);
+                            if jobs::cancel_requested(job_id) {
+                                r.error = None;
+                                r.status = match storage::get_song(song_id)
+                                    .and_then(|s| s.ai_review_status)
+                                    .as_deref()
+                                {
+                                    None => RowStatus::Approved,
+                                    Some("needs_attention") => RowStatus::NeedsAttention,
+                                    _ => RowStatus::NeedsReview,
+                                };
+                                r.stage = "ההרצה החוזרת בוטלה".into();
+                            } else {
+                                r.status = RowStatus::NeedsAttention;
+                                r.error = Some(err.clone());
+                                r.stage = "ההרצה החוזרת נכשלה".into();
+                            }
+                        }
+                    }
+                }
+            }
+            if matched {
+                if g.coordinator_running {
+                    true
+                } else {
+                    let has_work = g
+                        .rows
+                        .iter()
+                        .any(|r| matches!(r.status, RowStatus::Queued | RowStatus::InProgress));
+                    if !has_work && !g.paused_bot_check {
+                        g.paused = false;
+                        g.pause_reason = None;
+                        g.state = if g.cancelled {
+                            BatchStatus::Cancelled
+                        } else {
+                            BatchStatus::Done
+                        };
+                        g.finished_at = Some(Instant::now());
+                    }
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if notify {
+            h.wake.notify_waiters();
         }
     }
 }
@@ -1847,6 +1989,143 @@ mod tests {
             session.cost.total() >= cost_after_fail,
             "Studio session cost should preserve pre-retry spend"
         );
+
+        crate::agent_sessions::remove(&sid);
+        let _ = storage::delete_song(&sid);
+    }
+
+    #[tokio::test]
+    async fn batch_tracks_studio_conversational_retry_lifecycle() {
+        let _guard = TEST_ENV_LOCK.lock().await;
+        let _base = spawn_mock_apis().await;
+        let wav = make_test_wav(6.0);
+        let retry_gate = Arc::new(Semaphore::new(0));
+        let gate_for_hook = retry_gate.clone();
+        let hooks = Arc::new(AgentHooks {
+            download_audio: Arc::new({
+                let w = wav.clone();
+                let gate = gate_for_hook;
+                move |url| {
+                    let w = w.clone();
+                    let gate = gate.clone();
+                    Box::pin(async move {
+                        if url.contains("slow-retry") {
+                            let _ = gate.acquire().await;
+                        }
+                        if url.contains("fail-retry") {
+                            return Err("הורדת השמע לניסיון החוזר נכשלה".into());
+                        }
+                        Ok((w, "Mock Video".into()))
+                    })
+                }
+            }),
+            remove_vocals: Arc::new({
+                let w = wav.clone();
+                move |_, _, _| {
+                    let w = w.clone();
+                    Box::pin(async move { Ok((w, 0)) })
+                }
+            }),
+        });
+
+        let tag = telemetry::new_attempt_id();
+        let started = start_batch_with_hooks(
+            vec![BatchItemRequest {
+                title: format!("Retry Tracked Song {tag}"),
+                artist: "Mock Artist".into(),
+                audio_mode: Some("singer_only".into()),
+                singer_url: Some("https://www.youtube.com/watch?v=init1234567".into()),
+                lyrics: Some("Hello world".into()),
+                ..Default::default()
+            }],
+            1,
+            hooks.clone(),
+        )
+        .unwrap();
+
+        let batch_id = started["batch_id"].as_str().unwrap().to_string();
+        let done = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(done["counts"]["needs_review"], json!(1));
+        let sid = done["rows"][0]["song_id"].as_str().unwrap().to_string();
+
+        // Start a Studio conversational retry -> batch immediately switches back to running with row in_progress
+        let job_id = song_agent::start_retry_song_with_hooks(
+            song_agent::RetrySongRequest {
+                song_id: sid.clone(),
+                guidance: Some("נסה גרסת אולפן".into()),
+                karaoke_file: None,
+                karaoke_url: None,
+                singer_file: None,
+                singer_url: Some("https://www.youtube.com/watch?v=slow-retry1".into()),
+                pin_karaoke: None,
+            },
+            hooks.clone(),
+        )
+        .unwrap();
+
+        let retrying = get_batch(&batch_id).unwrap();
+        assert_eq!(retrying["state"], json!("running"));
+        assert_eq!(retrying["counts"]["in_progress"], json!(1));
+        assert_eq!(retrying["rows"][0]["status"], json!("in_progress"));
+        assert_eq!(retrying["rows"][0]["job_id"], json!(job_id));
+
+        // Duplicate retry on the same song while already running must be rejected
+        let dup_err = song_agent::start_retry_song_with_hooks(
+            song_agent::RetrySongRequest {
+                song_id: sid.clone(),
+                guidance: Some("ניסיון כפול".into()),
+                karaoke_file: None,
+                karaoke_url: None,
+                singer_file: None,
+                singer_url: None,
+                pin_karaoke: None,
+            },
+            hooks.clone(),
+        )
+        .unwrap_err();
+        assert!(dup_err.contains("כבר עובד"));
+
+        // Release the retry -> batch finishes and row returns to needs_review
+        retry_gate.add_permits(1);
+        let after_retry = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(after_retry["counts"]["needs_review"], json!(1));
+        assert_eq!(after_retry["rows"][0]["status"], json!("needs_review"));
+        assert!(after_retry["rows"][0]["error"].is_null());
+
+        // Start a failing retry -> row surfaces error under needs_attention without losing the existing song
+        let _fail_job = song_agent::start_retry_song_with_hooks(
+            song_agent::RetrySongRequest {
+                song_id: sid.clone(),
+                guidance: Some("שבור".into()),
+                karaoke_file: None,
+                karaoke_url: None,
+                singer_file: None,
+                singer_url: Some("https://www.youtube.com/watch?v=fail-retry1".into()),
+                pin_karaoke: None,
+            },
+            hooks,
+        )
+        .unwrap();
+        let after_fail = wait_for_batch_state(&batch_id, &["done"]).await;
+        assert_eq!(after_fail["rows"][0]["status"], json!("needs_attention"));
+        assert_eq!(
+            after_fail["rows"][0]["error"],
+            json!("הורדת השמע לניסיון החוזר נכשלה")
+        );
+        // Polling again must preserve the error instead of overwriting from song.json
+        let polled_again = get_batch(&batch_id).unwrap();
+        assert_eq!(polled_again["rows"][0]["status"], json!("needs_attention"));
+        assert_eq!(
+            polled_again["rows"][0]["error"],
+            json!("הורדת השמע לניסיון החוזר נכשלה")
+        );
+
+        // Approving the song clears the retry error and marks the row approved
+        storage::approve_song_review(&sid).unwrap();
+        mark_song_approved(&sid);
+        let after_approve = get_batch(&batch_id).unwrap();
+        assert_eq!(after_approve["rows"][0]["status"], json!("approved"));
+        assert!(after_approve["rows"][0]["error"].is_null());
 
         crate::agent_sessions::remove(&sid);
         let _ = storage::delete_song(&sid);

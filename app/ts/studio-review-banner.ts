@@ -2,14 +2,15 @@
 import { cancelJob, errorDetail, pollJob } from "./api.ts";
 import { DEFAULT_MAX_AGENT_TURNS, agentStepStatusClass, aiReviewBadgeMeta, formatPrepCost } from "./ai-prepare.ts";
 import { countRemainingBatchReviews, findNextBatchReviewRow } from "./batch-prepare.ts";
-import { getActiveBatchSnapshot, openBatchSongInStudio, refreshActiveBatchNow } from "./batch-prepare-view.ts";
+import { getActiveBatchSnapshot, openBatchPreparationTab, openBatchSongInStudio, refreshActiveBatchNow } from "./batch-prepare-view.ts";
 import { $, icon } from "./dom.ts";
 import { SafeHtml, html, setHtml } from "./html.ts";
 import { loadSongs } from "./library.ts";
 import { computeLyricsDiff } from "./lyrics-diff.ts";
 import { switchTab } from "./navigation.ts";
 import { app, studio } from "./state.ts";
-import { flushSongSave, loadSongIntoStudio } from "./studio-song.ts";
+import { flushPendingPitch } from "./studio-pitch.ts";
+import { flushSongSave, loadSongIntoStudio, resetStudio } from "./studio-song.ts";
 import { sendTelemetryEvent } from "./telemetry.ts";
 import { showToast } from "./toast.ts";
 import type { AgentSessionPayload, AiPrepResult, BatchRowSnapshot, Song } from "./types.ts";
@@ -118,6 +119,7 @@ function renderReviewModal(): void {
   modalApproveBtn.disabled = retryBusy;
 
   const existingGuidance = (document.getElementById("ai-retry-guidance") as HTMLInputElement | null)?.value ?? "";
+  const inBatch = batchReviewContext(song.id).inBatch;
 
   setHtml(
     $("ai-review-modal-body"),
@@ -155,7 +157,13 @@ function renderReviewModal(): void {
       }
 
       <div class="ai-review-retry-box">
-        <label class="form-label" for="ai-retry-guidance">הרצה חוזרת עם הנחיה לסוכן (הסוכן זוכר את השיחה הקודמת ורואה כל עריכה ידנית שביצעת)</label>
+        <label class="form-label" for="ai-retry-guidance"
+          >${
+            inBatch
+              ? "הרצה חוזרת עם הנחיה לסוכן (תרוץ ברקע בלוח ההכנה — הסוכן זוכר את השיחה הקודמת ורואה כל עריכה ידנית שביצעת)"
+              : "הרצה חוזרת עם הנחיה לסוכן (הסוכן זוכר את השיחה הקודמת ורואה כל עריכה ידנית שביצעת)"
+          }</label
+        >
         <div class="ai-review-retry-row">
           <input
             type="text"
@@ -165,10 +173,16 @@ function renderReviewModal(): void {
             placeholder="למשל: נסה גרסת אולפן ולא הופעה חיה / חתוך את ההקדמה..."
             ${retryBusy ? "disabled" : ""}
           />
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-retry-song" ${retryBusy ? "disabled" : ""}>
-            ${icon("sync")}<span>${retryBusy ? "מריץ סוכן..." : "הרץ סוכן שוב"}</span>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            id="btn-ai-retry-song"
+            title="${inBatch ? "הפעל סוכן ברקע וחזור ללוח ההכנה" : "הרץ את הסוכן שוב עם ההנחיה"}"
+            ${retryBusy ? "disabled" : ""}
+          >
+            ${icon("sync")}<span>${retryBusy ? (inBatch ? "שולח לרשימה..." : "מריץ סוכן...") : "הרץ סוכן שוב"}</span>
           </button>
-          ${retryBusy ? html`<button type="button" class="btn btn-ghost btn-sm" id="btn-ai-retry-cancel">עצור</button>` : ""}
+          ${retryBusy && !inBatch ? html`<button type="button" class="btn btn-ghost btn-sm" id="btn-ai-retry-cancel">עצור</button>` : ""}
         </div>
         <div id="ai-retry-live-status" class="ai-retry-live-status" ${retryBusy ? "" : "hidden"}>${retryLiveText}</div>
       </div>
@@ -387,12 +401,14 @@ async function approveCurrentSong(advanceInBatch = false): Promise<void> {
 async function retryCurrentSong(guidance: string): Promise<void> {
   const song = studio.song;
   if (!song || retryBusy) return;
+  const inBatch = batchReviewContext(song.id).inBatch;
   retryBusy = true;
-  retryLiveText = "שומר שינויים ידניים וממשיך עם הסוכן...";
+  retryLiveText = inBatch ? "שומר שינויים ידניים ושולח לסוכן ברקע..." : "שומר שינויים ידניים וממשיך עם הסוכן...";
   renderBanner();
 
   try {
     // Flush any manual Studio edits first so the server detects exact State Delta
+    await flushPendingPitch();
     await flushSongSave();
     const form = new FormData();
     if (guidance) form.append("guidance", guidance);
@@ -413,6 +429,14 @@ async function retryCurrentSong(guidance: string): Promise<void> {
       artist: song.artist,
       detail: { had_guidance: !!guidance, round: (currentSession?.round_number ?? 1) + 1 },
     });
+
+    if (inBatch) {
+      await refreshActiveBatchNow();
+      resetStudio();
+      openBatchPreparationTab(true);
+      showToast(`הסוכן ממשיך לעבוד על "${song.title}" ברקע`, "info", "studio-nav");
+      return;
+    }
 
     const resultRes = await pollJob(job_id, {
       errorFallback: "ההרצה החוזרת נכשלה",
@@ -483,5 +507,6 @@ export function clearStudioReviewBanner(): void {
   retryJobId = null;
   retryLiveText = "";
   closeReviewModal();
+  setHtml($("ai-review-modal-body"), html``);
   renderBanner();
 }

@@ -75,6 +75,10 @@ pub struct PrepareSongRequest {
     pub lyrics: Option<String>,
     pub guidance: Option<String>,
     pub batch_id: Option<String>,
+    /// Whether a supplied karaoke file/URL is locked against agent swaps or vocal removal.
+    /// `None` defaults to `true` (preserving UI pinning); `Some(false)` starts with the supplied
+    /// karaoke track while letting the agent freely swap versions or strip vocals from it.
+    pub pin_karaoke: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +89,8 @@ pub struct RetrySongRequest {
     pub karaoke_url: Option<String>,
     pub singer_file: Option<(Vec<u8>, String)>,
     pub singer_url: Option<String>,
+    /// Optional override for whether a newly supplied karaoke file/URL is locked (`None` => `true`).
+    pub pin_karaoke: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,10 +226,34 @@ pub fn start_prepare_song(req: PrepareSongRequest) -> String {
     job_id
 }
 
+fn has_running_job_for_song(song_id: &str) -> bool {
+    let guard = ACTIVE_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().is_some_and(|list| {
+        list.iter().any(|item| {
+            item.song_id.as_deref() == Some(song_id)
+                && jobs::status(&item.job_id)
+                    .and_then(|st| st.get("state").and_then(Value::as_str).map(String::from))
+                    .as_deref()
+                    == Some("running")
+        })
+    })
+}
+
 /// Launch a conversational retry job on an existing song, preserving its in-memory agent history.
 pub fn start_retry_song(req: RetrySongRequest) -> Result<String, String> {
+    start_retry_song_with_hooks(req, Arc::new(AgentHooks::default()))
+}
+
+/// Launch a conversational retry job with injectable `AgentHooks` (used by tests as well as production).
+pub fn start_retry_song_with_hooks(
+    req: RetrySongRequest,
+    hooks: Arc<AgentHooks>,
+) -> Result<String, String> {
     let song =
         storage::get_song(&req.song_id).ok_or_else(|| "השיר לא נמצא בספרייה.".to_string())?;
+    if has_running_job_for_song(&req.song_id) {
+        return Err("הסוכן כבר עובד על שיר זה כרגע.".into());
+    }
     let job_id = jobs::create("ממשיך עם הסוכן...");
     register_active_job(ActivePrepJob {
         job_id: job_id.clone(),
@@ -232,10 +262,13 @@ pub fn start_retry_song(req: RetrySongRequest) -> Result<String, String> {
         artist: song.artist().to_string(),
         mode: "retry".into(),
     });
+    crate::batch_prep::mark_song_retrying(&req.song_id, &job_id);
     let jid = job_id.clone();
+    let song_id = req.song_id.clone();
     tokio::spawn(async move {
-        let hooks = AgentHooks::default();
-        match run_retry_song(&jid, req, &hooks).await {
+        let outcome = run_retry_song(&jid, req, &hooks).await;
+        crate::batch_prep::finish_song_retry(&song_id, &jid, &outcome);
+        match outcome {
             Ok(result) => {
                 let bytes = serde_json::to_vec(&result).unwrap_or_default();
                 jobs::finish_with_type(&jid, bytes, "application/json");
@@ -335,10 +368,15 @@ pub fn tool_declarations() -> Value {
             },
             {
                 "name": "switch_to_vocal_removal",
-                "description": "Switch from two_versions mode to singer_only mode (htdemucs vocal removal will run automatically after timing passes) when no YouTube karaoke matches the singer's tempo/arrangement. Rejected if user pinned the karaoke track.",
+                "description": "Switch from two_versions mode to singer_only mode (htdemucs vocal removal will run automatically in Stage 4 after timing passes) when no karaoke matches the singer's tempo/arrangement, OR when the supplied karaoke audio actually contains lead vocals. Use source='singer' (default) to cut vocals from the current singer track, or source='karaoke' to promote the supplied karaoke audio to the singer track and cut vocals from it directly. Rejected if karaoke is pinned.",
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "source": {
+                            "type": "string",
+                            "enum": ["singer", "karaoke"],
+                            "description": "Which audio track to use as the singer recording for timing and vocal removal: 'singer' (default) or 'karaoke' (when the supplied karaoke file actually has lead vocals and you want to cut vocals out of that supplied audio)."
+                        },
                         "reason_he": {"type": "string", "description": "Short Hebrew explanation"}
                     },
                     "required": ["reason_he"]
@@ -462,14 +500,14 @@ Your job is to listen to the attached audio recording(s), inspect the Layer 1 ti
 
 Mandatory 5-Point Audio QA Checklist (verify on Turn 1 and after any audio swap):
 1. Singer audio authenticity & quality: Confirm it is the clean studio/expected recording by the requested artist — NOT a live concert with loud crowd cheering, amateur cover, reaction video, slowed+reverb, chipmunk remix, or wrong song (unless user guidance explicitly requested live/acoustic).
-2. Karaoke audio quality (ONLY when karaoke audio is attached in two_versions mode): Confirm it is genuinely instrumental without prominent lead vocals and matches the arrangement (not a cheesy off-beat cover).
+2. Karaoke audio quality (ONLY when karaoke audio is attached in two_versions mode): Confirm it is genuinely instrumental without prominent lead vocals and matches the arrangement (not a cheesy off-beat cover). If `karaoke_pinned=false` and the supplied karaoke track actually contains lead vocals (e.g., a singer version was sent by mistake) or fails to match a singer recording well, you have full freedom to: (a) call `switch_to_vocal_removal(source="karaoke")` to promote that supplied recording to the singer track, time it, and strip its vocals with htdemucs; (b) call `switch_to_vocal_removal(source="singer")` to strip vocals from the YouTube singer recording instead; or (c) call `search_youtube(target="karaoke")` + `switch_video(target="karaoke")` to pick a clean instrumental karaoke track.
 3. Intro/outro skits: Check for non-musical spoken intros, music-video skits, or long dead/talking outros that should be trimmed with `trim_audio`.
 4. Lyrics fidelity: Compare what is ACTUALLY sung against the written verses — check for missing repeated choruses, wrong lines/words, unsung extra verses, or wrong language. For Hebrew, never use niqqud (vowel points).
 5. Coarse timing sanity: Check that each verse's reported `[start -> end]` timestamps match where you hear that verse sung (e.g. catch jumped choruses or collapsed verses).
 
 Operating Rules:
 - NEVER invent word timestamps yourself. Always use `retime` (which automatically reuses the cached Scribe transcript at $0 when only lyrics changed!) or `choose_timing_source` (for zero-cost FA vs Scribe switching or per-verse Scribe overrides when FA misfitted 1–2 verses while Scribe got them right).
-- Respect pinning constraints strictly: if karaoke is pinned, NEVER swap karaoke or switch to vocal removal (swap singer instead, or escalate if no matching singer exists). If singer is pinned, NEVER swap singer.
+- Respect pinning constraints strictly: if `karaoke_pinned=true`, NEVER swap karaoke or switch to vocal removal (swap singer instead, or escalate if no matching singer exists). If `karaoke_pinned=false`, you are free to swap karaoke via `search_youtube`/`switch_video` or call `switch_to_vocal_removal` (with `source="singer"` or `source="karaoke"`). If `singer_pinned=true`, NEVER swap singer (nor use `source="karaoke"` to replace singer).
 - When `sync_agreement` is low in `two_versions` mode (`verse_ranges_projected_to_karaoke: false` means verse ranges are still on the unshifted singer timeline): listen to BOTH tracks first. If they have the same tempo and arrangement (e.g. a synth/MIDI karaoke), call `recompute_sync(hint_offset_seconds)` first to try locking acoustically near the true offset; if onset sync still cannot lock on a synth/MIDI playback whose tempo and structure match throughout, use `set_audio_offset(offset_seconds)` (`karaoke_time - singer_time`) and verify the updated karaoke verse ranges against what you hear. NEVER use `set_audio_offset` if tempo drifts or arrangement differs — swap video, switch to vocal removal (if unpinned), or escalate instead.
 - After any `edit_lyrics`, `search_lyrics_again`, `switch_video`, `trim_audio`, or `switch_to_vocal_removal`, you MUST call `retime` and verify the new diagnostics before calling `finish`.
 - If a clean studio song passes both Layer 1 diagnostics AND your 5-point audio QA with no issues, call `finish` right away on Turn 1!
@@ -1371,17 +1409,18 @@ pub async fn run_prepare_song_with_checkpoint(
         });
     }
 
-    let karaoke_pinned = req.karaoke_file.is_some()
+    let has_supplied_karaoke = req.karaoke_file.is_some()
         || req
             .karaoke_url
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
+    let karaoke_pinned = has_supplied_karaoke && req.pin_karaoke.unwrap_or(true);
     let singer_pinned = req.singer_file.is_some()
         || req
             .singer_url
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
-    let audio_mode = if karaoke_pinned || req.audio_mode == "two_versions" {
+    let audio_mode = if has_supplied_karaoke || req.audio_mode == "two_versions" {
         "two_versions".to_string()
     } else {
         "singer_only".to_string()
@@ -1508,6 +1547,7 @@ pub async fn run_prepare_song_with_checkpoint(
         && run.singer_candidates.is_empty();
     let want_karaoke_search = !already_in_agent_loop
         && run.is_two_versions()
+        && !has_supplied_karaoke
         && !run.pinning.karaoke_pinned
         && run.karaoke_bytes.is_none()
         && run.karaoke_candidates.is_empty();
@@ -2239,8 +2279,13 @@ pub async fn run_retry_song(
         };
         karaoke_url = None;
         audio_mode = "two_versions".into();
-        pinning.karaoke_pinned = true;
-        manual_overrides.push("User uploaded a new pinned karaoke file for this retry.".into());
+        let should_pin = req.pin_karaoke.unwrap_or(true);
+        pinning.karaoke_pinned = should_pin;
+        manual_overrides.push(if should_pin {
+            "User uploaded a new pinned karaoke file for this retry.".into()
+        } else {
+            "User uploaded a new unpinned karaoke file for this retry (you may swap it or switch to vocal removal if needed).".into()
+        });
     } else if let Some(url) = req
         .karaoke_url
         .as_deref()
@@ -2252,8 +2297,18 @@ pub async fn run_retry_song(
         karaoke_ext = ".mp3".into();
         karaoke_url = Some(url.to_string());
         audio_mode = "two_versions".into();
-        pinning.karaoke_pinned = true;
-        manual_overrides.push(format!("User provided a new pinned karaoke URL: {}", url));
+        let should_pin = req.pin_karaoke.unwrap_or(true);
+        pinning.karaoke_pinned = should_pin;
+        manual_overrides.push(if should_pin {
+            format!("User provided a new pinned karaoke URL: {}", url)
+        } else {
+            format!(
+                "User provided a new unpinned karaoke URL: {} (you may swap it or switch to vocal removal if needed).",
+                url
+            )
+        });
+    } else if let Some(pin) = req.pin_karaoke {
+        pinning.karaoke_pinned = pin;
     }
 
     if let Some((bytes, ext)) = req.singer_file {
@@ -3441,6 +3496,10 @@ async fn execute_tool_call(
                 .and_then(Value::as_str)
                 .unwrap_or("מעבר להסרת שירה מגרסת הזמר")
                 .to_string();
+            let source = args
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("singer");
             if run.pinning.karaoke_pinned {
                 run.log_step(
                     turn,
@@ -3451,6 +3510,60 @@ async fn execute_tool_call(
                 return ToolExecResult::rejected(
                     "pinned_karaoke",
                     "Cannot switch to vocal removal because the user provided and pinned their own karaoke track.",
+                );
+            }
+            if source == "karaoke" {
+                if run.pinning.singer_pinned {
+                    run.log_step(
+                        turn,
+                        "switch_to_vocal_removal",
+                        "נדחה קידום גרסת הקריוקי לזמר (גרסת הזמר נעולה ע\"י המשתמש)",
+                        "rejected",
+                    );
+                    return ToolExecResult::rejected(
+                        "pinned_singer",
+                        "Cannot promote the karaoke track to singer because the singer track is pinned.",
+                    );
+                }
+                let Some(k_bytes) = run.karaoke_bytes.take() else {
+                    return ToolExecResult::rejected(
+                        "missing_karaoke",
+                        "No karaoke audio is currently loaded to promote to the singer track.",
+                    );
+                };
+                let k_orig = run
+                    .karaoke_original
+                    .take()
+                    .unwrap_or_else(|| k_bytes.clone());
+                let k_ext = std::mem::replace(&mut run.karaoke_ext, ".mp3".into());
+                let k_url = run.karaoke_url.take();
+                let k_vid = run.karaoke_video_id.take();
+                run.singer_original = Some(k_orig);
+                run.singer_bytes = Some(k_bytes);
+                run.singer_ext = k_ext;
+                run.singer_url = k_url;
+                run.singer_video_id = k_vid;
+                run.audio_mode = "singer_only".into();
+                run.switched_to_vocal_removal = true;
+                run.offset_override = None;
+                run.dirty_since_retime = true;
+                run.log_step(
+                    turn,
+                    "switch_to_vocal_removal",
+                    format!(
+                        "שימוש בשמע שסופק כגרסת הזמר והסרת שירה ממנו (htdemucs): {}",
+                        reason_he
+                    ),
+                    "ok",
+                );
+                return ToolExecResult::ok(
+                    json!({
+                        "ok": true,
+                        "audio_mode": "singer_only",
+                        "source": "karaoke",
+                        "note": "Promoted the supplied karaoke audio to the singer track and switched to singer_only mode (htdemucs vocal removal will cut the vocals from this audio automatically in Stage 4 after timing passes). Call retime(scope='full') now to transcribe and align lyrics to this audio."
+                    }),
+                    "promoted_karaoke_to_singer_only",
                 );
             }
             if !run.is_two_versions() {
@@ -3477,6 +3590,7 @@ async fn execute_tool_call(
                 json!({
                     "ok": true,
                     "audio_mode": "singer_only",
+                    "source": "singer",
                     "note": "Switched to singer_only mode (htdemucs vocal removal will run automatically in Stage 4 after timing passes). Call retime(scope='full') now to re-evaluate on the singer timeline (cached transcript will be reused at $0)."
                 }),
                 "switched_to_singer_only",
@@ -4840,6 +4954,7 @@ mod tests {
                 lyrics: Some("Hello wrong again".into()),
                 guidance: None,
                 batch_id: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -4925,6 +5040,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -5118,6 +5234,7 @@ mod tests {
                 lyrics: Some("Hello world".into()),
                 guidance: None,
                 batch_id: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -5140,6 +5257,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: Some((wav2.clone(), ".wav".into())),
                 singer_url: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -5332,6 +5450,7 @@ mod tests {
                 lyrics: Some("Hello world".into()),
                 guidance: None,
                 batch_id: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -5509,6 +5628,7 @@ mod tests {
                 lyrics: Some("Hello world".into()),
                 guidance: None,
                 batch_id: None,
+                pin_karaoke: None,
             },
             &hooks,
         )
@@ -5530,6 +5650,214 @@ mod tests {
         // Verse start shifted by +0.5s from singer's 2.0s (minus LEAD_SECONDS = 0.2s -> ~2.3s)
         let v_start = saved.verses[0].start_time.unwrap();
         assert!((v_start - 2.3).abs() < 0.25, "got v_start={}", v_start);
+
+        agent_sessions::remove(&song_id);
+        let _ = storage::delete_song(&song_id);
+    }
+
+    #[tokio::test]
+    async fn unpinned_karaoke_can_promote_supplied_audio_to_vocal_removal() {
+        let _env_guard = ENV_LOCK.lock().await;
+        ensure_test_config();
+        std::env::set_var("GOOGLE_AI_API_KEY", "test-gemini-key");
+        std::env::set_var("ELEVENLABS_API_KEY", "test-el-key");
+        std::env::set_var("YOUTUBE_API_KEY", "test-yt-key");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let png_b64 = make_test_png_b64();
+        let turn_counter = Arc::new(AtomicUsize::new(0));
+
+        let app = Router::new()
+            .route(
+                "/youtube/v3/search",
+                axum::routing::get(|| async move {
+                    json!({
+                        "items": [{
+                            "id": {"videoId": "sng99999999"},
+                            "snippet": {
+                                "title": "Supplied Vocal Artist - Supplied Vocal Song",
+                                "channelTitle": "Supplied Vocal Artist"
+                            }
+                        }]
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
+                "/youtube/v3/videos",
+                axum::routing::get(|| async move {
+                    json!({
+                        "items": [{
+                            "id": "sng99999999",
+                            "contentDetails": {"duration": "PT1M0S"},
+                            "statistics": {"viewCount": "50000"}
+                        }]
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
+                "/upload/v1beta/files",
+                post({
+                    let base = base.clone();
+                    move || {
+                        let base = base.clone();
+                        async move {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                "x-goog-upload-url",
+                                format!("{}/upload/session", base).parse().unwrap(),
+                            );
+                            (StatusCode::OK, h, "{}")
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/upload/session",
+                post(|| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-status", "final".parse().unwrap());
+                    (
+                        StatusCode::OK,
+                        h,
+                        r#"{"file":{"name":"files/mock-audio","uri":"https://mock/files/mock-audio","mimeType":"audio/wav","state":"ACTIVE"}}"#,
+                    )
+                }),
+            )
+            .route("/v1beta/files/{id}", delete(|| async move { "{}" }))
+            .route(
+                "/v1beta/models/{model_action}",
+                post({
+                    let png_b64 = png_b64.clone();
+                    let turn_counter = turn_counter.clone();
+                    move |axum::extract::Path(model_action): axum::extract::Path<String>| {
+                        let png_b64 = png_b64.clone();
+                        let turn_counter = turn_counter.clone();
+                        async move {
+                            if model_action.contains("nano-banana") {
+                                return json!({
+                                    "candidates": [{
+                                        "finishReason": "STOP",
+                                        "content": {
+                                            "parts": [{"inlineData": {"mimeType": "image/png", "data": png_b64}}]
+                                        }
+                                    }],
+                                    "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 1290}
+                                })
+                                .to_string();
+                            }
+                            let n = turn_counter.fetch_add(1, Ordering::SeqCst);
+                            match n {
+                                0 => gemini_fn_call_response(
+                                    "switch_to_vocal_removal",
+                                    json!({
+                                        "source": "karaoke",
+                                        "reason_he": "קובץ הקריוקי שסופק כולל שירה — מסירים ממנו את הקול"
+                                    }),
+                                )
+                                .to_string(),
+                                1 => gemini_fn_call_response("retime", json!({"scope": "full"}))
+                                    .to_string(),
+                                _ => gemini_fn_call_response(
+                                    "finish",
+                                    json!({"summary_he": "השירה הוסרה מהקובץ שסופק"}),
+                                )
+                                .to_string(),
+                            }
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/speech-to-text",
+                post(|| async move {
+                    json!({
+                        "language_code": "eng",
+                        "audio_duration_secs": 6.0,
+                        "words": [
+                            {"text": "Hello", "start": 1.0, "end": 1.5, "type": "word"},
+                            {"text": "world", "start": 1.6, "end": 2.2, "type": "word"}
+                        ]
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(|| async move {
+                    json!({
+                        "loss": 0.15,
+                        "words": [
+                            {"text": "Hello", "start": 1.0, "end": 1.5, "loss": 0.1},
+                            {"text": "world", "start": 1.6, "end": 2.2, "loss": 0.15}
+                        ]
+                    })
+                    .to_string()
+                }),
+            );
+
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", &base);
+        std::env::set_var("ELEVENLABS_API_BASE_URL", &base);
+        std::env::set_var("YOUTUBE_API_BASE_URL", &base);
+
+        let yt_singer_wav = make_test_wav(6.0);
+        let supplied_vocal_wav = make_test_wav(7.5);
+        let removed_inputs: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let hooks = AgentHooks {
+            download_audio: Arc::new({
+                let w = yt_singer_wav.clone();
+                move |_| {
+                    let w = w.clone();
+                    Box::pin(async move { Ok((w, "YT Singer".into())) })
+                }
+            }),
+            remove_vocals: Arc::new({
+                let removed_inputs = removed_inputs.clone();
+                let out_wav = make_test_wav(7.5);
+                move |bytes, _ext, _jid| {
+                    let removed_inputs = removed_inputs.clone();
+                    let out_wav = out_wav.clone();
+                    Box::pin(async move {
+                        removed_inputs.lock().unwrap().push(bytes);
+                        Ok((out_wav, 0))
+                    })
+                }
+            }),
+        };
+
+        let res = run_prepare_song(
+            "",
+            PrepareSongRequest {
+                title: "Supplied Vocal Song".into(),
+                artist: "Supplied Vocal Artist".into(),
+                audio_mode: "two_versions".into(),
+                karaoke_file: Some((supplied_vocal_wav.clone(), ".wav".into())),
+                karaoke_url: None,
+                singer_file: None,
+                singer_url: None,
+                lyrics: Some("Hello world".into()),
+                guidance: None,
+                batch_id: None,
+                pin_karaoke: Some(false),
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+
+        let song_id = res["song_id"].as_str().unwrap().to_string();
+        assert_eq!(res["review_status"], json!("needs_review"));
+        let inputs = removed_inputs.lock().unwrap();
+        assert_eq!(inputs.len(), 1);
+        // Vocal removal MUST have run on the supplied "karaoke" audio, not the YouTube singer track
+        assert_eq!(inputs[0], supplied_vocal_wav);
+
+        let saved = storage::get_song(&song_id).unwrap();
+        assert_eq!(saved.audio_mode.as_deref(), Some("singer_only"));
+        assert_eq!(saved.karaoke_from_singer, Some(true));
 
         agent_sessions::remove(&song_id);
         let _ = storage::delete_song(&song_id);
