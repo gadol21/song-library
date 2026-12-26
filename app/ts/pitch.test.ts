@@ -5,16 +5,19 @@ import {
   MAX_PITCH_SEMITONES,
   MIN_PITCH_SEMITONES,
   activePitchSegmentIndex,
+  canSplitClipAt,
   canSplitPitchAt,
   canonicalPitchSegments,
   clampPitchSemitones,
   defaultPitchSegments,
+  edgeClipDeletedKind,
   formatPitchClock,
   formatPitchLabel,
   formatPitchShort,
   hasPitchShift,
   isolatePitchRange,
   movePitchBoundary,
+  movePitchBoundaryWithCut,
   normalizePitchSegments,
   parsePitchTimeInput,
   pitchBadgeDelta,
@@ -23,10 +26,13 @@ import {
   pitchProfileEquals,
   pitchSegmentsFromSong,
   removePitchSegment,
+  removePitchSegmentWithCut,
   setPitchSegmentSemitones,
   songPitchPayload,
+  splitClipSegments,
   splitPitchSegments,
   stepPitchSemitones,
+  toggleEdgeClipDeleted,
 } from "./pitch.ts";
 
 test("clampPitchSemitones bounds values to [-6, 6] and defaults invalid values to 0", () => {
@@ -296,4 +302,91 @@ test("pitchSegmentsFromSong and pitchBadgeMeta handle unshifted, uniform, and mu
       { start_time: 50, semitones: -2 },
     ],
   );
+});
+
+test("toggleEdgeClipDeleted stages and restores first/last clips while blocking middle clips and too-short cuts", () => {
+  const segs = [
+    { start_time: 0, semitones: 0 },
+    { start_time: 4, semitones: -2 },
+    { start_time: 10, semitones: 2 },
+  ];
+  const noCut = { from: 0, to: null };
+
+  // Middle clip cannot be deleted
+  const mid = toggleEdgeClipDeleted(segs, 1, noCut, 14);
+  assert.ok("error" in mid);
+
+  // First clip deleted -> sets cut.from = 4
+  const delStart = toggleEdgeClipDeleted(segs, 0, noCut, 14);
+  assert.ok("cut" in delStart);
+  assert.equal(delStart.deleted, true);
+  assert.deepEqual(delStart.cut, { from: 4, to: null });
+  assert.equal(edgeClipDeletedKind(segs, 0, delStart.cut, 14), "start");
+  assert.equal(edgeClipDeletedKind(segs, 1, delStart.cut, 14), null);
+
+  // Last clip deleted -> sets cut.to = 10 (keeps 6s >= 5s)
+  const delBoth = toggleEdgeClipDeleted(segs, 2, delStart.cut, 14);
+  assert.ok("cut" in delBoth);
+  assert.deepEqual(delBoth.cut, { from: 4, to: 10 });
+  assert.equal(edgeClipDeletedKind(segs, 2, delBoth.cut, 14), "end");
+
+  // Restore first clip -> cut.from = 0, keeps cut.to = 10
+  const restored = toggleEdgeClipDeleted(segs, 0, delBoth.cut, 14);
+  assert.ok("cut" in restored);
+  assert.equal(restored.deleted, false);
+  assert.deepEqual(restored.cut, { from: 0, to: 10 });
+
+  // Deleting an edge that leaves < 5s fails cleanly
+  const tooShort = toggleEdgeClipDeleted(
+    [
+      { start_time: 0, semitones: 0 },
+      { start_time: 9, semitones: 0 },
+    ],
+    0,
+    noCut,
+    12,
+  );
+  assert.ok("error" in tooShort);
+});
+
+test("movePitchBoundaryWithCut, splitClipSegments, and removePitchSegmentWithCut stay synchronized with staged trim", () => {
+  const segs = [
+    { start_time: 0, semitones: 0 },
+    { start_time: 4, semitones: -1 },
+    { start_time: 12, semitones: 2 },
+  ];
+  const cut = { from: 4, to: 12 };
+
+  // Cannot split inside deleted start (2s) or deleted end (14s), can split inside active middle (8s)
+  assert.equal(canSplitClipAt(segs, 2, cut, 16), false);
+  assert.equal(canSplitClipAt(segs, 14, cut, 16), false);
+  assert.equal(canSplitClipAt(segs, 8, cut, 16), true);
+
+  // Fallback split skips deleted clip 0 and splits active middle clip [4..12] at 8s
+  const splitRes = splitClipSegments(segs, 1, cut, 16, 0);
+  assert.ok("segments" in splitRes);
+  assert.equal(splitRes.usedFallback, true);
+  assert.equal(splitRes.splitTime, 8);
+  assert.equal(splitRes.newIndex, 2);
+
+  // Dragging boundary 1 right while start clip is deleted moves cut.from and clamps to keep >= 5s (<= 7s since cut.to=12)
+  const movedStart = movePitchBoundaryWithCut(segs, 1, 9.5, cut, 16);
+  assert.equal(movedStart.time, 7);
+  assert.equal(movedStart.cut.from, 7);
+  assert.equal(movedStart.cut.to, 12);
+
+  // Dragging boundary 2 left while end clip is deleted moves cut.to and clamps to keep >= 5s (>= 12s since cut.from=7)
+  const movedEnd = movePitchBoundaryWithCut(movedStart.segments, 2, 10, movedStart.cut, 16);
+  assert.equal(movedEnd.time, 12);
+  assert.equal(movedEnd.cut.to, 12);
+
+  // Merging clip 0 clears cut.from while keeping cut.to
+  const merged = removePitchSegmentWithCut(segs, 0, cut, 16);
+  assert.equal(merged.segments.length, 2);
+  assert.deepEqual(merged.cut, { from: 0, to: 12 });
+
+  // Merging last remaining split down to 1 clip clears all staged cuts
+  const mergedAll = removePitchSegmentWithCut(merged.segments, 1, merged.cut, 16);
+  assert.equal(mergedAll.segments.length, 1);
+  assert.deepEqual(mergedAll.cut, { from: 0, to: null });
 });

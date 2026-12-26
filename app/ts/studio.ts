@@ -7,7 +7,7 @@ import { app, studio } from "./state.ts";
 import { setupAudioSources } from "./studio-audio.ts";
 import { setupAudioCut } from "./studio-cut.ts";
 import { setDrawerLayoutListener, setupStudioDrawer } from "./studio-drawer.ts";
-import { flushPendingPitch, renderDawPitchLane, setupAudioPitch } from "./studio-pitch.ts";
+import { flushPendingPitch, renderDawPitchLane, repositionClipPopover, setupAudioPitch } from "./studio-pitch.ts";
 import { isRecording, setupSingerRecording } from "./studio-recording.ts";
 import { refitStagePreview, startPreviewLoop, updateLivePreview } from "./studio-preview.ts";
 import { setupStudioHidot } from "./studio-hidot.ts";
@@ -63,6 +63,7 @@ export function setupStudio(): void {
   setupStudioTimeline();
   setDrawerLayoutListener(() => {
     renderDawPitchLane();
+    repositionClipPopover();
     refitStagePreview();
     drawWaveform(true);
   });

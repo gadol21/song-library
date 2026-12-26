@@ -15,7 +15,7 @@ export const MIN_VERSE_GAP = 0.1;
 /** Minimum duration (seconds) of a verse block when resizing its end edge */
 export const MIN_VERSE_SPAN = 0.3;
 
-export type StudioDrawerId = "audio" | "lyrics" | "theme" | "hidot" | "tools";
+export type StudioDrawerId = "audio" | "lyrics" | "theme" | "hidot";
 
 export interface TimelineTick {
   time: number;
@@ -322,9 +322,6 @@ export interface RailStatusFacts {
   verseCount: number;
   theme: string;
   hidotCount: number;
-  pitchSemitones: number;
-  hasPitchShift?: boolean;
-  hasPendingCut: boolean;
 }
 
 export interface RailStatus {
@@ -332,10 +329,9 @@ export interface RailStatus {
   lyricsDot: RailDotKind;
   themeDot: RailDotKind;
   hidotBadge: string;
-  toolsDot: RailDotKind;
 }
 
-/** Computes status dots and count badges for the 5 right-edge rail icons */
+/** Computes status dots and count badges for the 4 right-edge rail icons */
 export function computeRailStatus(facts: RailStatusFacts): RailStatus {
   let audioDot: RailDotKind = "none";
   if (facts.karaokeStale || facts.recordingStale) {
@@ -351,6 +347,5 @@ export function computeRailStatus(facts: RailStatusFacts): RailStatus {
     lyricsDot: facts.verseCount > 0 ? "ok" : "none",
     themeDot: facts.theme !== "blank" ? "accent" : "none",
     hidotBadge: facts.hidotCount > 0 ? String(facts.hidotCount) : "",
-    toolsDot: facts.hasPitchShift || facts.pitchSemitones !== 0 || facts.hasPendingCut ? "accent" : "none",
   };
 }

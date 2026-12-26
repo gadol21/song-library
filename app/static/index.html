@@ -332,11 +332,6 @@
               <svg class="icon"><use href="#i-help"/></svg>
               <span>חידות</span>
             </button>
-            <button type="button" class="studio-rail-btn" id="rail-btn-tools" data-drawer="tools" aria-pressed="false" title="טון וחיתוך שמע">
-              <span class="rail-status-dot" id="rail-dot-tools" hidden></span>
-              <svg class="icon"><use href="#i-sliders"/></svg>
-              <span>כלים</span>
-            </button>
           </nav>
 
           <!-- Dismissible Slide-Over Drawer -->
@@ -667,107 +662,6 @@
                     <img id="ai-background-preview" class="ai-background-preview" alt="" hidden>
                   </div>
                 </div>
-
-                <!-- Drawer Pane: Audio Tools (Pitch & Manual Cut) -->
-                <div class="studio-drawer-pane" id="drawer-pane-tools" data-drawer-pane="tools" hidden>
-                  <div class="audio-tools-bar studio-drawer-tools" id="audio-tools-bar" hidden>
-                    <div class="audio-tools-row studio-drawer-tools-col">
-                      <!-- Pitch shift (key transposition) for the karaoke version — whole song or per-section -->
-                      <div class="audio-tools-group studio-tool-card" id="pitch-box">
-                        <div class="studio-tool-head">
-                          <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) לכל השיר או לחלקים שונים בשיר, בלי לשנות קצב או תזמון מילים.">
-                            <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
-                            <span>שינוי טון הקריוקי</span>
-                          </span>
-                          <div class="pitch-head-actions">
-                            <span class="pitch-busy" id="pitch-busy" hidden aria-live="polite">
-                              <span class="ai-spinner-inline" aria-hidden="true"></span>
-                              <span>מעבד...</span>
-                            </span>
-                            <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-pitch-reset" title="איפוס כל השיר למקורי" aria-label="איפוס כל השיר למקורי" hidden>
-                              <svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg>
-                            </button>
-                          </div>
-                        </div>
-
-                        <!-- Whole-song fast stepper (shown when song has 1 uniform pitch section) -->
-                        <div class="studio-tool-controls" id="pitch-single-row">
-                          <div class="pitch-seg" role="group" aria-label="שינוי טון לכל השיר">
-                            <button type="button" class="pitch-seg-btn" id="btn-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
-                              <svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg>
-                            </button>
-                            <span class="pitch-seg-val" id="pitch-value" dir="ltr">מקורי</span>
-                            <button type="button" class="pitch-seg-btn" id="btn-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
-                              <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-                            </button>
-                          </div>
-                          <span class="pitch-scope-tag">כל השיר</span>
-                        </div>
-
-                        <!-- Interactive overview bar (shown when song is split into 2+ pitch sections) -->
-                        <div class="pitch-mini-wrap" id="pitch-mini-wrap" hidden>
-                          <div class="pitch-mini-track" id="pitch-mini-track" dir="ltr" aria-label="מפת טון לאורך השיר">
-                            <div class="pitch-mini-blocks" id="pitch-mini-blocks"></div>
-                            <div class="pitch-mini-playhead" id="pitch-mini-playhead" aria-hidden="true"></div>
-                          </div>
-                        </div>
-
-                        <!-- Split by playhead or isolate the currently focused timed verse -->
-                        <div class="pitch-actions-row" id="pitch-actions-row">
-                          <button type="button" class="btn btn-secondary btn-xs pitch-action-btn" id="btn-pitch-split" title="פצל את השיר לחלקים כדי להגדיר טון שונה לכל חלק">
-                            <svg class="icon" aria-hidden="true"><use href="#i-split"/></svg>
-                            <span id="pitch-split-label">פצל לחלקים</span>
-                          </button>
-                          <button type="button" class="btn btn-secondary btn-xs pitch-action-btn" id="btn-pitch-isolate-verse" hidden title="צור מקטע טון נפרד לבית הפעיל">
-                            <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
-                            <span id="pitch-isolate-verse-label">מקטע לבית</span>
-                          </button>
-                        </div>
-
-                        <!-- Multi-part pitch sections list -->
-                        <ul class="pitch-parts-list" id="pitch-parts-list" role="list" aria-label="חלקי טון בשיר" hidden></ul>
-
-                        <small class="audio-option-help" id="pitch-help">חצאי טון (±6) לכל השיר, או פצל לחלקים עם טון שונה לכל קטע.</small>
-                        <small class="audio-tools-note derive-status" id="pitch-status" role="status" aria-live="polite" hidden></small>
-                      </div>
-
-                      <!-- Manual start/end audio cut -->
-                      <div class="audio-tools-group studio-tool-card" id="cut-box">
-                        <div class="studio-tool-head">
-                          <span class="audio-tools-label" id="cut-hint" title="עצור את הנגן במקום הרצוי ולחץ, ואז לחץ &quot;החל חיתוך&quot;. זמני הבתים זזים בהתאם, והגרסה המלאה נשמרת.">
-                            <svg class="icon"><use href="#i-scissors"/></svg>
-                            <span>חיתוך התחלה / סוף</span>
-                          </span>
-                        </div>
-                        <div class="studio-tool-controls">
-                          <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-start" title="הסר את תחילת השיר, עד המקום שבו הנגן נמצא עכשיו">התחלה עד כאן</button>
-                          <button type="button" class="btn btn-secondary btn-sm" id="btn-cut-end" title="הסר את סוף השיר, מהמקום שבו הנגן נמצא עכשיו">סוף מכאן</button>
-                        </div>
-                        <small class="audio-option-help">מקם את הסמן על ציר הזמן ולחץ כדי לחתוך התחלה או סוף. הגרסה המלאה נשמרת בגיבוי.</small>
-
-                        <!-- Shown only while a start/end cut is pending application -->
-                        <div class="audio-tools-sub cut-pending" id="cut-pending" hidden>
-                          <div class="cut-track" id="cut-track"><div class="cut-keep" id="cut-keep"></div></div>
-                          <div class="cut-pending-row">
-                            <small class="derive-status" id="cut-status"></small>
-                            <div class="cut-pending-actions">
-                              <button type="button" class="btn btn-primary btn-xs" id="btn-cut-apply">
-                                <svg class="icon"><use href="#i-check"/></svg><span>החל חיתוך</span>
-                              </button>
-                              <button type="button" class="btn btn-secondary btn-xs" id="btn-cut-clear">
-                                <svg class="icon"><use href="#i-x"/></svg><span>בטל</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                        <small class="audio-tools-note derive-status" id="cut-warn" hidden></small>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="drawer-tools-empty" id="drawer-tools-empty">
-                    טען קובץ שמע במגירת "שמע" כדי לשנות טון או לחתוך התחלה וסוף.
-                  </div>
-                </div>
               </div>
 
               <!-- Drawer Pane: Audience Questions ("hidot") — works for both regular and imported video songs -->
@@ -804,45 +698,34 @@
               <p class="audio-option-help">סרטון זה מוצג כמו שהוא בהופעה, במצגת ובייצוא וידאו. ניתן לערוך את שם השיר, האמן, הטון והחידות לקהל.</p>
               <video id="studio-video-preview" class="studio-video-preview" controls playsinline></video>
 
-              <!-- Pitch shift (key transposition) for imported karaoke video — whole song or per-section -->
+              <!-- Unified Audio Clips & Pitch bar for imported karaoke video -->
               <div class="audio-tools-bar video-pitch-bar" id="video-pitch-box">
                 <div class="audio-tools-row">
                   <div class="audio-tools-group">
-                    <span class="audio-tools-label" title="הנמך או העלה את סולם הקריוקי בחצאי טון (עד ±6) לכל הסרטון או לחלקים שונים. השינוי חל גם בהופעה, במצגת ובייצוא וידאו.">
+                    <span class="audio-tools-label" title="לחץ על קטע בפס כדי לשנות לו טון (±6), או פצל את הסרטון לחלקים עם טון שונה לכל חלק.">
                       <svg class="icon" aria-hidden="true"><use href="#i-music"/></svg>
-                      <span>טון הקריוקי:</span>
+                      <span>טון הקריוקי</span>
                     </span>
-                    <div class="pitch-seg" id="video-pitch-single-row" role="group" aria-label="שינוי טון סרטון הקריוקי">
-                      <button type="button" class="pitch-seg-btn" id="btn-video-pitch-down" title="הנמך את הטון בחצי טון" aria-label="הנמך בחצי טון">
-                        <svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg>
-                      </button>
-                      <span class="pitch-seg-val" id="video-pitch-value" dir="ltr">מקורי</span>
-                      <button type="button" class="pitch-seg-btn" id="btn-video-pitch-up" title="העלה את הטון בחצי טון" aria-label="העלה בחצי טון">
-                        <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-                      </button>
-                    </div>
-                    <button type="button" class="btn btn-secondary btn-xs pitch-action-btn" id="btn-video-pitch-split" title="פצל את הסרטון לחלקים כדי להגדיר טון שונה לכל חלק">
-                      <svg class="icon" aria-hidden="true"><use href="#i-split"/></svg>
-                      <span id="video-pitch-split-label">פצל לחלקים</span>
+                    <button type="button" class="btn btn-secondary btn-xs pitch-action-btn" id="btn-video-pitch-split" title="פצל את הסרטון במיקום הנגן כדי להגדיר טון שונה לכל חלק">
+                      <svg class="icon" aria-hidden="true"><use href="#i-scissors"/></svg>
+                      <span id="video-pitch-split-label">פצל כאן</span>
                     </button>
                     <span class="pitch-busy" id="video-pitch-busy" hidden aria-live="polite">
                       <span class="ai-spinner-inline" aria-hidden="true"></span>
-                      <span>מעבד...</span>
+                      <span>מעבד טון...</span>
                     </span>
-                    <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-video-pitch-reset" title="איפוס כל הסרטון למקורי" aria-label="איפוס כל הסרטון למקורי" hidden>
+                    <button type="button" class="btn btn-ghost btn-xs pitch-reset-btn" id="btn-video-pitch-reset" title="איפוס כל הסרטון לטון מקורי" aria-label="איפוס כל הסרטון לטון מקורי" hidden>
                       <svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg>
                     </button>
                   </div>
-                  <small class="audio-tools-inline-hint" id="video-pitch-help">חצאי טון (±6), לכל השיר או לפי חלקים</small>
+                  <small class="audio-tools-inline-hint" id="video-pitch-help">לחץ על חלק לשינוי טון (±6), או פצל במיקום הנגן</small>
                 </div>
 
-                <!-- Multi-part pitch timeline bar + sections for imported karaoke video -->
-                <div class="video-pitch-multi" id="video-pitch-multi-wrap" hidden>
-                  <div class="pitch-mini-track" id="video-pitch-mini-track" dir="ltr" aria-label="מפת טון לאורך הסרטון">
+                <div class="video-clips-track-wrap">
+                  <div class="pitch-mini-track" id="video-pitch-mini-track" dir="ltr" aria-label="חלקי טון לאורך הסרטון">
                     <div class="pitch-mini-blocks" id="video-pitch-mini-blocks"></div>
                     <div class="pitch-mini-playhead" id="video-pitch-mini-playhead" aria-hidden="true"></div>
                   </div>
-                  <ul class="pitch-parts-list pitch-parts-list-grid" id="video-pitch-parts-list" role="list" aria-label="חלקי טון בסרטון"></ul>
                 </div>
 
                 <small class="audio-tools-note derive-status" id="video-pitch-status" role="status" aria-live="polite" hidden></small>
@@ -913,12 +796,12 @@
             <!-- Dynamically rendered -->
           </div>
 
-          <!-- Row B: Visual Timeline (Ruler + Draggable Colored Verse Blocks + Waveform + Playhead) -->
+          <!-- Row B: Visual Timeline (Ruler + Verses + Unified Audio Clips + Waveform + Playhead) -->
           <div class="daw-timeline-viewport" id="timeline-viewport" dir="ltr">
             <div class="daw-timeline-track-content" id="timeline-track-content">
               <div class="daw-ruler" id="timeline-ruler" title="לחץ או גרור לניווט בשיר"></div>
               <div class="daw-verses-lane" id="verses-list" aria-label="בתים על ציר הזמן"></div>
-              <div class="daw-pitch-lane" id="timeline-pitch-lane" hidden aria-label="חלקי טון על ציר הזמן"></div>
+              <div class="daw-pitch-lane" id="timeline-pitch-lane" hidden aria-label="חלקי שמע וטון על ציר הזמן"></div>
               <div class="daw-wave-lane" id="timeline-wave-lane" title="לחץ או גרור לניווט בשיר">
                 <canvas id="timeline-waveform-canvas"></canvas>
                 <div class="daw-cut-mask daw-cut-mask-start" id="timeline-cut-mask-start" hidden></div>
@@ -931,6 +814,24 @@
             </div>
           </div>
 
+          <!-- Staged Trim Bar: appears while first and/or last clip is marked for deletion -->
+          <div class="daw-cut-staged-bar" id="cut-staged-bar" hidden role="status" aria-live="polite">
+            <div class="daw-cut-staged-info">
+              <svg class="icon" aria-hidden="true"><use href="#i-scissors"/></svg>
+              <span id="cut-status"></span>
+            </div>
+            <div class="daw-cut-staged-actions">
+              <button type="button" class="btn btn-primary btn-xs" id="btn-cut-apply">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                <span>החל חיתוך</span>
+              </button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cut-clear">
+                <svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg>
+                <span>בטל חיתוך</span>
+              </button>
+            </div>
+          </div>
+
           <!-- Row C: Slim Bottom Transport Bar -->
           <div class="daw-transport">
             <div class="daw-transport-group daw-transport-secondary">
@@ -938,6 +839,14 @@
                 <svg class="icon"><use href="#i-zap"/></svg>
                 <span>סמן תחילת מילה</span>
               </button>
+              <button type="button" class="btn btn-secondary btn-sm daw-split-btn" id="btn-clip-split" hidden title="פצל את השיר במיקום הנגן לשינוי טון או חיתוך קצוות">
+                <svg class="icon" aria-hidden="true"><use href="#i-scissors"/></svg>
+                <span id="clip-split-label">פצל כאן</span>
+              </button>
+              <span class="pitch-busy daw-pitch-busy" id="pitch-busy" hidden aria-live="polite">
+                <span class="ai-spinner-inline" aria-hidden="true"></span>
+                <span>מעבד טון...</span>
+              </span>
             </div>
 
             <div class="daw-transport-group daw-transport-playback">
@@ -959,6 +868,10 @@
             </div>
 
             <div class="daw-transport-group daw-transport-actions">
+              <button type="button" class="btn btn-ghost btn-xs daw-pitch-reset-btn" id="btn-pitch-reset" hidden title="איפוס כל השיר לטון מקורי" aria-label="איפוס כל השיר לטון מקורי">
+                <svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg>
+                <span>אפס טון</span>
+              </button>
               <div class="daw-zoom-group" role="group" aria-label="זום ציר זמן" title="זום ציר זמן (Ctrl + גלגלת)">
                 <button type="button" class="icon-btn icon-btn-sm" id="btn-timeline-zoom-out" title="הקטן ציר זמן">
                   <svg class="icon"><use href="#i-zoom-out"/></svg>
@@ -971,6 +884,9 @@
             </div>
           </div>
         </div>
+
+        <!-- Anchored Top-Layer Floating Popover for the clicked Audio Clip (Pitch, Trim/Restore, Merge, Play) -->
+        <div id="clip-popover" class="clip-popover" popover="manual" dir="rtl" role="dialog" aria-label="עריכת חלק שמע"></div>
 
         <!-- Hidden audio element for timing -->
         <audio id="studio-audio" preload="auto"></audio>

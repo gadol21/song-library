@@ -1,10 +1,8 @@
 // Right-edge icon rail, dismissible slide-over drawer, and topbar overflow menu for the DAW Studio.
 
 import { $ } from "./dom.ts";
-import { hasPitchShift } from "./pitch.ts";
 import { app, studio } from "./state.ts";
 import { studioHasKaraoke, studioHasPlayableAudio, studioHasSinger } from "./studio-audio.ts";
-import { cutToSave } from "./studio-cut.ts";
 import { computeRailStatus, recommendedInitialDrawer } from "./timeline.ts";
 import type { RailDotKind, StudioDrawerId } from "./timeline.ts";
 
@@ -13,11 +11,10 @@ const DRAWER_TITLES: Record<StudioDrawerId, string> = {
   lyrics: "מילות השיר",
   theme: "עיצוב השיר",
   hidot: "חידות לקהל",
-  tools: "טון וחיתוך שמע",
 };
 
-const DRAWER_IDS: readonly StudioDrawerId[] = ["audio", "lyrics", "theme", "hidot", "tools"];
-const REGULAR_ONLY_DRAWERS: readonly StudioDrawerId[] = ["audio", "lyrics", "theme", "tools"];
+const DRAWER_IDS: readonly StudioDrawerId[] = ["audio", "lyrics", "theme", "hidot"];
+const REGULAR_ONLY_DRAWERS: readonly StudioDrawerId[] = ["audio", "lyrics", "theme"];
 
 let currentDrawer: StudioDrawerId | null = null;
 let onLayoutChanged: (() => void) | null = null;
@@ -103,7 +100,7 @@ function applyDot(el: HTMLElement, kind: RailDotKind): void {
   el.className = kind === "none" ? "rail-status-dot" : `rail-status-dot is-${kind}`;
 }
 
-/** Keeps the 5 rail status dots, hidot count badge, and empty-tools notice in sync with song state */
+/** Keeps the 4 rail status dots and hidot count badge in sync with song state */
 export function updateStudioRailStatus(): void {
   const status = computeRailStatus({
     hasKaraoke: studioHasKaraoke(),
@@ -114,20 +111,14 @@ export function updateStudioRailStatus(): void {
     verseCount: studio.verses.length,
     theme: studio.theme,
     hidotCount: studio.hidot.length,
-    pitchSemitones: 0,
-    hasPitchShift: hasPitchShift(studio.pitchSegments),
-    hasPendingCut: !!cutToSave(),
   });
   applyDot($("rail-dot-audio"), status.audioDot);
   applyDot($("rail-dot-lyrics"), status.lyricsDot);
   applyDot($("rail-dot-theme"), status.themeDot);
-  applyDot($("rail-dot-tools"), status.toolsDot);
 
   const badge = $("rail-badge-hidot");
   badge.hidden = !status.hidotBadge;
   badge.textContent = status.hidotBadge;
-
-  $("drawer-tools-empty").hidden = !$("audio-tools-bar").hidden;
 }
 
 /** Closes the studio topbar overflow menu */
@@ -180,18 +171,20 @@ export function setupStudioDrawer(): void {
     }
   });
 
-  // Snapshot whether a modal/fullscreen stage/theme menu was open BEFORE bubble-phase handlers close it
+  // Snapshot whether a modal/fullscreen stage/theme menu/clip popover was open BEFORE bubble-phase handlers close it
   let escapeOwnedByOverlay = false;
   window.addEventListener(
     "keydown",
     (e) => {
       if (e.key !== "Escape") return;
-      escapeOwnedByOverlay = !!document.querySelector(".modal-overlay.active, #fullscreen-stage.active, #theme-menu:not([hidden])");
+      escapeOwnedByOverlay = !!document.querySelector(
+        ".modal-overlay.active, #fullscreen-stage.active, #theme-menu:not([hidden]), #clip-popover.is-open, #clip-popover:popover-open",
+      );
     },
     true,
   );
 
-  // Escape closes overflow menu first, then open drawer (unless a modal, overlay, or word-selection handled it)
+  // Escape closes overflow menu first, then open drawer (unless a modal, overlay, clip popover, or word-selection handled it)
   window.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || escapeOwnedByOverlay || e.key !== "Escape" || app.activeTab !== "studio") return;
     if (!$("studio-more-menu").hidden) {

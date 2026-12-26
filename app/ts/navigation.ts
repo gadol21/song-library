@@ -4,7 +4,7 @@ import { loadSongs } from "./library.ts";
 import { renderSetlistAvailableSongs, renderSetlistQueue } from "./setlist.ts";
 import { app } from "./state.ts";
 import type { TabId } from "./state.ts";
-import { flushPendingPitch } from "./studio-pitch.ts";
+import { closeClipPopover, flushPendingPitch } from "./studio-pitch.ts";
 import { refitStagePreview } from "./studio-preview.ts";
 import { flushSongSave, resetStudio } from "./studio-song.ts";
 import { renderVersesList } from "./studio-verses.ts";
@@ -37,6 +37,7 @@ export function switchTab(tabId: TabId): void {
   });
 
   if (prevTab === "studio" && tabId !== "studio") {
+    closeClipPopover();
     flushStudioSessionTelemetry(false);
   }
   if (tabId === "studio") {
