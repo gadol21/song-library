@@ -5505,7 +5505,7 @@ mod tests {
             )
             .route(
                 "/upload/session",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     let mut h = HeaderMap::new();
                     h.insert("x-goog-upload-status", "final".parse().unwrap());
                     (
@@ -5567,7 +5567,7 @@ mod tests {
             )
             .route(
                 "/v1/speech-to-text",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "language_code": "eng",
                         "audio_duration_secs": 12.0,
@@ -5581,7 +5581,7 @@ mod tests {
             )
             .route(
                 "/v1/forced-alignment",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "loss": 0.15,
                         "words": [
