@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   batchRowStatusMeta,
+  computeDashTooltipPosition,
   countRemainingBatchReviews,
   findNextBatchReviewRow,
   formatBatchHeaderPill,
@@ -243,5 +244,62 @@ describe("batch-prepare pure helpers", () => {
     const r4 = reconcileTrailingBlankRow(rows, makeBlank);
     assert.equal(rows.length, 2);
     assert.equal(r4.appended?.id, "auto-3");
+  });
+
+  it("positions dashboard tooltips above by default, aligns inline-start for RTL/LTR, flips below near top, and clamps to viewport", () => {
+    // RTL: right-aligned to trigger.right, positioned above trigger
+    const rtlAbove = computeDashTooltipPosition({
+      trigger: { left: 260, right: 870, top: 400, bottom: 420 },
+      tooltipWidth: 420,
+      tooltipHeight: 80,
+      viewportWidth: 1400,
+      viewportHeight: 900,
+      rtl: true,
+    });
+    assert.deepEqual(rtlAbove, { left: 450, top: 312, below: false });
+
+    // LTR: left-aligned to trigger.left, positioned above trigger
+    const ltrAbove = computeDashTooltipPosition({
+      trigger: { left: 260, right: 870, top: 400, bottom: 420 },
+      tooltipWidth: 420,
+      tooltipHeight: 80,
+      viewportWidth: 1400,
+      viewportHeight: 900,
+      rtl: false,
+    });
+    assert.deepEqual(ltrAbove, { left: 260, top: 312, below: false });
+
+    // Near top of viewport: flips below trigger
+    const flippedBelow = computeDashTooltipPosition({
+      trigger: { left: 300, right: 700, top: 40, bottom: 60 },
+      tooltipWidth: 400,
+      tooltipHeight: 80,
+      viewportWidth: 1400,
+      viewportHeight: 900,
+      rtl: true,
+    });
+    assert.deepEqual(flippedBelow, { left: 300, top: 68, below: true });
+
+    // Near left edge in RTL: clamps left to viewport margin
+    const clampedLeft = computeDashTooltipPosition({
+      trigger: { left: 10, right: 180, top: 300, bottom: 320 },
+      tooltipWidth: 420,
+      tooltipHeight: 60,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+      rtl: true,
+    });
+    assert.deepEqual(clampedLeft, { left: 12, top: 232, below: false });
+
+    // Near right edge in LTR: clamps left so tooltip stays inside viewport
+    const clampedRight = computeDashTooltipPosition({
+      trigger: { left: 820, right: 980, top: 300, bottom: 320 },
+      tooltipWidth: 420,
+      tooltipHeight: 60,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+      rtl: false,
+    });
+    assert.deepEqual(clampedRight, { left: 568, top: 232, below: false });
   });
 });

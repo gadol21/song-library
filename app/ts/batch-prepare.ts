@@ -339,3 +339,55 @@ export function formatBatchHeaderPill(batch: BatchSnapshot | null): string {
   }
   return "";
 }
+
+export interface DashTooltipRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface DashTooltipPlacementInput {
+  trigger: DashTooltipRect;
+  tooltipWidth: number;
+  tooltipHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  rtl: boolean;
+  gap?: number;
+  margin?: number;
+}
+
+export interface DashTooltipPlacement {
+  left: number;
+  top: number;
+  below: boolean;
+}
+
+/**
+ * Places a floating tooltip above its truncated table cell (flipping below when near the top),
+ * aligned to the cell's inline-start edge (right in RTL, left in LTR) and clamped inside the viewport.
+ */
+export function computeDashTooltipPosition(input: DashTooltipPlacementInput): DashTooltipPlacement {
+  const gap = input.gap ?? 8;
+  const margin = input.margin ?? 12;
+  const maxLeft = Math.max(margin, input.viewportWidth - input.tooltipWidth - margin);
+  const rawLeft = input.rtl ? input.trigger.right - input.tooltipWidth : input.trigger.left;
+  const left = Math.round(Math.max(margin, Math.min(maxLeft, rawLeft)));
+
+  const aboveTop = input.trigger.top - input.tooltipHeight - gap;
+  const maxTop = Math.max(margin, input.viewportHeight - input.tooltipHeight - margin);
+  if (aboveTop >= margin) {
+    return { left, top: Math.round(aboveTop), below: false };
+  }
+  const belowTop = input.trigger.bottom + gap;
+  if (belowTop + input.tooltipHeight + margin <= input.viewportHeight) {
+    return { left, top: Math.round(belowTop), below: true };
+  }
+  const spaceAbove = input.trigger.top - margin;
+  const spaceBelow = input.viewportHeight - input.trigger.bottom - margin;
+  if (spaceBelow >= spaceAbove) {
+    return { left, top: Math.round(Math.max(margin, Math.min(maxTop, belowTop))), below: true };
+  }
+  return { left, top: Math.round(Math.max(margin, Math.min(maxTop, aboveTop))), below: false };
+}

@@ -557,7 +557,254 @@ struct WorkingRun {
     latency_ms_finalize: u64,
 }
 
+/// Resumable in-memory checkpoint captured when a song preparation run fails or is cancelled mid-flight,
+/// allowing "Try again" to continue from where it stopped without redoing completed stages/turns or losing cost.
+pub struct PrepareCheckpoint {
+    run_id: String,
+    parent_run_id: Option<String>,
+    batch_id: Option<String>,
+    mode: String,
+    round_number: u32,
+    song_id: Option<String>,
+    title: String,
+    artist: String,
+    text_color: String,
+    guidance: Option<String>,
+    pinning: PinningConfig,
+    audio_mode: String,
+    initial_audio_mode: String,
+    lyrics_provided: bool,
+    saved_singer_sha256: Option<String>,
+    saved_karaoke_sha256: Option<String>,
+    singer_original: Option<Vec<u8>>,
+    singer_bytes: Option<Vec<u8>>,
+    singer_ext: String,
+    singer_url: Option<String>,
+    singer_video_id: Option<String>,
+    karaoke_original: Option<Vec<u8>>,
+    karaoke_bytes: Option<Vec<u8>>,
+    karaoke_ext: String,
+    karaoke_url: Option<String>,
+    karaoke_video_id: Option<String>,
+    initial_lyrics: String,
+    verses: Vec<String>,
+    last_timing: Option<Map<String, Value>>,
+    built_verses: Vec<Verse>,
+    diagnostics: Option<TimingDiagnostics>,
+    dirty_since_retime: bool,
+    last_timed_fingerprint: Option<(String, Option<String>, String)>,
+    conversation: Vec<Value>,
+    tried_singer_ids: HashSet<String>,
+    tried_karaoke_ids: HashSet<String>,
+    tried_videos: Vec<TriedVideo>,
+    singer_candidates: Vec<Candidate>,
+    karaoke_candidates: Vec<Candidate>,
+    action_log: Vec<AgentStepEntry>,
+    stage1_issues: Vec<String>,
+    turns_used: u32,
+    tool_calls_total: u32,
+    tool_rejections_total: u32,
+    video_swaps_singer: u32,
+    video_swaps_karaoke: u32,
+    youtube_searches: u32,
+    lyrics_edits: u32,
+    lyrics_researches: u32,
+    audio_trims: u32,
+    timing_calls: u32,
+    timing_source_overrides: u32,
+    switched_to_vocal_removal: bool,
+    suggestions_submitted: u32,
+    tools_called_so_far: Vec<String>,
+    input_tokens: i64,
+    output_tokens: i64,
+    thinking_tokens: i64,
+    round_spend_usd: f64,
+    cost: CostBreakdown,
+    trace: Vec<Value>,
+    l1_initial_clean: bool,
+    qa_initial_verdict: Option<String>,
+    initial_sync_agreement: Option<f64>,
+    initial_fa_properly_timed_share: Option<f64>,
+    latency_ms_fast_path: u64,
+    latency_ms_agent_loop: u64,
+    latency_ms_vocal_queue_wait: u64,
+    latency_ms_finalize: u64,
+}
+
+impl PrepareCheckpoint {
+    pub fn cost_usd(&self) -> f64 {
+        self.cost.total()
+    }
+
+    pub fn turns_used(&self) -> u32 {
+        self.turns_used
+    }
+}
+
+/// Failure from `run_prepare_song_with_checkpoint`, carrying accumulated cost and an optional resumable checkpoint.
+pub struct PrepareError {
+    pub message: String,
+    pub cost_usd: f64,
+    pub checkpoint: Option<Box<PrepareCheckpoint>>,
+}
+
 impl WorkingRun {
+    fn into_checkpoint(self, stage1_issues: Vec<String>) -> PrepareCheckpoint {
+        PrepareCheckpoint {
+            run_id: self.run_id,
+            parent_run_id: self.parent_run_id,
+            batch_id: self.batch_id,
+            mode: self.mode,
+            round_number: self.round_number,
+            song_id: self.song_id,
+            title: self.title,
+            artist: self.artist,
+            text_color: self.text_color,
+            guidance: self.guidance,
+            pinning: self.pinning,
+            audio_mode: self.audio_mode,
+            initial_audio_mode: self.initial_audio_mode,
+            lyrics_provided: self.lyrics_provided,
+            saved_singer_sha256: self.saved_singer_sha256,
+            saved_karaoke_sha256: self.saved_karaoke_sha256,
+            singer_original: self.singer_original,
+            singer_bytes: self.singer_bytes,
+            singer_ext: self.singer_ext,
+            singer_url: self.singer_url,
+            singer_video_id: self.singer_video_id,
+            karaoke_original: self.karaoke_original,
+            karaoke_bytes: self.karaoke_bytes,
+            karaoke_ext: self.karaoke_ext,
+            karaoke_url: self.karaoke_url,
+            karaoke_video_id: self.karaoke_video_id,
+            initial_lyrics: self.initial_lyrics,
+            verses: self.verses,
+            last_timing: self.last_timing,
+            built_verses: self.built_verses,
+            diagnostics: self.diagnostics,
+            dirty_since_retime: self.dirty_since_retime,
+            last_timed_fingerprint: self.last_timed_fingerprint,
+            conversation: self.conversation,
+            tried_singer_ids: self.tried_singer_ids,
+            tried_karaoke_ids: self.tried_karaoke_ids,
+            tried_videos: self.tried_videos,
+            singer_candidates: self.singer_candidates,
+            karaoke_candidates: self.karaoke_candidates,
+            action_log: self.action_log,
+            stage1_issues,
+            turns_used: self.turns_used,
+            tool_calls_total: self.tool_calls_total,
+            tool_rejections_total: self.tool_rejections_total,
+            video_swaps_singer: self.video_swaps_singer,
+            video_swaps_karaoke: self.video_swaps_karaoke,
+            youtube_searches: self.youtube_searches,
+            lyrics_edits: self.lyrics_edits,
+            lyrics_researches: self.lyrics_researches,
+            audio_trims: self.audio_trims,
+            timing_calls: self.timing_calls,
+            timing_source_overrides: self.timing_source_overrides,
+            switched_to_vocal_removal: self.switched_to_vocal_removal,
+            suggestions_submitted: self.suggestions_submitted,
+            tools_called_so_far: self.tools_called_so_far,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            thinking_tokens: self.thinking_tokens,
+            round_spend_usd: self.round_spend_usd,
+            cost: self.cost,
+            trace: self.trace,
+            l1_initial_clean: self.l1_initial_clean,
+            qa_initial_verdict: self.qa_initial_verdict,
+            initial_sync_agreement: self.initial_sync_agreement,
+            initial_fa_properly_timed_share: self.initial_fa_properly_timed_share,
+            latency_ms_fast_path: self.latency_ms_fast_path,
+            latency_ms_agent_loop: self.latency_ms_agent_loop,
+            latency_ms_vocal_queue_wait: self.latency_ms_vocal_queue_wait,
+            latency_ms_finalize: self.latency_ms_finalize,
+        }
+    }
+
+    fn from_checkpoint(
+        cp: PrepareCheckpoint,
+        job_id: &str,
+        work_dir: tempfile::TempDir,
+    ) -> (WorkingRun, Vec<String>) {
+        let stage1_issues = cp.stage1_issues;
+        let run = WorkingRun {
+            run_id: cp.run_id,
+            parent_run_id: cp.parent_run_id,
+            batch_id: cp.batch_id,
+            job_id: job_id.to_string(),
+            mode: cp.mode,
+            round_number: cp.round_number,
+            song_id: cp.song_id,
+            title: cp.title,
+            artist: cp.artist,
+            text_color: cp.text_color,
+            guidance: cp.guidance,
+            pinning: cp.pinning,
+            audio_mode: cp.audio_mode,
+            initial_audio_mode: cp.initial_audio_mode,
+            lyrics_provided: cp.lyrics_provided,
+            work_dir,
+            saved_singer_sha256: cp.saved_singer_sha256,
+            saved_karaoke_sha256: cp.saved_karaoke_sha256,
+            singer_original: cp.singer_original,
+            singer_bytes: cp.singer_bytes,
+            singer_ext: cp.singer_ext,
+            singer_url: cp.singer_url,
+            singer_video_id: cp.singer_video_id,
+            karaoke_original: cp.karaoke_original,
+            karaoke_bytes: cp.karaoke_bytes,
+            karaoke_ext: cp.karaoke_ext,
+            karaoke_url: cp.karaoke_url,
+            karaoke_video_id: cp.karaoke_video_id,
+            initial_lyrics: cp.initial_lyrics,
+            verses: cp.verses,
+            last_timing: cp.last_timing,
+            built_verses: cp.built_verses,
+            diagnostics: cp.diagnostics,
+            dirty_since_retime: cp.dirty_since_retime,
+            last_timed_fingerprint: cp.last_timed_fingerprint,
+            conversation: cp.conversation,
+            tried_singer_ids: cp.tried_singer_ids,
+            tried_karaoke_ids: cp.tried_karaoke_ids,
+            tried_videos: cp.tried_videos,
+            singer_candidates: cp.singer_candidates,
+            karaoke_candidates: cp.karaoke_candidates,
+            action_log: cp.action_log,
+            uploaded_files: Vec::new(),
+            turns_used: cp.turns_used,
+            tool_calls_total: cp.tool_calls_total,
+            tool_rejections_total: cp.tool_rejections_total,
+            video_swaps_singer: cp.video_swaps_singer,
+            video_swaps_karaoke: cp.video_swaps_karaoke,
+            youtube_searches: cp.youtube_searches,
+            lyrics_edits: cp.lyrics_edits,
+            lyrics_researches: cp.lyrics_researches,
+            audio_trims: cp.audio_trims,
+            timing_calls: cp.timing_calls,
+            timing_source_overrides: cp.timing_source_overrides,
+            switched_to_vocal_removal: cp.switched_to_vocal_removal,
+            suggestions_submitted: cp.suggestions_submitted,
+            tools_called_so_far: cp.tools_called_so_far,
+            input_tokens: cp.input_tokens,
+            output_tokens: cp.output_tokens,
+            thinking_tokens: cp.thinking_tokens,
+            round_spend_usd: cp.round_spend_usd,
+            cost: cp.cost,
+            trace: cp.trace,
+            l1_initial_clean: cp.l1_initial_clean,
+            qa_initial_verdict: cp.qa_initial_verdict,
+            initial_sync_agreement: cp.initial_sync_agreement,
+            initial_fa_properly_timed_share: cp.initial_fa_properly_timed_share,
+            latency_ms_fast_path: cp.latency_ms_fast_path,
+            latency_ms_agent_loop: cp.latency_ms_agent_loop,
+            latency_ms_vocal_queue_wait: cp.latency_ms_vocal_queue_wait,
+            latency_ms_finalize: cp.latency_ms_finalize,
+        };
+        (run, stage1_issues)
+    }
+
     fn song_key(&self) -> Option<String> {
         telemetry::song_key(
             self.song_id.as_deref(),
@@ -1062,11 +1309,29 @@ pub async fn run_prepare_song(
     req: PrepareSongRequest,
     hooks: &AgentHooks,
 ) -> Result<Value, String> {
+    run_prepare_song_with_checkpoint(job_id, req, None, hooks)
+        .await
+        .map_err(|e| e.message)
+}
+
+/// Resumable song preparation runner: if `checkpoint` is provided, skips already-completed Stage 1
+/// artifacts (lyrics, audio downloads, fresh ElevenLabs timing) and resumes the Gemini QA/repair
+/// conversation from the interrupted turn while keeping cumulative costs intact.
+pub async fn run_prepare_song_with_checkpoint(
+    job_id: &str,
+    req: PrepareSongRequest,
+    checkpoint: Option<Box<PrepareCheckpoint>>,
+    hooks: &AgentHooks,
+) -> Result<Value, PrepareError> {
     let started_total = Instant::now();
     let title = req.title.trim().to_string();
     let artist = req.artist.trim().to_string();
     if title.is_empty() || artist.is_empty() {
-        return Err("יש למלא גם שם שיר וגם שם אמן.".into());
+        return Err(PrepareError {
+            message: "יש למלא גם שם שיר וגם שם אמן.".into(),
+            cost_usd: checkpoint.as_ref().map_or(0.0, |c| c.cost_usd()),
+            checkpoint,
+        });
     }
 
     let karaoke_pinned = req.karaoke_file.is_some()
@@ -1088,101 +1353,140 @@ pub async fn run_prepare_song(
     let work_dir = tempfile::Builder::new()
         .prefix("singalong-agent-")
         .tempdir()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| PrepareError {
+            message: e.to_string(),
+            cost_usd: checkpoint.as_ref().map_or(0.0, |c| c.cost_usd()),
+            checkpoint: None,
+        })?;
 
-    let mut run = WorkingRun {
-        run_id: telemetry::new_attempt_id(),
-        parent_run_id: None,
-        batch_id: req.batch_id.clone(),
-        job_id: job_id.to_string(),
-        mode: if req.batch_id.is_some() {
-            "batch".into()
-        } else {
-            "single".into()
-        },
-        round_number: 1,
-        song_id: None,
-        title: title.clone(),
-        artist: artist.clone(),
-        text_color: crate::theme::random_dark_color(),
-        guidance: req.guidance.clone().filter(|s| !s.trim().is_empty()),
-        pinning: PinningConfig {
-            karaoke_pinned,
-            singer_pinned,
-            preferred_audio_mode: audio_mode.clone(),
-        },
-        audio_mode: audio_mode.clone(),
-        initial_audio_mode: audio_mode,
-        lyrics_provided: req.lyrics.as_deref().is_some_and(|s| !s.trim().is_empty()),
-        work_dir,
-        saved_singer_sha256: None,
-        saved_karaoke_sha256: None,
-        singer_original: None,
-        singer_bytes: None,
-        singer_ext: ".mp3".into(),
-        singer_url: None,
-        singer_video_id: None,
-        karaoke_original: None,
-        karaoke_bytes: None,
-        karaoke_ext: ".mp3".into(),
-        karaoke_url: None,
-        karaoke_video_id: None,
-        initial_lyrics: String::new(),
-        verses: Vec::new(),
-        last_timing: None,
-        built_verses: Vec::new(),
-        diagnostics: None,
-        dirty_since_retime: false,
-        last_timed_fingerprint: None,
-        conversation: Vec::new(),
-        tried_singer_ids: HashSet::new(),
-        tried_karaoke_ids: HashSet::new(),
-        tried_videos: Vec::new(),
-        singer_candidates: Vec::new(),
-        karaoke_candidates: Vec::new(),
-        action_log: Vec::new(),
-        uploaded_files: Vec::new(),
-        turns_used: 0,
-        tool_calls_total: 0,
-        tool_rejections_total: 0,
-        video_swaps_singer: 0,
-        video_swaps_karaoke: 0,
-        youtube_searches: 0,
-        lyrics_edits: 0,
-        lyrics_researches: 0,
-        audio_trims: 0,
-        timing_calls: 0,
-        timing_source_overrides: 0,
-        switched_to_vocal_removal: false,
-        suggestions_submitted: 0,
-        tools_called_so_far: Vec::new(),
-        input_tokens: 0,
-        output_tokens: 0,
-        thinking_tokens: 0,
-        round_spend_usd: 0.0,
-        cost: CostBreakdown::default(),
-        trace: Vec::new(),
-        l1_initial_clean: false,
-        qa_initial_verdict: None,
-        initial_sync_agreement: None,
-        initial_fa_properly_timed_share: None,
-        latency_ms_fast_path: 0,
-        latency_ms_agent_loop: 0,
-        latency_ms_vocal_queue_wait: 0,
-        latency_ms_finalize: 0,
+    let resuming = checkpoint.is_some();
+    let (mut run, mut stage1_issues) = match checkpoint {
+        Some(cp) => WorkingRun::from_checkpoint(*cp, job_id, work_dir),
+        None => (
+            WorkingRun {
+                run_id: telemetry::new_attempt_id(),
+                parent_run_id: None,
+                batch_id: req.batch_id.clone(),
+                job_id: job_id.to_string(),
+                mode: if req.batch_id.is_some() {
+                    "batch".into()
+                } else {
+                    "single".into()
+                },
+                round_number: 1,
+                song_id: None,
+                title: title.clone(),
+                artist: artist.clone(),
+                text_color: crate::theme::random_dark_color(),
+                guidance: req.guidance.clone().filter(|s| !s.trim().is_empty()),
+                pinning: PinningConfig {
+                    karaoke_pinned,
+                    singer_pinned,
+                    preferred_audio_mode: audio_mode.clone(),
+                },
+                audio_mode: audio_mode.clone(),
+                initial_audio_mode: audio_mode,
+                lyrics_provided: req.lyrics.as_deref().is_some_and(|s| !s.trim().is_empty()),
+                work_dir,
+                saved_singer_sha256: None,
+                saved_karaoke_sha256: None,
+                singer_original: None,
+                singer_bytes: None,
+                singer_ext: ".mp3".into(),
+                singer_url: None,
+                singer_video_id: None,
+                karaoke_original: None,
+                karaoke_bytes: None,
+                karaoke_ext: ".mp3".into(),
+                karaoke_url: None,
+                karaoke_video_id: None,
+                initial_lyrics: String::new(),
+                verses: Vec::new(),
+                last_timing: None,
+                built_verses: Vec::new(),
+                diagnostics: None,
+                dirty_since_retime: false,
+                last_timed_fingerprint: None,
+                conversation: Vec::new(),
+                tried_singer_ids: HashSet::new(),
+                tried_karaoke_ids: HashSet::new(),
+                tried_videos: Vec::new(),
+                singer_candidates: Vec::new(),
+                karaoke_candidates: Vec::new(),
+                action_log: Vec::new(),
+                uploaded_files: Vec::new(),
+                turns_used: 0,
+                tool_calls_total: 0,
+                tool_rejections_total: 0,
+                video_swaps_singer: 0,
+                video_swaps_karaoke: 0,
+                youtube_searches: 0,
+                lyrics_edits: 0,
+                lyrics_researches: 0,
+                audio_trims: 0,
+                timing_calls: 0,
+                timing_source_overrides: 0,
+                switched_to_vocal_removal: false,
+                suggestions_submitted: 0,
+                tools_called_so_far: Vec::new(),
+                input_tokens: 0,
+                output_tokens: 0,
+                thinking_tokens: 0,
+                round_spend_usd: 0.0,
+                cost: CostBreakdown::default(),
+                trace: Vec::new(),
+                l1_initial_clean: false,
+                qa_initial_verdict: None,
+                initial_sync_agreement: None,
+                initial_fa_properly_timed_share: None,
+                latency_ms_fast_path: 0,
+                latency_ms_agent_loop: 0,
+                latency_ms_vocal_queue_wait: 0,
+                latency_ms_finalize: 0,
+            },
+            Vec::new(),
+        ),
     };
+
+    if resuming {
+        run.push_job_progress(Some("ממשיך הכנה מהנקודה שנעצרה..."));
+    }
 
     // ---------------- Stage 1: Deterministic Fast Path ----------------
     let fast_start = Instant::now();
-    run.push_job_progress(Some("מחפש מילים ושמע..."));
-
-    let mut stage1_issues: Vec<String> = Vec::new();
     let search_hint = run.guidance.clone().unwrap_or_default();
 
-    // 1a. Lyrics + YouTube searches in parallel where applicable
-    let want_lyrics_search = !run.lyrics_provided;
-    let want_singer_search = !singer_pinned;
-    let want_karaoke_search = run.is_two_versions() && !karaoke_pinned;
+    // If we already entered the Gemini QA/repair loop in the prior attempt, skip Stage 1 completely
+    // so we never overwrite or re-time mid-turn edits made by the agent before the error.
+    let already_in_agent_loop = resuming && (!run.conversation.is_empty() || run.turns_used > 0);
+
+    // 1a. Lyrics + YouTube searches in parallel where still missing
+    let want_lyrics_search =
+        !already_in_agent_loop && !run.lyrics_provided && run.verses.is_empty();
+    let want_singer_search = !already_in_agent_loop
+        && !run.pinning.singer_pinned
+        && run.singer_bytes.is_none()
+        && run.singer_candidates.is_empty();
+    let want_karaoke_search = !already_in_agent_loop
+        && run.is_two_versions()
+        && !run.pinning.karaoke_pinned
+        && run.karaoke_bytes.is_none()
+        && run.karaoke_candidates.is_empty();
+
+    if want_lyrics_search || want_singer_search || want_karaoke_search {
+        run.push_job_progress(Some("מחפש מילים ושמע..."));
+    }
+    if want_lyrics_search {
+        stage1_issues.retain(|s| !s.starts_with("חיפוש המילים נכשל:"));
+    }
+    if run.singer_bytes.is_none() {
+        stage1_issues.retain(|s| {
+            !s.starts_with("הורדת קישור הזמר נכשלה:")
+                && !s.starts_with("חיפוש גרסת הזמר נכשל:")
+                && s != "לא ניתן היה להוריד אף גרסת זמר מיוטיוב."
+                && s != "לא נמצאו תוצאות לגרסת זמר ביוטיוב."
+        });
+    }
 
     let (lyrics_res, singer_cands_res, karaoke_cands_res) = tokio::join!(
         async {
@@ -1231,172 +1535,209 @@ pub async fn run_prepare_song(
 
     if run.cancelled() {
         emit_run_telemetry(&run, "cancelled", None, None, None, started_total);
-        return Err("התהליך בוטל.".into());
+        let cost_usd = run.cost.total();
+        return Err(PrepareError {
+            message: "התהליך בוטל.".into(),
+            cost_usd,
+            checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+        });
     }
 
-    // Apply lyrics
-    if let Some(raw) = req.lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
-        run.verses = split_lyrics_into_verses(raw);
-        run.initial_lyrics = run.verses.join("\n\n");
-        run.log_step(
-            0,
-            "init_lyrics",
-            format!("נטענו מילים מהמשתמש ({} בתים)", run.verses.len()),
-            "info",
-        );
-    } else if let Some((res, incurred)) = lyrics_res {
-        if let Some(c) = incurred.as_ref() {
-            let usd = c
-                .get("total_cost_usd")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
-            run.cost.lyrics_usd += usd;
-            run.round_spend_usd += usd;
-        }
-        match res {
-            Ok(data) => {
-                let raw = data.get("lyrics").and_then(Value::as_str).unwrap_or("");
-                let verses = split_lyrics_into_verses(raw);
-                let (expanded, expanded_list) = expand_minified_verses(&verses);
-                run.verses = expanded;
-                run.initial_lyrics = run.verses.join("\n\n");
-                let note = if expanded_list.is_empty() {
-                    format!("נמצאו מילים ({} בתים)", run.verses.len())
-                } else {
-                    format!(
-                        "נמצאו מילים ({} בתים, הורחבו {} בתים מקוצרים)",
-                        run.verses.len(),
-                        expanded_list.len()
-                    )
-                };
-                run.log_step(0, "find_lyrics", note, "ok");
+    // Apply lyrics if not already loaded from checkpoint
+    if run.verses.is_empty() {
+        if let Some(raw) = req.lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
+            run.verses = split_lyrics_into_verses(raw);
+            run.initial_lyrics = run.verses.join("\n\n");
+            run.log_step(
+                0,
+                "init_lyrics",
+                format!("נטענו מילים מהמשתמש ({} בתים)", run.verses.len()),
+                "info",
+            );
+        } else if let Some((res, incurred)) = lyrics_res {
+            if let Some(c) = incurred.as_ref() {
+                let usd = c
+                    .get("total_cost_usd")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                run.cost.lyrics_usd += usd;
+                run.round_spend_usd += usd;
             }
-            Err(e) => {
-                stage1_issues.push(format!("חיפוש המילים נכשל: {}", e.0));
-                run.log_step(
-                    0,
-                    "find_lyrics",
-                    format!("חיפוש המילים נכשל: {}", e.0),
-                    "error",
-                );
-            }
-        }
-    }
-
-    // Apply singer audio (uploaded, URL, or top search candidate)
-    if let Some((bytes, ext)) = req.singer_file {
-        run.singer_original = Some(bytes.clone());
-        run.singer_bytes = Some(bytes);
-        run.singer_ext = if ext.starts_with('.') {
-            ext
-        } else {
-            format!(".{}", ext)
-        };
-        run.log_step(
-            0,
-            "init_singer",
-            "נטען קובץ גרסת הזמר מהמשתמש (נעול)",
-            "info",
-        );
-    } else if let Some(url) = req
-        .singer_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        run.push_job_progress(Some("מוריד את גרסת הזמר מהקישור..."));
-        match (hooks.download_audio)(url.to_string()).await {
-            Ok((bytes, yt_title)) => {
-                run.singer_original = Some(bytes.clone());
-                run.singer_bytes = Some(bytes);
-                run.singer_ext = ".mp3".into();
-                run.singer_url = Some(url.to_string());
-                run.singer_video_id = extract_youtube_video_id(url);
-                run.log_step(
-                    0,
-                    "download_singer",
-                    format!("הורדה גרסת הזמר שסיפקת: {}", yt_title),
-                    "ok",
-                );
-            }
-            Err(e) => {
-                if run.batch_id.is_some() && youtube::is_bot_check_error(&e) {
-                    return Err(e);
+            match res {
+                Ok(data) => {
+                    let raw = data.get("lyrics").and_then(Value::as_str).unwrap_or("");
+                    let verses = split_lyrics_into_verses(raw);
+                    let (expanded, expanded_list) = expand_minified_verses(&verses);
+                    run.verses = expanded;
+                    run.initial_lyrics = run.verses.join("\n\n");
+                    let note = if expanded_list.is_empty() {
+                        format!("נמצאו מילים ({} בתים)", run.verses.len())
+                    } else {
+                        format!(
+                            "נמצאו מילים ({} בתים, הורחבו {} בתים מקוצרים)",
+                            run.verses.len(),
+                            expanded_list.len()
+                        )
+                    };
+                    run.log_step(0, "find_lyrics", note, "ok");
                 }
-                stage1_issues.push(format!("הורדת קישור הזמר נכשלה: {}", e));
-                run.log_step(
-                    0,
-                    "download_singer",
-                    format!("הורדת קישור הזמר נכשלה: {}", e),
-                    "error",
-                );
+                Err(e) => {
+                    stage1_issues.push(format!("חיפוש המילים נכשל: {}", e.0));
+                    run.log_step(
+                        0,
+                        "find_lyrics",
+                        format!("חיפוש המילים נכשל: {}", e.0),
+                        "error",
+                    );
+                }
             }
         }
-    } else if let Some(res) = singer_cands_res {
-        match res {
-            Ok(cands) if !cands.is_empty() => {
-                run.add_candidates("singer", cands.clone());
-                run.push_job_progress(Some("מוריד את גרסת הזמר מיוטיוב..."));
-                let mut downloaded = false;
-                let mut bot_check_err: Option<String> = None;
-                for cand in cands.iter().take(3) {
-                    if run.cancelled() {
-                        break;
+    }
+
+    // Apply singer audio (uploaded, URL, or top search candidate) if not already loaded
+    if run.singer_bytes.is_none() {
+        if let Some((bytes, ext)) = req.singer_file {
+            run.singer_original = Some(bytes.clone());
+            run.singer_bytes = Some(bytes);
+            run.singer_ext = if ext.starts_with('.') {
+                ext
+            } else {
+                format!(".{}", ext)
+            };
+            run.log_step(
+                0,
+                "init_singer",
+                "נטען קובץ גרסת הזמר מהמשתמש (נעול)",
+                "info",
+            );
+        } else if let Some(url) = req
+            .singer_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            run.push_job_progress(Some("מוריד את גרסת הזמר מהקישור..."));
+            match (hooks.download_audio)(url.to_string()).await {
+                Ok((bytes, yt_title)) => {
+                    run.singer_original = Some(bytes.clone());
+                    run.singer_bytes = Some(bytes);
+                    run.singer_ext = ".mp3".into();
+                    run.singer_url = Some(url.to_string());
+                    run.singer_video_id = extract_youtube_video_id(url);
+                    run.log_step(
+                        0,
+                        "download_singer",
+                        format!("הורדה גרסת הזמר שסיפקת: {}", yt_title),
+                        "ok",
+                    );
+                }
+                Err(e) => {
+                    if run.batch_id.is_some() && youtube::is_bot_check_error(&e) {
+                        let cost_usd = run.cost.total();
+                        return Err(PrepareError {
+                            message: e,
+                            cost_usd,
+                            checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+                        });
                     }
-                    match (hooks.download_audio)(cand.url()).await {
-                        Ok((bytes, _)) => {
-                            run.singer_original = Some(bytes.clone());
-                            run.singer_bytes = Some(bytes);
-                            run.singer_ext = ".mp3".into();
-                            run.singer_url = Some(cand.url());
-                            run.singer_video_id = Some(cand.video_id.clone());
-                            run.log_step(
-                                0,
-                                "download_singer",
-                                format!("הורדה גרסת זמר: {}", cand.title),
-                                "ok",
-                            );
-                            downloaded = true;
-                            break;
-                        }
-                        Err(e) => {
-                            if youtube::is_bot_check_error(&e) {
-                                if run.batch_id.is_some() {
-                                    return Err(e);
-                                }
-                                bot_check_err = Some(e);
+                    stage1_issues.push(format!("הורדת קישור הזמר נכשלה: {}", e));
+                    run.log_step(
+                        0,
+                        "download_singer",
+                        format!("הורדת קישור הזמר נכשלה: {}", e),
+                        "error",
+                    );
+                }
+            }
+        } else {
+            let cands_opt: Option<Result<Vec<Candidate>, String>> = match singer_cands_res {
+                Some(Ok(cands)) => {
+                    run.add_candidates("singer", cands.clone());
+                    Some(Ok(cands))
+                }
+                Some(Err(e)) => Some(Err(e.0)),
+                None if !run.singer_candidates.is_empty() => Some(Ok(run
+                    .singer_candidates
+                    .iter()
+                    .filter(|c| !run.tried_singer_ids.contains(&c.video_id))
+                    .cloned()
+                    .collect())),
+                None => None,
+            };
+            if let Some(res) = cands_opt {
+                match res {
+                    Ok(cands) if !cands.is_empty() => {
+                        run.push_job_progress(Some("מוריד את גרסת הזמר מיוטיוב..."));
+                        let mut downloaded = false;
+                        let mut bot_check_err: Option<String> = None;
+                        for cand in cands.iter().take(3) {
+                            if run.cancelled() {
                                 break;
                             }
-                            run.tried_singer_ids.insert(cand.video_id.clone());
-                            run.tried_videos.push(TriedVideo {
-                                target: "singer".into(),
-                                video_id: cand.video_id.clone(),
-                                title: cand.title.clone(),
-                                url: cand.url(),
-                                reason_he: format!("ההורדה נכשלה: {}", e),
-                            });
+                            match (hooks.download_audio)(cand.url()).await {
+                                Ok((bytes, _)) => {
+                                    run.singer_original = Some(bytes.clone());
+                                    run.singer_bytes = Some(bytes);
+                                    run.singer_ext = ".mp3".into();
+                                    run.singer_url = Some(cand.url());
+                                    run.singer_video_id = Some(cand.video_id.clone());
+                                    run.log_step(
+                                        0,
+                                        "download_singer",
+                                        format!("הורדה גרסת זמר: {}", cand.title),
+                                        "ok",
+                                    );
+                                    downloaded = true;
+                                    break;
+                                }
+                                Err(e) => {
+                                    if youtube::is_bot_check_error(&e) {
+                                        if run.batch_id.is_some() {
+                                            let cost_usd = run.cost.total();
+                                            return Err(PrepareError {
+                                                message: e,
+                                                cost_usd,
+                                                checkpoint: Some(Box::new(
+                                                    run.into_checkpoint(stage1_issues),
+                                                )),
+                                            });
+                                        }
+                                        bot_check_err = Some(e);
+                                        break;
+                                    }
+                                    run.tried_singer_ids.insert(cand.video_id.clone());
+                                    run.tried_videos.push(TriedVideo {
+                                        target: "singer".into(),
+                                        video_id: cand.video_id.clone(),
+                                        title: cand.title.clone(),
+                                        url: cand.url(),
+                                        reason_he: format!("ההורדה נכשלה: {}", e),
+                                    });
+                                }
+                            }
+                        }
+                        if !downloaded {
+                            if let Some(err) = bot_check_err {
+                                stage1_issues.push(err);
+                            } else {
+                                stage1_issues
+                                    .push("לא ניתן היה להוריד אף גרסת זמר מיוטיוב.".into());
+                            }
                         }
                     }
-                }
-                if !downloaded {
-                    if let Some(err) = bot_check_err {
-                        stage1_issues.push(err);
-                    } else {
-                        stage1_issues.push("לא ניתן היה להוריד אף גרסת זמר מיוטיוב.".into());
+                    Ok(_) => {
+                        stage1_issues.push("לא נמצאו תוצאות לגרסת זמר ביוטיוב.".into());
+                    }
+                    Err(e) => {
+                        stage1_issues.push(format!("חיפוש גרסת הזמר נכשל: {}", e));
                     }
                 }
-            }
-            Ok(_) => {
-                stage1_issues.push("לא נמצאו תוצאות לגרסת זמר ביוטיוב.".into());
-            }
-            Err(e) => {
-                stage1_issues.push(format!("חיפוש גרסת הזמר נכשל: {}", e.0));
             }
         }
     }
 
-    // Apply karaoke audio (only in two_versions mode)
-    if run.is_two_versions() {
+    // Apply karaoke audio (only in two_versions mode, if not already loaded)
+    if run.is_two_versions() && run.karaoke_bytes.is_none() {
         if let Some((bytes, ext)) = req.karaoke_file {
             run.karaoke_original = Some(bytes.clone());
             run.karaoke_bytes = Some(bytes);
@@ -1429,7 +1770,12 @@ pub async fn run_prepare_song(
                 }
                 Err(e) => {
                     if run.batch_id.is_some() && youtube::is_bot_check_error(&e) {
-                        return Err(e);
+                        let cost_usd = run.cost.total();
+                        return Err(PrepareError {
+                            message: e,
+                            cost_usd,
+                            checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+                        });
                     }
                     stage1_issues.push(format!("הורדת קישור הקריוקי נכשלה: {}", e));
                     run.log_step(
@@ -1440,73 +1786,96 @@ pub async fn run_prepare_song(
                     );
                 }
             }
-        } else if let Some(res) = karaoke_cands_res {
-            match res {
-                Ok(cands) if !cands.is_empty() => {
+        } else {
+            let cands_opt: Option<Result<Vec<Candidate>, String>> = match karaoke_cands_res {
+                Some(Ok(cands)) => {
                     run.add_candidates("karaoke", cands.clone());
-                    run.push_job_progress(Some("מוריד גרסת קריוקי מיוטיוב..."));
-                    let mut downloaded = false;
-                    for cand in cands.iter().take(3) {
-                        if run.cancelled() {
-                            break;
-                        }
-                        match (hooks.download_audio)(cand.url()).await {
-                            Ok((bytes, _)) => {
-                                run.karaoke_original = Some(bytes.clone());
-                                run.karaoke_bytes = Some(bytes);
-                                run.karaoke_ext = ".mp3".into();
-                                run.karaoke_url = Some(cand.url());
-                                run.karaoke_video_id = Some(cand.video_id.clone());
-                                run.log_step(
-                                    0,
-                                    "download_karaoke",
-                                    format!("הורדה גרסת קריוקי: {}", cand.title),
-                                    "ok",
-                                );
-                                downloaded = true;
+                    Some(Ok(cands))
+                }
+                Some(Err(e)) => Some(Err(e.0)),
+                None if !run.karaoke_candidates.is_empty() => Some(Ok(run
+                    .karaoke_candidates
+                    .iter()
+                    .filter(|c| !run.tried_karaoke_ids.contains(&c.video_id))
+                    .cloned()
+                    .collect())),
+                None => None,
+            };
+            if let Some(res) = cands_opt {
+                match res {
+                    Ok(cands) if !cands.is_empty() => {
+                        run.push_job_progress(Some("מוריד גרסת קריוקי מיוטיוב..."));
+                        let mut downloaded = false;
+                        for cand in cands.iter().take(3) {
+                            if run.cancelled() {
                                 break;
                             }
-                            Err(e) => {
-                                if youtube::is_bot_check_error(&e) {
-                                    if run.batch_id.is_some() {
-                                        return Err(e);
-                                    }
-                                    stage1_issues.push(e);
+                            match (hooks.download_audio)(cand.url()).await {
+                                Ok((bytes, _)) => {
+                                    run.karaoke_original = Some(bytes.clone());
+                                    run.karaoke_bytes = Some(bytes);
+                                    run.karaoke_ext = ".mp3".into();
+                                    run.karaoke_url = Some(cand.url());
+                                    run.karaoke_video_id = Some(cand.video_id.clone());
+                                    run.log_step(
+                                        0,
+                                        "download_karaoke",
+                                        format!("הורדה גרסת קריוקי: {}", cand.title),
+                                        "ok",
+                                    );
+                                    downloaded = true;
                                     break;
                                 }
-                                run.tried_karaoke_ids.insert(cand.video_id.clone());
-                                run.tried_videos.push(TriedVideo {
-                                    target: "karaoke".into(),
-                                    video_id: cand.video_id.clone(),
-                                    title: cand.title.clone(),
-                                    url: cand.url(),
-                                    reason_he: format!("ההורדה נכשלה: {}", e),
-                                });
+                                Err(e) => {
+                                    if youtube::is_bot_check_error(&e) {
+                                        if run.batch_id.is_some() {
+                                            let cost_usd = run.cost.total();
+                                            return Err(PrepareError {
+                                                message: e,
+                                                cost_usd,
+                                                checkpoint: Some(Box::new(
+                                                    run.into_checkpoint(stage1_issues),
+                                                )),
+                                            });
+                                        }
+                                        stage1_issues.push(e);
+                                        break;
+                                    }
+                                    run.tried_karaoke_ids.insert(cand.video_id.clone());
+                                    run.tried_videos.push(TriedVideo {
+                                        target: "karaoke".into(),
+                                        video_id: cand.video_id.clone(),
+                                        title: cand.title.clone(),
+                                        url: cand.url(),
+                                        reason_he: format!("ההורדה נכשלה: {}", e),
+                                    });
+                                }
                             }
                         }
+                        if !downloaded
+                            && !stage1_issues.iter().any(|s| youtube::is_bot_check_error(s))
+                        {
+                            // Graceful fallback to vocal removal since karaoke wasn't pinned
+                            run.audio_mode = "singer_only".into();
+                            run.switched_to_vocal_removal = true;
+                            run.log_step(
+                                0,
+                                "fallback_vocal_removal",
+                                "לא הצלחתי להוריד גרסת קריוקי — עובר להסרת שירה מגרסת הזמר",
+                                "info",
+                            );
+                        }
                     }
-                    if !downloaded && !stage1_issues.iter().any(|s| youtube::is_bot_check_error(s))
-                    {
-                        // Graceful fallback to vocal removal since karaoke wasn't pinned
+                    Ok(_) | Err(_) => {
                         run.audio_mode = "singer_only".into();
                         run.switched_to_vocal_removal = true;
                         run.log_step(
                             0,
                             "fallback_vocal_removal",
-                            "לא הצלחתי להוריד גרסת קריוקי — עובר להסרת שירה מגרסת הזמר",
+                            "לא נמצאה גרסת קריוקי מתאימה ביוטיוב — עובר להסרת שירה מגרסת הזמר",
                             "info",
                         );
                     }
-                }
-                Ok(_) | Err(_) => {
-                    run.audio_mode = "singer_only".into();
-                    run.switched_to_vocal_removal = true;
-                    run.log_step(
-                        0,
-                        "fallback_vocal_removal",
-                        "לא נמצאה גרסת קריוקי מתאימה ביוטיוב — עובר להסרת שירה מגרסת הזמר",
-                        "info",
-                    );
                 }
             }
         }
@@ -1514,7 +1883,12 @@ pub async fn run_prepare_song(
 
     if run.cancelled() {
         emit_run_telemetry(&run, "cancelled", None, None, None, started_total);
-        return Err("התהליך בוטל.".into());
+        let cost_usd = run.cost.total();
+        return Err(PrepareError {
+            message: "התהליך בוטל.".into(),
+            cost_usd,
+            checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+        });
     }
 
     // If we have neither audio nor lyrics at all, fail cleanly without creating an empty shell song
@@ -1525,11 +1899,24 @@ pub async fn run_prepare_song(
             stage1_issues.join(" · ")
         };
         emit_run_telemetry(&run, "failed", None, None, Some(&err), started_total);
-        return Err(err);
+        let cost_usd = run.cost.total();
+        return Err(PrepareError {
+            message: err,
+            cost_usd,
+            checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+        });
     }
 
-    // Initial automatic timing if we have singer audio and lyrics
-    if run.singer_bytes.is_some() && !run.verses.is_empty() {
+    // Initial automatic timing if we have singer audio and lyrics (skip if already in agent loop or checkpoint timing is fresh)
+    let timing_already_fresh = run.last_timing.is_some()
+        && run.last_timed_fingerprint.is_some()
+        && run.last_timed_fingerprint == run.current_fingerprint();
+    if !already_in_agent_loop
+        && run.singer_bytes.is_some()
+        && !run.verses.is_empty()
+        && !timing_already_fresh
+    {
+        stage1_issues.retain(|s| !s.starts_with("התזמון הראשוני נכשל:"));
         run.push_job_progress(Some(
             "מתזמן מילים (ElevenLabs Scribe + Forced Alignment)...",
         ));
@@ -1569,7 +1956,7 @@ pub async fn run_prepare_song(
         }
     }
 
-    run.latency_ms_fast_path = fast_start.elapsed().as_millis() as u64;
+    run.latency_ms_fast_path += fast_start.elapsed().as_millis() as u64;
 
     // If singer audio is completely missing (and pinned, or couldn't be fetched) AND we can't run Gemini QA on audio,
     // escalate cleanly with partial data saved.
@@ -1577,7 +1964,7 @@ pub async fn run_prepare_song(
         let issues = if stage1_issues.is_empty() {
             vec!["לא נמצאה גרסת זמר שניתן להוריד.".into()]
         } else {
-            stage1_issues
+            stage1_issues.clone()
         };
         let summary_he = issues.join(" ");
         return finalize_escalated(
@@ -1587,7 +1974,15 @@ pub async fn run_prepare_song(
             vec!["הדבק קישור YouTube או העלה קובץ זמר ידנית בסטודיו והרץ את הסוכן שוב.".into()],
             None,
             started_total,
-        );
+        )
+        .map_err(|message| {
+            let cost_usd = run.cost.total();
+            PrepareError {
+                message,
+                cost_usd,
+                checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+            }
+        });
     }
 
     // ---------------- Stage 2b + Stage 3: Always-On Gemini QA -> Repair Loop ----------------
@@ -1599,10 +1994,35 @@ pub async fn run_prepare_song(
             stage1_issues.join("\n- ")
         ))
     };
+    let conv_mode = if resuming {
+        ConversationMode::ResumeInterrupted
+    } else {
+        ConversationMode::Fresh
+    };
     let loop_outcome =
-        run_gemini_agent_loop(&mut run, hooks, extra_stage1.as_deref(), true).await?;
+        match run_gemini_agent_loop(&mut run, hooks, extra_stage1.as_deref(), conv_mode).await {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                emit_run_telemetry(&run, "failed", None, None, Some(&message), started_total);
+                let cost_usd = run.cost.total();
+                return Err(PrepareError {
+                    message,
+                    cost_usd,
+                    checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+                });
+            }
+        };
 
-    finish_after_loop(&mut run, loop_outcome, hooks, started_total).await
+    finish_after_loop(&mut run, loop_outcome, hooks, started_total)
+        .await
+        .map_err(|message| {
+            let cost_usd = run.cost.total();
+            PrepareError {
+                message,
+                cost_usd,
+                checkpoint: Some(Box::new(run.into_checkpoint(stage1_issues))),
+            }
+        })
 }
 
 /// Conversational retry on an existing Library song, reusing its in-memory `AgentSession` conversation history.
@@ -1932,19 +2352,30 @@ pub async fn run_retry_song(
         }
     }
     let extra = resume_context.join("\n\n");
-    let is_fresh_conv = run.conversation.is_empty();
-    let loop_outcome = run_gemini_agent_loop(&mut run, hooks, Some(&extra), is_fresh_conv).await?;
+    let conv_mode = if run.conversation.is_empty() {
+        ConversationMode::Fresh
+    } else {
+        ConversationMode::ConversationalRetry
+    };
+    let loop_outcome = run_gemini_agent_loop(&mut run, hooks, Some(&extra), conv_mode).await?;
 
     finish_after_loop(&mut run, loop_outcome, hooks, started_total).await
 }
 
 // ---------------------------------------------------------------- Stage 2b + 3: Gemini loop
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConversationMode {
+    Fresh,
+    ConversationalRetry,
+    ResumeInterrupted,
+}
+
 async fn run_gemini_agent_loop(
     run: &mut WorkingRun,
     hooks: &AgentHooks,
     extra_prompt_notes: Option<&str>,
-    is_fresh_conversation: bool,
+    mode: ConversationMode,
 ) -> Result<LoopOutcome, String> {
     let loop_start = Instant::now();
     let key = gemini::api_key().map_err(|e| e.0)?;
@@ -1953,63 +2384,132 @@ async fn run_gemini_agent_loop(
     run.push_job_progress(Some("הסוכן מאזין לשמע ובודק התאמה (Gemini QA)..."));
 
     // Upload current singer (and karaoke if YouTube-sourced / two_versions) to Gemini File API
-    let mut initial_parts: Vec<Part> = Vec::new();
     let uploaded_singer = if run.singer_bytes.is_some() {
         let sp = run.write_singer_file()?;
-        Some(run.upload_audio_to_gemini(&client, &sp).await?)
+        match run.upload_audio_to_gemini(&client, &sp).await {
+            Ok(f) => Some(f),
+            Err(e) => {
+                run.cleanup_uploaded_files(&client).await;
+                return Err(e);
+            }
+        }
     } else {
         None
     };
     let uploaded_karaoke = if run.is_two_versions() && run.karaoke_bytes.is_some() {
         let kp = run.write_karaoke_file()?;
-        Some(run.upload_audio_to_gemini(&client, &kp).await?)
+        match run.upload_audio_to_gemini(&client, &kp).await {
+            Ok(f) => Some(f),
+            Err(e) => {
+                run.cleanup_uploaded_files(&client).await;
+                return Err(e);
+            }
+        }
     } else {
         None
     };
 
-    let prompt_text = if is_fresh_conversation {
-        run.build_qa_prompt(extra_prompt_notes)
-    } else {
-        let diag_json = run
-            .diagnostics
-            .as_ref()
-            .map(TimingDiagnostics::to_prompt_json)
-            .unwrap_or_else(|| json!({}));
-        let numbered = run
-            .verses
-            .iter()
-            .enumerate()
-            .map(|(i, v)| format!("[Verse {}]\n{}", i + 1, v.trim()))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        format!(
-            "{}\n\nUpdated state for this round:\nAudio mode: {}, karaoke_pinned={}, singer_pinned={}\nCurrent Diagnostics:\n{}\n\nCurrent Lyrics ({} verses):\n{}\n\nCurrent audio recording(s) are attached above. Continue assisting the user using your tools.",
-            extra_prompt_notes.unwrap_or(""),
-            run.audio_mode,
-            run.pinning.karaoke_pinned,
-            run.pinning.singer_pinned,
-            serde_json::to_string_pretty(&diag_json).unwrap_or_default(),
-            run.verses.len(),
-            numbered
-        )
-    };
+    // If resuming an interrupted run that already completed >= 1 model turn, re-attach the freshly uploaded
+    // audio directly onto the trailing `user` turn (functionResponse or nudge) so Gemini turn alternation
+    // stays strictly valid and the agent continues from the exact turn that failed.
+    let has_model_turn = run
+        .conversation
+        .iter()
+        .any(|t| t.get("role").and_then(Value::as_str) == Some("model"));
+    let ends_with_user_parts = run.conversation.last().is_some_and(|t| {
+        t.get("role").and_then(Value::as_str) == Some("user")
+            && t.get("parts").and_then(Value::as_array).is_some()
+    });
 
-    if let Some(ref f) = uploaded_singer {
-        initial_parts.push(Part::Text("Attached SINGER recording:".into()));
-        initial_parts.push(Part::File(f));
+    let mut pending_resume_trunc: Option<usize> = None;
+
+    if mode == ConversationMode::ResumeInterrupted && has_model_turn && ends_with_user_parts {
+        if let Some(parts) = run
+            .conversation
+            .last_mut()
+            .and_then(|t| t.get_mut("parts"))
+            .and_then(Value::as_array_mut)
+        {
+            pending_resume_trunc = Some(parts.len());
+            if let Some(ref f) = uploaded_singer {
+                parts.push(json!({"text": "Re-attached SINGER recording:"}));
+                parts.push(json!({"fileData": {"file_uri": f.uri, "mime_type": f.mime_type}}));
+            }
+            if let Some(ref f) = uploaded_karaoke {
+                parts.push(json!({"text": "Re-attached KARAOKE recording:"}));
+                parts.push(json!({"fileData": {"file_uri": f.uri, "mime_type": f.mime_type}}));
+            }
+            parts.push(json!({
+                "text": "Resuming after a temporary API interruption. Current audio recording(s) are re-attached above; continue from where you left off."
+            }));
+        }
+    } else {
+        let is_fresh_conversation = match mode {
+            ConversationMode::Fresh => true,
+            ConversationMode::ResumeInterrupted => {
+                // Failed before any model turn completed (e.g. during upload or turn 1): start clean turn 1
+                // while keeping all Stage 1 artifacts and costs from the checkpoint.
+                run.conversation.clear();
+                true
+            }
+            ConversationMode::ConversationalRetry => false,
+        };
+
+        let mut initial_parts: Vec<Part> = Vec::new();
+        let prompt_text = if is_fresh_conversation {
+            run.build_qa_prompt(extra_prompt_notes)
+        } else {
+            let diag_json = run
+                .diagnostics
+                .as_ref()
+                .map(TimingDiagnostics::to_prompt_json)
+                .unwrap_or_else(|| json!({}));
+            let numbered = run
+                .verses
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("[Verse {}]\n{}", i + 1, v.trim()))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            format!(
+                "{}\n\nUpdated state for this round:\nAudio mode: {}, karaoke_pinned={}, singer_pinned={}\nCurrent Diagnostics:\n{}\n\nCurrent Lyrics ({} verses):\n{}\n\nCurrent audio recording(s) are attached above. Continue assisting the user using your tools.",
+                extra_prompt_notes.unwrap_or(""),
+                run.audio_mode,
+                run.pinning.karaoke_pinned,
+                run.pinning.singer_pinned,
+                serde_json::to_string_pretty(&diag_json).unwrap_or_default(),
+                run.verses.len(),
+                numbered
+            )
+        };
+
+        if let Some(ref f) = uploaded_singer {
+            initial_parts.push(Part::Text("Attached SINGER recording:".into()));
+            initial_parts.push(Part::File(f));
+        }
+        if let Some(ref f) = uploaded_karaoke {
+            initial_parts.push(Part::Text("Attached KARAOKE recording:".into()));
+            initial_parts.push(Part::File(f));
+        }
+        initial_parts.push(Part::Text(prompt_text));
+        run.conversation.push(gemini::user_turn(&initial_parts));
     }
-    if let Some(ref f) = uploaded_karaoke {
-        initial_parts.push(Part::Text("Attached KARAOKE recording:".into()));
-        initial_parts.push(Part::File(f));
-    }
-    initial_parts.push(Part::Text(prompt_text));
-    run.conversation.push(gemini::user_turn(&initial_parts));
 
     let tools = tool_declarations();
     let sys_inst = json!({"parts": [{"text": system_instruction()}]});
 
     let outcome = loop {
         if run.cancelled() {
+            if let Some(orig_len) = pending_resume_trunc.take() {
+                if let Some(parts) = run
+                    .conversation
+                    .last_mut()
+                    .and_then(|t| t.get_mut("parts"))
+                    .and_then(Value::as_array_mut)
+                {
+                    parts.truncate(orig_len);
+                }
+            }
             break LoopOutcome::Cancelled;
         }
         if run.turns_used >= MAX_AGENT_TURNS {
@@ -2059,9 +2559,25 @@ async fn run_gemini_agent_loop(
         });
 
         let response = match client.generate_content(&body).await {
-            Ok(r) => r,
+            Ok(r) => {
+                pending_resume_trunc = None;
+                r
+            }
             Err(e) => {
+                run.turns_used = run.turns_used.saturating_sub(1);
+                if let Some(orig_len) = pending_resume_trunc.take() {
+                    if let Some(parts) = run
+                        .conversation
+                        .last_mut()
+                        .and_then(|t| t.get_mut("parts"))
+                        .and_then(Value::as_array_mut)
+                    {
+                        parts.truncate(orig_len);
+                    }
+                }
+                run.latency_ms_agent_loop += loop_start.elapsed().as_millis() as u64;
                 run.cleanup_uploaded_files(&client).await;
+                gemini::strip_file_data_from_turns(&mut run.conversation);
                 return Err(e.0);
             }
         };
@@ -2193,7 +2709,7 @@ async fn run_gemini_agent_loop(
         }
     };
 
-    run.latency_ms_agent_loop = loop_start.elapsed().as_millis() as u64;
+    run.latency_ms_agent_loop += loop_start.elapsed().as_millis() as u64;
     run.cleanup_uploaded_files(&client).await;
     gemini::strip_file_data_from_turns(&mut run.conversation);
 

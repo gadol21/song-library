@@ -12094,9 +12094,21 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   margin: 0.3rem 0.45rem;
 }
 
-/* Dashboard status table — compact single-line rows so 10–15+ songs stay scannable */
+/* Dashboard status table — fixed-layout single-line rows that never trigger a horizontal scrollbar */
+.batch-dash-table-wrap {
+  overflow-x: hidden;
+  container-type: inline-size;
+}
+
+.batch-dash-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
 .batch-dash-table thead th {
   padding: 0.42rem 0.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .batch-dash-table tbody td {
@@ -12105,17 +12117,18 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
 
 .batch-dash-table .col-song {
   width: 245px;
-  max-width: 270px;
 }
 
 .batch-dash-table .col-stage {
-  min-width: 280px;
+  width: auto;
 }
 
 .batch-dash-table .col-elapsed,
 .batch-dash-table .col-cost {
   width: 68px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--text-secondary);
@@ -12126,11 +12139,23 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   white-space: nowrap;
 }
 
+@container (inline-size < 780px) {
+  .batch-dash-table .col-song {
+    width: 185px;
+  }
+
+  .batch-dash-table .col-elapsed,
+  .batch-dash-table .col-cost {
+    width: 58px;
+  }
+}
+
 .batch-song-cell {
   display: flex;
   align-items: baseline;
   gap: 0.35rem;
   min-width: 0;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -12139,8 +12164,9 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
 .batch-song-cell strong {
   color: var(--text);
   font-size: 0.85rem;
-  flex-shrink: 0;
-  max-width: 155px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 62%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -12154,6 +12180,8 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
 .batch-song-artist {
   font-size: 0.78rem;
   color: var(--text-secondary);
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -12163,6 +12191,7 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   flex-direction: column;
   gap: 0.2rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 .batch-stage-inline {
@@ -12170,6 +12199,7 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+  max-width: 100%;
 }
 
 .batch-status-badge {
@@ -12240,11 +12270,16 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   border-radius: 999px;
   background: var(--fill);
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.batch-stage-inline .batch-mini-badge {
   flex-shrink: 0;
 }
 
 .batch-stage-sub {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   font-size: 0.78rem;
   color: var(--text-secondary);
@@ -12252,6 +12287,79 @@ body:has(#tab-studio.active):has(#studio-ai-review-banner:not([hidden])):not(:ha
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.batch-dash-table [data-dash-tooltip].is-truncated {
+  border-radius: 4px;
+  cursor: default;
+  transition: color 0.12s ease;
+}
+
+.batch-dash-table .batch-stage-sub.is-truncated:hover,
+.batch-dash-table .batch-stage-sub.is-truncated:focus-visible {
+  color: var(--text);
+}
+
+.batch-dash-table [data-dash-tooltip].is-truncated:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* Hover/focus top-layer popover revealing truncated dashboard text */
+.batch-dash-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.52rem 0.75rem;
+  max-width: min(520px, calc(100vw - 24px));
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.8rem;
+  line-height: 1.48;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  user-select: text;
+  z-index: 70;
+  display: none;
+}
+
+.batch-dash-tooltip:is(:popover-open, .is-open) {
+  display: block;
+}
+
+/* Invisible hover bridge spanning the gap between trigger and popover (WCAG 1.4.13 hoverable) */
+.batch-dash-tooltip::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 12px;
+  bottom: -12px;
+}
+
+.batch-dash-tooltip.is-below::before {
+  bottom: auto;
+  top: -12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .batch-dash-tooltip:is(:popover-open, .is-open) {
+    animation: batchTooltipIn 0.12s ease-out;
+  }
+}
+
+@keyframes batchTooltipIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .batch-mini-progress {
