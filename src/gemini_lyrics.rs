@@ -54,7 +54,7 @@ async fn search_pages(client: &Client, title: &str, artist: &str) -> Result<Foun
     let body = json!({
         "contents": [{"parts": [{"text": build_search_prompt(title, artist)}], "role": "user"}],
         "tools": [{"googleSearch": {}}],
-        "generationConfig": {"thinkingConfig": gemini::thinking_config()},
+        "generationConfig": {"thinkingConfig": gemini::thinking_config_with_default("low")},
     });
     let response = client.generate_content(&body).await?;
     let metadata = response
@@ -260,7 +260,7 @@ async fn extract_lyrics(
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseJsonSchema": extract_schema(),
-            "thinkingConfig": gemini::thinking_config(),
+            "thinkingConfig": gemini::thinking_config_with_default("low"),
         },
     });
     let response = client.generate_content(&body).await?;

@@ -19,12 +19,18 @@ const THINKING_LEVEL_DEFAULT: &str = "high";
 const THINKING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 pub fn thinking_level() -> String {
+    thinking_level_with_default(THINKING_LEVEL_DEFAULT)
+}
+
+pub fn thinking_level_with_default(default: &str) -> String {
     let level = std::env::var("GEMINI_THINKING_LEVEL")
         .unwrap_or_default()
         .trim()
         .to_lowercase();
     if THINKING_LEVELS.contains(&level.as_str()) {
         level
+    } else if THINKING_LEVELS.contains(&default) {
+        default.into()
     } else {
         THINKING_LEVEL_DEFAULT.into()
     }
@@ -32,7 +38,11 @@ pub fn thinking_level() -> String {
 
 /// The SDK sent the level as its enum value
 pub fn thinking_config() -> Value {
-    json!({"thinking_level": thinking_level().to_uppercase()})
+    thinking_config_with_default(THINKING_LEVEL_DEFAULT)
+}
+
+pub fn thinking_config_with_default(default: &str) -> Value {
+    json!({"thinking_level": thinking_level_with_default(default).to_uppercase()})
 }
 
 /// Paid-tier prices of `gemini-helium` in USD per 1M tokens. Output includes thinking tokens;
@@ -1253,5 +1263,24 @@ mod tests {
             hits.load(Ordering::SeqCst),
             (1 + RATE_LIMIT_RETRIES) as usize
         );
+    }
+
+    #[tokio::test]
+    async fn thinking_config_with_default_honors_caller_default() {
+        let _env_guard = crate::TEST_ENV_LOCK.lock().await;
+        let prev = std::env::var("GEMINI_THINKING_LEVEL").ok();
+        std::env::remove_var("GEMINI_THINKING_LEVEL");
+        assert_eq!(
+            thinking_config_with_default("low"),
+            json!({"thinking_level": "LOW"})
+        );
+        assert_eq!(
+            thinking_config_with_default("medium"),
+            json!({"thinking_level": "MEDIUM"})
+        );
+        assert_eq!(thinking_config(), json!({"thinking_level": "HIGH"}));
+        if let Some(v) = prev {
+            std::env::set_var("GEMINI_THINKING_LEVEL", v);
+        }
     }
 }

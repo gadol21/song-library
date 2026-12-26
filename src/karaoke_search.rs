@@ -589,16 +589,24 @@ fn build_queries(kind: Kind, title: &str, artist: &str, request: &str) -> Vec<St
         Kind::Singer => singer_queries(title, artist),
     };
     if !request.is_empty() {
-        // A special request ("acoustic", "female key"...) is searched for too
-        queries.push(match kind {
+        // A special request ("acoustic", "female key"...) is tried first so we honor it in a single query when possible
+        let req_query = match kind {
+            Kind::Karaoke if has_hebrew(title) || has_hebrew(artist) => {
+                format!("{} {} קריוקי {}", title, artist, request)
+            }
             Kind::Karaoke => format!("{} {} karaoke {}", artist, title, request),
+            Kind::Singer if has_hebrew(title) || has_hebrew(artist) => {
+                format!("{} {} {}", title, artist, request)
+            }
             Kind::Singer => format!("{} {} {}", artist, title, request),
-        });
+        };
+        queries.insert(0, req_query);
     }
     queries
 }
 
 /// Shared YouTube search + ranking + telemetry pipeline used by both Studio (`find`) and the AI agent (`find_candidates`).
+/// Runs the primary query first and only fires fallback queries if `rank()` returns 0 matches.
 async fn search_ranked(
     kind: Kind,
     title: &str,
@@ -617,7 +625,7 @@ async fn search_ranked(
             what
         )));
     }
-    let queries = build_queries(kind, title, artist, request);
+    let all_queries = build_queries(kind, title, artist, request);
     let started = std::time::Instant::now();
     let action = match kind {
         Kind::Karaoke => "search_karaoke",
@@ -639,21 +647,50 @@ async fn search_ranked(
         });
     };
 
-    let (candidates, by_ytdlp, quota_fallback) = match gather(&queries).await {
-        Ok(v) => v,
-        Err(e) => {
-            let fallback = quota_recently_out();
-            record(fallback, fallback, 0, Some(e.0.clone()));
-            return Err(e);
+    let mut executed_queries = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut ranked: Vec<Candidate> = Vec::new();
+    let mut by_ytdlp = false;
+    let mut quota_fallback = false;
+
+    for (idx, query) in all_queries.iter().enumerate() {
+        executed_queries.push(query.clone());
+        match gather(std::slice::from_ref(query)).await {
+            Ok((batch, used_ytdlp, used_quota_fallback)) => {
+                by_ytdlp |= used_ytdlp;
+                quota_fallback |= used_quota_fallback;
+                for c in batch {
+                    if !candidates.iter().any(|o| o.video_id == c.video_id) {
+                        candidates.push(c);
+                    }
+                }
+                ranked = rank(kind, title, artist, request, &candidates);
+                if !ranked.is_empty() {
+                    break;
+                }
+            }
+            Err(e) => {
+                if idx == 0 || is_fatal(&e) {
+                    let fallback = quota_recently_out();
+                    record(fallback, fallback, 0, Some(e.0.clone()));
+                    return Err(e);
+                }
+                log::warn(&format!(
+                    "karaoke search: fallback query {:?} failed: {}",
+                    query, e.0
+                ));
+            }
         }
-    };
+    }
+
     log::info(&format!(
-        "find {:?}: {:?} by {:?}: {} results for {:?}",
+        "find {:?}: {:?} by {:?}: {} results ({} ranked) for {:?}",
         kind,
         title,
         artist,
         candidates.len(),
-        queries
+        ranked.len(),
+        executed_queries
     ));
     if candidates.is_empty() {
         if require_ranked_match {
@@ -663,14 +700,13 @@ async fn search_ranked(
         }
         record(by_ytdlp, quota_fallback, 0, None);
         return Ok(SearchOutcome {
-            queries,
+            queries: executed_queries,
             candidates,
             ranked: Vec::new(),
             by_ytdlp,
         });
     }
 
-    let ranked = rank(kind, title, artist, request, &candidates);
     if require_ranked_match && ranked.is_empty() {
         let msg = format!(
             "לא נמצאה ביוטיוב {} של השיר הזה ({} תוצאות נבדקו). אפשר להדביק קישור בעצמך.",
@@ -697,7 +733,7 @@ async fn search_ranked(
         None,
     );
     Ok(SearchOutcome {
-        queries,
+        queries: executed_queries,
         candidates,
         ranked,
         by_ytdlp,
@@ -1025,5 +1061,95 @@ mod tests {
             )),
             vec!["official", "topic", "copy"]
         );
+    }
+
+    #[tokio::test]
+    async fn hebrew_search_uses_single_query_unless_rank_returns_zero_matches() {
+        let _env_guard = crate::TEST_ENV_LOCK.lock().await;
+        use axum::{extract::Query, routing::get, Router};
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let queries_seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let q_clone = queries_seen.clone();
+        let app = Router::new()
+            .route(
+                "/youtube/v3/search",
+                get(move |Query(params): Query<HashMap<String, String>>| {
+                    let q_clone = q_clone.clone();
+                    async move {
+                        let q = params.get("q").cloned().unwrap_or_default();
+                        q_clone.lock().unwrap().push(q.clone());
+                        // For "שיר ראשון", return a valid ranked match on the primary query.
+                        // For "שיר נפילה", return only an unwanted live video on query 1 and a valid match on query 2.
+                        let items = if q.contains("שיר ראשון") {
+                            json!([{
+                                "id": {"videoId": "vid11111111"},
+                                "snippet": {
+                                    "title": "שיר ראשון - זמר",
+                                    "channelTitle": "זמר",
+                                    "liveBroadcastContent": "none"
+                                }
+                            }])
+                        } else if q.starts_with("שיר נפילה") {
+                            json!([{
+                                "id": {"videoId": "live2222222"},
+                                "snippet": {
+                                    "title": "שיר נפילה לייב",
+                                    "channelTitle": "אמן",
+                                    "liveBroadcastContent": "none"
+                                }
+                            }])
+                        } else {
+                            json!([{
+                                "id": {"videoId": "good3333333"},
+                                "snippet": {
+                                    "title": "שיר נפילה - אמן",
+                                    "channelTitle": "אמן",
+                                    "liveBroadcastContent": "none"
+                                }
+                            }])
+                        };
+                        json!({"items": items}).to_string()
+                    }
+                }),
+            )
+            .route(
+                "/youtube/v3/videos",
+                get(|Query(params): Query<HashMap<String, String>>| async move {
+                    let ids = params.get("id").cloned().unwrap_or_default();
+                    let items: Vec<Value> = ids
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|id| {
+                            json!({
+                                "id": id,
+                                "contentDetails": {"duration": "PT3M15S"},
+                                "statistics": {"viewCount": "50000"}
+                            })
+                        })
+                        .collect();
+                    json!({"items": items}).to_string()
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        std::env::set_var("YOUTUBE_API_KEY", "test-yt-key");
+        std::env::set_var("YOUTUBE_API_BASE_URL", &base);
+        QUOTA_OUT_AT.store(0, std::sync::atomic::Ordering::Relaxed);
+
+        // 1. Primary Hebrew singer query succeeds -> exactly 1 search.list call (instead of 3)
+        let res1 = find_singer("שיר ראשון", "זמר", "").await.unwrap();
+        assert_eq!(res1["video"]["video_id"], json!("vid11111111"));
+        assert_eq!(queries_seen.lock().unwrap().len(), 1);
+
+        // 2. Primary query yields 0 ranked matches -> fires fallback query and succeeds on query 2
+        queries_seen.lock().unwrap().clear();
+        let res2 = find_singer("שיר נפילה", "אמן", "").await.unwrap();
+        assert_eq!(res2["video"]["video_id"], json!("good3333333"));
+        assert_eq!(queries_seen.lock().unwrap().len(), 2);
     }
 }

@@ -19,6 +19,19 @@ pub struct SongMeta<'a> {
 
 /// Below this share of stretches agreeing on one shift, the two recordings probably differ in tempo or arrangement
 const MIN_SYNC_AGREEMENT: f64 = 0.5;
+/// Below this agreement, onset sync has no credible lock; do not project timestamps onto the unverified offset.
+pub const BROKEN_SYNC_AGREEMENT: f64 = 0.35;
+
+/// Explicit offset override supplied by the AI agent (`recompute_sync` or `set_audio_offset`).
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct OffsetOverride {
+    /// `karaoke_time - singer_time` (same sign convention as `offset_seconds`).
+    pub offset_seconds: f64,
+    /// Optional onset sync agreement measured near this offset (e.g. from `recompute_sync`).
+    pub agreement: Option<f64>,
+    /// True when the agent manually verified the offset by listening (e.g. synth/MIDI playback).
+    pub manual: bool,
+}
 
 /// A previous full-song transcription that may still match the current singer (and karaoke) recording.
 pub struct CachedTranscript {
@@ -135,6 +148,14 @@ fn try_reuse_sync(cached: &CachedTranscript, karaoke_sha256: &str) -> Option<(f6
         .get("sync_agreement")
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())?;
+    let manual = cached
+        .value
+        .get("manual_offset_override")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !manual && agreement < BROKEN_SYNC_AGREEMENT {
+        return None;
+    }
     Some((offset, agreement))
 }
 
@@ -367,6 +388,22 @@ pub async fn time_song_with_telemetry(
     Result<Map<String, Value>, String>,
     telemetry::TimingPipelineReport,
 ) {
+    time_song_with_telemetry_and_override(singer, karaoke, verses, window, cached, meta, None).await
+}
+
+/// Like [`time_song_with_telemetry`], with an optional agent-supplied [`OffsetOverride`].
+pub async fn time_song_with_telemetry_and_override(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+    offset_override: Option<OffsetOverride>,
+) -> (
+    Result<Map<String, Value>, String>,
+    telemetry::TimingPipelineReport,
+) {
     let mut report = telemetry::TimingPipelineReport::default();
     let started = Instant::now();
     let res = time_song_at_report(
@@ -376,6 +413,7 @@ pub async fn time_song_with_telemetry(
         window,
         cached,
         meta,
+        offset_override,
         None,
         None,
         &mut report,
@@ -411,6 +449,7 @@ async fn time_song_at(
         window,
         cached,
         meta,
+        None,
         endpoint,
         gemini_endpoint,
         &mut report,
@@ -426,6 +465,7 @@ async fn time_song_at_report(
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
     _meta: SongMeta<'_>,
+    offset_override: Option<OffsetOverride>,
     endpoint: Option<(&str, &str)>,
     _gemini_endpoint: Option<(&str, &str)>,
     report: &mut telemetry::TimingPipelineReport,
@@ -473,98 +513,138 @@ async fn time_song_at_report(
     // Where the karaoke recording is relative to the singer recording
     let mut shift = 0.0;
     let mut sync_agreement: Option<f64> = None;
+    let mut manual_offset_override = false;
+    let mut raw_sync_offset: Option<f64> = None;
     // When karaoke is shorter than singer (e.g. cut before timing), clip singer to the overlapping span
     let mut singer_clip: Option<(f64, f64)> = None;
     let mut decoded_singer_16k: Option<Vec<f32>> = None;
     if let Some(karaoke) = karaoke {
         let sync_start = Instant::now();
-        let cached_sync = match (&prelim_reused, cached, &karaoke_sha256) {
-            (Some((_, true)), Some(c), Some(k_hash)) => try_reuse_sync(c, k_hash),
-            _ => None,
-        };
-        if let Some((cached_shift, agreement)) = cached_sync {
-            report.reused_sync = true;
-            if agreement < MIN_SYNC_AGREEMENT {
+        if let Some(ovr) = offset_override {
+            shift = ovr.offset_seconds;
+            sync_agreement = ovr.agreement;
+            manual_offset_override = ovr.manual;
+            if ovr.agreement.is_some_and(|a| a < MIN_SYNC_AGREEMENT) && !ovr.manual {
                 warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
             }
             crate::log::info(&format!(
-                "auto timing: reusing cached sync offset {:+.3} s (agreement {:.0} %)",
-                cached_shift,
-                agreement * 100.0
+                "auto timing: using {} offset {:+.3} s (agreement {:?})",
+                if ovr.manual {
+                    "manual override"
+                } else {
+                    "hint-guided sync"
+                },
+                shift,
+                sync_agreement
             ));
-            shift = cached_shift;
-            sync_agreement = Some(agreement);
-            if window.is_none() {
-                singer_clip = cached.and_then(cached_singer_clip);
-            }
         } else {
-            struct SyncOutcome {
-                sync: sync::Sync,
-                clip: Option<(f64, f64)>,
-                singer_16k: Option<Vec<f32>>,
-            }
-            let (singer_path, karaoke_path) = (singer.to_path_buf(), karaoke.to_path_buf());
-            let want_clip = window.is_none();
-            let found =
-                tokio::task::spawn_blocking(move || -> Result<Option<SyncOutcome>, String> {
-                    let k = sync::mono_16k(
-                        &audio::decode(&karaoke_path)
-                            .map_err(|e| format!("קובץ השמע של השיר (גרסת הקריוקי): {}", e))?,
-                    );
-                    let s = sync::mono_16k(
-                        &audio::decode(&singer_path).map_err(|e| format!("גרסת הזמר: {}", e))?,
-                    );
-                    let Some(sync_res) = sync::find_offset(&k, &s) else {
-                        return Ok(None);
-                    };
-                    let clip = if want_clip {
-                        let k_dur = k.len() as f64 / sync::RATE as f64;
-                        let s_dur = s.len() as f64 / sync::RATE as f64;
-                        karaoke_singer_clip(-sync_res.offset, sync_res.agreement, k_dur, s_dur)
-                    } else {
-                        None
-                    };
-                    let singer_16k = clip.map(|_| s);
-                    Ok(Some(SyncOutcome {
-                        sync: sync_res,
-                        clip,
-                        singer_16k,
-                    }))
-                })
-                .await
-                .map_err(|e| {
-                    report.error_stage = Some("sync".into());
-                    e.to_string()
-                })?
-                .inspect_err(|_| {
-                    report.error_stage = Some("sync".into());
-                })?;
-            report.latency_ms_sync = Some(sync_start.elapsed().as_millis() as u64);
-            let SyncOutcome {
-                sync: found,
-                clip,
-                singer_16k: kept_singer,
-            } = found.ok_or_else(|| {
-                report.error_stage = Some("sync".into());
-                "לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי).".to_string()
-            })?;
-            if found.agreement < MIN_SYNC_AGREEMENT {
-                warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
-            }
-            crate::log::info(&format!(
-                "auto timing: singer = karaoke {:+.3} s (agreement {:.0} %)",
-                found.offset,
-                found.agreement * 100.0
-            ));
-            shift = -found.offset;
-            sync_agreement = Some(found.agreement);
-            singer_clip = clip;
-            decoded_singer_16k = kept_singer;
-            if let Some((from, to)) = singer_clip {
+            let cached_sync = match (&prelim_reused, cached, &karaoke_sha256) {
+                (Some((_, true)), Some(c), Some(k_hash)) => try_reuse_sync(c, k_hash),
+                _ => None,
+            };
+            if let Some((cached_shift, agreement)) = cached_sync {
+                report.reused_sync = true;
+                manual_offset_override = cached
+                    .and_then(|c| c.value.get("manual_offset_override"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if agreement < MIN_SYNC_AGREEMENT && !manual_offset_override {
+                    warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
+                }
                 crate::log::info(&format!(
-                    "auto timing: clipping singer audio to aligned karaoke span [{:.2}s, {:.2}s]",
-                    from, to
+                    "auto timing: reusing cached sync offset {:+.3} s (agreement {:.0} %)",
+                    cached_shift,
+                    agreement * 100.0
                 ));
+                shift = cached_shift;
+                sync_agreement = Some(agreement);
+                if window.is_none() {
+                    singer_clip = cached.and_then(cached_singer_clip);
+                }
+            } else {
+                struct SyncOutcome {
+                    sync: sync::Sync,
+                    clip: Option<(f64, f64)>,
+                    singer_16k: Option<Vec<f32>>,
+                }
+                let (singer_path, karaoke_path) = (singer.to_path_buf(), karaoke.to_path_buf());
+                let want_clip = window.is_none();
+                let found =
+                    tokio::task::spawn_blocking(move || -> Result<Option<SyncOutcome>, String> {
+                        let k = sync::mono_16k(
+                            &audio::decode(&karaoke_path)
+                                .map_err(|e| format!("קובץ השמע של השיר (גרסת הקריוקי): {}", e))?,
+                        );
+                        let s = sync::mono_16k(
+                            &audio::decode(&singer_path)
+                                .map_err(|e| format!("גרסת הזמר: {}", e))?,
+                        );
+                        let Some(sync_res) = sync::find_offset(&k, &s) else {
+                            return Ok(None);
+                        };
+                        let clip = if want_clip {
+                            let k_dur = k.len() as f64 / sync::RATE as f64;
+                            let s_dur = s.len() as f64 / sync::RATE as f64;
+                            karaoke_singer_clip(-sync_res.offset, sync_res.agreement, k_dur, s_dur)
+                        } else {
+                            None
+                        };
+                        let singer_16k = clip.map(|_| s);
+                        Ok(Some(SyncOutcome {
+                            sync: sync_res,
+                            clip,
+                            singer_16k,
+                        }))
+                    })
+                    .await
+                    .map_err(|e| {
+                        report.error_stage = Some("sync".into());
+                        e.to_string()
+                    })?
+                    .inspect_err(|_| {
+                        report.error_stage = Some("sync".into());
+                    })?;
+                report.latency_ms_sync = Some(sync_start.elapsed().as_millis() as u64);
+                let SyncOutcome {
+                    sync: found,
+                    clip,
+                    singer_16k: kept_singer,
+                } = found.ok_or_else(|| {
+                    report.error_stage = Some("sync".into());
+                    "לא הצלחתי להתאים את גרסת הזמר לגרסת הקריוקי (אחת ההקלטות קצרה מדי)."
+                        .to_string()
+                })?;
+                if found.agreement < MIN_SYNC_AGREEMENT {
+                    warnings.push("גרסת הזמר וגרסת הקריוקי לא מתאימות היטב זו לזו (קצב או מבנה שונים), ולכן התזמון עלול להיות לא מדויק".to_string());
+                }
+                if found.agreement < BROKEN_SYNC_AGREEMENT {
+                    crate::log::info(&format!(
+                        "auto timing: ignoring unreliable sync offset {:+.3} s (agreement {:.0} % < {:.0} %); keeping 0.0 s shift",
+                        -found.offset,
+                        found.agreement * 100.0,
+                        BROKEN_SYNC_AGREEMENT * 100.0
+                    ));
+                    raw_sync_offset = Some(-found.offset);
+                    shift = 0.0;
+                    sync_agreement = Some(found.agreement);
+                    singer_clip = None;
+                } else {
+                    crate::log::info(&format!(
+                        "auto timing: singer = karaoke {:+.3} s (agreement {:.0} %)",
+                        found.offset,
+                        found.agreement * 100.0
+                    ));
+                    shift = -found.offset;
+                    sync_agreement = Some(found.agreement);
+                    singer_clip = clip;
+                    decoded_singer_16k = kept_singer;
+                    if let Some((from, to)) = singer_clip {
+                        crate::log::info(&format!(
+                            "auto timing: clipping singer audio to aligned karaoke span [{:.2}s, {:.2}s]",
+                            from, to
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1068,6 +1148,12 @@ async fn time_song_at_report(
         extra.insert("usage".into(), usage);
     }
     extra.insert("offset_seconds".into(), json!(shift));
+    if manual_offset_override {
+        extra.insert("manual_offset_override".into(), json!(true));
+    }
+    if let Some(raw_off) = raw_sync_offset {
+        extra.insert("raw_sync_offset_seconds".into(), json!(raw_off));
+    }
     // The untouched response, for the studio to save with the song (a single verse's clip is only a piece of the song)
     if window.is_none() {
         let mut stored = json!({
@@ -1080,6 +1166,14 @@ async fn time_song_at_report(
             "offset_seconds": shift,
             "response": transcript.raw
         });
+        if manual_offset_override {
+            if let Some(obj) = stored.as_object_mut() {
+                obj.insert("manual_offset_override".into(), json!(true));
+            }
+        }
+        if let (Some(raw_off), Some(obj)) = (raw_sync_offset, stored.as_object_mut()) {
+            obj.insert("raw_sync_offset_seconds".into(), json!(raw_off));
+        }
         if let (Some((from, to)), Some(obj)) = (singer_clip, stored.as_object_mut()) {
             obj.insert("singer_clip".into(), json!([from, to]));
         }
@@ -2209,6 +2303,7 @@ mod tests {
             None,
             None,
             SongMeta::default(),
+            None,
             Some((&ok_url, "test-key")),
             None,
             &mut ok_report,
@@ -2247,6 +2342,7 @@ mod tests {
             None,
             Some(&cached),
             SongMeta::default(),
+            None,
             Some((&ok_url, "test-key")),
             None,
             &mut cached_report,
@@ -2275,6 +2371,7 @@ mod tests {
             None,
             None,
             SongMeta::default(),
+            None,
             Some((&fallback_url, "test-key")),
             None,
             &mut fb_report,

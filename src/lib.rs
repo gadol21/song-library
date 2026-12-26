@@ -49,3 +49,6 @@ pub mod vocal_queue;
 pub mod vocals;
 pub mod word_timing;
 pub mod youtube;
+
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

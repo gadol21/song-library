@@ -666,26 +666,49 @@ fn too_long_error() -> AudioDownloadError {
     ))
 }
 
-/// Global gate ensuring at most one yt-dlp download or search hits YouTube at a time across the entire
-/// app (including Phase 2 multi-song batches), reducing the risk of triggering YouTube bot checks.
-static YTDLP_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Maximum concurrent yt-dlp media downloads across the app (allows batch songs to overlap
+/// without hammering YouTube and triggering bot checks).
+const YTDLP_DOWNLOAD_CONCURRENCY: usize = 2;
+/// Maximum concurrent lightweight yt-dlp searches (`--flat-playlist --dump-json`), decoupled
+/// from downloads so searches never stall behind multi-second media downloads.
+const YTDLP_SEARCH_CONCURRENCY: usize = 3;
 
-/// Runs an async yt-dlp operation while holding the process-wide sequential YouTube slot.
-async fn with_ytdlp_slot<F, T>(fut: F) -> T
+static YTDLP_DOWNLOAD_GATE: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(YTDLP_DOWNLOAD_CONCURRENCY);
+static YTDLP_SEARCH_GATE: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(YTDLP_SEARCH_CONCURRENCY);
+
+/// Runs an async yt-dlp download while holding one download semaphore permit.
+async fn with_ytdlp_download_slot<F, T>(fut: F) -> T
 where
     F: std::future::Future<Output = T>,
 {
-    let _slot = YTDLP_GATE.lock().await;
+    let _slot = YTDLP_DOWNLOAD_GATE
+        .acquire()
+        .await
+        .expect("yt-dlp download semaphore is never closed");
     fut.await
 }
 
-/// True while a YouTube yt-dlp download/search is currently running.
+/// Runs an async yt-dlp search while holding one search semaphore permit (decoupled from downloads).
+async fn with_ytdlp_search_slot<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    let _slot = YTDLP_SEARCH_GATE
+        .acquire()
+        .await
+        .expect("yt-dlp search semaphore is never closed");
+    fut.await
+}
+
+/// True while at least one YouTube yt-dlp download is currently running.
 pub fn is_download_busy() -> bool {
-    YTDLP_GATE.try_lock().is_err()
+    YTDLP_DOWNLOAD_GATE.available_permits() < YTDLP_DOWNLOAD_CONCURRENCY
 }
 
 /// Run yt-dlp, retrying through other YouTube clients when a download is refused.
-/// Strictly serialized through `YTDLP_GATE` so concurrent batch songs never hammer YouTube in parallel.
+/// Bounded through `YTDLP_DOWNLOAD_GATE` so concurrent batch songs don't overwhelm YouTube.
 /// Each attempt gets its own subfolder of work_dir. Returns (that folder, yt-dlp's info).
 async fn download_with_retries(
     url: &str,
@@ -694,7 +717,7 @@ async fn download_with_retries(
     format: &str,
     trace: &mut DownloadTrace,
 ) -> Result<(PathBuf, Value), AudioDownloadError> {
-    with_ytdlp_slot(async {
+    with_ytdlp_download_slot(async {
         if batch_download_is_paused() {
             return Err(AudioDownloadError(
                 "יוטיוב דורש התחברות (ההכנה הושהתה)".into(),
@@ -739,6 +762,7 @@ async fn download_with_retries(
                     if !updated {
                         updated = true;
                         trace.ytdlp_updated = true;
+                        let _guard = TOOLS_LOCK.lock().await;
                         self_update(&tools.ytdlp).await;
                         continue;
                     }
@@ -803,7 +827,7 @@ pub async fn search(query: &str, count: usize) -> Result<Vec<Value>, AudioDownlo
         if attempt > 0 {
             tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
         }
-        let outcome = with_ytdlp_slot(async {
+        let outcome = with_ytdlp_search_slot(async {
             if batch_download_is_paused() {
                 return Err("יוטיוב דורש התחברות (ההכנה הושהתה)".into());
             }
@@ -1220,23 +1244,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serializes_concurrent_ytdlp_slots() {
+    async fn bounds_download_concurrency_and_decouples_search() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
 
-        let active = Arc::new(AtomicUsize::new(0));
-        let max_active = Arc::new(AtomicUsize::new(0));
+        let active_dl = Arc::new(AtomicUsize::new(0));
+        let max_active_dl = Arc::new(AtomicUsize::new(0));
 
         let mut tasks = Vec::new();
-        for _ in 0..4 {
-            let active = active.clone();
-            let max_active = max_active.clone();
+        for _ in 0..5 {
+            let active = active_dl.clone();
+            let max_active = max_active_dl.clone();
             tasks.push(tokio::spawn(async move {
-                with_ytdlp_slot(async move {
+                with_ytdlp_download_slot(async move {
                     let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
                     max_active.fetch_max(cur, Ordering::SeqCst);
                     assert!(is_download_busy());
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    tokio::time::sleep(Duration::from_millis(30)).await;
                     active.fetch_sub(1, Ordering::SeqCst);
                 })
                 .await;
@@ -1245,7 +1269,38 @@ mod tests {
         for t in tasks {
             t.await.unwrap();
         }
-        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert!(max_active_dl.load(Ordering::SeqCst) <= YTDLP_DOWNLOAD_CONCURRENCY);
+        assert!(max_active_dl.load(Ordering::SeqCst) >= 2);
+        assert!(!is_download_busy());
+
+        // Saturate all download slots and confirm yt-dlp search runs concurrently without blocking
+        let release = Arc::new(tokio::sync::Notify::new());
+        let entered = Arc::new(tokio::sync::Barrier::new(YTDLP_DOWNLOAD_CONCURRENCY + 1));
+        let mut holders = Vec::new();
+        for _ in 0..YTDLP_DOWNLOAD_CONCURRENCY {
+            let r = release.clone();
+            let b = entered.clone();
+            holders.push(tokio::spawn(async move {
+                with_ytdlp_download_slot(async move {
+                    b.wait().await;
+                    r.notified().await;
+                })
+                .await;
+            }));
+        }
+        entered.wait().await;
+        assert!(is_download_busy());
+
+        let search_done = tokio::time::timeout(
+            Duration::from_millis(200),
+            with_ytdlp_search_slot(async { true }),
+        )
+        .await;
+        release.notify_waiters();
+        for h in holders {
+            h.await.unwrap();
+        }
+        assert!(search_done.unwrap());
         assert!(!is_download_busy());
     }
 }
