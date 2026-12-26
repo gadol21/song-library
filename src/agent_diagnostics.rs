@@ -10,6 +10,8 @@ use serde_json::{json, Map, Value};
 
 /// Below this onset sync agreement in two-versions mode, karaoke and singer do not match reliably.
 pub const MIN_SYNC_AGREEMENT: f64 = 0.50;
+/// Below this agreement, onset sync has no credible lock and Layer 1 must not trust projected offsets.
+pub const BROKEN_SYNC_AGREEMENT: f64 = crate::auto_timing::BROKEN_SYNC_AGREEMENT;
 /// Leading silence/skit threshold before first sung word (seconds AND share of song duration).
 pub const LONG_LEADING_GAP_SECONDS: f64 = 30.0;
 pub const LONG_LEADING_GAP_SHARE: f64 = 0.15;
@@ -42,6 +44,12 @@ pub struct TimingDiagnostics {
     pub advisory_issues: Vec<String>,
     pub sync_agreement: Option<f64>,
     pub offset_seconds: f64,
+    #[serde(default)]
+    pub manual_offset_override: bool,
+    #[serde(default)]
+    pub raw_sync_offset_seconds: Option<f64>,
+    #[serde(default = "default_true")]
+    pub verse_ranges_projected: bool,
     pub timing_source: String,
     pub fa_accepted: Option<bool>,
     pub fa_level: Option<String>,
@@ -65,6 +73,10 @@ pub struct TimingDiagnostics {
     pub verse_ranges: Vec<VerseRangeSummary>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl TimingDiagnostics {
     pub fn has_blocking_issues(&self) -> bool {
         !self.blocking_issues.is_empty()
@@ -78,6 +90,9 @@ impl TimingDiagnostics {
             "advisory_issues": self.advisory_issues,
             "sync_agreement": self.sync_agreement,
             "offset_seconds": self.offset_seconds,
+            "manual_offset_override": self.manual_offset_override,
+            "raw_sync_offset_seconds": self.raw_sync_offset_seconds,
+            "verse_ranges_projected_to_karaoke": self.verse_ranges_projected,
             "timing_source": self.timing_source,
             "fa_accepted": self.fa_accepted,
             "fa_level": self.fa_level,
@@ -120,6 +135,28 @@ pub fn evaluate_timing(
         .filter(|v| v.is_finite())
         .unwrap_or(0.0);
 
+    let manual_offset_override = timing_out
+        .get("manual_offset_override")
+        .and_then(Value::as_bool)
+        .or_else(|| {
+            timing_out
+                .get("transcript")
+                .and_then(|t| t.get("manual_offset_override"))
+                .and_then(Value::as_bool)
+        })
+        .unwrap_or(false);
+
+    let raw_sync_offset_seconds = timing_out
+        .get("raw_sync_offset_seconds")
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            timing_out
+                .get("transcript")
+                .and_then(|t| t.get("raw_sync_offset_seconds"))
+                .and_then(Value::as_f64)
+        })
+        .filter(|v| v.is_finite());
+
     let sync_agreement = timing_out
         .get("transcript")
         .and_then(|t| t.get("sync_agreement"))
@@ -131,8 +168,18 @@ pub fn evaluate_timing(
         .and_then(|t| t.get("singer_clip"))
         .is_some_and(|v| !v.is_null());
 
+    let sync_broken = two_versions
+        && !manual_offset_override
+        && sync_agreement.is_some_and(|a| a < BROKEN_SYNC_AGREEMENT);
+    let broken_large_offset = sync_broken && offset_seconds.abs() > 2.0;
+
     if two_versions {
-        if let Some(agree) = sync_agreement {
+        if manual_offset_override {
+            advisory.push(format!(
+                "היסט השמע נקבע ידנית ({:+.2} שניות) — מומלץ לאמת סנכרון בסטודיו",
+                offset_seconds
+            ));
+        } else if let Some(agree) = sync_agreement {
             if agree < MIN_SYNC_AGREEMENT {
                 blocking.push(format!(
                     "התאמת השמע בין הקריוקי לזמר נמוכה מדי ({:.0}%, נדרש לפחות {:.0}%)",
@@ -225,6 +272,9 @@ pub fn evaluate_timing(
     let mut prev_start = f64::NEG_INFINITY;
     let mut first_start: Option<f64> = None;
     let mut last_end: Option<f64> = None;
+    let mut max_end_seen: f64 = 0.0;
+    let mut zero_clamped_verses: usize = 0;
+    let mut zero_start_verses: usize = 0;
 
     for (i, text) in verses.iter().enumerate() {
         let num = i + 1;
@@ -239,15 +289,24 @@ pub fn evaluate_timing(
             .filter(|v| v.is_finite());
 
         if let Some(s) = start {
-            if first_start.is_none() {
-                first_start = Some(s);
+            if !broken_large_offset {
+                if first_start.is_none() {
+                    first_start = Some(s);
+                }
+                if s < prev_start {
+                    out_of_order_verses.push(num);
+                }
+                prev_start = s;
+                let e = end.unwrap_or(s);
+                last_end = Some(last_end.map_or(e, |cur| cur.max(e)));
+                max_end_seen = max_end_seen.max(e);
+                if s <= 0.01 {
+                    zero_start_verses += 1;
+                    if e <= 0.05 {
+                        zero_clamped_verses += 1;
+                    }
+                }
             }
-            if s < prev_start {
-                out_of_order_verses.push(num);
-            }
-            prev_start = s;
-            let e = end.unwrap_or(s);
-            last_end = Some(last_end.map_or(e, |cur| cur.max(e)));
         } else {
             untimed_verses.push(num);
         }
@@ -285,8 +344,8 @@ pub fn evaluate_timing(
             .collect();
         verse_ranges.push(VerseRangeSummary {
             verse: num,
-            start,
-            end,
+            start: if broken_large_offset { None } else { start },
+            end: if broken_large_offset { None } else { end },
             fa_status,
             fa_reason,
             first_line,
@@ -315,6 +374,24 @@ pub fn evaluate_timing(
             "בתים שאינם בסדר כרונולוגי: {}",
             join_nums(&out_of_order_verses)
         ));
+    }
+
+    // Bounds & clamping sanity checks on projected karaoke timings (catches both bad cached offsets and bad manual offsets)
+    if two_versions && !broken_large_offset {
+        if let Some(k_dur) = karaoke_duration_sec.filter(|d| d.is_finite() && *d > 0.0) {
+            if max_end_seen > k_dur + 3.0 {
+                blocking.push(format!(
+                    "תזמון הבתים חורג מאורך הקריוקי (עד {:.1} שניות לעומת {:.1} שניות)",
+                    max_end_seen, k_dur
+                ));
+            }
+        }
+        if zero_clamped_verses > 0 || (offset_seconds < -5.0 && zero_start_verses >= 2) {
+            blocking.push(format!(
+                "היסט שלילי גדול ({:.1} שניות) דחס בתים להתחלת השיר (0.0s)",
+                offset_seconds
+            ));
+        }
     }
 
     if fa_health_mismatch {
@@ -348,7 +425,11 @@ pub fn evaluate_timing(
         ));
     }
 
-    let leading_gap_seconds = first_start.map(|s| (s * 10.0).round() / 10.0);
+    let leading_gap_seconds = if broken_large_offset {
+        None
+    } else {
+        first_start.map(|s| (s * 10.0).round() / 10.0)
+    };
     if let (Some(lead), Some(dur)) = (leading_gap_seconds, primary_dur.filter(|d| *d > 0.0)) {
         if lead > LONG_LEADING_GAP_SECONDS && (lead / dur) > LONG_LEADING_GAP_SHARE {
             advisory.push(format!(
@@ -358,9 +439,13 @@ pub fn evaluate_timing(
         }
     }
 
-    let trailing_gap_seconds = match (primary_dur.filter(|d| *d > 0.0), last_end) {
-        (Some(dur), Some(end)) if dur > end => Some(((dur - end) * 10.0).round() / 10.0),
-        _ => None,
+    let trailing_gap_seconds = if broken_large_offset {
+        None
+    } else {
+        match (primary_dur.filter(|d| *d > 0.0), last_end) {
+            (Some(dur), Some(end)) if dur > end => Some(((dur - end) * 10.0).round() / 10.0),
+            _ => None,
+        }
     };
     if let Some(trail) = trailing_gap_seconds {
         if trail > LONG_TRAILING_GAP_SECONDS {
@@ -379,6 +464,9 @@ pub fn evaluate_timing(
         advisory_issues: advisory,
         sync_agreement,
         offset_seconds,
+        manual_offset_override,
+        raw_sync_offset_seconds,
+        verse_ranges_projected: !sync_broken,
         timing_source,
         fa_accepted,
         fa_level,
@@ -746,5 +834,57 @@ mod tests {
             },
         ];
         assert!(apply_lyrics_edits(&verses, &bad).is_err());
+    }
+
+    #[test]
+    fn suppresses_broken_large_offset_projection_and_detects_bounds_errors() {
+        let verses = vec!["v1".into(), "v2".into()];
+        // Case 1: legacy/cached broken sync (+59s with 12% agreement) must not report projected 66s-245s ranges
+        let mut broken = clean_timing_map();
+        broken.insert("offset_seconds".into(), json!(59.0));
+        broken.insert(
+            "timings".into(),
+            json!([
+                {"start_time": 66.0, "end_time": 120.0},
+                {"start_time": 180.0, "end_time": 245.0}
+            ]),
+        );
+        broken.insert("transcript".into(), json!({"sync_agreement": 0.12}));
+        let d_broken = evaluate_timing(&verses, &broken, Some(194.7), Some(196.0), true);
+        assert!(!d_broken.verse_ranges_projected);
+        assert!(d_broken.has_blocking_issues());
+        assert!(d_broken
+            .verse_ranges
+            .iter()
+            .all(|v| v.start.is_none() && v.end.is_none()));
+        assert!(d_broken.leading_gap_seconds.is_none());
+
+        // Case 2: manual_offset_override with in-bounds timings clears low-sync blocker and adds advisory
+        let mut manual_ok = clean_timing_map();
+        manual_ok.insert("offset_seconds".into(), json!(1.5));
+        manual_ok.insert("manual_offset_override".into(), json!(true));
+        manual_ok.insert(
+            "transcript".into(),
+            json!({"sync_agreement": 0.18, "manual_offset_override": true}),
+        );
+        let d_manual = evaluate_timing(&verses, &manual_ok, Some(55.0), Some(56.5), true);
+        assert!(!d_manual.has_blocking_issues());
+        assert!(d_manual.manual_offset_override);
+        assert!(d_manual.verse_ranges_projected);
+        assert!(!d_manual.advisory_issues.is_empty());
+
+        // Case 3: manual offset that pushes verses past karaoke_duration or clamps verses to 0.0s is still blocked
+        let mut manual_bad = manual_ok.clone();
+        manual_bad.insert(
+            "timings".into(),
+            json!([
+                {"start_time": 0.0, "end_time": 0.0},
+                {"start_time": 20.0, "end_time": 90.0}
+            ]),
+        );
+        manual_bad.insert("offset_seconds".into(), json!(-30.0));
+        let d_bad = evaluate_timing(&verses, &manual_bad, Some(60.0), Some(60.0), true);
+        assert!(d_bad.has_blocking_issues());
+        assert!(d_bad.blocking_issues.len() >= 2);
     }
 }

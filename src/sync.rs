@@ -15,7 +15,15 @@ pub const RATE: u32 = 16_000;
 const FFT_SIZE: usize = 512;
 const HOP: usize = 80; // 5 ms
 const COARSE_FACTOR: usize = 10; // 50 ms
-const MAX_SHIFT_SECONDS: f64 = 60.0;
+/// When track lengths match within this margin, tighten the overhang bound and square the overlap weight
+/// so repeated choruses cannot false-lock onto huge +-50-60s shifts that push lyrics past the song's end.
+const SAME_LENGTH_DIFF_SECONDS: f64 = 15.0;
+const SAME_LENGTH_OVERHANG_SECONDS: f64 = 20.0;
+const DIFF_LENGTH_OVERHANG_SECONDS: f64 = 25.0;
+/// Number of distinct coarse peaks refined and scored by local stretch agreement.
+const TOP_COARSE_PEAKS: usize = 5;
+/// Minimum spacing (seconds) between distinct coarse peaks.
+const PEAK_MIN_SEPARATION_SECONDS: f64 = 2.0;
 
 /// Mono at 16 kHz (linear interpolation: plenty for onset curves and for the model's ears).
 pub fn mono_16k(pcm: &Pcm) -> Vec<f32> {
@@ -89,6 +97,25 @@ fn correlation(a: &[f32], b: &[f32], lag: i64, min_overlap: usize) -> Option<f32
     Some(sum / (end - start) as f32)
 }
 
+/// Fraction of the shorter curve covered by the overlap at `lag`.
+fn overlap_ratio(a_len: usize, b_len: usize, lag: i64) -> f32 {
+    let shorter = a_len.min(b_len).max(1) as f32;
+    let start = 0i64.max(-lag);
+    let end = (a_len as i64).min(b_len as i64 - lag);
+    let overlap = (end - start).max(0) as f32;
+    (overlap / shorter).clamp(0.0, 1.0)
+}
+
+/// Penalize correlation when `lag` pushes portions of the shorter track outside the longer track.
+fn penalized_corr(corr: f32, ratio: f32, same_length: bool) -> f32 {
+    let weight = if same_length { ratio * ratio } else { ratio };
+    if corr > 0.0 {
+        corr * weight
+    } else {
+        corr / weight.max(0.1)
+    }
+}
+
 /// Tempo in beats per minute (mono 16 kHz): the strongest repeat period of the onset curve between 60 and 200 BPM,
 /// folded into 70-180 so a half or double reading lands on the usual one.
 pub fn estimate_bpm(x: &[f32]) -> Option<f64> {
@@ -132,40 +159,8 @@ pub struct Sync {
     pub agreement: f64,
 }
 
-/// Find the offset between a karaoke track and a singer version (both mono 16 kHz).
-pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
-    let (k, s) = (onset_curve(karaoke), onset_curve(singer));
-    if k.is_empty() || s.is_empty() {
-        return None;
-    }
-    let coarse = |c: &[f32]| -> Vec<f32> {
-        c.chunks(COARSE_FACTOR)
-            .map(|w| w.iter().sum::<f32>() / w.len() as f32)
-            .collect()
-    };
-    let (kc, sc) = (coarse(&k), coarse(&s));
-    let per_second = RATE as usize / HOP;
-    let steps_per_second = (per_second / COARSE_FACTOR) as f64;
-    let k_secs = k.len() as f64 / per_second as f64;
-    let s_secs = s.len() as f64 / per_second as f64;
-    // Allow larger offsets when one track was cut much shorter than the other (e.g. >60s cut off the start)
-    let max_shift = MAX_SHIFT_SECONDS.max((s_secs - k_secs).abs() + 15.0);
-    let max_lag = (max_shift * steps_per_second) as i64;
-    let min_overlap_secs = 20.0_f64.min((k_secs.min(s_secs) * 0.7).max(4.0));
-    let min_overlap = (min_overlap_secs * steps_per_second) as usize;
-    let best_coarse = (-max_lag..=max_lag)
-        .filter_map(|lag| correlation(&kc, &sc, lag, min_overlap).map(|c| (c, lag)))
-        .max_by(|a, b| a.0.total_cmp(&b.0))?
-        .1;
-    let fine_range = 2 * COARSE_FACTOR as i64;
-    let center = best_coarse * COARSE_FACTOR as i64;
-    let min_overlap = min_overlap * COARSE_FACTOR;
-    let best = (center - fine_range..=center + fine_range)
-        .filter_map(|lag| correlation(&k, &s, lag, min_overlap).map(|c| (c, lag)))
-        .max_by(|a, b| a.0.total_cmp(&b.0))?
-        .1;
-
-    // Check stretch by stretch whether the same shift holds (a karaoke track at another tempo would drift)
+/// Compute local 15 s stretch agreement for a candidate fine `lag`.
+fn stretch_agreement(k: &[f32], s: &[f32], best: i64, per_second: usize) -> f64 {
     let win = (15 * per_second).min(k.len());
     let stride = (10 * per_second).min((win / 2).max(1));
     let (mut agree, mut total) = (0, 0);
@@ -192,14 +187,170 @@ pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
         }
         at += stride;
     }
-    Some(Sync {
-        offset: best as f64 * HOP as f64 / RATE as f64,
-        agreement: if total > 0 {
-            agree as f64 / total as f64
+    if total > 0 {
+        agree as f64 / total as f64
+    } else {
+        0.0
+    }
+}
+
+fn find_offset_in_range(
+    karaoke: &[f32],
+    singer: &[f32],
+    min_offset_secs: f64,
+    max_offset_secs: f64,
+    penalize_overhang: bool,
+) -> Option<Sync> {
+    let (k, s) = (onset_curve(karaoke), onset_curve(singer));
+    if k.is_empty() || s.is_empty() {
+        return None;
+    }
+    let coarse = |c: &[f32]| -> Vec<f32> {
+        c.chunks(COARSE_FACTOR)
+            .map(|w| w.iter().sum::<f32>() / w.len() as f32)
+            .collect()
+    };
+    let (kc, sc) = (coarse(&k), coarse(&s));
+    let per_second = RATE as usize / HOP;
+    let steps_per_second = (per_second / COARSE_FACTOR) as f64;
+    let k_secs = k.len() as f64 / per_second as f64;
+    let s_secs = s.len() as f64 / per_second as f64;
+    let same_length = (s_secs - k_secs).abs() <= SAME_LENGTH_DIFF_SECONDS;
+
+    let min_lag = (min_offset_secs * steps_per_second).floor() as i64;
+    let max_lag = (max_offset_secs * steps_per_second).ceil() as i64;
+    if min_lag > max_lag {
+        return None;
+    }
+
+    let min_overlap_secs = 20.0_f64.min((k_secs.min(s_secs) * 0.7).max(4.0));
+    let min_overlap_coarse = (min_overlap_secs * steps_per_second) as usize;
+
+    let mut scored_coarse: Vec<(f32, i64)> = (min_lag..=max_lag)
+        .filter_map(|lag| {
+            let corr = correlation(&kc, &sc, lag, min_overlap_coarse)?;
+            let score = if penalize_overhang {
+                penalized_corr(corr, overlap_ratio(kc.len(), sc.len(), lag), same_length)
+            } else {
+                corr
+            };
+            Some((score, lag))
+        })
+        .collect();
+    if scored_coarse.is_empty() {
+        return None;
+    }
+    scored_coarse.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let min_sep = (PEAK_MIN_SEPARATION_SECONDS * steps_per_second).round() as i64;
+    let mut peak_lags: Vec<i64> = Vec::with_capacity(TOP_COARSE_PEAKS + 1);
+    for &(_, lag) in &scored_coarse {
+        if peak_lags.iter().all(|&p| (lag - p).abs() >= min_sep) {
+            peak_lags.push(lag);
+            if peak_lags.len() >= TOP_COARSE_PEAKS {
+                break;
+            }
+        }
+    }
+    // When track lengths match closely, always verify a near-zero lag so a weak/noisy true 0 s lock
+    // isn't crowded out of the top-K coarse peaks by repeated-chorus echoes.
+    if same_length && min_lag <= 0 && max_lag >= 0 && peak_lags.iter().all(|&p| p.abs() >= min_sep)
+    {
+        if let Some(&(_, zero_lag)) = scored_coarse.iter().find(|&&(_, lag)| lag.abs() <= min_sep) {
+            peak_lags.push(zero_lag);
+        }
+    }
+
+    let fine_range = 2 * COARSE_FACTOR as i64;
+    let min_overlap_fine = min_overlap_coarse * COARSE_FACTOR;
+    struct RefinedPeak {
+        fine_lag: i64,
+        agreement: f64,
+        score: f32,
+    }
+    let mut refined = Vec::with_capacity(peak_lags.len());
+    for coarse_lag in peak_lags {
+        let center = coarse_lag * COARSE_FACTOR as i64;
+        let Some((fine_corr, best_fine)) = (center - fine_range..=center + fine_range)
+            .filter_map(|lag| correlation(&k, &s, lag, min_overlap_fine).map(|c| (c, lag)))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+        else {
+            continue;
+        };
+        let agreement = stretch_agreement(&k, &s, best_fine, per_second);
+        let score = if penalize_overhang {
+            penalized_corr(
+                fine_corr,
+                overlap_ratio(k.len(), s.len(), best_fine),
+                same_length,
+            )
         } else {
-            0.0
-        },
+            fine_corr
+        };
+        refined.push(RefinedPeak {
+            fine_lag: best_fine,
+            agreement,
+            score,
+        });
+    }
+
+    let max_agree = refined.iter().map(|r| r.agreement).fold(0.0f64, f64::max);
+    let winner = if max_agree >= 0.35 {
+        // Prefer candidates that actually lock across the song; break near-ties by penalized correlation.
+        let floor = (max_agree - 0.05).max(0.35);
+        refined
+            .into_iter()
+            .filter(|r| r.agreement >= floor)
+            .max_by(|a, b| a.score.total_cmp(&b.score))?
+    } else {
+        refined.into_iter().max_by(|a, b| {
+            let sa = a.score + a.agreement as f32 * 0.25;
+            let sb = b.score + b.agreement as f32 * 0.25;
+            sa.total_cmp(&sb)
+        })?
+    };
+
+    Some(Sync {
+        offset: winner.fine_lag as f64 * HOP as f64 / RATE as f64,
+        agreement: winner.agreement,
     })
+}
+
+/// Find the offset between a karaoke track and a singer version (both mono 16 kHz).
+pub fn find_offset(karaoke: &[f32], singer: &[f32]) -> Option<Sync> {
+    let per_second = RATE as f64;
+    let k_secs = karaoke.len() as f64 / per_second;
+    let s_secs = singer.len() as f64 / per_second;
+    let shorter = k_secs.min(s_secs);
+    let base_overhang = if (s_secs - k_secs).abs() <= SAME_LENGTH_DIFF_SECONDS {
+        SAME_LENGTH_OVERHANG_SECONDS
+    } else {
+        DIFF_LENGTH_OVERHANG_SECONDS
+    };
+    let overhang = base_overhang.min((shorter * 0.45).max(4.0));
+    let min_offset = (s_secs - k_secs).min(0.0) - overhang;
+    let max_offset = (s_secs - k_secs).max(0.0) + overhang;
+    find_offset_in_range(karaoke, singer, min_offset, max_offset, true)
+}
+
+/// Hint-guided offset search within `hint_offset_secs +- radius_secs` (where `singer = karaoke + offset`).
+pub fn find_offset_near(
+    karaoke: &[f32],
+    singer: &[f32],
+    hint_offset_secs: f64,
+    radius_secs: f64,
+) -> Option<Sync> {
+    if !hint_offset_secs.is_finite() || !radius_secs.is_finite() || radius_secs <= 0.0 {
+        return None;
+    }
+    let radius = radius_secs.clamp(0.5, 30.0);
+    find_offset_in_range(
+        karaoke,
+        singer,
+        hint_offset_secs - radius,
+        hint_offset_secs + radius,
+        false,
+    )
 }
 
 /// A piece of a 16 kHz mono recording as a 16-bit WAV file (what is sent to Gemini).
@@ -308,5 +459,43 @@ mod tests {
         let w = wav_clip(&vec![0.5; 16_000], 0.0, 0.5);
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(w.len(), 44 + 8000 * 2);
+    }
+
+    #[test]
+    fn rejects_large_false_offset_when_durations_match() {
+        // Two ~130 s tracks of nearly identical length where a pattern repeats 55 s later:
+        // find_offset must stay within the tightened same-length bound rather than locking on +-55 s.
+        let mut base = Vec::new();
+        let mut t = 0.5;
+        let mut n = 42u32;
+        while t < 45.0 {
+            base.push(t);
+            n = n.wrapping_mul(1103515245).wrapping_add(12345);
+            t += 0.25 + (n >> 16) as f64 % 500.0 / 1000.0;
+        }
+        let mut times = base.clone();
+        times.extend(base.iter().map(|x| x + 55.0));
+        let karaoke = clicks(&times, 128.0);
+        let singer = clicks(&times.iter().map(|x| x + 0.4).collect::<Vec<_>>(), 129.0);
+        let sync = find_offset(&karaoke, &singer).unwrap();
+        assert!((sync.offset - 0.4).abs() < 0.02, "{:?}", sync);
+        assert!(sync.agreement > 0.8, "{:?}", sync);
+    }
+
+    #[test]
+    fn find_offset_near_locks_around_hint() {
+        let mut times = Vec::new();
+        let mut t = 0.3;
+        let mut n = 13u32;
+        while t < 40.0 {
+            times.push(t);
+            n = n.wrapping_mul(1103515245).wrapping_add(12345);
+            t += 0.2 + (n >> 16) as f64 % 600.0 / 1000.0;
+        }
+        let karaoke = clicks(&times, 42.0);
+        let singer = clicks(&times.iter().map(|t| t + 3.2).collect::<Vec<_>>(), 46.0);
+        let sync = find_offset_near(&karaoke, &singer, 3.0, 4.0).unwrap();
+        assert!((sync.offset - 3.2).abs() < 0.02, "{:?}", sync);
+        assert!(sync.agreement > 0.8, "{:?}", sync);
     }
 }

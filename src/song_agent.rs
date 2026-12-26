@@ -28,6 +28,7 @@ use serde_json::{json, Map, Value};
 
 use crate::agent_diagnostics::{
     apply_lyrics_edits, evaluate_timing, expand_minified_verses, LyricsEditOp, TimingDiagnostics,
+    BROKEN_SYNC_AGREEMENT, MIN_SYNC_AGREEMENT,
 };
 use crate::agent_sessions::{
     self, compute_state_delta, AgentSession, AgentStepEntry, CostBreakdown, PinningConfig,
@@ -40,7 +41,7 @@ use crate::telemetry::{
     self, AgentImprovementSuggestionReport, AgentPrepRunReport, AgentToolCallReport,
 };
 use crate::{
-    audio, auto_timing, gemini_background, gemini_lyrics, jobs, storage, vocal_queue, youtube,
+    audio, auto_timing, gemini_background, gemini_lyrics, jobs, storage, sync, vocal_queue, youtube,
 };
 
 // ---------------------------------------------------------------- safety caps
@@ -56,6 +57,8 @@ pub const MAX_SUGGESTIONS_PER_RUN: u32 = 3;
 
 const CANDIDATE_POOL_LIMIT: usize = 10;
 const MIN_TRIM_KEPT_SECONDS: f64 = 5.0;
+/// Stage 1 duration-mismatch pre-check threshold for pinned karaoke songs (seconds).
+const STAGE1_PINNED_DURATION_MISMATCH_SECONDS: f64 = 30.0;
 
 // ---------------------------------------------------------------- public request / active job types
 
@@ -379,6 +382,31 @@ pub fn tool_declarations() -> Value {
                 }
             },
             {
+                "name": "recompute_sync",
+                "description": "Re-run local onset sync (zero API cost) constrained to a window around your estimated offset `hint_offset_seconds = karaoke_time - singer_time`. Use in two_versions mode when automatic sync false-locked or had low agreement, even though listening confirms the karaoke matches the singer's arrangement and tempo. If agreement >= 50%, automatically re-projects existing timings at $0.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "hint_offset_seconds": {"type": "number", "description": "Estimated karaoke_time - singer_time in seconds (e.g., +2.5 if karaoke starts 2.5s later than singer, 0.0 if aligned)"},
+                        "search_radius_seconds": {"type": "number", "description": "Optional search radius around hint in seconds (default 5.0, clamped 1.0–20.0)"},
+                        "reason_he": {"type": "string", "description": "Short Hebrew explanation"}
+                    },
+                    "required": ["hint_offset_seconds", "reason_he"]
+                }
+            },
+            {
+                "name": "set_audio_offset",
+                "description": "Manually set the karaoke-minus-singer offset (`offset_seconds = karaoke_time - singer_time`, so `karaoke_time = singer_time + offset_seconds`) and re-project cached timings at $0. Use ONLY for synth/MIDI playbacks where `recompute_sync` cannot lock acoustically despite listening confirming identical tempo and arrangement from start to finish. Rejected if offset pushes lyrics outside [0, karaoke_duration].",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "offset_seconds": {"type": "number", "description": "Exact karaoke_time - singer_time in seconds"},
+                        "reason_he": {"type": "string", "description": "Short Hebrew explanation confirming matching tempo and arrangement"}
+                    },
+                    "required": ["offset_seconds", "reason_he"]
+                }
+            },
+            {
                 "name": "suggest_improvement",
                 "description": "Submit a non-terminal telemetry suggestion whenever you notice a missing tool, diagnostic signal, or prompt directive that would allow you to handle this class of song/issue better. After calling this, continue fixing or finish/escalate as normal.",
                 "parameters": {
@@ -442,6 +470,7 @@ Mandatory 5-Point Audio QA Checklist (verify on Turn 1 and after any audio swap)
 Operating Rules:
 - NEVER invent word timestamps yourself. Always use `retime` (which automatically reuses the cached Scribe transcript at $0 when only lyrics changed!) or `choose_timing_source` (for zero-cost FA vs Scribe switching or per-verse Scribe overrides when FA misfitted 1–2 verses while Scribe got them right).
 - Respect pinning constraints strictly: if karaoke is pinned, NEVER swap karaoke or switch to vocal removal (swap singer instead, or escalate if no matching singer exists). If singer is pinned, NEVER swap singer.
+- When `sync_agreement` is low in `two_versions` mode (`verse_ranges_projected_to_karaoke: false` means verse ranges are still on the unshifted singer timeline): listen to BOTH tracks first. If they have the same tempo and arrangement (e.g. a synth/MIDI karaoke), call `recompute_sync(hint_offset_seconds)` first to try locking acoustically near the true offset; if onset sync still cannot lock on a synth/MIDI playback whose tempo and structure match throughout, use `set_audio_offset(offset_seconds)` (`karaoke_time - singer_time`) and verify the updated karaoke verse ranges against what you hear. NEVER use `set_audio_offset` if tempo drifts or arrangement differs — swap video, switch to vocal removal (if unpinned), or escalate instead.
 - After any `edit_lyrics`, `search_lyrics_again`, `switch_video`, `trim_audio`, or `switch_to_vocal_removal`, you MUST call `retime` and verify the new diagnostics before calling `finish`.
 - If a clean studio song passes both Layer 1 diagnostics AND your 5-point audio QA with no issues, call `finish` right away on Turn 1!
 - If you encounter a limitation where a new tool, extra diagnostic signal, or better directive would help you solve this kind of problem better in the future, call `suggest_improvement` (it is non-terminal — keep working afterwards).
@@ -489,6 +518,7 @@ struct WorkingRun {
     diagnostics: Option<TimingDiagnostics>,
     dirty_since_retime: bool,
     last_timed_fingerprint: Option<(String, Option<String>, String)>,
+    offset_override: Option<auto_timing::OffsetOverride>,
     // History & pools
     conversation: Vec<Value>,
     tried_singer_ids: HashSet<String>,
@@ -511,6 +541,7 @@ struct WorkingRun {
     audio_trims: u32,
     timing_calls: u32,
     timing_source_overrides: u32,
+    offset_overrides: u32,
     switched_to_vocal_removal: bool,
     suggestions_submitted: u32,
     tools_called_so_far: Vec<String>,
@@ -566,6 +597,7 @@ pub struct PrepareCheckpoint {
     diagnostics: Option<TimingDiagnostics>,
     dirty_since_retime: bool,
     last_timed_fingerprint: Option<(String, Option<String>, String)>,
+    offset_override: Option<auto_timing::OffsetOverride>,
     conversation: Vec<Value>,
     tried_singer_ids: HashSet<String>,
     tried_karaoke_ids: HashSet<String>,
@@ -585,6 +617,7 @@ pub struct PrepareCheckpoint {
     audio_trims: u32,
     timing_calls: u32,
     timing_source_overrides: u32,
+    offset_overrides: u32,
     switched_to_vocal_removal: bool,
     suggestions_submitted: u32,
     tools_called_so_far: Vec<String>,
@@ -657,6 +690,7 @@ impl WorkingRun {
             diagnostics: self.diagnostics,
             dirty_since_retime: self.dirty_since_retime,
             last_timed_fingerprint: self.last_timed_fingerprint,
+            offset_override: self.offset_override,
             conversation: self.conversation,
             tried_singer_ids: self.tried_singer_ids,
             tried_karaoke_ids: self.tried_karaoke_ids,
@@ -676,6 +710,7 @@ impl WorkingRun {
             audio_trims: self.audio_trims,
             timing_calls: self.timing_calls,
             timing_source_overrides: self.timing_source_overrides,
+            offset_overrides: self.offset_overrides,
             switched_to_vocal_removal: self.switched_to_vocal_removal,
             suggestions_submitted: self.suggestions_submitted,
             tools_called_so_far: self.tools_called_so_far,
@@ -738,6 +773,7 @@ impl WorkingRun {
             diagnostics: cp.diagnostics,
             dirty_since_retime: cp.dirty_since_retime,
             last_timed_fingerprint: cp.last_timed_fingerprint,
+            offset_override: cp.offset_override,
             conversation: cp.conversation,
             tried_singer_ids: cp.tried_singer_ids,
             tried_karaoke_ids: cp.tried_karaoke_ids,
@@ -757,6 +793,7 @@ impl WorkingRun {
             audio_trims: cp.audio_trims,
             timing_calls: cp.timing_calls,
             timing_source_overrides: cp.timing_source_overrides,
+            offset_overrides: cp.offset_overrides,
             switched_to_vocal_removal: cp.switched_to_vocal_removal,
             suggestions_submitted: cp.suggestions_submitted,
             tools_called_so_far: cp.tools_called_so_far,
@@ -964,13 +1001,14 @@ impl WorkingRun {
             _ => self.verses.clone(),
         };
 
-        let (res, report) = auto_timing::time_song_with_telemetry(
+        let (res, report) = auto_timing::time_song_with_telemetry_and_override(
             &singer_path,
             karaoke_path.as_deref(),
             &verses_to_send,
             window,
             cached.as_ref(),
             meta,
+            self.offset_override,
         )
         .await;
 
@@ -1074,6 +1112,32 @@ impl WorkingRun {
                 pool.push(c);
             }
         }
+    }
+
+    /// Prepend newly searched candidates to the front of `pool` (deduplicating against existing
+    /// entries while keeping the new query's relevance order) so subsequent prompts prioritize them.
+    /// Returns the number of brand-new candidates that were not already in `pool`.
+    fn prepend_candidates(&mut self, target: &str, new_candidates: &[Candidate]) -> usize {
+        let pool = if target == "karaoke" {
+            &mut self.karaoke_candidates
+        } else {
+            &mut self.singer_candidates
+        };
+        let mut seen = HashSet::new();
+        let mut front = Vec::with_capacity(new_candidates.len());
+        let mut added_new = 0usize;
+        for c in new_candidates {
+            if seen.insert(c.video_id.clone()) {
+                if !pool.iter().any(|existing| existing.video_id == c.video_id) {
+                    added_new += 1;
+                }
+                front.push(c.clone());
+            }
+        }
+        pool.retain(|existing| !seen.contains(&existing.video_id));
+        front.append(pool);
+        *pool = front;
+        added_new
     }
 
     fn candidate_list_for_prompt(&self, target: &str) -> Vec<Value> {
@@ -1380,6 +1444,7 @@ pub async fn run_prepare_song_with_checkpoint(
                 diagnostics: None,
                 dirty_since_retime: false,
                 last_timed_fingerprint: None,
+                offset_override: None,
                 conversation: Vec::new(),
                 tried_singer_ids: HashSet::new(),
                 tried_karaoke_ids: HashSet::new(),
@@ -1399,6 +1464,7 @@ pub async fn run_prepare_song_with_checkpoint(
                 audio_trims: 0,
                 timing_calls: 0,
                 timing_source_overrides: 0,
+                offset_overrides: 0,
                 switched_to_vocal_removal: false,
                 suggestions_submitted: 0,
                 tools_called_so_far: Vec::new(),
@@ -1880,6 +1946,92 @@ pub async fn run_prepare_song_with_checkpoint(
         });
     }
 
+    // Cheap Stage 1 duration/sync pre-check for pinned karaoke songs:
+    // If |singer_dur - karaoke_dur| > 30s, no untried singer candidate matches the pinned karaoke's
+    // length within 30s (or singer is also pinned), AND cheap local onset sync fails (< 35%),
+    // escalate immediately at $0 ElevenLabs / $0 Gemini cost instead of burning $0.30+ in the loop.
+    if !already_in_agent_loop
+        && run.is_two_versions()
+        && run.pinning.karaoke_pinned
+        && run.singer_bytes.is_some()
+        && run.karaoke_bytes.is_some()
+    {
+        if let (Some(s_dur), Some(k_dur)) = (run.singer_duration(), run.karaoke_duration()) {
+            let dur_diff = (s_dur - k_dur).abs();
+            if dur_diff > STAGE1_PINNED_DURATION_MISMATCH_SECONDS {
+                let has_duration_matching_singer = !run.pinning.singer_pinned
+                    && run.singer_candidates.iter().any(|c| {
+                        !run.tried_singer_ids.contains(&c.video_id)
+                            && Some(c.video_id.as_str()) != run.singer_video_id.as_deref()
+                            && c.duration.is_some_and(|d| {
+                                (d as f64 - k_dur).abs() <= STAGE1_PINNED_DURATION_MISMATCH_SECONDS
+                            })
+                    });
+                if !has_duration_matching_singer {
+                    if let (Ok(singer_path), Ok(karaoke_path)) =
+                        (run.write_singer_file(), run.write_karaoke_file())
+                    {
+                        let sync_check = tokio::task::spawn_blocking(move || {
+                            let k = sync::mono_16k(&audio::decode(&karaoke_path).ok()?);
+                            let s = sync::mono_16k(&audio::decode(&singer_path).ok()?);
+                            Some(sync::find_offset(&k, &s))
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        if let Some(sync_opt) = sync_check {
+                            let agree = sync_opt.map(|s| s.agreement).unwrap_or(0.0);
+                            if agree < BROKEN_SYNC_AGREEMENT {
+                                run.initial_sync_agreement = sync_opt.map(|s| s.agreement);
+                                let summary_he = format!(
+                                    "פער אורך חריג בין הקריוקי הנעול ({:.0} שנ') לגרסת הזמר ({:.0} שנ') והתאמת שמע נמוכה ({:.0}%) — לא ניתן לסנכרן אוטומטית.",
+                                    k_dur,
+                                    s_dur,
+                                    agree * 100.0
+                                );
+                                run.log_step(0, "stage1_precheck", summary_he.clone(), "info");
+                                run.latency_ms_fast_path += fast_start.elapsed().as_millis() as u64;
+                                let mut issues_he = vec![summary_he.clone()];
+                                issues_he.extend(stage1_issues.clone());
+                                let suggested_actions = if run.pinning.singer_pinned {
+                                    vec![
+                                        "החלף את קובץ הקריוקי או את קובץ הזמר לגרסאות באותו עיבוד ואורך והרץ שוב."
+                                            .into(),
+                                    ]
+                                } else {
+                                    vec![
+                                        "הדבק קישור YouTube או העלה הקלטת זמר התואמת לאורך ולעיבוד של הקריוקי הנעול."
+                                            .into(),
+                                        "או בטל את נעילת הקריוקי כדי לתת לסוכן לבחור קריוקי חלופי או להסיר שירה."
+                                            .into(),
+                                    ]
+                                };
+                                return finalize_escalated(
+                                    &mut run,
+                                    summary_he,
+                                    issues_he,
+                                    suggested_actions,
+                                    Some("stage1_duration_mismatch".into()),
+                                    started_total,
+                                )
+                                .map_err(|message| {
+                                    let cost_usd = run.cost.total();
+                                    PrepareError {
+                                        message,
+                                        cost_usd,
+                                        checkpoint: Some(Box::new(
+                                            run.into_checkpoint(stage1_issues),
+                                        )),
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Initial automatic timing if we have singer audio and lyrics (skip if already in agent loop or checkpoint timing is fresh)
     let timing_already_fresh = run.last_timing.is_some()
         && run.last_timed_fingerprint.is_some()
@@ -2189,6 +2341,7 @@ pub async fn run_retry_song(
         diagnostics: None,
         dirty_since_retime: false,
         last_timed_fingerprint: None,
+        offset_override: None,
         conversation: prev_session
             .as_ref()
             .map(|s| s.conversation.clone())
@@ -2229,6 +2382,7 @@ pub async fn run_retry_song(
         audio_trims: 0,
         timing_calls: 0,
         timing_source_overrides: 0,
+        offset_overrides: 0,
         switched_to_vocal_removal: false,
         suggestions_submitted: 0,
         tools_called_so_far: Vec::new(),
@@ -2527,7 +2681,7 @@ async fn run_gemini_agent_loop(
             "contents": run.conversation,
             "tools": tools,
             "generationConfig": {
-                "thinkingConfig": gemini::thinking_config(),
+                "thinkingConfig": gemini::thinking_config_with_default("medium"),
             }
         });
 
@@ -2883,21 +3037,54 @@ async fn execute_tool_call(
             match karaoke_search::search_custom(query, 8).await {
                 Ok(cands) => {
                     run.youtube_searches += 1;
-                    run.add_candidates(target, cands);
-                    let available = run.candidate_list_for_prompt(target);
+                    let new_count = run.prepend_candidates(target, &cands);
+                    let (tried, current_id) = if target == "karaoke" {
+                        (&run.tried_karaoke_ids, run.karaoke_video_id.as_deref())
+                    } else {
+                        (&run.tried_singer_ids, run.singer_video_id.as_deref())
+                    };
+                    let query_candidates: Vec<Value> = cands
+                        .iter()
+                        .filter(|c| {
+                            !tried.contains(&c.video_id) && Some(c.video_id.as_str()) != current_id
+                        })
+                        .take(8)
+                        .map(Candidate::to_json)
+                        .collect();
                     run.log_step(
                         turn,
                         "search_youtube",
                         format!(
-                            "חיפוש ביוטיוב ({}): נמצאו {} מועמדים",
+                            "חיפוש ביוטיוב ({}): נמצאו {} מועמדים ({} חדשים)",
                             query,
-                            available.len()
+                            query_candidates.len(),
+                            new_count
                         ),
                         "ok",
                     );
+                    let mut payload = json!({
+                        "ok": true,
+                        "target": target,
+                        "query": query,
+                        "new_count": new_count,
+                        "candidates": query_candidates,
+                    });
+                    if query_candidates.is_empty() {
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.insert(
+                                "note".into(),
+                                json!("No untried videos found for this query (all results were already tried or currently active). Try a different query or escalate."),
+                            );
+                        }
+                    }
                     ToolExecResult::ok(
-                        json!({"ok": true, "target": target, "candidates": available}),
-                        format!("target={} count={}", target, available.len()),
+                        payload,
+                        format!(
+                            "target={} count={} new={}",
+                            target,
+                            query_candidates.len(),
+                            new_count
+                        ),
                     )
                 }
                 Err(e) => ToolExecResult::rejected("youtube_search_failed", e.0),
@@ -3046,6 +3233,7 @@ async fn execute_tool_call(
                         }
                         run.video_swaps_singer += 1;
                     }
+                    run.offset_override = None;
                     run.dirty_since_retime = true;
 
                     let display_title = if yt_title.trim().is_empty() {
@@ -3213,6 +3401,7 @@ async fn execute_tool_call(
                 }
             }
 
+            run.offset_override = None;
             run.dirty_since_retime = true;
             run.audio_trims += 1;
             let range_str = match to_sec {
@@ -3276,6 +3465,7 @@ async fn execute_tool_call(
             run.karaoke_url = None;
             run.karaoke_video_id = None;
             run.switched_to_vocal_removal = true;
+            run.offset_override = None;
             run.dirty_since_retime = true;
             run.log_step(
                 turn,
@@ -3464,6 +3654,234 @@ async fn execute_tool_call(
             )
         }
 
+        "recompute_sync" => {
+            if !run.is_two_versions() || run.singer_bytes.is_none() || run.karaoke_bytes.is_none() {
+                return ToolExecResult::rejected(
+                    "not_two_versions",
+                    "recompute_sync requires two_versions mode with both singer and karaoke audio loaded.",
+                );
+            }
+            let Some(hint) = args
+                .get("hint_offset_seconds")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            else {
+                return ToolExecResult::rejected(
+                    "invalid_args",
+                    "hint_offset_seconds must be a finite number (karaoke_time - singer_time).",
+                );
+            };
+            let radius = args
+                .get("search_radius_seconds")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(5.0)
+                .clamp(1.0, 20.0);
+            let reason_he = args
+                .get("reason_he")
+                .and_then(Value::as_str)
+                .unwrap_or("סנכרון ממוקד לפי רמז")
+                .to_string();
+
+            let (singer_path, karaoke_path) =
+                match (run.write_singer_file(), run.write_karaoke_file()) {
+                    (Ok(s), Ok(k)) => (s, k),
+                    (Err(e), _) | (_, Err(e)) => {
+                        return ToolExecResult::rejected("io_error", e);
+                    }
+                };
+            run.push_job_progress(Some(&format!(
+                "מחשב מחדש סנכרון סביב {:+.1} שניות...",
+                hint
+            )));
+            let sync_res =
+                tokio::task::spawn_blocking(move || -> Result<Option<sync::Sync>, String> {
+                    let k = sync::mono_16k(
+                        &audio::decode(&karaoke_path)
+                            .map_err(|e| format!("קובץ הקריוקי: {}", e))?,
+                    );
+                    let s = sync::mono_16k(
+                        &audio::decode(&singer_path).map_err(|e| format!("קובץ הזמר: {}", e))?,
+                    );
+                    // sync::find_offset_near uses `singer = karaoke + offset`, opposite sign of `karaoke - singer`.
+                    Ok(sync::find_offset_near(&k, &s, -hint, radius))
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+
+            let found = match sync_res {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    return ToolExecResult::rejected(
+                        "sync_no_overlap",
+                        format!(
+                            "No valid audio overlap found within {:+.1}s ± {:.1}s.",
+                            hint, radius
+                        ),
+                    );
+                }
+                Err(e) => return ToolExecResult::rejected("sync_failed", e),
+            };
+            let found_offset = -found.offset;
+            if found.agreement >= MIN_SYNC_AGREEMENT {
+                run.offset_override = Some(auto_timing::OffsetOverride {
+                    offset_seconds: found_offset,
+                    agreement: Some(found.agreement),
+                    manual: false,
+                });
+                run.offset_overrides += 1;
+                match run.run_timing(None, None).await {
+                    Ok(diag) => {
+                        run.log_step(
+                            turn,
+                            "recompute_sync",
+                            format!(
+                                "סנכרון ממוקד ננעל על {:+.2}s (התאמה {:.0}%): {}",
+                                found_offset,
+                                found.agreement * 100.0,
+                                reason_he
+                            ),
+                            "ok",
+                        );
+                        ToolExecResult::ok(
+                            json!({
+                                "ok": true,
+                                "locked": true,
+                                "offset_seconds": found_offset,
+                                "sync_agreement": found.agreement,
+                                "diagnostics": diag.to_prompt_json(),
+                            }),
+                            format!(
+                                "locked offset={:+.2}s agree={:.0}%",
+                                found_offset,
+                                found.agreement * 100.0
+                            ),
+                        )
+                    }
+                    Err(e) => ToolExecResult::rejected("retime_failed", e),
+                }
+            } else {
+                run.log_step(
+                    turn,
+                    "recompute_sync",
+                    format!(
+                        "סנכרון ממוקד סביב {:+.1}s לא ננעל (התאמה {:.0}%, הצעה {:+.2}s)",
+                        hint,
+                        found.agreement * 100.0,
+                        found_offset
+                    ),
+                    "info",
+                );
+                ToolExecResult::ok(
+                    json!({
+                        "ok": true,
+                        "locked": false,
+                        "best_offset_seconds": found_offset,
+                        "sync_agreement": found.agreement,
+                        "note": "Onset sync agreement near your hint is still below 50% (common on synth/MIDI playbacks). If listening confirms identical tempo and arrangement throughout the entire song, call `set_audio_offset(offset_seconds)` with the exact karaoke_time - singer_time. Otherwise swap video, switch to vocal removal (if unpinned), or escalate."
+                    }),
+                    format!(
+                        "unlocked best={:+.2}s agree={:.0}%",
+                        found_offset,
+                        found.agreement * 100.0
+                    ),
+                )
+            }
+        }
+
+        "set_audio_offset" => {
+            if !run.is_two_versions() || run.singer_bytes.is_none() || run.karaoke_bytes.is_none() {
+                return ToolExecResult::rejected(
+                    "not_two_versions",
+                    "set_audio_offset requires two_versions mode with both singer and karaoke audio loaded.",
+                );
+            }
+            let Some(offset_seconds) = args
+                .get("offset_seconds")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            else {
+                return ToolExecResult::rejected(
+                    "invalid_args",
+                    "offset_seconds must be a finite number (karaoke_time - singer_time).",
+                );
+            };
+            let reason_he = args
+                .get("reason_he")
+                .and_then(Value::as_str)
+                .unwrap_or("קביעת היסט שמע ידנית")
+                .to_string();
+
+            // Guardrail: reject offsets that throw away most of the shorter track outside [0, karaoke_duration]
+            if let (Some(k_dur), Some(s_dur)) = (run.karaoke_duration(), run.singer_duration()) {
+                let shorter = k_dur.min(s_dur);
+                let overlap =
+                    (k_dur.min(s_dur + offset_seconds) - 0.0_f64.max(offset_seconds)).max(0.0);
+                let min_required = if shorter >= 30.0 {
+                    (shorter * 0.5).max(20.0)
+                } else {
+                    shorter * 0.5
+                };
+                if overlap < min_required {
+                    return ToolExecResult::rejected(
+                        "offset_out_of_bounds",
+                        format!(
+                            "offset_seconds={:+.2}s leaves only {:.1}s overlap between karaoke ({:.1}s) and singer ({:.1}s). Provide an offset that keeps the lyrics inside [0, {:.1}s].",
+                            offset_seconds, overlap, k_dur, s_dur, k_dur
+                        ),
+                    );
+                }
+            }
+
+            let prev_override = run.offset_override;
+            let current_agree = run.diagnostics.as_ref().and_then(|d| d.sync_agreement);
+            run.offset_override = Some(auto_timing::OffsetOverride {
+                offset_seconds,
+                agreement: current_agree,
+                manual: true,
+            });
+            run.push_job_progress(Some(&format!(
+                "מחיל היסט שמע {:+.2} שניות ומתזמן מחדש...",
+                offset_seconds
+            )));
+            match run.run_timing(None, None).await {
+                Ok(diag) => {
+                    run.offset_overrides += 1;
+                    run.log_step(
+                        turn,
+                        "set_audio_offset",
+                        format!(
+                            "הוגדר היסט שמע ידני ({:+.2}s): {}",
+                            offset_seconds, reason_he
+                        ),
+                        if diag.has_blocking_issues() {
+                            "info"
+                        } else {
+                            "ok"
+                        },
+                    );
+                    ToolExecResult::ok(
+                        json!({
+                            "ok": true,
+                            "offset_seconds": offset_seconds,
+                            "diagnostics": diag.to_prompt_json(),
+                            "note": "Applied manual audio offset and re-projected timings at $0. Verify the updated verse_ranges against the karaoke audio before calling finish."
+                        }),
+                        format!(
+                            "offset={:+.2}s blocking={}",
+                            offset_seconds,
+                            diag.blocking_issues.len()
+                        ),
+                    )
+                }
+                Err(e) => {
+                    run.offset_override = prev_override;
+                    ToolExecResult::rejected("retime_failed", e)
+                }
+            }
+        }
+
         "suggest_improvement" => {
             if run.suggestions_submitted >= MAX_SUGGESTIONS_PER_RUN {
                 return ToolExecResult::rejected(
@@ -3593,6 +4011,7 @@ async fn execute_tool_call(
                 || run.video_swaps_karaoke > 0
                 || run.audio_trims > 0
                 || run.timing_source_overrides > 0
+                || run.offset_overrides > 0
                 || run.switched_to_vocal_removal;
             run.log_step(turn, "finish", summary_he.clone(), "ok");
             let mut res = ToolExecResult::ok(json!({"ok": true}), "finished");
@@ -4187,7 +4606,7 @@ mod tests {
         })
     }
 
-    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    use crate::TEST_ENV_LOCK as ENV_LOCK;
 
     fn ensure_test_config() {
         let dir = std::env::temp_dir().join(format!("singalong-agent-test-{}", std::process::id()));
@@ -4734,6 +5153,383 @@ mod tests {
         let saved2 = storage::get_song(&song_id).unwrap();
         let audio2_bytes = std::fs::read(saved2.audio_file().unwrap()).unwrap();
         assert_eq!(audio2_bytes, wav2);
+
+        agent_sessions::remove(&song_id);
+        let _ = storage::delete_song(&song_id);
+    }
+
+    #[test]
+    fn prepend_candidates_surfaces_custom_search_above_stage1_pool() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = WorkingRun {
+            run_id: "r1".into(),
+            parent_run_id: None,
+            batch_id: None,
+            job_id: String::new(),
+            mode: "single".into(),
+            round_number: 1,
+            song_id: None,
+            title: "Test".into(),
+            artist: "Artist".into(),
+            text_color: "#111111".into(),
+            guidance: None,
+            pinning: PinningConfig {
+                karaoke_pinned: false,
+                singer_pinned: false,
+                preferred_audio_mode: "two_versions".into(),
+            },
+            audio_mode: "two_versions".into(),
+            initial_audio_mode: "two_versions".into(),
+            lyrics_provided: true,
+            work_dir: dir,
+            saved_singer_sha256: None,
+            saved_karaoke_sha256: None,
+            singer_original: None,
+            singer_bytes: None,
+            singer_ext: ".mp3".into(),
+            singer_url: None,
+            singer_video_id: Some("s0".into()),
+            karaoke_original: None,
+            karaoke_bytes: None,
+            karaoke_ext: ".mp3".into(),
+            karaoke_url: None,
+            karaoke_video_id: None,
+            initial_lyrics: String::new(),
+            verses: Vec::new(),
+            last_timing: None,
+            built_verses: Vec::new(),
+            diagnostics: None,
+            dirty_since_retime: false,
+            last_timed_fingerprint: None,
+            offset_override: None,
+            conversation: Vec::new(),
+            tried_singer_ids: HashSet::new(),
+            tried_karaoke_ids: HashSet::new(),
+            tried_videos: Vec::new(),
+            singer_candidates: Vec::new(),
+            karaoke_candidates: Vec::new(),
+            action_log: Vec::new(),
+            uploaded_files: Vec::new(),
+            turns_used: 0,
+            tool_calls_total: 0,
+            tool_rejections_total: 0,
+            video_swaps_singer: 0,
+            video_swaps_karaoke: 0,
+            youtube_searches: 0,
+            lyrics_edits: 0,
+            lyrics_researches: 0,
+            audio_trims: 0,
+            timing_calls: 0,
+            timing_source_overrides: 0,
+            offset_overrides: 0,
+            switched_to_vocal_removal: false,
+            suggestions_submitted: 0,
+            tools_called_so_far: Vec::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            thinking_tokens: 0,
+            round_spend_usd: 0.0,
+            cost: CostBreakdown::default(),
+            trace: Vec::new(),
+            l1_initial_clean: false,
+            qa_initial_verdict: None,
+            initial_sync_agreement: None,
+            initial_fa_properly_timed_share: None,
+            latency_ms_fast_path: 0,
+            latency_ms_agent_loop: 0,
+            latency_ms_vocal_queue_wait: 0,
+            latency_ms_finalize: 0,
+        };
+        let stage1: Vec<Candidate> = (0..10)
+            .map(|i| Candidate {
+                video_id: format!("s{}", i),
+                title: format!("Stage1 {}", i),
+                channel: "Ch".into(),
+                duration: Some(180),
+                views: Some(1000),
+            })
+            .collect();
+        run.add_candidates("singer", stage1);
+
+        let custom = vec![
+            Candidate {
+                video_id: "newA".into(),
+                title: "Custom A".into(),
+                channel: "Ch".into(),
+                duration: Some(180),
+                views: Some(500),
+            },
+            Candidate {
+                video_id: "newB".into(),
+                title: "Custom B".into(),
+                channel: "Ch".into(),
+                duration: Some(182),
+                views: Some(400),
+            },
+        ];
+        let added = run.prepend_candidates("singer", &custom);
+        assert_eq!(added, 2);
+        let prompt_list = run.candidate_list_for_prompt("singer");
+        let ids: Vec<&str> = prompt_list
+            .iter()
+            .filter_map(|v| v["video_id"].as_str())
+            .collect();
+        assert_eq!(ids[0], "newA");
+        assert_eq!(ids[1], "newB");
+        assert_eq!(ids.len(), 8);
+    }
+
+    #[tokio::test]
+    async fn stage1_precheck_escalates_hopeless_pinned_duration_mismatch_at_zero_api_cost() {
+        let _env_guard = ENV_LOCK.lock().await;
+        ensure_test_config();
+        std::env::set_var("GOOGLE_AI_API_KEY", "test-gemini-key");
+        std::env::set_var("ELEVENLABS_API_KEY", "test-el-key");
+
+        let api_calls = Arc::new(AtomicUsize::new(0));
+        let hits = api_calls.clone();
+        let app = Router::new().fallback(move || {
+            let hits = hits.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::INTERNAL_SERVER_ERROR, "must not be called")
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", &base);
+        std::env::set_var("ELEVENLABS_API_BASE_URL", &base);
+
+        // Two unrelated pinned recordings whose durations differ by 40s (> 30s) with 0% sync agreement:
+        // karaoke = 10s sine-clicks, singer = 50s different click pattern
+        let karaoke_wav = make_test_wav(10.0);
+        let mut singer_samples = vec![0.0f32; (50.0 * sync::RATE as f64) as usize];
+        for i in 0..45 {
+            let at = ((0.5 + i as f64 * 1.07) * sync::RATE as f64) as usize;
+            for k in 0..300 {
+                if at + k < singer_samples.len() {
+                    singer_samples[at + k] = (k as f32 * 0.41).sin() * (1.0 - k as f32 / 300.0);
+                }
+            }
+        }
+        let singer_wav = sync::wav_clip(&singer_samples, 0.0, 50.0);
+
+        let hooks = AgentHooks {
+            download_audio: Arc::new(|_| Box::pin(async { Err("unused".into()) })),
+            remove_vocals: Arc::new(|_, _, _| Box::pin(async { Err("unused".into()) })),
+        };
+        let res = run_prepare_song(
+            "",
+            PrepareSongRequest {
+                title: format!("Hopeless Pinned {}", telemetry::new_attempt_id()),
+                artist: "Test Artist".into(),
+                audio_mode: "two_versions".into(),
+                karaoke_file: Some((karaoke_wav, ".wav".into())),
+                karaoke_url: None,
+                singer_file: Some((singer_wav, ".wav".into())),
+                singer_url: None,
+                lyrics: Some("Hello world".into()),
+                guidance: None,
+                batch_id: None,
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res["review_status"], json!("needs_attention"));
+        assert_eq!(res["cost_usd"], json!(0.0));
+        assert_eq!(
+            api_calls.load(Ordering::SeqCst),
+            0,
+            "Stage 1 pre-check must escalate before calling ElevenLabs or Gemini"
+        );
+        let song_id = res["song_id"].as_str().unwrap().to_string();
+        agent_sessions::remove(&song_id);
+        let _ = storage::delete_song(&song_id);
+    }
+
+    #[tokio::test]
+    async fn agent_loop_uses_medium_thinking_and_supports_set_audio_offset() {
+        let _env_guard = ENV_LOCK.lock().await;
+        ensure_test_config();
+        std::env::remove_var("GEMINI_THINKING_LEVEL");
+        std::env::set_var("GOOGLE_AI_API_KEY", "test-gemini-key");
+        std::env::set_var("ELEVENLABS_API_KEY", "test-el-key");
+        std::env::set_var("YOUTUBE_API_KEY", "test-yt-key");
+
+        let gemini_turn = Arc::new(AtomicUsize::new(0));
+        let gemini_reqs: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+        let png_b64 = make_test_png_b64();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+
+        let app = Router::new()
+            .route(
+                "/upload/v1beta/files",
+                post({
+                    let base = base.clone();
+                    move || {
+                        let base = base.clone();
+                        async move {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                "x-goog-upload-url",
+                                format!("{}/upload/session", base).parse().unwrap(),
+                            );
+                            (StatusCode::OK, h, "{}")
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/upload/session",
+                post(|| async move {
+                    let mut h = HeaderMap::new();
+                    h.insert("x-goog-upload-status", "final".parse().unwrap());
+                    (
+                        StatusCode::OK,
+                        h,
+                        r#"{"file":{"name":"files/mock-audio","uri":"https://mock/files/mock-audio","mimeType":"audio/wav","state":"ACTIVE"}}"#,
+                    )
+                }),
+            )
+            .route("/v1beta/files/{id}", delete(|| async move { "{}" }))
+            .route(
+                "/v1beta/models/{model_action}",
+                post({
+                    let gemini_turn = gemini_turn.clone();
+                    let gemini_reqs = gemini_reqs.clone();
+                    let png_b64 = png_b64.clone();
+                    move |axum::extract::Path(model_action): axum::extract::Path<String>,
+                          body: String| {
+                        let gemini_turn = gemini_turn.clone();
+                        let gemini_reqs = gemini_reqs.clone();
+                        let png_b64 = png_b64.clone();
+                        async move {
+                            if model_action.contains("nano-banana") {
+                                return json!({
+                                    "candidates": [{
+                                        "finishReason": "STOP",
+                                        "content": {
+                                            "parts": [{"inlineData": {"mimeType": "image/png", "data": png_b64}}]
+                                        }
+                                    }],
+                                    "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 1290}
+                                })
+                                .to_string();
+                            }
+                            let req: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                            gemini_reqs.lock().unwrap().push(req);
+                            let step = gemini_turn.fetch_add(1, Ordering::SeqCst);
+                            let resp = match step {
+                                // Turn 1: try wildly out-of-bounds offset (+50s on 12s audio) -> rejected!
+                                0 => gemini_fn_call_response(
+                                    "set_audio_offset",
+                                    json!({"offset_seconds": 50.0, "reason_he": "בדיקת גבול"}),
+                                ),
+                                // Turn 2: set valid manual offset (+0.5s) -> clears low-sync blocker
+                                1 => gemini_fn_call_response(
+                                    "set_audio_offset",
+                                    json!({"offset_seconds": 0.5, "reason_he": "פלייבק סינת' תואם"}),
+                                ),
+                                // Turn 3: finish cleanly
+                                _ => gemini_fn_call_response(
+                                    "finish",
+                                    json!({"summary_he": "סונכרן עם היסט ידני"}),
+                                ),
+                            };
+                            resp.to_string()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/v1/speech-to-text",
+                post(|| async move {
+                    json!({
+                        "language_code": "eng",
+                        "audio_duration_secs": 12.0,
+                        "words": [
+                            {"text": "Hello", "start": 2.0, "end": 2.5, "type": "word"},
+                            {"text": "world", "start": 2.6, "end": 3.2, "type": "word"}
+                        ]
+                    })
+                    .to_string()
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(|| async move {
+                    json!({
+                        "loss": 0.15,
+                        "words": [
+                            {"text": "Hello", "start": 2.0, "end": 2.5, "loss": 0.1},
+                            {"text": "world", "start": 2.6, "end": 3.2, "loss": 0.15}
+                        ]
+                    })
+                    .to_string()
+                }),
+            );
+
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        std::env::set_var("GOOGLE_GEMINI_BASE_URL", &base);
+        std::env::set_var("ELEVENLABS_API_BASE_URL", &base);
+
+        // Same-duration (~12s) tracks with different onset patterns (simulating synth/MIDI karaoke)
+        let karaoke_wav = make_test_wav(12.0);
+        let mut singer_samples = vec![0.0f32; (12.0 * sync::RATE as f64) as usize];
+        for i in 0..10 {
+            let at = ((0.4 + i as f64 * 1.13) * sync::RATE as f64) as usize;
+            for k in 0..300 {
+                if at + k < singer_samples.len() {
+                    singer_samples[at + k] = (k as f32 * 0.37).sin() * (1.0 - k as f32 / 300.0);
+                }
+            }
+        }
+        let singer_wav = sync::wav_clip(&singer_samples, 0.0, 12.0);
+
+        let hooks = AgentHooks {
+            download_audio: Arc::new(|_| Box::pin(async { Err("unused".into()) })),
+            remove_vocals: Arc::new(|_, _, _| Box::pin(async { Err("unused".into()) })),
+        };
+
+        let res = run_prepare_song(
+            "",
+            PrepareSongRequest {
+                title: format!("Synth MIDI Song {}", telemetry::new_attempt_id()),
+                artist: "Synth Artist".into(),
+                audio_mode: "two_versions".into(),
+                karaoke_file: Some((karaoke_wav, ".wav".into())),
+                karaoke_url: None,
+                singer_file: Some((singer_wav, ".wav".into())),
+                singer_url: None,
+                lyrics: Some("Hello world".into()),
+                guidance: None,
+                batch_id: None,
+            },
+            &hooks,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(res["review_status"], json!("needs_review"));
+        let reqs = gemini_reqs.lock().unwrap();
+        assert_eq!(
+            reqs[0]["generationConfig"]["thinkingConfig"]["thinking_level"],
+            json!("MEDIUM")
+        );
+        // Verify turn 1 rejection (offset_out_of_bounds) was fed back to Gemini before turn 2 succeeded
+        let req2_str = serde_json::to_string(&reqs[1]["contents"]).unwrap();
+        assert!(req2_str.contains("offset_out_of_bounds"), "{}", req2_str);
+
+        let song_id = res["song_id"].as_str().unwrap().to_string();
+        let saved = storage::get_song(&song_id).unwrap();
+        // Verse start shifted by +0.5s from singer's 2.0s (minus LEAD_SECONDS = 0.2s -> ~2.3s)
+        let v_start = saved.verses[0].start_time.unwrap();
+        assert!((v_start - 2.3).abs() < 0.25, "got v_start={}", v_start);
 
         agent_sessions::remove(&song_id);
         let _ = storage::delete_song(&song_id);

@@ -3,8 +3,8 @@
 //! Runs a user-submitted list of songs through the exact same `song_agent::run_prepare_song` engine as Phase 1.
 //! Lightweight AI stages (lyrics search, ElevenLabs timing, Gemini QA/repair, AI background generation) run in
 //! parallel across all songs in the batch without an artificial worker cap, while YouTube `yt-dlp` downloads
-//! (`youtube::YTDLP_GATE`) and CPU-heavy `htdemucs` vocal removal (`vocal_queue`) are strictly serialized
-//! 1-at-a-time.
+//! and searches are bounded by separate semaphores (`youtube.rs`) and CPU-heavy `htdemucs` vocal removal
+//! (`vocal_queue`) is strictly serialized 1-at-a-time.
 //!
 //! Features:
 //! - Live per-row progress & vocal-queue visibility (synced directly from each row's `jobs` entry).
@@ -1062,7 +1062,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    static TEST_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    use crate::TEST_ENV_LOCK;
 
     fn make_test_wav(seconds: f64) -> Vec<u8> {
         let rate = 16_000u32;
