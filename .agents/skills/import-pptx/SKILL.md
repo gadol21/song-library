@@ -45,8 +45,11 @@ Read `<scratch-dir>/pptx_extract/manifest.json`. Check `warnings` immediately:
 
 ### 2. Inspect slides and classify content
 
-Analyze `manifest.json` slide by slide (and call `read_file` on extracted images whenever a slide is
-image-only, contains a visual riddle/rebus, or has unclear text):
+Analyze `manifest.json` slide by slide.
+
+**Media safety rules for `read_file` (avoid `INVALID_MEDIA` errors):**
+- Only call `read_file` on standard raster images (`hida_image_supported: true`, i.e. `.png` / `.jpg` / `.jpeg`) — never on `.svg`, `.emf`, `.wmf`, or `.pptx` directly.
+- **Avoid calling `read_file` on extracted `.mp4` videos unless truly needed**, and NEVER pass `VideoOptions` with `ContentLayers: ["frames"]` unless `has_video_track: true` in `manifest.json` (PowerPoint often wraps audio-only tracks inside `.mp4`; `extract_pptx.py` reclassifies those to `.m4a` in `audio[]`). To tell what a video slide shows, inspect the slide's text and its poster image in `images[]` first — PowerPoint embeds a poster PNG right alongside every video.
 
 1. **Identify every song** (title + artist; infer artist from lyrics/Hebrew music knowledge if the
    slide omits it, and mark inferred artists clearly in the confirmation table):

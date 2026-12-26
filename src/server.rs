@@ -1787,6 +1787,9 @@ async fn ai_retry_song(
     let karaoke_file = form.audio("karaoke_file");
     let singer_file = form.audio("singer_file");
 
+    if storage::get_song(&id).is_none() {
+        return Err(not_found("השיר לא נמצא בספרייה."));
+    }
     let job_id = song_agent::start_retry_song(song_agent::RetrySongRequest {
         song_id: id,
         guidance,
@@ -1796,7 +1799,7 @@ async fn ai_retry_song(
         singer_url,
         pin_karaoke: None,
     })
-    .map_err(not_found)?;
+    .map_err(bad_request)?;
     Ok(Json(json!({"job_id": job_id})))
 }
 

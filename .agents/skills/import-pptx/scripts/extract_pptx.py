@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import struct
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -28,9 +29,48 @@ NS = {
 
 AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".wma", ".aiff", ".opus"}
 VIDEO_EXTS = {".mp4", ".m4v", ".mov", ".wmv", ".avi", ".mkv", ".webm"}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+MP4_FAMILY_EXTS = {".mp4", ".m4v", ".m4a", ".mov"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".emf", ".wmf"}
 SYMPHONIA_SUPPORTED_AUDIO = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".mp4", ".aiff"}
 SUPPORTED_HIDA_IMAGES = {".png", ".jpg", ".jpeg"}
+
+
+def inspect_mp4_tracks(data: bytes) -> tuple[bool, bool]:
+    """Walk MP4/MOV container boxes to detect whether video ('vide') and audio ('soun') tracks exist."""
+    container_boxes = {b"moov", b"trak", b"mdia", b"edts", b"udta"}
+    has_video = False
+    has_audio = False
+
+    def walk(start: int, end: int) -> None:
+        nonlocal has_video, has_audio
+        pos = start
+        while pos + 8 <= end:
+            size, box_type = struct.unpack_from(">I4s", data, pos)
+            header_len = 8
+            if size == 1:
+                if pos + 16 > end:
+                    break
+                size = struct.unpack_from(">Q", data, pos + 8)[0]
+                header_len = 16
+            elif size == 0:
+                size = end - pos
+            if size < header_len or pos + size > end:
+                break
+            body_start = pos + header_len
+            box_end = pos + size
+            if box_type == b"hdlr" and body_start + 12 <= box_end:
+                # FullBox: 4 bytes version/flags + 4 bytes pre_defined + 4 bytes handler_type
+                handler = data[body_start + 8 : body_start + 12]
+                if handler == b"vide":
+                    has_video = True
+                elif handler == b"soun":
+                    has_audio = True
+            elif box_type in container_boxes:
+                walk(body_start, box_end)
+            pos = box_end
+
+    walk(0, len(data))
+    return has_video, has_audio
 
 
 def parse_rels(zf: zipfile.ZipFile, rels_path: str) -> dict[str, dict]:
@@ -161,32 +201,81 @@ def extract_pptx(pptx_path: Path, out_dir: Path) -> dict:
             video_items: list[dict] = []
             image_items: list[dict] = []
             external_links: list[dict] = []
+            seen_parts_on_slide: set[str] = set()
 
             for rel in rels.values():
                 rel_type_short = rel["type"].rsplit("/", 1)[-1]
-                target = rel["target"]
+                target = rel["target"].strip()
                 ext = Path(target.split("?")[0]).suffix.lower()
 
                 if rel["target_mode"] == "External":
+                    # PowerPoint emits placeholder Target="NULL" on embedded p14:media relationships
+                    if not target or target.upper() == "NULL":
+                        continue
                     if rel_type_short in {"audio", "video", "media"} or ext in (AUDIO_EXTS | VIDEO_EXTS):
                         warn = f"Slide {idx}: external {rel_type_short} link (not embedded): {target}"
                         warnings.append(warn)
-                        external_links.append(
-                            {"kind": rel_type_short, "target": target}
-                        )
+                        external_links.append({"kind": rel_type_short, "target": target})
                     continue
 
                 if not target.startswith("../media/") and "/media/" not in target:
                     continue
 
                 part_path = resolve_part(slide_path, target)
-                if part_path not in all_names:
+                if part_path not in all_names or part_path in seen_parts_on_slide:
                     continue
+                seen_parts_on_slide.add(part_path)
 
                 raw_bytes = zf.read(part_path)
                 orig_name = posixpath.basename(part_path)
 
-                if rel_type_short in {"audio", "media"} and ext in AUDIO_EXTS:
+                is_audio_rel = rel_type_short in {"audio", "media"} and ext in AUDIO_EXTS
+                is_video_rel = rel_type_short in {"video", "media"} and ext in VIDEO_EXTS
+
+                # PowerPoint frequently embeds audio-only tracks in .mp4 containers (no video track).
+                # Reclassify those as audio (.m4a) so downstream tools never treat them as frame-based videos.
+                if is_video_rel and ext in MP4_FAMILY_EXTS:
+                    has_video, has_audio = inspect_mp4_tracks(raw_bytes)
+                    if not has_video and has_audio:
+                        if part_path not in extracted_cache:
+                            stem = Path(orig_name).stem
+                            dest = media_dir / f"slide{idx:03d}_{stem}.m4a"
+                            dest.write_bytes(raw_bytes)
+                            extracted_cache[part_path] = str(dest.resolve())
+                        audio_items.append(
+                            {
+                                "part": part_path,
+                                "path": extracted_cache[part_path],
+                                "ext": ".m4a",
+                                "original_ext": ext,
+                                "bytes": len(raw_bytes),
+                                "supported_natively": True,
+                            }
+                        )
+                        continue
+                    if part_path not in extracted_cache:
+                        dest = media_dir / f"slide{idx:03d}_{orig_name}"
+                        dest.write_bytes(raw_bytes)
+                        extracted_cache[part_path] = str(dest.resolve())
+                    supported = ext in SYMPHONIA_SUPPORTED_AUDIO
+                    if not supported:
+                        warnings.append(
+                            f"Slide {idx}: video '{orig_name}' ({ext}) is not natively decodable as audio; extract/convert audio to .mp3 first."
+                        )
+                    video_items.append(
+                        {
+                            "part": part_path,
+                            "path": extracted_cache[part_path],
+                            "ext": ext,
+                            "bytes": len(raw_bytes),
+                            "has_video_track": has_video,
+                            "has_audio_track": has_audio,
+                            "audio_supported_natively": supported,
+                        }
+                    )
+                    continue
+
+                if is_audio_rel:
                     if part_path not in extracted_cache:
                         dest = media_dir / f"slide{idx:03d}_{orig_name}"
                         dest.write_bytes(raw_bytes)
@@ -205,7 +294,7 @@ def extract_pptx(pptx_path: Path, out_dir: Path) -> dict:
                             "supported_natively": supported,
                         }
                     )
-                elif rel_type_short in {"video", "media"} and ext in VIDEO_EXTS:
+                elif is_video_rel:
                     if part_path not in extracted_cache:
                         dest = media_dir / f"slide{idx:03d}_{orig_name}"
                         dest.write_bytes(raw_bytes)
@@ -221,6 +310,8 @@ def extract_pptx(pptx_path: Path, out_dir: Path) -> dict:
                             "path": extracted_cache[part_path],
                             "ext": ext,
                             "bytes": len(raw_bytes),
+                            "has_video_track": True,
+                            "has_audio_track": True,
                             "audio_supported_natively": supported,
                         }
                     )

@@ -223,10 +223,34 @@ pub fn start_prepare_song(req: PrepareSongRequest) -> String {
     job_id
 }
 
+fn has_running_job_for_song(song_id: &str) -> bool {
+    let guard = ACTIVE_JOBS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().is_some_and(|list| {
+        list.iter().any(|item| {
+            item.song_id.as_deref() == Some(song_id)
+                && jobs::status(&item.job_id)
+                    .and_then(|st| st.get("state").and_then(Value::as_str).map(String::from))
+                    .as_deref()
+                    == Some("running")
+        })
+    })
+}
+
 /// Launch a conversational retry job on an existing song, preserving its in-memory agent history.
 pub fn start_retry_song(req: RetrySongRequest) -> Result<String, String> {
+    start_retry_song_with_hooks(req, Arc::new(AgentHooks::default()))
+}
+
+/// Launch a conversational retry job with injectable `AgentHooks` (used by tests as well as production).
+pub fn start_retry_song_with_hooks(
+    req: RetrySongRequest,
+    hooks: Arc<AgentHooks>,
+) -> Result<String, String> {
     let song =
         storage::get_song(&req.song_id).ok_or_else(|| "השיר לא נמצא בספרייה.".to_string())?;
+    if has_running_job_for_song(&req.song_id) {
+        return Err("הסוכן כבר עובד על שיר זה כרגע.".into());
+    }
     let job_id = jobs::create("ממשיך עם הסוכן...");
     register_active_job(ActivePrepJob {
         job_id: job_id.clone(),
@@ -235,10 +259,13 @@ pub fn start_retry_song(req: RetrySongRequest) -> Result<String, String> {
         artist: song.artist().to_string(),
         mode: "retry".into(),
     });
+    crate::batch_prep::mark_song_retrying(&req.song_id, &job_id);
     let jid = job_id.clone();
+    let song_id = req.song_id.clone();
     tokio::spawn(async move {
-        let hooks = AgentHooks::default();
-        match run_retry_song(&jid, req, &hooks).await {
+        let outcome = run_retry_song(&jid, req, &hooks).await;
+        crate::batch_prep::finish_song_retry(&song_id, &jid, &outcome);
+        match outcome {
             Ok(result) => {
                 let bytes = serde_json::to_vec(&result).unwrap_or_default();
                 jobs::finish_with_type(&jid, bytes, "application/json");

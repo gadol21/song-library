@@ -1030,7 +1030,7 @@ function renderRowStageCell(row: BatchRowSnapshot): SafeHtml {
     row.status === "failed"
       ? row.error || row.stage
       : row.status === "needs_review" || row.status === "needs_attention" || row.status === "approved"
-        ? row.summary_he || row.stage
+        ? row.error || row.summary_he || row.stage
         : row.stage;
 
   return html`
@@ -1243,17 +1243,19 @@ function renderDashboard(): void {
 }
 
 export async function openBatchSongInStudio(songId: string, options?: { silent?: boolean }): Promise<void> {
-  let song: Song | undefined = app.songs.find((s) => s.id === songId);
-  if (!song) {
-    try {
-      const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`);
-      if (res.ok) {
-        song = (await res.json()) as Song;
-        void loadSongs();
-      }
-    } catch {
-      // fall through
+  let song: Song | undefined;
+  try {
+    const res = await fetch(`/api/songs/${encodeURIComponent(songId)}`);
+    if (res.ok) {
+      song = (await res.json()) as Song;
+      const idx = app.songs.findIndex((s) => s.id === song!.id);
+      if (idx >= 0) app.songs[idx] = song;
     }
+  } catch {
+    // fall back to cached song list
+  }
+  if (!song) {
+    song = app.songs.find((s) => s.id === songId);
   }
   if (!song) {
     showToast("לא ניתן לטעון את השיר לסטודיו", "error");
@@ -1334,7 +1336,7 @@ export function onBatchTabActivated(): void {
 
 export function openBatchPreparationTab(preferDashboard = false): void {
   const showDash = preferDashboard && !!activeBatch ? true : isBatchLive(activeBatch) || hasPendingReviews(activeBatch);
-  viewMode = showDash && activeBatch ? "dashboard" : "setup";
+  setViewMode(showDash && activeBatch ? "dashboard" : "setup");
   switchTab("batch");
 }
 
