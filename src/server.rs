@@ -1766,6 +1766,7 @@ async fn ai_prepare_song(multipart: Multipart) -> ApiResult<Json<Value>> {
         lyrics,
         guidance,
         batch_id: None,
+        pin_karaoke: None,
     });
     Ok(Json(json!({"job_id": job_id})))
 }
@@ -1793,6 +1794,7 @@ async fn ai_retry_song(
         karaoke_url,
         singer_file,
         singer_url,
+        pin_karaoke: None,
     })
     .map_err(not_found)?;
     Ok(Json(json!({"job_id": job_id})))

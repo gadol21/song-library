@@ -434,15 +434,16 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "prepare_song",
-            "description": "Start the autonomous AI song preparation flow for a single song. If karaoke_file_path or karaoke_url is given, the song automatically uses two_versions mode with that karaoke pinned, searches YouTube for the singer track, times lyrics, runs QA, generates an AI background, and saves to the library as needs_review. Poll progress with get_job_status.",
+            "description": "Start the autonomous AI song preparation flow for a single song. If karaoke_file_path or karaoke_url is given, the song starts in two_versions mode using that karaoke track, searches YouTube for the singer track, times lyrics, runs QA, generates an AI background, and saves to the library as needs_review. By default pin_karaoke is false so the agent stays free to swap karaoke, switch to vocal removal from YouTube singer, or cut vocals directly from the supplied audio if a singer version was sent by mistake or no good match exists. Poll progress with get_job_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "title": { "type": "string", "description": "Song title" },
                     "artist": { "type": "string", "description": "Artist name" },
-                    "audio_mode": { "type": "string", "enum": ["singer_only", "two_versions"], "description": "Audio mode (default: singer_only, automatically forced to two_versions when karaoke_file_path or karaoke_url is set)" },
+                    "audio_mode": { "type": "string", "enum": ["singer_only", "two_versions"], "description": "Audio mode (default: singer_only, automatically starts in two_versions when karaoke_file_path or karaoke_url is set)" },
                     "karaoke_file_path": { "type": "string", "description": "Absolute local path to a karaoke audio file (.mp3, .m4a, .wav, .ogg, .flac, .mp4)" },
                     "karaoke_url": { "type": "string", "description": "Optional YouTube URL for the karaoke track" },
+                    "pin_karaoke": { "type": "boolean", "description": "If true, locks the supplied karaoke track so the agent cannot swap it or switch to vocal removal (default: false)" },
                     "singer_file_path": { "type": "string", "description": "Optional absolute local path to a singer audio file" },
                     "singer_url": { "type": "string", "description": "Optional YouTube URL for the singer track" },
                     "lyrics": { "type": "string", "description": "Optional lyrics override (omit by default so the app fetches fresh full lyrics from the web)" },
@@ -453,7 +454,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "prepare_batch",
-            "description": "Start a batch AI song preparation job for multiple songs at once (runs AI steps in parallel while serializing yt-dlp and vocal removal). Each item may pin a local karaoke_file_path so the app finds the singer track and times against that karaoke. Poll with get_batch_status.",
+            "description": "Start a batch AI song preparation job for multiple songs at once (runs AI steps in parallel while serializing yt-dlp and vocal removal). Each item may supply a local karaoke_file_path (unpinned by default so the agent starts with it but stays free to swap karaoke or cut vocals from the supplied audio if needed). Poll with get_batch_status.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -468,6 +469,7 @@ fn tool_definitions() -> Vec<Value> {
                                 "audio_mode": { "type": "string", "enum": ["singer_only", "two_versions"] },
                                 "karaoke_file_path": { "type": "string", "description": "Absolute local path to a karaoke audio file" },
                                 "karaoke_url": { "type": "string" },
+                                "pin_karaoke": { "type": "boolean", "description": "If true, locks the supplied karaoke track (default: false)" },
                                 "singer_file_path": { "type": "string", "description": "Absolute local path to a singer audio file" },
                                 "singer_url": { "type": "string" },
                                 "lyrics": { "type": "string", "description": "Optional lyrics override (omit by default so the app fetches fresh lyrics)" },
@@ -504,7 +506,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "retry_song",
-            "description": "Re-run the AI preparation agent on an existing song with updated guidance or replacement audio files/URLs.",
+            "description": "Re-run the AI preparation agent on an existing song with updated guidance or replacement audio files/URLs (karaoke is unpinned by default unless pin_karaoke=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -512,6 +514,7 @@ fn tool_definitions() -> Vec<Value> {
                     "guidance": { "type": "string" },
                     "karaoke_file_path": { "type": "string" },
                     "karaoke_url": { "type": "string" },
+                    "pin_karaoke": { "type": "boolean", "description": "If true, locks the karaoke track (default: false)" },
                     "singer_file_path": { "type": "string" },
                     "singer_url": { "type": "string" }
                 },
@@ -815,6 +818,7 @@ async fn call_tool(name: &str, args: &Map<String, Value>) -> Result<Value, Strin
                 lyrics: str_arg(args, "lyrics"),
                 guidance: str_arg(args, "guidance"),
                 batch_id: None,
+                pin_karaoke: Some(bool_arg(args, "pin_karaoke")),
             };
             let job_id = song_agent::start_prepare_song(req);
             live_events::publish(LiveEvent::JobStarted {
@@ -861,6 +865,7 @@ async fn call_tool(name: &str, args: &Map<String, Value>) -> Result<Value, Strin
                     lyrics: str_arg(obj, "lyrics"),
                     guidance: str_arg(obj, "guidance"),
                     skip: bool_arg(obj, "skip"),
+                    pin_karaoke: Some(bool_arg(obj, "pin_karaoke")),
                 });
             }
             let count = items.len();
@@ -931,6 +936,7 @@ async fn call_tool(name: &str, args: &Map<String, Value>) -> Result<Value, Strin
                 karaoke_url: str_arg(args, "karaoke_url"),
                 singer_file,
                 singer_url: str_arg(args, "singer_url"),
+                pin_karaoke: Some(bool_arg(args, "pin_karaoke")),
             })?;
             live_events::publish(LiveEvent::JobStarted {
                 job_id: job_id.clone(),
