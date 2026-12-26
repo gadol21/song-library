@@ -52,6 +52,8 @@ pub struct BatchItemRequest {
     pub guidance: Option<String>,
     #[serde(default)]
     pub skip: bool,
+    #[serde(default)]
+    pub pin_karaoke: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,7 @@ struct BatchRow {
     singer_url: Option<String>,
     lyrics: Option<String>,
     guidance: Option<String>,
+    pin_karaoke: Option<bool>,
     status: RowStatus,
     job_id: Option<String>,
     song_id: Option<String>,
@@ -157,6 +160,7 @@ impl BatchRow {
             lyrics: self.lyrics.clone(),
             guidance: self.guidance.clone(),
             batch_id: Some(batch_id.to_string()),
+            pin_karaoke: self.pin_karaoke,
         }
     }
 
@@ -466,6 +470,7 @@ pub fn start_batch_with_hooks(
             singer_url,
             lyrics,
             guidance,
+            pin_karaoke: item.pin_karaoke,
             status,
             job_id: None,
             song_id: None,
@@ -2050,6 +2055,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: Some("https://www.youtube.com/watch?v=slow-retry1".into()),
+                pin_karaoke: None,
             },
             hooks.clone(),
         )
@@ -2070,6 +2076,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: None,
+                pin_karaoke: None,
             },
             hooks.clone(),
         )
@@ -2092,6 +2099,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: Some("https://www.youtube.com/watch?v=fail-retry1".into()),
+                pin_karaoke: None,
             },
             hooks,
         )
