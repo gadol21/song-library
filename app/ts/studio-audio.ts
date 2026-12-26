@@ -51,7 +51,7 @@ function setStudioAudioSrc(src: string, track: PlayingTrack, isObjectUrl = false
   }
   audio.src = src;
   audio.load();
-  loadWaveformForSrc(src);
+  loadWaveformForSrc(src, audio);
 }
 
 export function resetStudioAudioPlayer(): void {

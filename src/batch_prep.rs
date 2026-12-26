@@ -195,10 +195,12 @@ impl BatchRow {
             self.status,
             RowStatus::NeedsReview | RowStatus::NeedsAttention | RowStatus::Approved
         ) {
-            // Reconcile against live song.json so Studio approvals or conversational retries reflect immediately.
+            // Reconcile against the in-memory LIBRARY cache so Studio approvals or conversational retries reflect
+            // immediately without scanning disk on every 1-second poll.
             if let Some(sid) = self.song_id.as_deref() {
-                if let Some(song) = storage::get_song(sid) {
-                    match song.ai_review_status.as_deref() {
+                if let Some((ai_review_status, ai_review_summary)) = storage::cached_ai_review(sid)
+                {
+                    match ai_review_status.as_deref() {
                         None => {
                             self.status = RowStatus::Approved;
                             self.error = None;
@@ -206,14 +208,14 @@ impl BatchRow {
                         }
                         Some("needs_review") if self.error.is_none() => {
                             self.status = RowStatus::NeedsReview;
-                            if let Some(sum) = song.ai_review_summary {
+                            if let Some(sum) = ai_review_summary {
                                 self.summary_he = Some(sum);
                             }
                             self.stage = "מוכן לבדיקה בסטודיו".into();
                         }
                         Some("needs_attention") if self.error.is_none() => {
                             self.status = RowStatus::NeedsAttention;
-                            if let Some(sum) = song.ai_review_summary {
+                            if let Some(sum) = ai_review_summary {
                                 self.summary_he = Some(sum);
                             }
                             self.stage = "דורש טיפול בסטודיו".into();
@@ -340,12 +342,12 @@ impl BatchHandle {
 
     fn is_active_or_unapproved(&self) -> bool {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        // Trigger reconciliation for rows with song_id
+        // Trigger reconciliation for rows with song_id via the in-memory LIBRARY cache
         for r in &mut g.rows {
             if matches!(r.status, RowStatus::NeedsReview | RowStatus::NeedsAttention) {
                 if let Some(sid) = r.song_id.as_deref() {
-                    if let Some(song) = storage::get_song(sid) {
-                        if song.ai_review_status.is_none() {
+                    if let Some((ai_review_status, _)) = storage::cached_ai_review(sid) {
+                        if ai_review_status.is_none() {
                             r.status = RowStatus::Approved;
                             r.stage = "אושר ומוכן לשימוש".into();
                         }
