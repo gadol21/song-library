@@ -171,12 +171,16 @@ struct ListQuery {
 }
 
 async fn list_songs(Query(q): Query<ListQuery>) -> Json<Value> {
-    let songs = storage::list_songs(q.search.as_deref());
+    let songs = tokio::task::spawn_blocking(move || storage::list_songs(q.search.as_deref()))
+        .await
+        .unwrap_or_default();
     Json(Value::Array(songs.iter().map(Song::to_value).collect()))
 }
 
 async fn get_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    storage::get_song(&id)
+    tokio::task::spawn_blocking(move || storage::get_song(&id))
+        .await
+        .map_err(|e| internal(e.to_string()))?
         .map(|song| Json(song.to_value()))
         .ok_or_else(|| not_found("Song not found"))
 }
@@ -637,7 +641,7 @@ async fn delete_song(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     }
 }
 
-/// Chunks of a file part, read off the async threads, for a body too big to hold in memory
+/// Chunks of a file part, read off the async threads, for a body streamed to the player
 fn file_chunks(
     file: std::fs::File,
     length: u64,
@@ -648,7 +652,7 @@ fn file_chunks(
         if remaining == 0 {
             return None;
         }
-        let n = remaining.min(1 << 20) as usize;
+        let n = remaining.min(256 << 10) as usize;
         let read = tokio::task::spawn_blocking(move || {
             let mut buf = vec![0u8; n];
             file.read_exact(&mut buf).map(|_| (file, buf))
@@ -663,7 +667,7 @@ fn file_chunks(
 }
 
 /// A file response with Range support (the audio and video players seek), as Starlette's FileResponse. Only the asked
-/// part is read from the disk, and a big one is streamed.
+/// part is read from the disk, and anything larger than a single chunk is streamed immediately.
 async fn file_response(
     path: &Path,
     media_type: &str,
@@ -671,7 +675,7 @@ async fn file_response(
     request_headers: &HeaderMap,
 ) -> ApiResult<Response> {
     use std::io::{Seek, SeekFrom};
-    let (mut file, total) = {
+    let (file, total) = {
         let path = path.to_path_buf();
         tokio::task::spawn_blocking(move || {
             std::fs::File::open(&path).and_then(|f| f.metadata().map(|m| (f, m.len() as usize)))
@@ -713,11 +717,13 @@ async fn file_response(
         Some((start, end)) => (start, end - start + 1),
         None => (0, total),
     };
-    file.seek(SeekFrom::Start(start as u64))
-        .map_err(|e| internal(e.to_string()))?;
-    let body = if length <= 8 << 20 {
+    let body = if length <= 256 << 10 {
         let bytes = tokio::task::spawn_blocking(move || {
             use std::io::Read;
+            let mut file = file;
+            if start > 0 {
+                file.seek(SeekFrom::Start(start as u64))?;
+            }
             let mut buf = vec![0u8; length];
             file.read_exact(&mut buf).map(|_| buf)
         })
@@ -726,6 +732,17 @@ async fn file_response(
         .map_err(|e| internal(e.to_string()))?;
         Body::from(bytes)
     } else {
+        let file = if start > 0 {
+            tokio::task::spawn_blocking(move || {
+                let mut file = file;
+                file.seek(SeekFrom::Start(start as u64)).map(|_| file)
+            })
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .map_err(|e| internal(e.to_string()))?
+        } else {
+            file
+        };
         Body::from_stream(file_chunks(file, length as u64))
     };
     let response = match range {
@@ -742,12 +759,43 @@ async fn file_response(
     response.map_err(|e| internal(e.to_string()))
 }
 
+fn audio_mime_for(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("wav") => "audio/wav",
+        Some("m4a" | "mp4") => "audio/mp4",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        Some("webm") => "audio/webm",
+        Some("aac") => "audio/aac",
+        _ => "audio/mpeg",
+    }
+}
+
+fn video_mime_for(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mkv") => "video/x-matroska",
+        _ => "video/mp4",
+    }
+}
+
 async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
     song_recording_path(
         &id,
         Song::effective_audio_file,
-        "audio/mpeg",
-        true,
+        audio_mime_for,
+        false,
         &headers,
     )
     .await
@@ -755,7 +803,7 @@ async fn song_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
 
 /// The karaoke audio before it was cut to the sung part (for recording the singer version again, longer)
 async fn song_full_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, |s| &s.full_audio_path, "audio/mpeg", false, &headers).await
+    song_recording(&id, |s| &s.full_audio_path, audio_mime_for, false, &headers).await
 }
 
 /// Validates and normalizes a `pitch_segments` JSON array (`[{start_time, semitones}, ...]`).
@@ -837,21 +885,19 @@ async fn set_song_pitch(
             }
         },
     };
-    let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
-    if !song.has_audio() && !song.is_video() {
-        return Err(bad_request("לשיר אין גרסת קריוקי שניתן לשנות לה טון"));
-    }
-    let updated = tokio::task::spawn_blocking(move || -> Result<Option<Song>, String> {
-        pitch::sync_song_media_profile(&id, &profile)?;
-        storage::set_pitch_profile(&id, &profile).map_err(|e| e.to_string())
+    let updated = tokio::task::spawn_blocking(move || -> ApiResult<Song> {
+        let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
+        if !song.has_audio() && !song.is_video() {
+            return Err(bad_request("לשיר אין גרסת קריוקי שניתן לשנות לה טון"));
+        }
+        pitch::sync_song_media_profile(&id, &profile).map_err(internal)?;
+        storage::set_pitch_profile(&id, &profile)
+            .map_err(|e| internal(e.to_string()))?
+            .ok_or_else(|| not_found("Song not found"))
     })
     .await
-    .map_err(|e| internal(e.to_string()))?
-    .map_err(internal)?;
-    match updated {
-        Some(song) => Ok(Json(song.to_value())),
-        None => Err(not_found("Song not found")),
-    }
+    .map_err(|e| internal(e.to_string()))??;
+    Ok(Json(updated.to_value()))
 }
 
 /// Pitch-shifts an uploaded audio file in memory and returns MP3 bytes (used for studio preview before an unsaved
@@ -944,7 +990,7 @@ const MAX_BPM: f64 = 300.0;
 
 /// The saved recording with the singer's voice
 async fn song_singer(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    song_recording(&id, |s| &s.singer_path, "audio/mpeg", true, &headers).await
+    song_recording(&id, |s| &s.singer_path, audio_mime_for, false, &headers).await
 }
 
 /// The imported karaoke video of a song (played in the page, so not offered as a download)
@@ -952,7 +998,7 @@ async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
     song_recording_path(
         &id,
         Song::effective_video_file,
-        "video/mp4",
+        video_mime_for,
         false,
         &headers,
     )
@@ -961,14 +1007,16 @@ async fn song_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResu
 
 /// The sound of an imported video as an MP3: the karaoke version when the song is turned into a regular one
 async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
-    let path = storage::get_song(&id)
-        .and_then(|s| s.video_path.map(PathBuf::from))
-        .filter(|p| p.exists())
-        .ok_or_else(|| not_found("Video not found"))?;
-    let mp3 = tokio::task::spawn_blocking(move || audio::convert_to_mp3(&path, 192))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|e| bad_request(format!("לא ניתן לקרוא את השמע של הסרטון: {}", e)))?;
+    let mp3 = tokio::task::spawn_blocking(move || -> ApiResult<Vec<u8>> {
+        let path = storage::get_song(&id)
+            .and_then(|s| s.video_path.map(PathBuf::from))
+            .filter(|p| p.exists())
+            .ok_or_else(|| not_found("Video not found"))?;
+        audio::convert_to_mp3(&path, 192)
+            .map_err(|e| bad_request(format!("לא ניתן לקרוא את השמע של הסרטון: {}", e)))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
     Response::builder()
         .header(header::CONTENT_TYPE, "audio/mpeg")
         .body(Body::from(mp3))
@@ -978,17 +1026,24 @@ async fn song_video_audio(UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
 async fn song_recording_path(
     id: &str,
     path_of: fn(&Song) -> Option<PathBuf>,
-    media_type: &str,
+    mime_of: fn(&Path) -> &'static str,
     as_download: bool,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
-    let song = storage::get_song(id);
-    let Some(path) = song.as_ref().and_then(path_of) else {
-        return Err(not_found("Audio file not found"));
-    };
-    if !path.exists() {
-        return Err(not_found("Audio file missing on disk"));
-    }
+    let song_id = id.to_string();
+    let path = tokio::task::spawn_blocking(move || -> ApiResult<PathBuf> {
+        let song = storage::get_song(&song_id);
+        let Some(path) = song.as_ref().and_then(path_of) else {
+            return Err(not_found("Audio file not found"));
+        };
+        if !path.exists() {
+            return Err(not_found("Audio file missing on disk"));
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
+    let media_type = mime_of(&path);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -999,22 +1054,29 @@ async fn song_recording_path(
 async fn song_recording(
     id: &str,
     path_of: fn(&Song) -> &Option<String>,
-    media_type: &str,
+    mime_of: fn(&Path) -> &'static str,
     as_download: bool,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
-    let song = storage::get_song(id);
-    let Some(audio_path) = song
-        .as_ref()
-        .and_then(|s| path_of(s).as_deref())
-        .filter(|p| !p.is_empty())
-    else {
-        return Err(not_found("Audio file not found"));
-    };
-    let path = PathBuf::from(audio_path);
-    if !path.exists() {
-        return Err(not_found("Audio file missing on disk"));
-    }
+    let song_id = id.to_string();
+    let path = tokio::task::spawn_blocking(move || -> ApiResult<PathBuf> {
+        let song = storage::get_song(&song_id);
+        let Some(audio_path) = song
+            .as_ref()
+            .and_then(|s| path_of(s).as_deref())
+            .filter(|p| !p.is_empty())
+        else {
+            return Err(not_found("Audio file not found"));
+        };
+        let path = PathBuf::from(audio_path);
+        if !path.exists() {
+            return Err(not_found("Audio file missing on disk"));
+        }
+        Ok(path)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
+    let media_type = mime_of(&path);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1023,10 +1085,13 @@ async fn song_recording(
 }
 
 async fn song_background(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = storage::background_path(&id);
-    if !path.exists() {
-        return Err(not_found("Background not found"));
-    }
+    let path = tokio::task::spawn_blocking(move || {
+        let path = storage::background_path(&id);
+        path.exists().then_some(path)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .ok_or_else(|| not_found("Background not found"))?;
     let media_type = match path
         .extension()
         .and_then(|e| e.to_str())
@@ -1047,9 +1112,13 @@ async fn song_hida_image(
     UrlPath((id, filename)): UrlPath<(String, String)>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let path = storage::hida_image_path(&id, &filename)
-        .filter(|p| p.exists())
-        .ok_or_else(|| not_found("Hida image not found"))?;
+    let filename_for_check = filename.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        storage::hida_image_path(&id, &filename_for_check).filter(|p| p.exists())
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .ok_or_else(|| not_found("Hida image not found"))?;
     let mime = mime_for(&filename);
     file_response(&path, mime, None, &headers).await
 }
@@ -1066,7 +1135,9 @@ async fn list_slides() -> Json<Value> {
 }
 
 async fn get_slide(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    slides::get_slide(&id)
+    tokio::task::spawn_blocking(move || slides::get_slide(&id))
+        .await
+        .map_err(|e| internal(e.to_string()))?
         .map(|s| Json(s.to_value()))
         .ok_or_else(|| not_found("Slide not found"))
 }
@@ -1100,7 +1171,11 @@ async fn save_slide(multipart: Multipart) -> ApiResult<Json<Value>> {
 }
 
 async fn delete_slide(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    if slides::delete_slide(&id) {
+    let id_for_delete = id.clone();
+    let deleted = tokio::task::spawn_blocking(move || slides::delete_slide(&id_for_delete))
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    if deleted {
         Ok(Json(json!({"status": "deleted", "id": id})))
     } else {
         Err(not_found("Slide not found"))
@@ -1128,73 +1203,82 @@ async fn update_slide_auto_order(Json(req): Json<SlideAutoOrderRequest>) -> ApiR
 }
 
 async fn slide_image(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = slides::get_slide(&id)
-        .and_then(|s| s.image_file())
-        .ok_or_else(|| not_found("Slide image not found"))?;
+    let path =
+        tokio::task::spawn_blocking(move || slides::get_slide(&id).and_then(|s| s.image_file()))
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .ok_or_else(|| not_found("Slide image not found"))?;
     let mime = mime_for(&file_name_of(&path));
     file_response(&path, mime, None, &headers).await
 }
 
 async fn slide_audio(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = slides::get_slide(&id)
-        .and_then(|s| s.audio_file())
-        .ok_or_else(|| not_found("Slide audio not found"))?;
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let mime = match ext.as_str() {
-        "wav" => "audio/wav",
-        "m4a" | "mp4" => "audio/mp4",
-        "ogg" => "audio/ogg",
-        _ => "audio/mpeg",
-    };
+    let path =
+        tokio::task::spawn_blocking(move || slides::get_slide(&id).and_then(|s| s.audio_file()))
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .ok_or_else(|| not_found("Slide audio not found"))?;
+    let mime = audio_mime_for(&path);
     file_response(&path, mime, None, &headers).await
 }
 
 async fn slide_video(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = slides::get_slide(&id)
-        .and_then(|s| s.video_file())
-        .ok_or_else(|| not_found("Slide video not found"))?;
-    file_response(&path, "video/mp4", None, &headers).await
+    let path =
+        tokio::task::spawn_blocking(move || slides::get_slide(&id).and_then(|s| s.video_file()))
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .ok_or_else(|| not_found("Slide video not found"))?;
+    file_response(&path, video_mime_for(&path), None, &headers).await
 }
 
 async fn slide_thumbnail(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let slide = slides::get_slide(&id).ok_or_else(|| not_found("Slide not found"))?;
-    let path = tokio::task::spawn_blocking(move || slides::ensure_video_thumbnail(&slide))
-        .await
-        .map_err(|e| internal(e.to_string()))?
-        .map_err(|_| not_found("Slide thumbnail not found"))?;
+    let path = tokio::task::spawn_blocking(move || {
+        let slide = slides::get_slide(&id).ok_or_else(|| not_found("Slide not found"))?;
+        slides::ensure_video_thumbnail(&slide).map_err(|_| not_found("Slide thumbnail not found"))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
     file_response(&path, "image/png", None, &headers).await
 }
 
 async fn song_transcript(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = storage::transcript_path(&id);
-    if !path.exists() {
-        return Err(not_found("Transcript not found"));
-    }
+    let path = tokio::task::spawn_blocking(move || {
+        let path = storage::transcript_path(&id);
+        path.exists().then_some(path)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .ok_or_else(|| not_found("Transcript not found"))?;
     file_response(&path, "application/json", None, &headers).await
 }
 
 async fn song_forced_alignment_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
-    let transcript =
-        storage::read_transcript(&id).ok_or_else(|| not_found("Transcript not found"))?;
-    let verses: Vec<String> = song
-        .verses
-        .iter()
-        .map(|v| v.text.clone().unwrap_or_default())
-        .collect();
-    let review = auto_timing::review_from_transcript(&verses, &transcript)
-        .ok_or_else(|| not_found("Forced alignment not available"))?;
+    let review = tokio::task::spawn_blocking(move || -> ApiResult<Value> {
+        let song = storage::get_song(&id).ok_or_else(|| not_found("Song not found"))?;
+        let transcript =
+            storage::read_transcript(&id).ok_or_else(|| not_found("Transcript not found"))?;
+        let verses: Vec<String> = song
+            .verses
+            .iter()
+            .map(|v| v.text.clone().unwrap_or_default())
+            .collect();
+        auto_timing::review_from_transcript(&verses, &transcript)
+            .ok_or_else(|| not_found("Forced alignment not available"))
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))??;
     Ok(Json(review))
 }
 
 async fn song_lrc(UrlPath(id): UrlPath<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let path = storage::lrc_path(&id);
-    if !path.exists() {
-        return Err(not_found("LRC file not found"));
-    }
+    let id_for_check = id.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        let path = storage::lrc_path(&id_for_check);
+        path.exists().then_some(path)
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?
+    .ok_or_else(|| not_found("LRC file not found"))?;
     file_response(
         &path,
         "text/plain; charset=utf-8",
@@ -1786,7 +1870,11 @@ async fn ai_retry_song(
     let karaoke_file = form.audio("karaoke_file");
     let singer_file = form.audio("singer_file");
 
-    if storage::get_song(&id).is_none() {
+    let id_for_check = id.clone();
+    let exists = tokio::task::spawn_blocking(move || storage::get_song(&id_for_check).is_some())
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    if !exists {
         return Err(not_found("השיר לא נמצא בספרייה."));
     }
     let job_id = song_agent::start_retry_song(song_agent::RetrySongRequest {
@@ -1802,9 +1890,12 @@ async fn ai_retry_song(
 }
 
 async fn ai_prepare_active() -> Json<Value> {
+    let batches = tokio::task::spawn_blocking(batch_prep::list_active_batches)
+        .await
+        .unwrap_or_default();
     Json(json!({
         "jobs": song_agent::active_jobs(),
-        "batches": batch_prep::list_active_batches(),
+        "batches": batches,
     }))
 }
 
@@ -1909,11 +2000,16 @@ async fn ai_prepare_batch_start(req: Request) -> ApiResult<Json<Value>> {
 }
 
 async fn ai_prepare_batch_active() -> Json<Value> {
-    Json(json!({ "batches": batch_prep::list_active_batches() }))
+    let batches = tokio::task::spawn_blocking(batch_prep::list_active_batches)
+        .await
+        .unwrap_or_default();
+    Json(json!({ "batches": batches }))
 }
 
 async fn ai_prepare_batch_get(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    batch_prep::get_batch(&id)
+    tokio::task::spawn_blocking(move || batch_prep::get_batch(&id))
+        .await
+        .map_err(|e| internal(e.to_string()))?
         .map(Json)
         .ok_or_else(|| not_found("רשימת ההכנה לא נמצאה"))
 }
@@ -1949,7 +2045,11 @@ async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Valu
     if let Some(session) = agent_sessions::get(&id) {
         return Ok(Json(session.to_client_json()));
     }
-    let Some(song) = storage::get_song(&id) else {
+    let id_for_read = id.clone();
+    let Some(song) = tokio::task::spawn_blocking(move || storage::get_song(&id_for_read))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+    else {
         return Err(not_found("Song not found"));
     };
     let Some(status) = song.ai_review_status.clone() else {
@@ -1974,7 +2074,10 @@ async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Valu
 }
 
 async fn approve_song_review(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
-    let song = storage::approve_song_review(&id)
+    let id_for_save = id.clone();
+    let song = tokio::task::spawn_blocking(move || storage::approve_song_review(&id_for_save))
+        .await
+        .map_err(|e| internal(e.to_string()))?
         .map_err(|e| internal(e.to_string()))?
         .ok_or_else(|| not_found("Song not found"))?;
     agent_sessions::remove(&id);
@@ -3348,6 +3451,80 @@ mod tests {
         assert_eq!(
             mp_items[1].singer_file,
             Some((b"FAKEMP3BYTES".to_vec(), ".mp3".to_string()))
+        );
+    }
+
+    #[test]
+    fn audio_and_video_mime_derive_from_extension() {
+        assert_eq!(audio_mime_for(Path::new("audio.wav")), "audio/wav");
+        assert_eq!(audio_mime_for(Path::new("AUDIO.WAV")), "audio/wav");
+        assert_eq!(audio_mime_for(Path::new("audio.m4a")), "audio/mp4");
+        assert_eq!(audio_mime_for(Path::new("audio.mp4")), "audio/mp4");
+        assert_eq!(audio_mime_for(Path::new("audio.ogg")), "audio/ogg");
+        assert_eq!(audio_mime_for(Path::new("audio.opus")), "audio/ogg");
+        assert_eq!(audio_mime_for(Path::new("audio.flac")), "audio/flac");
+        assert_eq!(audio_mime_for(Path::new("audio.webm")), "audio/webm");
+        assert_eq!(audio_mime_for(Path::new("audio.aac")), "audio/aac");
+        assert_eq!(audio_mime_for(Path::new("audio.mp3")), "audio/mpeg");
+        assert_eq!(audio_mime_for(Path::new("audio.unknown")), "audio/mpeg");
+
+        assert_eq!(video_mime_for(Path::new("video.mp4")), "video/mp4");
+        assert_eq!(video_mime_for(Path::new("video.webm")), "video/webm");
+        assert_eq!(video_mime_for(Path::new("video.MOV")), "video/quicktime");
+        assert_eq!(video_mime_for(Path::new("video.mkv")), "video/x-matroska");
+    }
+
+    #[tokio::test]
+    async fn file_response_streams_range_and_omits_attachment_for_playback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        // Larger than the 256 KiB single-buffer threshold to exercise streaming + non-zero Range seek
+        let payload: Vec<u8> = (0..(300 * 1024)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &payload).unwrap();
+
+        // Playback route (filename = None): accurate MIME, no Content-Disposition
+        let res = file_response(&path, audio_mime_for(&path), None, &HeaderMap::new())
+            .await
+            .unwrap_or_else(|e| panic!("unexpected error: {} {}", e.0, e.1));
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "audio/wav"
+        );
+        assert!(res.headers().get(header::CONTENT_DISPOSITION).is_none());
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.as_ref(), payload.as_slice());
+
+        // Range request starting mid-file and spanning multiple 256 KiB chunks
+        let mut range_headers = HeaderMap::new();
+        range_headers.insert(header::RANGE, HeaderValue::from_static("bytes=1024-290000"));
+        let partial = file_response(&path, audio_mime_for(&path), None, &range_headers)
+            .await
+            .unwrap_or_else(|e| panic!("unexpected error: {} {}", e.0, e.1));
+        assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            partial.headers().get(header::CONTENT_RANGE).unwrap(),
+            &format!("bytes 1024-290000/{}", payload.len())
+        );
+        let slice = axum::body::to_bytes(partial.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(slice.as_ref(), &payload[1024..=290000]);
+
+        // Download route (filename = Some): keeps Content-Disposition: attachment
+        let dl = file_response(
+            &path,
+            "text/plain; charset=utf-8",
+            Some("song.lrc"),
+            &HeaderMap::new(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("unexpected error: {} {}", e.0, e.1));
+        assert_eq!(
+            dl.headers().get(header::CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=\"song.lrc\""
         );
     }
 }

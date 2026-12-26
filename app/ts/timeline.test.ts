@@ -16,6 +16,9 @@ import {
   recommendedInitialDrawer,
   samplePeakRange,
   timeToPercent,
+  waitForMediaReady,
+  waveformFetchUrl,
+  type MediaReadyTarget,
 } from "./timeline.ts";
 import { refreshWordTimes, verseHasWords } from "./words.ts";
 
@@ -237,4 +240,80 @@ test("computeRailStatus reflects readiness dots and badges accurately", () => {
     themeDot: "none",
     hidotBadge: "",
   });
+});
+
+test("waveformFetchUrl separates HTTP waveform fetches from <audio> URLs without breaking blob/data URLs", () => {
+  assert.equal(waveformFetchUrl(""), "");
+  assert.equal(waveformFetchUrl("/api/songs/my-song/audio"), "/api/songs/my-song/audio?waveform=1");
+  assert.equal(waveformFetchUrl("/api/songs/my-song/audio?v=12345"), "/api/songs/my-song/audio?v=12345&waveform=1");
+  assert.equal(waveformFetchUrl("/api/songs/my-song/audio?v=12345&waveform=1"), "/api/songs/my-song/audio?v=12345&waveform=1");
+  assert.equal(waveformFetchUrl("/api/songs/my-song/audio?v=1#t=5"), "/api/songs/my-song/audio?v=1&waveform=1#t=5");
+  assert.equal(waveformFetchUrl("blob:http://127.0.0.1:8765/abc-123"), "blob:http://127.0.0.1:8765/abc-123");
+  assert.equal(waveformFetchUrl("data:audio/wav;base64,AAAA"), "data:audio/wav;base64,AAAA");
+});
+
+function makeFakeMedia(readyState: number): MediaReadyTarget & { emit(type: string): void; listenerCount(type: string): number } {
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    readyState,
+    addEventListener(type: string, listener: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type: string) {
+      for (const fn of [...(listeners.get(type) ?? [])]) {
+        listeners.get(type)?.delete(fn);
+        fn();
+      }
+    },
+    listenerCount(type: string) {
+      return listeners.get(type)?.size ?? 0;
+    },
+  };
+}
+
+test("waitForMediaReady resolves immediately when media is ready, waits for canplay, and cleans up on abort/timeout", async () => {
+  // Already ready or no media element
+  const ac1 = new AbortController();
+  assert.equal(await waitForMediaReady(null, ac1.signal, 50), true);
+  assert.equal(await waitForMediaReady(makeFakeMedia(3), ac1.signal, 50), true);
+
+  // Already aborted
+  const aborted = new AbortController();
+  aborted.abort();
+  assert.equal(await waitForMediaReady(makeFakeMedia(0), aborted.signal, 50), false);
+
+  // Resolves true on canplay and removes both listeners
+  const mediaCanPlay = makeFakeMedia(0);
+  const ac2 = new AbortController();
+  const pCanPlay = waitForMediaReady(mediaCanPlay, ac2.signal, 500);
+  assert.equal(mediaCanPlay.listenerCount("canplay"), 1);
+  assert.equal(mediaCanPlay.listenerCount("error"), 1);
+  mediaCanPlay.emit("canplay");
+  assert.equal(await pCanPlay, true);
+  assert.equal(mediaCanPlay.listenerCount("canplay"), 0);
+  assert.equal(mediaCanPlay.listenerCount("error"), 0);
+
+  // Resolves false on abort while waiting and cleans up listeners
+  const mediaAbort = makeFakeMedia(0);
+  const ac3 = new AbortController();
+  const pAbort = waitForMediaReady(mediaAbort, ac3.signal, 500);
+  ac3.abort();
+  assert.equal(await pAbort, false);
+  assert.equal(mediaAbort.listenerCount("canplay"), 0);
+  assert.equal(mediaAbort.listenerCount("error"), 0);
+
+  // Falls back to true after timeout if canplay never fires
+  const mediaTimeout = makeFakeMedia(1);
+  const ac4 = new AbortController();
+  assert.equal(await waitForMediaReady(mediaTimeout, ac4.signal, 15), true);
+  assert.equal(mediaTimeout.listenerCount("canplay"), 0);
+  assert.equal(mediaTimeout.listenerCount("error"), 0);
 });

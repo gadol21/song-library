@@ -3,7 +3,8 @@
 // require only two GPU drawImage blits and never exceed browser canvas size limits at high zoom levels.
 
 import { $ } from "./dom.ts";
-import { downsamplePeaks, placeholderPeaks, samplePeakRange, timeToPercent } from "./timeline.ts";
+import { downsamplePeaks, placeholderPeaks, samplePeakRange, timeToPercent, waitForMediaReady, waveformFetchUrl } from "./timeline.ts";
+import type { MediaReadyTarget } from "./timeline.ts";
 
 const PEAK_CACHE_SIZE = 12;
 const HIGH_RES_PEAKS = 1200;
@@ -151,7 +152,7 @@ function compositeWaveform(force = false): void {
 }
 
 /** Loads and decodes waveform peaks for the current audio URL (or resets to subtle placeholder when empty) */
-export function loadWaveformForSrc(src: string): void {
+export function loadWaveformForSrc(src: string, media?: MediaReadyTarget | null): void {
   if (src === currentSrcKey) return;
   currentSrcKey = src;
   decodeSeq++;
@@ -187,10 +188,20 @@ export function loadWaveformForSrc(src: string): void {
   const seq = decodeSeq;
   const controller = new AbortController();
   decodeAbort = controller;
+  const isLocalUrl = src.startsWith("blob:") || src.startsWith("data:");
 
   void (async () => {
     try {
-      const res = await fetch(src, { signal: controller.signal });
+      if (!isLocalUrl) {
+        // Let <audio> grab an HTTP/1.1 connection and buffer playable frames first
+        const ready = await waitForMediaReady(media, controller.signal);
+        if (!ready || seq !== decodeSeq || controller.signal.aborted) return;
+      }
+      const fetchUrl = isLocalUrl ? src : waveformFetchUrl(src);
+      const fetchInit: RequestInit = isLocalUrl
+        ? { signal: controller.signal }
+        : ({ signal: controller.signal, cache: "no-store", priority: "low" } as RequestInit);
+      const res = await fetch(fetchUrl, fetchInit);
       if (!res.ok) return;
       const buf = await res.arrayBuffer();
       if (seq !== decodeSeq || controller.signal.aborted) return;

@@ -600,6 +600,22 @@ pub fn list_songs(search: Option<&str>) -> Vec<Song> {
     guard.get_or_insert_with(Library::load).search(search)
 }
 
+/// Returns `(ai_review_status, ai_review_summary)` for `song_id` from the in-memory `LIBRARY` cache without
+/// touching disk when the cache is loaded. Falls back to `get_song` only if `LIBRARY` has not been loaded yet
+/// (for example, in isolated unit tests).
+pub fn cached_ai_review(song_id: &str) -> Option<(Option<String>, Option<String>)> {
+    {
+        let guard = LIBRARY.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(library) = guard.as_ref() {
+            return library
+                .songs
+                .get(song_id)
+                .map(|s| (s.ai_review_status.clone(), s.ai_review_summary.clone()));
+        }
+    }
+    get_song(song_id).map(|s| (s.ai_review_status, s.ai_review_summary))
+}
+
 pub fn get_song(song_id: &str) -> Option<Song> {
     ensure_dirs();
     let folder = paths().songs.join(song_id);
@@ -1516,5 +1532,47 @@ mod tests {
         assert!(existing_background_file(&dir).is_none());
         assert!(!remove_background_files(&dir).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cached_ai_review_reads_from_loaded_library_cache_without_disk() {
+        let mut songs = std::collections::BTreeMap::new();
+        songs.insert(
+            "cached-only-song".to_string(),
+            Song {
+                id: "cached-only-song".into(),
+                ai_review_status: Some("needs_review".into()),
+                ai_review_summary: Some("מוכן לבדיקה".into()),
+                ..Song::default()
+            },
+        );
+        songs.insert(
+            "approved-cached-song".to_string(),
+            Song {
+                id: "approved-cached-song".into(),
+                ai_review_status: None,
+                ai_review_summary: None,
+                ..Song::default()
+            },
+        );
+
+        let prev = {
+            let mut guard = LIBRARY.write().unwrap_or_else(|e| e.into_inner());
+            guard.replace(Library { songs })
+        };
+        let review = cached_ai_review("cached-only-song");
+        let approved = cached_ai_review("approved-cached-song");
+        let missing = cached_ai_review("does-not-exist-anywhere");
+        {
+            let mut guard = LIBRARY.write().unwrap_or_else(|e| e.into_inner());
+            *guard = prev;
+        }
+
+        assert_eq!(
+            review,
+            Some((Some("needs_review".into()), Some("מוכן לבדיקה".into())))
+        );
+        assert_eq!(approved, Some((None, None)));
+        assert_eq!(missing, None);
     }
 }

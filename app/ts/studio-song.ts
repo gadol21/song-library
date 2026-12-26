@@ -9,7 +9,7 @@ import { songLyricsDisplay } from "./scroll-lyrics.ts";
 import { canAutosaveSong, fallbackTitle, recordingTrimAction, songDurationForSave } from "./song-autosave.ts";
 import { isVideoSong, songTheme } from "./songs.ts";
 import { app, studio } from "./state.ts";
-import type { TabId } from "./state.ts";
+import type { StudioBackground, TabId } from "./state.ts";
 import { clearPendingHidaImages, renderStudioHidot } from "./studio-hidot.ts";
 import { clearTimingVersions, updateAiLyricsButton } from "./studio-ai.ts";
 import {
@@ -18,6 +18,7 @@ import {
   resetStudioAudioPlayer,
   showSourceTab,
   studioHasKaraoke,
+  studioHasPlayableAudio,
   studioHasSinger,
   studioPlaysSinger,
   updateAudioUi,
@@ -33,6 +34,7 @@ import { cancelAutoBackground, updateSongThemeUi } from "./studio-theme.ts";
 import { renderVersesList, resetTimelineZoom } from "./studio-verses.ts";
 import { syncFilePicker } from "./studio.ts";
 import { noteAutosaveError, noteStudioDirty, resetStudioSessionTelemetry } from "./telemetry.ts";
+import { waitForMediaReady } from "./timeline.ts";
 import { showToast } from "./toast.ts";
 import { refreshForcedAlignmentReview } from "./forced-alignment-review-dialog.ts";
 import { refreshTranscriptReview } from "./transcript-review-dialog.ts";
@@ -53,6 +55,41 @@ let songSaveTimer: ReturnType<typeof setTimeout> | undefined;
 let songMaxWaitTimer: ReturnType<typeof setTimeout> | undefined;
 let songDirty = false;
 let songSaveChain: Promise<Song | null> = Promise.resolve(null);
+let deferredBgCacheAbort: AbortController | null = null;
+
+function cancelDeferredBackgroundCache(): void {
+  if (deferredBgCacheAbort) {
+    deferredBgCacheAbort.abort();
+    deferredBgCacheAbort = null;
+  }
+}
+
+/** Defers undo-caching the song's background image until <audio> is ready and the main thread is idle */
+function scheduleDeferredBackgroundCache(bg: StudioBackground, media: HTMLMediaElement | null): void {
+  cancelDeferredBackgroundCache();
+  const controller = new AbortController();
+  deferredBgCacheAbort = controller;
+  const sid = studioSessionId;
+
+  void (async () => {
+    const ready = await waitForMediaReady(media, controller.signal);
+    if (!ready || controller.signal.aborted || sid !== studioSessionId || studio.background !== bg) return;
+
+    const run = () => {
+      if (controller.signal.aborted || sid !== studioSessionId || studio.background !== bg) return;
+      if (deferredBgCacheAbort === controller) deferredBgCacheAbort = null;
+      void ensureStudioBackgroundCached(bg, { lowPriority: true });
+    };
+
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(run, { timeout: 2000 });
+      controller.signal.addEventListener("abort", () => window.cancelIdleCallback?.(idleId), { once: true });
+    } else {
+      const timerId = setTimeout(run, 150);
+      controller.signal.addEventListener("abort", () => clearTimeout(timerId), { once: true });
+    }
+  })();
+}
 
 export function setSongSaveStatus(state: SongSaveStatus): void {
   const el = document.getElementById("studio-save-status");
@@ -596,7 +633,9 @@ export function loadSongIntoStudio(song: Song, options?: { returnTab?: TabId; si
   void refreshStudioReviewBanner(true);
   setSongSaveStatus("saved");
   resetStudioHistory();
-  if (studio.background) void ensureStudioBackgroundCached(studio.background);
+  if (studio.background) {
+    scheduleDeferredBackgroundCache(studio.background, studioHasPlayableAudio() ? $("studio-audio") : null);
+  }
   syncInitialStudioDrawer();
   updateStudioRailStatus();
   switchTab("studio");
@@ -606,6 +645,7 @@ export function loadSongIntoStudio(song: Song, options?: { returnTab?: TabId; si
 export function resetStudio(): void {
   resetStudioSessionTelemetry();
   studioSessionId++;
+  cancelDeferredBackgroundCache();
   cancelPendingSongSave();
   cancelPendingVerseSync();
   cancelAutoBackground();

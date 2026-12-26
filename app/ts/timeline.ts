@@ -349,3 +349,66 @@ export function computeRailStatus(facts: RailStatusFacts): RailStatus {
     hidotBadge: facts.hidotCount > 0 ? String(facts.hidotCount) : "",
   };
 }
+
+export interface MediaReadyTarget {
+  readonly readyState: number;
+  addEventListener(type: string, listener: () => void, options?: { once?: boolean }): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+/** Fallback ceiling (ms) before starting deferred background work if <audio> never fires `canplay` */
+export const MEDIA_READY_FALLBACK_MS = 1500;
+
+/**
+ * Returns the URL to fetch for waveform decoding. Adds a distinct `&waveform=1` query parameter to HTTP URLs
+ * so waveform `fetch()` never shares Chromium/WebView2's per-URL HTTP cache lock with `<audio>` range requests,
+ * while leaving ephemeral `blob:` / `data:` URLs untouched.
+ */
+export function waveformFetchUrl(src: string): string {
+  if (!src || src.startsWith("blob:") || src.startsWith("data:")) return src;
+  const hashIdx = src.indexOf("#");
+  const base = hashIdx >= 0 ? src.slice(0, hashIdx) : src;
+  const hash = hashIdx >= 0 ? src.slice(hashIdx) : "";
+  if (/[?&]waveform=1(?:&|$)/.test(base)) return src;
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}waveform=1${hash}`;
+}
+
+/**
+ * Waits until `media` has buffered enough to play (`canplay` / `readyState >= 3`), errors, or `fallbackMs` elapses.
+ * Resolves to `false` if `signal` aborts first so callers can skip stale background fetches.
+ */
+export function waitForMediaReady(media: MediaReadyTarget | null | undefined, signal: AbortSignal, fallbackMs = MEDIA_READY_FALLBACK_MS): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  if (!media || media.readyState >= 3) return Promise.resolve(true);
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      media.removeEventListener("canplay", onReady);
+      media.removeEventListener("error", onReady);
+      signal.removeEventListener("abort", onAbort);
+    };
+
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(ok);
+    };
+
+    const onReady = () => settle(true);
+    const onAbort = () => settle(false);
+
+    media.addEventListener("canplay", onReady, { once: true });
+    media.addEventListener("error", onReady, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
+    timer = setTimeout(onReady, fallbackMs);
+  });
+}

@@ -176,7 +176,7 @@ export function rememberSavedStudioBackground(savedUrl: string, base64: string, 
  * Fetches and caches a server-stored background image before a newly generated image overwrites it on disk,
  * so pressing Undo can restore the previous image both in the preview and on disk.
  */
-export function ensureStudioBackgroundCached(bg: StudioBackground | null = studio.background): Promise<boolean> {
+export function ensureStudioBackgroundCached(bg: StudioBackground | null = studio.background, options?: { lowPriority?: boolean }): Promise<boolean> {
   if (!bg) return Promise.resolve(false);
   if (bg.base64) return Promise.resolve(true);
   if (bgCache.has(bg.url)) return Promise.resolve(true);
@@ -186,9 +186,10 @@ export function ensureStudioBackgroundCached(bg: StudioBackground | null = studi
 
   const url = bg.url;
   const session = bgCacheSession;
+  const fetchInit = options?.lowPriority ? ({ priority: "low" } as RequestInit) : undefined;
   const run = (async () => {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, fetchInit);
       if (!res.ok) return false;
       const mimeType = normalizeImageMime(res.headers.get("content-type"));
       const bytes = new Uint8Array(await res.arrayBuffer());
