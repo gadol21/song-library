@@ -2055,6 +2055,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: Some("https://www.youtube.com/watch?v=slow-retry1".into()),
+                pin_karaoke: None,
             },
             hooks.clone(),
         )
@@ -2075,6 +2076,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: None,
+                pin_karaoke: None,
             },
             hooks.clone(),
         )
@@ -2097,6 +2099,7 @@ mod tests {
                 karaoke_url: None,
                 singer_file: None,
                 singer_url: Some("https://www.youtube.com/watch?v=fail-retry1".into()),
+                pin_karaoke: None,
             },
             hooks,
         )
