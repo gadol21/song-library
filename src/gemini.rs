@@ -2,7 +2,8 @@
 //! (serialized like Python's json.dumps), the same resumable upload protocol and mime types.
 
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
@@ -48,6 +49,14 @@ pub const API_KEY_VARS: [&str; 3] = ["GOOGLE_AI_API_KEY", "GEMINI_API_KEY", "GOO
 const BUSY_RETRIES: u32 = 3;
 const BUSY_RETRY_DELAY_SECONDS: u64 = 8;
 
+/// Transient rate limits (HTTP 429 RPM/TPM/IPM/spend bursts) are retried with exponential backoff + jitter
+/// so high-concurrency batches can run at full speed and recover cleanly from bursts.
+const RATE_LIMIT_RETRIES: u32 = 5;
+const RATE_LIMIT_BASE_DELAY_MS: u64 = 4_000;
+const RATE_LIMIT_MAX_DELAY_MS: u64 = 65_000;
+/// If Google asks us to wait longer than this (e.g. a daily quota reset), fail fast instead of stalling.
+const RATE_LIMIT_FAIL_FAST_SECS: f64 = 120.0;
+
 /// How long to wait for Google to finish processing the uploaded video
 const FILE_PROCESSING_TIMEOUT_SECONDS: u64 = 180;
 
@@ -69,6 +78,8 @@ impl std::fmt::Display for GeminiError {
 pub struct ApiError {
     pub code: u16,
     pub message: String,
+    /// Optional server-requested wait in seconds (from `Retry-After` header, `RetryInfo`, or error message).
+    pub retry_after_secs: Option<f64>,
 }
 
 // ---------------------------------------------------------------- cost
@@ -164,6 +175,94 @@ fn retry_hint(detail: &str) -> String {
     parts.join(" ו-")
 }
 
+/// Parse a duration like "28s", "28.7s", or "1m15.5s" into seconds.
+fn parse_retry_delay_str(s: &str) -> Option<f64> {
+    let trimmed = s.trim();
+    if let Ok(secs) = trimmed.parse::<f64>() {
+        return (secs.is_finite() && secs >= 0.0).then_some(secs);
+    }
+    let re = regex::Regex::new(r"(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)").unwrap();
+    let c = re.captures(trimmed)?;
+    let hours: f64 = c
+        .get(1)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0.0);
+    let mins: f64 = c
+        .get(2)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0.0);
+    let secs: f64 = c
+        .get(3)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0.0);
+    let total = hours * 3600.0 + mins * 60.0 + secs;
+    (total.is_finite() && total > 0.0).then_some(total)
+}
+
+/// Extract server-suggested retry delay from Google's error message ("Please retry in 28.7s" / "12h7m28.7s").
+fn parse_retry_after_from_message(detail: &str) -> Option<f64> {
+    let re = regex::Regex::new(r"(?i)retry in ((?:\d+h)?(?:\d+m)?(?:[\d.]+s)?)").unwrap();
+    let cap = re.captures(detail)?;
+    let raw = cap.get(1)?.as_str();
+    if raw.is_empty() {
+        return None;
+    }
+    // Handle forms like "12h7m" without trailing seconds as well
+    if let Some(secs) = parse_retry_delay_str(raw) {
+        return Some(secs);
+    }
+    let hm = regex::Regex::new(r"(?:(\d+)h)?(?:(\d+)m)?").unwrap();
+    let c = hm.captures(raw)?;
+    let hours: f64 = c
+        .get(1)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0.0);
+    let mins: f64 = c
+        .get(2)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0.0);
+    let total = hours * 3600.0 + mins * 60.0;
+    (total > 0.0).then_some(total)
+}
+
+/// True when a 429 error indicates hard daily / free-tier quota exhaustion where short retries cannot help.
+fn is_non_retryable_quota(api: &ApiError) -> bool {
+    if api.code != 429 {
+        return false;
+    }
+    let lower = api.message.to_lowercase();
+    if lower.contains("free_tier")
+        || lower.contains("perday")
+        || lower.contains("per_day")
+        || lower.contains("requests per day")
+        || lower.contains("daily")
+    {
+        return true;
+    }
+    api.retry_after_secs
+        .is_some_and(|s| s.is_finite() && s >= RATE_LIMIT_FAIL_FAST_SECS)
+}
+
+/// Lightweight lock-free jitter in `0..=max_ms` so concurrent batch workers hitting 429 desynchronize.
+fn jitter_ms(max_ms: u64) -> u64 {
+    if max_ms == 0 {
+        return 0;
+    }
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let mut x = nanos ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    x % (max_ms + 1)
+}
+
 /// Describe a Gemini API failure in Hebrew, without ever echoing the API key.
 pub fn friendly_api_error(error: &ApiError, key: &str) -> GeminiError {
     let code = error.code;
@@ -178,6 +277,7 @@ pub fn friendly_api_error(error: &ApiError, key: &str) -> GeminiError {
         ));
     }
     if code == 429 {
+        crate::log::warn(&format!("Gemini HTTP 429 (giving up): {}", detail));
         let retry = retry_hint(&detail);
         let again = if retry.is_empty() {
             " נסה שוב מאוחר יותר.".to_string()
@@ -266,6 +366,8 @@ pub struct Client {
     http: reqwest::Client,
     key: String,
     base: String,
+    rate_limit_base_ms: u64,
+    busy_base_ms: u64,
 }
 
 fn user_agent() -> String {
@@ -283,6 +385,16 @@ impl Client {
     }
 
     pub(crate) fn new_at(base: String, key: String) -> Client {
+        #[cfg(test)]
+        let (rate_limit_base_ms, busy_base_ms) = std::env::var("GEMINI_TEST_RETRY_BASE_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|ms| (ms, ms))
+            .unwrap_or((RATE_LIMIT_BASE_DELAY_MS, BUSY_RETRY_DELAY_SECONDS * 1000));
+        #[cfg(not(test))]
+        let (rate_limit_base_ms, busy_base_ms) =
+            (RATE_LIMIT_BASE_DELAY_MS, BUSY_RETRY_DELAY_SECONDS * 1000);
+
         let http = reqwest::Client::builder()
             .user_agent(user_agent())
             .build()
@@ -291,11 +403,78 @@ impl Client {
             http,
             key,
             base: base.trim_end_matches('/').to_string(),
+            rate_limit_base_ms,
+            busy_base_ms,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_at_with_retry_base(
+        base: String,
+        key: String,
+        rate_limit_base_ms: u64,
+        busy_base_ms: u64,
+    ) -> Client {
+        let mut c = Self::new_at(base, key);
+        c.rate_limit_base_ms = rate_limit_base_ms;
+        c.busy_base_ms = busy_base_ms;
+        c
     }
 
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    fn retry_delay(&self, api: &ApiError, attempt: u32, target: &str) -> Option<Duration> {
+        if api.code >= 500 && attempt < BUSY_RETRIES {
+            let ms = self.busy_base_ms.saturating_mul(attempt as u64 + 1);
+            let delay = Duration::from_millis(ms);
+            crate::log::warn(&format!(
+                "Gemini HTTP {} on {} (attempt {}/{}), retrying in {:.1}s",
+                api.code,
+                target,
+                attempt + 1,
+                BUSY_RETRIES,
+                delay.as_secs_f64()
+            ));
+            return Some(delay);
+        }
+        if api.code == 429 && attempt < RATE_LIMIT_RETRIES && !is_non_retryable_quota(api) {
+            let exp_ms = self
+                .rate_limit_base_ms
+                .saturating_mul(1u64 << attempt.min(10))
+                .min(RATE_LIMIT_MAX_DELAY_MS);
+            let hint_ms = api
+                .retry_after_secs
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| {
+                    if self.rate_limit_base_ms < 100 {
+                        // Fast-test mode: keep hint proportional so unit tests don't sleep tens of seconds
+                        self.rate_limit_base_ms
+                    } else {
+                        ((s * 1000.0).ceil() as u64).min(RATE_LIMIT_MAX_DELAY_MS)
+                    }
+                })
+                .unwrap_or(0);
+            let base_ms = exp_ms.max(hint_ms);
+            let jitter = if self.rate_limit_base_ms >= 100 {
+                jitter_ms((base_ms / 4).clamp(250, 3_000))
+            } else {
+                0
+            };
+            let delay = Duration::from_millis(base_ms.saturating_add(jitter));
+            let redacted = api.message.replace(&self.key, "***");
+            crate::log::warn(&format!(
+                "Gemini HTTP 429 on {} (attempt {}/{}), retrying in {:.1}s: {}",
+                target,
+                attempt + 1,
+                RATE_LIMIT_RETRIES,
+                delay.as_secs_f64(),
+                redacted
+            ));
+            return Some(delay);
+        }
+        None
     }
 
     async fn api_error(response: reqwest::Response) -> ApiError {
@@ -305,6 +484,11 @@ impl Client {
             .canonical_reason()
             .unwrap_or("")
             .to_string();
+        let header_retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_retry_delay_str);
         let body = response.text().await.unwrap_or_default();
         let parsed: Option<Value> = serde_json::from_str(&body).ok();
         let err = parsed
@@ -312,6 +496,24 @@ impl Client {
             .and_then(|v| v.get("error"))
             .cloned()
             .or(parsed.clone());
+        let details_retry_after = err
+            .as_ref()
+            .and_then(|e| e.get("details"))
+            .and_then(Value::as_array)
+            .and_then(|details| {
+                details.iter().find_map(|d| {
+                    let is_retry_info = d
+                        .get("@type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t.ends_with("RetryInfo"));
+                    if !is_retry_info {
+                        return None;
+                    }
+                    d.get("retryDelay")
+                        .and_then(Value::as_str)
+                        .and_then(parse_retry_delay_str)
+                })
+            });
         let message = err
             .as_ref()
             .and_then(|e| e.get("message"))
@@ -326,7 +528,14 @@ impl Client {
         let message = message
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| format!("{} {}. {}", code, status, body));
-        ApiError { code, message }
+        let retry_after_secs = header_retry_after
+            .or(details_retry_after)
+            .or_else(|| parse_retry_after_from_message(&message));
+        ApiError {
+            code,
+            message,
+            retry_after_secs,
+        }
     }
 
     async fn send_json(
@@ -351,7 +560,7 @@ impl Client {
         Ok(Ok(serde_json::from_str(&text).unwrap_or(Value::Null)))
     }
 
-    /// generate_content, retrying a few times when Google reports it is busy (HTTP 5xx).
+    /// generate_content, retrying with backoff on transient rate limits (429) and server busy errors (5xx).
     pub async fn generate_content(&self, body: &Value) -> Result<Value, GeminiError> {
         self.generate_content_with(GEMINI_MODEL, body).await
     }
@@ -371,14 +580,14 @@ impl Client {
             {
                 Err(e) => return Err(network_error(e, &self.key)),
                 Ok(Ok(v)) => return Ok(v),
-                Ok(Err(api)) if api.code >= 500 && attempt < BUSY_RETRIES => {
-                    tokio::time::sleep(Duration::from_secs(
-                        BUSY_RETRY_DELAY_SECONDS * (attempt as u64 + 1),
-                    ))
-                    .await;
-                    attempt += 1;
+                Ok(Err(api)) => {
+                    if let Some(delay) = self.retry_delay(&api, attempt, model) {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    } else {
+                        return Err(friendly_api_error(&api, &self.key));
+                    }
                 }
-                Ok(Err(api)) => return Err(friendly_api_error(&api, &self.key)),
             }
         }
     }
@@ -413,18 +622,26 @@ impl Client {
                 .header("X-Goog-Upload-File-Name", file_name.clone())
         };
         let start_body = json!({"file": {"mime_type": mime_type, "size_bytes": size}});
-        let response = headers(self.http.post(format!("{}/upload/v1beta/files", self.base)))
-            .header("X-Goog-Upload-Command", "start")
-            .body(py::json_dumps(&start_body))
-            .send()
-            .await
-            .map_err(|e| network_error(e, &self.key))?;
-        if !response.status().is_success() {
-            return Err(friendly_api_error(
-                &Self::api_error(response).await,
-                &self.key,
-            ));
-        }
+        let start_body_str = py::json_dumps(&start_body);
+        let mut start_attempt = 0;
+        let response = loop {
+            let r = headers(self.http.post(format!("{}/upload/v1beta/files", self.base)))
+                .header("X-Goog-Upload-Command", "start")
+                .body(start_body_str.clone())
+                .send()
+                .await
+                .map_err(|e| network_error(e, &self.key))?;
+            if r.status().is_success() {
+                break r;
+            }
+            let api = Self::api_error(r).await;
+            if let Some(delay) = self.retry_delay(&api, start_attempt, "files.upload") {
+                tokio::time::sleep(delay).await;
+                start_attempt += 1;
+            } else {
+                return Err(friendly_api_error(&api, &self.key));
+            }
+        };
         let upload_url = response
             .headers()
             .get("x-goog-upload-url")
@@ -495,17 +712,21 @@ impl Client {
     }
 
     pub async fn get_file(&self, name: &str) -> Result<UploadedFile, GeminiError> {
-        match self
-            .send_json(
-                reqwest::Method::GET,
-                &format!("{}/v1beta/{}", self.base, name),
-                None,
-            )
-            .await
-        {
-            Err(e) => Err(network_error(e, &self.key)),
-            Ok(Err(api)) => Err(friendly_api_error(&api, &self.key)),
-            Ok(Ok(v)) => Ok(Self::file_info(&v)),
+        let url = format!("{}/v1beta/{}", self.base, name);
+        let mut attempt = 0;
+        loop {
+            match self.send_json(reqwest::Method::GET, &url, None).await {
+                Err(e) => return Err(network_error(e, &self.key)),
+                Ok(Ok(v)) => return Ok(Self::file_info(&v)),
+                Ok(Err(api)) => {
+                    if let Some(delay) = self.retry_delay(&api, attempt, "files.get") {
+                        tokio::time::sleep(delay).await;
+                        attempt += 1;
+                    } else {
+                        return Err(friendly_api_error(&api, &self.key));
+                    }
+                }
+            }
         }
     }
 
@@ -826,5 +1047,211 @@ mod tests {
         // 2k * $7.50/1M = $0.015
         assert!((c["output_cost_usd"].as_f64().unwrap() - 0.015).abs() < 1e-12);
         assert!((c["total_cost_usd"].as_f64().unwrap() - 0.051).abs() < 1e-12);
+    }
+
+    #[test]
+    fn parses_retry_delay_and_non_retryable_quota() {
+        assert_eq!(parse_retry_delay_str("28s"), Some(28.0));
+        assert_eq!(parse_retry_delay_str("28.7s"), Some(28.7));
+        assert_eq!(parse_retry_delay_str("1m15s"), Some(75.0));
+        assert_eq!(
+            parse_retry_after_from_message("Quota exceeded. Please retry in 28.7s."),
+            Some(28.7)
+        );
+        assert_eq!(
+            parse_retry_after_from_message("Please retry in 12h7m28.7s."),
+            Some(12.0 * 3600.0 + 7.0 * 60.0 + 28.7)
+        );
+
+        assert!(!is_non_retryable_quota(&ApiError {
+            code: 429,
+            message: "Resource exhausted (RPM). Please retry in 12s.".into(),
+            retry_after_secs: Some(12.0),
+        }));
+        assert!(is_non_retryable_quota(&ApiError {
+            code: 429,
+            message: "Quota exceeded for free_tier.".into(),
+            retry_after_secs: Some(5.0),
+        }));
+        assert!(is_non_retryable_quota(&ApiError {
+            code: 429,
+            message: "GenerateRequestsPerDayPerProjectPerModel exceeded".into(),
+            retry_after_secs: None,
+        }));
+        assert!(is_non_retryable_quota(&ApiError {
+            code: 429,
+            message: "Quota exceeded. Please retry in 12h7m28.7s.".into(),
+            retry_after_secs: Some(12.0 * 3600.0 + 7.0 * 60.0 + 28.7),
+        }));
+    }
+
+    #[tokio::test]
+    async fn retries_transient_429_with_backoff_and_succeeds() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::routing::post;
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/v1beta/models/{model_action}",
+            post({
+                let hits = hits.clone();
+                move || {
+                    let hits = hits.clone();
+                    async move {
+                        let n = hits.fetch_add(1, Ordering::SeqCst);
+                        let mut headers = HeaderMap::new();
+                        if n == 0 {
+                            let body = json!({
+                                "error": {
+                                    "code": 429,
+                                    "status": "RESOURCE_EXHAUSTED",
+                                    "message": "Too many requests (TPM). Please retry in 3.2s.",
+                                    "details": [{
+                                        "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                                        "retryDelay": "4s"
+                                    }]
+                                }
+                            })
+                            .to_string();
+                            return (StatusCode::TOO_MANY_REQUESTS, headers, body);
+                        }
+                        if n == 1 {
+                            headers.insert("retry-after", "2".parse().unwrap());
+                            let body = json!({
+                                "error": {
+                                    "code": 429,
+                                    "status": "RESOURCE_EXHAUSTED",
+                                    "message": "Rate limit exceeded"
+                                }
+                            })
+                            .to_string();
+                            return (StatusCode::TOO_MANY_REQUESTS, headers, body);
+                        }
+                        (
+                            StatusCode::OK,
+                            headers,
+                            json!({"candidates": [{"content": {"parts": [{"text": "ok"}]}}]})
+                                .to_string(),
+                        )
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = Client::new_at_with_retry_base(base, "test-key".into(), 1, 1);
+        let resp = client
+            .generate_content(&json!({"contents": []}))
+            .await
+            .expect("should succeed after transient 429 retries");
+        assert_eq!(response_text(&resp).as_deref(), Some("ok"));
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn fails_fast_on_free_tier_or_daily_429() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/v1beta/models/{model_action}",
+            post({
+                let hits = hits.clone();
+                move || {
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            json!({
+                                "error": {
+                                    "code": 429,
+                                    "status": "RESOURCE_EXHAUSTED",
+                                    "message": "Quota exceeded for metric free_tier (limit: 20). Please retry in 12h7m28.7s."
+                                }
+                            })
+                            .to_string(),
+                        )
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = Client::new_at_with_retry_base(base, "test-key".into(), 1, 1);
+        let err = client
+            .generate_content(&json!({"contents": []}))
+            .await
+            .expect_err("free_tier daily quota should fail fast");
+        assert!(err.0.contains("החינמי"));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn exhausts_429_retries_and_returns_friendly_error() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let app = Router::new().route(
+            "/v1beta/models/{model_action}",
+            post({
+                let hits = hits.clone();
+                move || {
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            json!({
+                                "error": {
+                                    "code": 429,
+                                    "status": "RESOURCE_EXHAUSTED",
+                                    "message": "Resource exhausted (RPM burst)"
+                                }
+                            })
+                            .to_string(),
+                        )
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = Client::new_at_with_retry_base(base, "test-key".into(), 1, 1);
+        let err = client
+            .generate_content(&json!({"contents": []}))
+            .await
+            .expect_err("persistent 429 should fail after exhausting retries");
+        assert_eq!(err.0, "חריגה ממכסת השימוש של Gemini. נסה שוב מאוחר יותר.");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            (1 + RATE_LIMIT_RETRIES) as usize
+        );
     }
 }
