@@ -1242,7 +1242,10 @@ impl WorkingRun {
 
 // ---------------------------------------------------------------- verse construction helpers
 
-fn build_verses_from_timing(verse_texts: &[String], timing_out: &Map<String, Value>) -> Vec<Verse> {
+pub(crate) fn build_verses_from_timing(
+    verse_texts: &[String],
+    timing_out: &Map<String, Value>,
+) -> Vec<Verse> {
     let timings = timing_out.get("timings").and_then(Value::as_array);
     let lines_arr = timing_out.get("lines").and_then(Value::as_array);
     verse_texts
@@ -1267,7 +1270,7 @@ fn build_verses_from_timing(verse_texts: &[String], timing_out: &Map<String, Val
         .collect()
 }
 
-fn split_lyrics_into_verses(raw: &str) -> Vec<String> {
+pub(crate) fn split_lyrics_into_verses(raw: &str) -> Vec<String> {
     let cleaned = gemini_lyrics::clean_lyrics(raw);
     cleaned
         .split("\n\n")
@@ -1276,7 +1279,7 @@ fn split_lyrics_into_verses(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn extract_youtube_video_id(url: &str) -> Option<String> {
+pub(crate) fn extract_youtube_video_id(url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url).ok()?;
     let host = parsed.host_str()?.to_lowercase();
     if host.contains("youtu.be") {
