@@ -117,6 +117,10 @@ Otherwise, repair using these deterministic MCP tools (respecting any user pinni
   Cap swaps to ~3 per track before escalating or switching to vocal removal.
 - **Spoken intro / skit / dead outro**: Call `trim_audio` on the **untrimmed original** path, listen
   to verify, and re-run `time_song` with the trimmed path.
+- **Inspect flagged/problem verses (\$0)**: Whenever Layer 1 flags specific verses or you suspect a
+  delayed echo, repeating vocalization (`לה לה לה`), or drifted line, call
+  `inspect_verse_timing(timing_id=..., verses=[...], margin_seconds=4.0)` first to see per-word FA
+  vs. Scribe timestamps, losses, and all raw Scribe heard words around those verses.
 - **Single bad verse window**: If 1–2 verses jumped while the rest are accurate, call
   `time_song(scope="verse", timing_id=..., verse_index=<1-based>, window_start=..., window_end=...)`.
 - **FA vs. Scribe mismatch on specific verses (\$0)**: If `has_both_timing_sources` is true and

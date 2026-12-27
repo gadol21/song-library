@@ -137,6 +137,61 @@ fn heard_units(transcript: &[Word]) -> Vec<Word> {
     heard_units_with_losses(transcript, None).0
 }
 
+/// Minimum per-word duration and inter-word onset spacing for a rapid short-syllable run
+/// (e.g. fast "לה לה לה לה" singing) to be preserved instead of dropped as a collapsed Scribe bunch.
+const MIN_RAPID_SYLLABLE_DURATION: f64 = 0.04;
+const MIN_RAPID_SYLLABLE_STEP: f64 = 0.08;
+const MAX_RAPID_SYLLABLE_OVERLAP: f64 = 0.05;
+const MAX_RAPID_SYLLABLE_CHARS: usize = 3;
+
+/// If `unit` is a spaced-script token whose alphanumeric core is an exact 3+ repetition of a 2–3 character
+/// syllable (e.g. "להלהלה", "נהנהנה", "lalala"), split it into those syllables while keeping any leading/trailing
+/// punctuation attached to the first/last piece.
+fn split_repeated_syllable(unit: &str) -> Option<Vec<String>> {
+    if unit.chars().any(is_unspaced) {
+        return None;
+    }
+    let chars: Vec<char> = unit.chars().collect();
+    let first_alnum = chars.iter().position(|c| c.is_alphanumeric())?;
+    let last_alnum = chars.iter().rposition(|c| c.is_alphanumeric())?;
+    let core = &chars[first_alnum..=last_alnum];
+    if !core.iter().all(|c| c.is_alphanumeric()) || core.len() < 6 {
+        return None;
+    }
+    let norm: Vec<char> = core
+        .iter()
+        .flat_map(|c| c.to_lowercase())
+        .map(fold_char)
+        .collect();
+    for syl_len in 2..=3 {
+        if !norm.len().is_multiple_of(syl_len) || norm.len() / syl_len < 3 {
+            continue;
+        }
+        let first = &norm[..syl_len];
+        if norm.chunks_exact(syl_len).all(|chunk| chunk == first) {
+            let count = norm.len() / syl_len;
+            let prefix: String = chars[..first_alnum].iter().collect();
+            let suffix: String = chars[last_alnum + 1..].iter().collect();
+            let mut out = Vec::with_capacity(count);
+            for k in 0..count {
+                let mut piece = String::new();
+                if k == 0 {
+                    piece.push_str(&prefix);
+                }
+                for &c in &core[k * syl_len..(k + 1) * syl_len] {
+                    piece.push(c);
+                }
+                if k + 1 == count {
+                    piece.push_str(&suffix);
+                }
+                out.push(piece);
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
 fn heard_units_with_losses(
     transcript: &[Word],
     losses: Option<&[f64]>,
@@ -144,7 +199,13 @@ fn heard_units_with_losses(
     let mut out: Vec<Word> = Vec::with_capacity(transcript.len());
     let mut out_losses: Vec<Option<f64>> = Vec::with_capacity(transcript.len());
     for (i, word) in transcript.iter().enumerate() {
-        let parts = units(&word.text);
+        let parts: Vec<String> = units(&word.text)
+            .into_iter()
+            .flat_map(|u| match split_repeated_syllable(&u) {
+                Some(split) => split,
+                None => vec![u],
+            })
+            .collect();
         if !has_letters(&word.text) {
             if let Some(last) = out.last_mut() {
                 last.text.push_str(&word.text);
@@ -168,8 +229,31 @@ fn heard_units_with_losses(
     (out, out_losses)
 }
 
+/// True when a dense window of spaced-script words looks like genuinely sung rapid short syllables
+/// (e.g. fast "לה לה לה לה" at 8–12 syllables/sec) rather than a collapsed/overlapping Scribe or FA pile-up.
+fn is_clean_rapid_syllable_run(run: &[Word]) -> bool {
+    if run.len() < 2 {
+        return false;
+    }
+    for w in run {
+        let len = normalize(&w.text).chars().count();
+        if len == 0 || len > MAX_RAPID_SYLLABLE_CHARS {
+            return false;
+        }
+        if w.end - w.start < MIN_RAPID_SYLLABLE_DURATION {
+            return false;
+        }
+    }
+    run.windows(2).all(|pair| {
+        let (a, b) = (&pair[0], &pair[1]);
+        b.start - a.start >= MIN_RAPID_SYLLABLE_STEP
+            && a.end <= b.start + MAX_RAPID_SYLLABLE_OVERLAP
+    })
+}
+
 /// Indexes of the words that are kept: those not part of a run of `BUNCH_WORDS` or more starting within `BUNCH_SECONDS`
 /// (`BUNCH_CHARACTERS` when the run is single characters of an unspaced script, which are sung several to a second).
+/// Clean rapid runs of short syllables with real durations and rhythmic spacing are preserved.
 pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
     let mut dropped = vec![false; words.len()];
     let mut i = 0;
@@ -178,12 +262,13 @@ pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
         while j + 1 < words.len() && words[j + 1].start - words[i].start < BUNCH_SECONDS {
             j += 1;
         }
-        let needed = if words[i..=j].iter().any(|w| w.text.chars().any(is_unspaced)) {
+        let has_unspaced = words[i..=j].iter().any(|w| w.text.chars().any(is_unspaced));
+        let needed = if has_unspaced {
             BUNCH_CHARACTERS
         } else {
             BUNCH_WORDS
         };
-        if j + 1 - i >= needed {
+        if j + 1 - i >= needed && (has_unspaced || !is_clean_rapid_syllable_run(&words[i..=j])) {
             dropped[i..=j].iter_mut().for_each(|d| *d = true);
             i = j + 1;
         } else {
@@ -197,6 +282,8 @@ pub fn drop_bunched(words: &[Word]) -> Vec<usize> {
 /// between verses (a repeated chorus the lyrics leave out, an intro, an outro) and much inside a verse, so a verse stays
 /// on one stretch of the recording instead of borrowing words from several repeats of the same chorus.
 const MATCH: i32 = 800;
+/// Score for phonetic vocalization equivalence (e.g. "לה" <-> "לא", "אההה" <-> "אה"): strictly below exact `MATCH`.
+const VOCALIZATION_MATCH: i32 = 600;
 const MISMATCH: i32 = -400;
 const NOT_HEARD: i32 = -400;
 const EXTRA_INSIDE_VERSE: i32 = -500;
@@ -259,7 +346,46 @@ fn fuzzy_match_score(similarity: f64) -> i32 {
     ((2.0 * similarity - 1.0) * MATCH as f64).round() as i32
 }
 
-/// True when two normalized words are equal or close enough to count as the same word (handles minor Scribe typos).
+/// Closed set of sung vocalization families (Hebrew & English) where ASR frequently substitutes
+/// a homophone or elongates vowels (e.g. "לה" <-> "לא", "אההה" <-> "אה", "ooooh" <-> "oh").
+fn vocalization_family(chars: &[char]) -> Option<u8> {
+    if chars.len() < 2 {
+        return None;
+    }
+    let mut collapsed = String::with_capacity(chars.len());
+    for &c in chars {
+        if !collapsed.ends_with(c) {
+            collapsed.push(c);
+        }
+    }
+    match collapsed.as_str() {
+        // Hebrew vocalizations (note: final letters are already folded by `normalize`)
+        "לה" | "לא" => Some(1),
+        "נה" | "נא" => Some(2),
+        "אה" | "הא" | "ה" | "א" => Some(3),
+        "או" | "הו" | "ו" => Some(4),
+        "יה" | "יא" => Some(5),
+        "דה" | "דא" => Some(6),
+        "המ" | "מ" => Some(7),
+        // English vocalizations
+        "la" | "lah" => Some(11),
+        "na" | "nah" => Some(12),
+        "ah" | "ha" | "a" => Some(13),
+        "oh" | "whoa" | "woah" | "o" => Some(14),
+        "ya" | "yah" | "yeah" => Some(15),
+        "da" | "dah" => Some(16),
+        "hm" | "m" => Some(17),
+        _ => None,
+    }
+}
+
+/// True when two normalized words belong to the same sung vocalization family.
+fn vocalizations_match(a: &[char], b: &[char]) -> bool {
+    vocalization_family(a).is_some_and(|fa| vocalization_family(b) == Some(fa))
+}
+
+/// True when two normalized words are equal or close enough to count as the same word (handles minor Scribe typos
+/// and vocalization homophones/elongations).
 fn words_similar(a: &str, b: &str) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
@@ -269,6 +395,9 @@ fn words_similar(a: &str, b: &str) -> bool {
     }
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
+    if vocalizations_match(&ac, &bc) {
+        return true;
+    }
     let max_len = ac.len().max(bc.len());
     if max_len < 3 {
         return false;
@@ -288,6 +417,9 @@ fn score_1_1(a: &[char], b: &[char]) -> (i32, bool) {
     }
     if a == b {
         return (MATCH, true);
+    }
+    if vocalizations_match(a, b) {
+        return (VOCALIZATION_MATCH, true);
     }
     let max_len = a.len().max(b.len());
     if max_len < 3 {
@@ -387,11 +519,12 @@ pub fn align_verses_detailed(
         .collect();
     let (n, m) = (x.len(), y.len());
     // Cost of a heard word that has no lyrics word, when `j` lyrics words have been used
+    let is_inside_verse = |j: usize| j > 0 && j < m && verse_of[j] == verse_of[j - 1];
     let extra = |j: usize| {
-        if j == 0 || j == m || verse_of[j] != verse_of[j - 1] {
-            EXTRA_BETWEEN_VERSES
-        } else {
+        if is_inside_verse(j) {
             EXTRA_INSIDE_VERSE
+        } else {
+            EXTRA_BETWEEN_VERSES
         }
     };
     let mut score = vec![vec![0i32; m + 1]; n + 1];
@@ -433,8 +566,10 @@ pub fn align_verses_detailed(
                 }
             }
 
+            // Inside a verse, break ties in favor of `Extra` so a delayed echo or trailing extra
+            // syllable is skipped and the earlier (lead) vocal keeps the match.
             let cand_extra = score[i - 1][j] + extra(j);
-            if cand_extra > best {
+            if cand_extra > best || (is_inside_verse(j) && cand_extra == best) {
                 best = cand_extra;
                 step = Step::Extra;
             }
@@ -3160,5 +3295,109 @@ mod tests {
         let check2 = evaluate_forced_alignment_with_losses(&verses2, &fa2, &scribe2);
         assert_eq!(check2.verses[1].status, "partial", "{:?}", check2.verses[1]);
         assert_eq!(check2.verses[1].reason, "mismatched_with_scribe");
+    }
+
+    #[test]
+    fn in_verse_delayed_echo_keeps_earlier_lead_vocal() {
+        // Second voice echoes "אוהב אותך" in delay mid-verse; alignment must pick the lead (indices 1, 2), not the echo (3, 4)
+        let sung = s("אני אוהב אותך אוהב אותך תמיד בכל ליבי");
+        let lyrics = s("אני אוהב אותך תמיד בכל ליבי");
+        assert_eq!(
+            align(&sung, &lyrics),
+            vec![Some(0), Some(1), Some(2), Some(5), Some(6), Some(7)]
+        );
+
+        // Single-word in-verse echo also keeps the lead word
+        let sung = s("תן לי יד יד ועוד יד");
+        let lyrics = s("תן לי יד ועוד יד");
+        assert_eq!(
+            align(&sung, &lyrics),
+            vec![Some(0), Some(1), Some(2), Some(4), Some(5)]
+        );
+    }
+
+    #[test]
+    fn rapid_short_syllable_singing_is_preserved_while_collapsed_pileups_are_dropped() {
+        // Fast rhythmic "לה לה לה לה" (0.12 s apart, 0.10 s duration each -> 4 words in 0.36 s < 0.45 s): must be KEPT
+        let fast_la: Vec<Word> = (0..6)
+            .map(|i| Word {
+                text: "לה".into(),
+                start: 10.0 + 0.12 * i as f64,
+                end: 10.0 + 0.12 * i as f64 + 0.10,
+            })
+            .collect();
+        assert_eq!(drop_bunched(&fast_la), vec![0, 1, 2, 3, 4, 5]);
+
+        // Genuine collapsed hallucination of "לה" (0.02 s apart, 0.01 s duration): must still be DROPPED
+        let collapsed_la: Vec<Word> = (0..5)
+            .map(|i| Word {
+                text: "לה".into(),
+                start: 10.0 + 0.02 * i as f64,
+                end: 10.0 + 0.02 * i as f64 + 0.01,
+            })
+            .collect();
+        assert!(drop_bunched(&collapsed_la).is_empty());
+
+        // Long words packed tightly (even 0.10 s apart) are not short vocalizations -> still DROPPED
+        let packed_long: Vec<Word> = (0..5)
+            .map(|i| Word {
+                text: "impossible".into(),
+                start: 10.0 + 0.10 * i as f64,
+                end: 10.0 + 0.10 * i as f64 + 0.09,
+            })
+            .collect();
+        assert!(drop_bunched(&packed_long).is_empty());
+    }
+
+    #[test]
+    fn vocalization_homophones_elongations_and_merged_repeats_align_cleanly() {
+        // Scribe hears "לא" instead of "לה", elongates "אההה" for "אה", and merges "להלהלה" into one token
+        let verses = vec!["לה לה לה\nאה לה לה לה".to_string()];
+        let transcript = vec![
+            Word {
+                text: "לא".into(),
+                start: 1.0,
+                end: 1.25,
+            },
+            Word {
+                text: "לא".into(),
+                start: 1.3,
+                end: 1.55,
+            },
+            Word {
+                text: "לה".into(),
+                start: 1.6,
+                end: 1.9,
+            },
+            Word {
+                text: "אההה".into(),
+                start: 2.2,
+                end: 2.9,
+            },
+            Word {
+                text: "להלהלה".into(),
+                start: 3.0,
+                end: 3.9,
+            },
+        ];
+        let timed = time_words(&verses, &transcript, 0.0, true).unwrap();
+        let line0 = timed.lines[0][0]["words"].as_array().unwrap();
+        let line1 = timed.lines[0][1]["words"].as_array().unwrap();
+        assert_eq!(line0[0]["start_time"], round2(1.0 - LEAD_SECONDS));
+        assert_eq!(line0[1]["start_time"], round2(1.3 - LEAD_SECONDS));
+        assert_eq!(line0[2]["start_time"], round2(1.6 - LEAD_SECONDS));
+        assert_eq!(line1[0]["start_time"], round2(2.2 - LEAD_SECONDS));
+        // Merged "להלהלה" (3.0..3.9) splits into 3.0, 3.3, 3.6
+        assert_eq!(line1[1]["start_time"], round2(3.0 - LEAD_SECONDS));
+        assert_eq!(line1[2]["start_time"], round2(3.3 - LEAD_SECONDS));
+        assert_eq!(line1[3]["start_time"], round2(3.6 - LEAD_SECONDS));
+        assert!(timed.warnings.is_empty(), "{:?}", timed.warnings);
+
+        // Single-letter Hebrew words must never cross-match via vocalization families
+        assert_eq!(
+            align(&s("א ה ו"), &s("ה ו א")),
+            vec![Some(1), Some(2), None]
+        );
+        assert_eq!(align(&s("א"), &s("ה")), vec![None]);
     }
 }

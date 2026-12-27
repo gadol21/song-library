@@ -2,12 +2,13 @@
 //! can drive the full Sing-Along Studio preparation pipeline using their own LLM reasoning, web search,
 //! audio listening, and image generation without calling the app's paid Gemini API endpoints.
 //!
-//! Exposes 9 primitives wired into `mcp.rs`:
+//! Exposes 10 primitives wired into `mcp.rs`:
 //! - `fetch_web_page`: browser-UA HTML fetcher with Hebrew charset decoding (`gemini_lyrics::fetch_page_text`)
 //! - `search_youtube`: ranked singer/karaoke or custom YouTube search (`karaoke_search`)
 //! - `download_youtube_audio`: downloads YouTube audio via managed `yt-dlp` into a scratch folder
 //! - `trim_audio`: non-destructive MP3 trimming (`audio::trim_to_mp3`) into a new scratch file
 //! - `time_song`: ElevenLabs Scribe + Forced Alignment + Layer 1 diagnostics with `$0` transcript caching
+//! - `inspect_verse_timing`: `$0` per-verse FA vs. Scribe timestamps, losses, and raw Scribe words
 //! - `choose_timing_source`: `$0` global and per-verse FA vs. Scribe selection on a timing session
 //! - `remove_vocals`: background `htdemucs` vocal removal through `vocal_queue` (polled via `get_job_status`)
 //! - `get_song_assets`: inspects an existing library song's local media paths and lyrics
@@ -28,7 +29,8 @@ use crate::agent_sessions::{
 use crate::karaoke_search::{self, Kind};
 use crate::song::{self, Song, Verse};
 use crate::song_agent::{
-    build_verses_from_timing, extract_youtube_video_id, split_lyrics_into_verses,
+    build_verses_from_timing, extract_youtube_video_id, inspect_verses_report,
+    patch_windowed_verse_timing, split_lyrics_into_verses,
 };
 use crate::{
     audio, auto_timing, background, gemini_lyrics, jobs, py, storage, telemetry, theme,
@@ -328,6 +330,23 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "inspect_verse_timing",
+            "description": "Inspect word-by-word Forced Alignment vs. Scribe timestamps, losses, and all raw Scribe heard words around 1-based verse number(s) on an existing timing_id at $0 cost. Use whenever Layer 1 flags a verse or you suspect a delayed echo, repeating vocalization ('לה לה לה'), or drifted line.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timing_id": { "type": "string", "description": "Timing session ID returned by time_song" },
+                    "verses": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "1-based verse numbers to inspect (max 6 per call)"
+                    },
+                    "margin_seconds": { "type": "number", "description": "Extra seconds before/after each verse window for raw Scribe words (default: 4.0, max: 15.0)" }
+                },
+                "required": ["timing_id", "verses"]
+            }
+        }),
+        json!({
             "name": "choose_timing_source",
             "description": "Select Forced Alignment or Scribe globally and/or override individual verses on an existing timing_id at $0 cost (no ElevenLabs call). Returns updated Layer 1 diagnostics.",
             "inputSchema": {
@@ -434,6 +453,7 @@ pub(crate) async fn try_call_prep_tool(
         "download_youtube_audio" => Some(tool_download_youtube_audio(args).await),
         "trim_audio" => Some(tool_trim_audio(args).await),
         "time_song" => Some(tool_time_song(args).await),
+        "inspect_verse_timing" => Some(tool_inspect_verse_timing(args)),
         "choose_timing_source" => Some(tool_choose_timing_source(args)),
         "remove_vocals" => Some(tool_remove_vocals(args).await),
         "get_song_assets" => Some(tool_get_song_assets(args).await),
@@ -711,36 +731,12 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
             &report,
         );
         let out = res?;
-        if let Some(new_timing) = out
-            .get("timings")
-            .and_then(Value::as_array)
-            .and_then(|a| a.first())
-        {
-            if let Some(built) = session.built_verses.get_mut(vi) {
-                built.start_time = new_timing.get("start_time").and_then(Value::as_f64);
-                built.end_time = new_timing.get("end_time").and_then(Value::as_f64);
-                built.lines = out
-                    .get("lines")
-                    .and_then(Value::as_array)
-                    .and_then(|a| a.first())
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
-            }
-            if let Some(Value::Array(ts)) = session.last_timing.get_mut("timings") {
-                if let Some(slot) = ts.get_mut(vi) {
-                    *slot = new_timing.clone();
-                }
-            }
-            if let (Some(Value::Array(ls)), Some(nl)) = (
-                session.last_timing.get_mut("lines"),
-                out.get("lines")
-                    .and_then(Value::as_array)
-                    .and_then(|a| a.first()),
-            ) {
-                if let Some(slot) = ls.get_mut(vi) {
-                    *slot = nl.clone();
-                }
-            }
-        }
+        patch_windowed_verse_timing(
+            &mut session.built_verses,
+            &mut session.last_timing,
+            vi,
+            &out,
+        );
         let diag = evaluate_timing(
             &session.verses,
             &session.last_timing,
@@ -1016,6 +1012,56 @@ fn record_mcp_timing_telemetry(
         },
         report,
     );
+}
+
+fn tool_inspect_verse_timing(args: &Map<String, Value>) -> Result<Value, String> {
+    let timing_id = req_str_arg(args, "timing_id")?;
+    let session = get_timing_session(&timing_id)
+        .ok_or_else(|| format!("Timing session '{}' not found or expired", timing_id))?;
+    let arr = args
+        .get("verses")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "'verses' must be a non-empty array of 1-based verse numbers".to_string())?;
+    let mut verses: Vec<usize> = Vec::new();
+    for item in arr {
+        let Some(n) = item.as_u64().map(|v| v as usize) else {
+            continue;
+        };
+        if n == 0 || n > session.verses.len() {
+            return Err(format!(
+                "Invalid verse number {} (song has {} verses)",
+                n,
+                session.verses.len()
+            ));
+        }
+        if !verses.contains(&n) {
+            verses.push(n);
+        }
+        if verses.len() >= 6 {
+            break;
+        }
+    }
+    if verses.is_empty() {
+        return Err("'verses' must contain at least one valid 1-based verse number".into());
+    }
+    let margin = args
+        .get("margin_seconds")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(4.0)
+        .clamp(0.0, 15.0);
+    let mut payload = inspect_verses_report(
+        &session.verses,
+        &session.built_verses,
+        Some(&session.last_timing),
+        session.singer_duration,
+        &verses,
+        margin,
+    );
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("timing_id".into(), json!(timing_id));
+    }
+    Ok(payload)
 }
 
 fn tool_choose_timing_source(args: &Map<String, Value>) -> Result<Value, String> {
@@ -1755,5 +1801,27 @@ mod tests {
             dur
         );
         let _ = std::fs::remove_file(&trimmed_path);
+    }
+
+    #[test]
+    fn inspect_verse_timing_returns_raw_scribe_window_and_ranges() {
+        let (tid, session) = sample_timing_session(false);
+        store_timing_session(tid.clone(), session);
+
+        let mut args = Map::new();
+        args.insert("timing_id".into(), json!(tid));
+        args.insert("verses".into(), json!([1]));
+        args.insert("margin_seconds".into(), json!(2.0));
+
+        let res = tool_inspect_verse_timing(&args).unwrap();
+        assert_eq!(res["ok"], json!(true));
+        assert_eq!(res["timing_id"], json!(tid));
+        let v = &res["verses"][0];
+        assert_eq!(v["verse"], json!(1));
+        assert_eq!(v["fa_range"]["start"], json!(10.0));
+        assert_eq!(v["scribe_range"]["start"], json!(10.5));
+        let words = v["scribe_window"]["words"].as_array().unwrap();
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0]["t"], json!("שורה"));
     }
 }
