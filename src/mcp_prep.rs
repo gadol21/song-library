@@ -1334,13 +1334,12 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         None => None,
     };
 
-    let mut song = existing_song.unwrap_or_else(|| {
-        let mut s = Song::default();
-        s.title = Some(title.clone());
-        s.artist = Some(artist.clone());
-        s.text_color = Some("#FFFFFF".into());
-        s.text_bg_color = Some(theme::DEFAULT_TEXT_BG_COLOR.into());
-        s
+    let mut song = existing_song.unwrap_or_else(|| Song {
+        title: Some(title.clone()),
+        artist: Some(artist.clone()),
+        text_color: Some("#FFFFFF".into()),
+        text_bg_color: Some(theme::DEFAULT_TEXT_BG_COLOR.into()),
+        ..Default::default()
     });
     let old_pitch = song.pitch_profile();
     song.title = Some(title.clone());
