@@ -139,7 +139,11 @@ Otherwise, repair using these deterministic MCP tools (respecting any user pinni
 - **FA vs. Scribe mismatch on specific verses (\$0)**: If `has_both_timing_sources` is true and
   Scribe aligned 1–2 problem verses better than Forced Alignment (or vice versa), call
   `choose_timing_source(timing_id=..., default_source="forced_alignment"|"scribe", verse_overrides=[...])`
-  and check the returned `diagnostics`.
+  and check the returned `diagnostics`. **Preserve Forced Alignment when `fa_accepted == true`**:
+  do NOT flip `default_source="scribe"` globally just to clear 1–2 untimed/unfitted verses or
+  `partial` warnings (that downgrades every clean FA verse); keep `default_source="forced_alignment"`,
+  verify with `inspect_verse_timing`, and fix only the specific broken verses via `verse_overrides`,
+  `alignment_hints`, or windowed `time_song(scope="verse")`.
 - **Unresolvable problem**: If pinning or source quality prevents a clean fix, do NOT invent
   timestamps—proceed to `save_song` with `ai_review_status="needs_attention"`, clear `summary_he`,
   `issues_he`, and `suggested_user_actions_he`.

@@ -22,6 +22,9 @@ pub const MIN_AUDIO_DURATION_SECONDS: f64 = 45.0;
 pub const MAX_AUDIO_DURATION_SECONDS: f64 = 540.0;
 /// Maximum allowed duration difference between karaoke and singer when no automatic clip matched them.
 pub const MAX_UNCLIPPED_DURATION_DIFF_SECONDS: f64 = 25.0;
+/// Minimum FA per-verse properly-timed word share below which a `partial` verse is weak enough to
+/// recommend Scribe as a candidate replacement in `scribe_better_verses_1based`.
+const SCRIBE_BETTER_MAX_FA_WORD_SHARE: f64 = 0.75;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VerseRangeSummary {
@@ -31,6 +34,14 @@ pub struct VerseRangeSummary {
     pub end: Option<f64>,
     pub fa_status: Option<String>,
     pub fa_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fa_properly_timed: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fa_total_words: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scribe_matched_words: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scribe_collapsed_words: Option<usize>,
     pub first_line: String,
 }
 
@@ -62,7 +73,8 @@ pub struct TimingDiagnostics {
     pub untimed_verses: Vec<usize>,
     /// 1-based verse indices whose `start_time` is earlier than the previous timed verse.
     pub out_of_order_verses: Vec<usize>,
-    /// 1-based verse indices where FA was partial/unfitted while Scribe produced a valid timed range.
+    /// 1-based verse indices where FA failed/struggled (untimed, unfitted, or <75% words timed)
+    /// while Scribe produced viable, non-collapsed timings.
     pub scribe_better_verses: Vec<usize>,
     pub suggested_repeats_count: usize,
     pub suggested_repeats_messages: Vec<String>,
@@ -321,15 +333,41 @@ pub fn evaluate_timing(
             .and_then(Value::as_str)
             .filter(|r| *r != "ok")
             .map(String::from);
+        let fa_properly_timed = fa_v
+            .and_then(|v| v.get("properly_timed"))
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let fa_total_words = fa_v
+            .and_then(|v| v.get("total_words"))
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let scribe_word_stats = fa_v.and_then(verse_scribe_word_stats);
 
-        if fa_status.as_deref().is_some_and(|st| st != "good") {
+        let is_non_good = fa_status.as_deref().is_some_and(|st| st != "good");
+        if is_non_good {
             flagged_verses.push(num);
             let scribe_has_timing = scribe_timings
                 .and_then(|arr| arr.get(i))
                 .and_then(|st| st.get("start_time"))
                 .and_then(Value::as_f64)
                 .is_some_and(f64::is_finite);
-            if scribe_has_timing {
+            let fa_word_share = match (fa_properly_timed, fa_total_words) {
+                (Some(ok), Some(total)) if total > 0 => Some(ok as f64 / total as f64),
+                _ => None,
+            };
+            let fa_struggled = start.is_none()
+                || fa_status.as_deref() == Some("unfitted")
+                || fa_word_share.is_some_and(|share| share < SCRIBE_BETTER_MAX_FA_WORD_SHARE);
+            let scribe_viable = match (scribe_word_stats, fa_total_words) {
+                (Some((sc_matched, sc_collapsed)), Some(total)) if total > 0 => {
+                    let sc_clean = sc_matched.saturating_sub(sc_collapsed);
+                    let fa_ok = fa_properly_timed.unwrap_or(0);
+                    sc_clean > fa_ok
+                        || (sc_clean * 2 >= total && sc_collapsed * 4 <= sc_matched.max(1))
+                }
+                _ => true,
+            };
+            if scribe_has_timing && fa_struggled && scribe_viable {
                 scribe_better_verses.push(num);
             }
         }
@@ -348,6 +386,14 @@ pub fn evaluate_timing(
             end: if broken_large_offset { None } else { end },
             fa_status,
             fa_reason,
+            fa_properly_timed: is_non_good.then_some(fa_properly_timed).flatten(),
+            fa_total_words: is_non_good.then_some(fa_total_words).flatten(),
+            scribe_matched_words: is_non_good
+                .then_some(scribe_word_stats.map(|(m, _)| m))
+                .flatten(),
+            scribe_collapsed_words: is_non_good
+                .then_some(scribe_word_stats.map(|(_, c)| c))
+                .flatten(),
             first_line,
         });
     }
@@ -492,6 +538,50 @@ fn join_nums(nums: &[usize]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Count Scribe-matched words and collapsed/zero-duration Scribe words (< 30 ms for spaced scripts)
+/// from a verse entry in `forced_alignment_quality.verses[]`.
+fn verse_scribe_word_stats(fa_v: &Value) -> Option<(usize, usize)> {
+    let lines = fa_v.get("lines")?.as_array()?;
+    let mut matched = 0usize;
+    let mut collapsed = 0usize;
+    for line in lines {
+        let Some(words) = line.as_array() else {
+            continue;
+        };
+        for w in words {
+            let Some(sc_start) = w.get("scribe_start").and_then(Value::as_f64) else {
+                continue;
+            };
+            if !sc_start.is_finite() {
+                continue;
+            }
+            matched += 1;
+            if let Some(sc_end) = w
+                .get("scribe_end")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+            {
+                let text = w.get("text").and_then(Value::as_str).unwrap_or("");
+                let unspaced = text.chars().any(|c| {
+                    matches!(
+                        c as u32,
+                        0x3040..=0x30FF | 0x3400..=0x9FFF | 0x0E00..=0x0EFF | 0x1000..=0x109F
+                    )
+                });
+                let min_dur = if unspaced {
+                    0.01
+                } else {
+                    crate::word_timing::MIN_RELIABLE_SCRIBE_ANCHOR_DURATION
+                };
+                if sc_end - sc_start < min_dur {
+                    collapsed += 1;
+                }
+            }
+        }
+    }
+    Some((matched, collapsed))
 }
 
 // ---------------------------------------------------------------- minified-verse expansion
@@ -801,6 +891,87 @@ mod tests {
         let d = evaluate_timing(&verses, &out, Some(60.0), None, false);
         assert_eq!(d.flagged_verses, vec![2]);
         assert_eq!(d.scribe_better_verses, vec![2]);
+    }
+
+    #[test]
+    fn does_not_recommend_scribe_for_high_coverage_partial_fa_verses() {
+        // Reproduces "יום יבוא": Verse 1 is good, Verse 2 is partial with 24/25 FA words OK while
+        // Scribe dropped/collapsed words, and Verse 3 is genuinely unfitted/untimed (0/24 in FA) with
+        // clean Scribe coverage. Only Verse 3 should appear in `scribe_better_verses_1based`.
+        let verses = vec![
+            "יום יבוא יום יבוא".into(),
+            "הוא קרב זה היום".into(),
+            "יום יבוא יום יבוא".into(),
+        ];
+        let mut out = clean_timing_map();
+        out.insert(
+            "timings".into(),
+            json!([
+                {"start_time": 6.4, "end_time": 22.0},
+                {"start_time": 93.6, "end_time": 107.2},
+                {"start_time": null, "end_time": null}
+            ]),
+        );
+        out.insert(
+            "forced_alignment_quality".into(),
+            json!({
+                "accepted": true,
+                "level": "partial",
+                "properly_timed": 44,
+                "total_words": 69,
+                "verses": [
+                    {"verse": 0, "status": "good", "reason": "ok", "properly_timed": 20, "total_words": 20},
+                    {
+                        "verse": 1,
+                        "status": "partial",
+                        "reason": "unfitted_lines",
+                        "properly_timed": 24,
+                        "total_words": 25,
+                        "lines": [[
+                            {"text": "הוא", "scribe_start": null, "scribe_end": null},
+                            {"text": "קרב,", "scribe_start": null, "scribe_end": null},
+                            {"text": "זה", "scribe_start": 96.08, "scribe_end": 96.28},
+                            {"text": "היום", "scribe_start": 96.28, "scribe_end": 96.30}
+                        ]]
+                    },
+                    {
+                        "verse": 2,
+                        "status": "unfitted",
+                        "reason": "collapsed_or_missing",
+                        "properly_timed": 0,
+                        "total_words": 24,
+                        "lines": [[
+                            {"text": "יום", "scribe_start": 210.2, "scribe_end": 210.6},
+                            {"text": "יבוא", "scribe_start": 210.7, "scribe_end": 211.2}
+                        ]]
+                    }
+                ]
+            }),
+        );
+        out.insert(
+            "timing_versions".into(),
+            json!({
+                "scribe": {
+                    "timings": [
+                        {"start_time": 6.4, "end_time": 22.0},
+                        {"start_time": 96.08, "end_time": 107.3},
+                        {"start_time": 210.2, "end_time": 222.0}
+                    ]
+                }
+            }),
+        );
+        let d = evaluate_timing(&verses, &out, Some(255.0), None, false);
+        assert_eq!(d.flagged_verses, vec![2, 3]);
+        assert_eq!(d.scribe_better_verses, vec![3]);
+        // Good verse omits extra word-count fields; non-good verses expose FA vs Scribe counts
+        assert!(d.verse_ranges[0].fa_properly_timed.is_none());
+        assert_eq!(d.verse_ranges[1].fa_properly_timed, Some(24));
+        assert_eq!(d.verse_ranges[1].fa_total_words, Some(25));
+        assert_eq!(d.verse_ranges[1].scribe_matched_words, Some(2));
+        assert_eq!(d.verse_ranges[1].scribe_collapsed_words, Some(1));
+        assert_eq!(d.verse_ranges[2].fa_properly_timed, Some(0));
+        assert_eq!(d.verse_ranges[2].scribe_matched_words, Some(2));
+        assert_eq!(d.verse_ranges[2].scribe_collapsed_words, Some(0));
     }
 
     #[test]
