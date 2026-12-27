@@ -75,16 +75,18 @@ Analyze `manifest.json` slide by slide.
    so you can see what hidot are already stored and avoid adding duplicates (remember: `add_hida`
    always appends!).
 
-### 4. Confirm the import plan with the user (MANDATORY before mutating or spending API credits)
+### 4. Confirm the import plan with the user (MANDATORY before mutating or spending ElevenLabs credits)
 
 Present a concise, clear summary table and ask for confirmation before calling `add_hida`,
-`prepare_song`, `prepare_batch`, or `create_performance`:
+`save_song`, `time_song`, or `create_performance`:
 
-- **New songs to prepare with AI**: title, artist, audio mode (`two_versions` starting from the extracted karaoke track — left unlocked so the AI agent can swap or cut vocals from it if needed — vs. `singer_only`), and any warnings.
+- **New songs to prepare (via `prepare-song` workflow — zero Gemini API spend)**: title, artist,
+  audio mode (`two_versions` starting from the extracted karaoke track — left unlocked so you can
+  swap or cut vocals from it if needed — vs. `singer_only`), and any warnings.
 - **Pre-existing songs matched**: matched `song_id` + title/artist.
   - If a pre-existing song ALSO has a specific karaoke file in the PPTX, explicitly highlight it and
-    ask the user whether to skip creating a song, retry/update the existing song with that karaoke
-    via `retry_song`, or create a separate entry with a distinct title.
+    ask the user whether to skip creating a song, update the existing song with that karaoke (via
+    `get_song_assets` + `time_song` + `save_song`), or create a separate entry with a distinct title.
 - **Hidot to add**: target song (existing `song_id` or pending new song), question, answer,
   difficulty, attached image(s), and any skipped duplicates already found in `list_hidot`.
 - **Optional setlist**: ask whether to create a saved Performance matching the deck's song order.
@@ -93,24 +95,27 @@ Present a concise, clear summary table and ask for confirmation before calling `
 
 1. **Attach hidot for pre-existing songs immediately** using `add_hida` (passing local
    `question_image_path` / `answer_image_path` where applicable).
-2. **Launch AI song preparation for new songs**:
-   - Use `prepare_batch` when importing 2+ songs (or `prepare_song` for a single song).
-   - Whenever a song has an extracted audio/karaoke file from the PowerPoint, pass `karaoke_file_path`
-     (leave `pin_karaoke` omitted/`false` so the karaoke track is **not** locked: Sing-Along Studio
-     starts in `two_versions` with that track and searches YouTube for the singer version, but the AI
-     agent retains full freedom to swap to a different karaoke version, switch to vocal removal from
-     the YouTube singer, or promote the supplied file and strip its vocals directly if a singer
-     version was sent by mistake or no good match exists).
-   - **Lyrics policy**: Omit `lyrics` by default so `song_agent` fetches clean, full lyrics from the
-     web (manual slides often skip repeated choruses or contain typos). Only pass extracted PPTX
-     lyrics as a fallback for rare/custom songs or if web lyrics search fails.
-3. **Monitor progress and attach hidot for newly created songs**:
-   - Poll `get_batch_status(batch_id)` (or `get_job_status(job_id)` for a single song) until rows
-     reach a terminal state (`needs_review`, `needs_attention`, `approved`, `failed`, `cancelled`).
-   - **YouTube bot check**: If batch state becomes `paused_bot_check`, pause polling and ask the
-     user to click YouTube Sign-In in the Sing-Along Studio desktop window, then continue polling.
-   - Once each newly created song has a `song_id` (and status `needs_review` / `needs_attention` /
-     `approved`), call `add_hida` to attach its pending hidot.
+2. **Prepare new songs using the `prepare-song` skill** (using `fetch_web_page`, `search_youtube`,
+   `download_youtube_audio`, `trim_audio`, `time_song`, `choose_timing_source`, `remove_vocals`,
+   `generate_image`, and `save_song` — zero Gemini API spend):
+   - For 2+ new songs, fan out across 2–3 parallel subagents running `prepare-song` (`remove_vocals`
+     automatically serializes `htdemucs` on the server).
+   - Whenever a song has an extracted audio/karaoke file from the PowerPoint, start in
+     `two_versions` mode with that `karaoke_file_path` (unlocked by default so during audio QA you
+     can still swap to a cleaner karaoke track, switch to vocal removal from the YouTube singer, or
+     promote the supplied file and strip its vocals with `remove_vocals` if a singer version was
+     embedded by mistake).
+   - **Lyrics policy**: Fetch fresh, full lyrics from the web by default (`search_web` +
+     `fetch_web_page`) because manual slides often skip repeated choruses or contain typos. Only
+     fall back to the extracted PPTX slide lyrics for rare/custom songs or if web lyrics search
+     fails.
+   - **YouTube bot check**: If `download_youtube_audio` returns `[YOUTUBE_BOT_CHECK]`, pause and ask
+     the user to sign in to YouTube in Sing-Along Studio, then continue.
+   - *(Note: The in-app paid Gemini API tools `prepare_song` / `prepare_batch` / `retry_song` are
+     hidden by default. Only use them if the user explicitly opted in with
+     `SINGALONG_MCP_GEMINI_TOOLS=1` and asked for the in-app Gemini pipeline.)*
+3. **Attach hidot for newly created songs**:
+   - Once `save_song` returns each new song's `song_id`, call `add_hida` to attach its pending hidot.
 4. **Create Performance (if requested)**:
    - Call `create_performance` with the deck's title, optional date, and ordered `song_ids` (or
      `items` with `hida_id` overrides).
@@ -118,7 +123,7 @@ Present a concise, clear summary table and ask for confirmation before calling `
 ### 6. Final verification & report
 
 - Call `list_hidot` on touched songs (or verify from `add_hida` responses) and summarize:
-  - Songs prepared (with `song_id`, review status, and any rows needing user attention in Studio)
+  - Songs prepared (with `song_id`, `ai_review_status`, and any songs needing user attention in Studio)
   - Hidot imported (grouped by pre-existing vs. newly created songs)
   - Created performance ID (if any)
-  - Any skipped items, warnings, or failed rows.
+  - Any skipped items, warnings, or failed songs.

@@ -110,6 +110,89 @@ fn header_charset(content_type: &str) -> Option<String> {
     })
 }
 
+fn build_page_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .default_headers({
+            let mut h = reqwest::header::HeaderMap::new();
+            h.insert(
+                "Accept-Language",
+                reqwest::header::HeaderValue::from_static(ACCEPT_LANGUAGE),
+            );
+            h.insert("Accept", reqwest::header::HeaderValue::from_static("*/*"));
+            h
+        })
+        .redirect(reqwest::redirect::Policy::limited(20))
+        .referer(false)
+        .connect_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
+        .read_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
+        .build()
+        .expect("HTTP client")
+}
+
+/// Download a single HTML page as plain text (reusing the lyrics scraper's browser headers,
+/// Hebrew charset detection, and HTML-to-text extraction). Returns `(final_url, text, truncated)`.
+pub(crate) async fn fetch_page_text(
+    url: &str,
+    max_chars: usize,
+) -> Result<(String, String, bool), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("Invalid URL '{}': {}", url, e))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Only http:// and https:// URLs are supported".into());
+    }
+    let http = build_page_http_client();
+    let response = http
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch '{}': {}", url, e))?;
+    let final_url = response.url().to_string();
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {} fetching {}", status.as_u16(), final_url));
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
+    let is_text_or_html = content_type
+        .as_deref()
+        .map(|ct| {
+            let lower = ct.to_ascii_lowercase();
+            lower.contains("html") || lower.contains("text/plain") || lower.contains("xhtml")
+        })
+        .unwrap_or(true);
+    if !is_text_or_html {
+        return Err(format!(
+            "Unsupported content-type '{}' at {}",
+            content_type.unwrap_or_default(),
+            final_url
+        ));
+    }
+    let charset = content_type.as_deref().and_then(header_charset);
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read body from {}: {}", final_url, e))?;
+    let decoded = html_text::decode_page(&bytes, charset.as_deref());
+    let full_text = if content_type
+        .as_deref()
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/plain"))
+    {
+        decoded
+    } else {
+        html_text::html_to_text(&decoded)
+    };
+    if full_text.trim().is_empty() {
+        return Err(format!("Page at {} contained no readable text", final_url));
+    }
+    let cap = max_chars.clamp(500, 100_000);
+    let mut chars = full_text.chars();
+    let text: String = chars.by_ref().take(cap).collect();
+    let truncated = chars.next().is_some();
+    Ok((final_url, text, truncated))
+}
+
 /// Download a page (following Google's redirect link) as plain text; None if it can't be read.
 async fn fetch_page(http: &reqwest::Client, url: &str) -> Option<(String, String)> {
     let response = http.get(url).send().await.ok()?;
@@ -136,23 +219,7 @@ async fn fetch_page(http: &reqwest::Client, url: &str) -> Option<(String, String
 
 /// Step 2. The first MAX_PAGES pages that could be read, in the search's order.
 async fn fetch_pages(links: &[(String, String)]) -> Vec<(String, String)> {
-    let http = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .default_headers({
-            let mut h = reqwest::header::HeaderMap::new();
-            h.insert(
-                "Accept-Language",
-                reqwest::header::HeaderValue::from_static(ACCEPT_LANGUAGE),
-            );
-            h.insert("Accept", reqwest::header::HeaderValue::from_static("*/*"));
-            h
-        })
-        .redirect(reqwest::redirect::Policy::limited(20))
-        .referer(false)
-        .connect_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
-        .read_timeout(Duration::from_secs(FETCH_TIMEOUT_SECONDS))
-        .build()
-        .expect("HTTP client");
+    let http = build_page_http_client();
     let candidates: Vec<&String> = links
         .iter()
         .filter(|(site, _)| !is_skipped_host(site))

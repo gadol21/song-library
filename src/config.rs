@@ -36,6 +36,25 @@ pub fn mcp_port() -> Option<u16> {
     parse_mcp_port(raw.as_deref())
 }
 
+/// Parse whether Gemini-backed MCP tools (`prepare_song`, `prepare_batch`, `retry_song`, `control_batch`)
+/// should be exposed by the local MCP server. Disabled by default so external agents like Antigravity (`agy`)
+/// do not invoke paid Gemini API workflows unless explicitly opted in with `SINGALONG_MCP_GEMINI_TOOLS=1`.
+pub fn parse_mcp_gemini_tools(raw: Option<&str>) -> bool {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    matches!(
+        val.to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+/// Whether the local MCP server should expose Gemini-backed song preparation tools (default: `false`).
+pub fn mcp_gemini_tools_enabled() -> bool {
+    let raw = std::env::var("SINGALONG_MCP_GEMINI_TOOLS").ok();
+    parse_mcp_gemini_tools(raw.as_deref())
+}
+
 pub struct Paths {
     /// Holds .env and bin/; relative data paths are relative to it
     pub home: PathBuf,
@@ -263,7 +282,7 @@ pub fn clear_exports() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_env_line, parse_mcp_port, DEFAULT_MCP_PORT};
+    use super::{parse_env_line, parse_mcp_gemini_tools, parse_mcp_port, DEFAULT_MCP_PORT};
 
     fn p(l: &str) -> Option<(String, String)> {
         parse_env_line(l)
@@ -279,6 +298,20 @@ mod tests {
         assert_eq!(parse_mcp_port(Some("FALSE")), None);
         assert_eq!(parse_mcp_port(Some("disabled")), None);
         assert_eq!(parse_mcp_port(Some("not-a-port")), Some(DEFAULT_MCP_PORT));
+    }
+
+    #[test]
+    fn mcp_gemini_tools_defaults_off_and_accepts_truthy_values() {
+        assert!(!parse_mcp_gemini_tools(None));
+        assert!(!parse_mcp_gemini_tools(Some("")));
+        assert!(!parse_mcp_gemini_tools(Some("0")));
+        assert!(!parse_mcp_gemini_tools(Some("false")));
+        assert!(!parse_mcp_gemini_tools(Some("off")));
+        assert!(parse_mcp_gemini_tools(Some("1")));
+        assert!(parse_mcp_gemini_tools(Some("true")));
+        assert!(parse_mcp_gemini_tools(Some("TRUE")));
+        assert!(parse_mcp_gemini_tools(Some("yes")));
+        assert!(parse_mcp_gemini_tools(Some("on")));
     }
 
     #[test]

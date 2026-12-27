@@ -241,7 +241,28 @@ async fn handle_post(body: Bytes) -> Response {
     resp
 }
 
+/// MCP tools that invoke the app's paid Gemini API workflows (`song_agent` / `batch_prep`).
+/// Hidden and rejected by default so external agents like Antigravity (`agy`) do not incur Gemini API charges
+/// unless opted in via `SINGALONG_MCP_GEMINI_TOOLS=1`.
+const GEMINI_API_TOOLS: &[&str] = &[
+    "prepare_song",
+    "prepare_batch",
+    "retry_song",
+    "control_batch",
+];
+
+fn is_gemini_api_tool(name: &str) -> bool {
+    GEMINI_API_TOOLS.contains(&name)
+}
+
 async fn dispatch_message(msg: Value) -> (Option<Value>, Option<String>) {
+    dispatch_message_with_config(msg, config::mcp_gemini_tools_enabled()).await
+}
+
+async fn dispatch_message_with_config(
+    msg: Value,
+    include_gemini_tools: bool,
+) -> (Option<Value>, Option<String>) {
     let Some(obj) = msg.as_object() else {
         return (
             Some(jsonrpc_error(
@@ -287,6 +308,11 @@ async fn dispatch_message(msg: Value) -> (Option<Value>, Option<String>) {
                 DEFAULT_PROTOCOL_VERSION
             };
             let sid = next_session_id();
+            let instructions = if include_gemini_tools {
+                "Controls the local Sing-Along Studio app. Use list_songs/get_song/get_song_assets/list_hidot to inspect existing library entries; use add_hida/update_hida/delete_hida to manage song hidot (riddles) with optional local PNG/JPEG image paths; use fetch_web_page/search_youtube/download_youtube_audio/trim_audio/time_song/choose_timing_source/remove_vocals/save_song to prepare songs with zero Gemini API spend (or prepare_song/prepare_batch to launch the in-app Gemini API pipeline) and poll with get_job_status/get_batch_status; use list_performances/get_performance/create_performance for setlists."
+            } else {
+                "Controls the local Sing-Along Studio app. Use list_songs/get_song/get_song_assets/list_hidot to inspect existing library entries; use add_hida/update_hida/delete_hida to manage song hidot (riddles) with optional local PNG/JPEG image paths; use fetch_web_page/search_youtube/download_youtube_audio/trim_audio/time_song/choose_timing_source/remove_vocals/save_song (with get_job_status for async vocal removal) to prepare and update songs without Gemini API charges; use list_performances/get_performance/create_performance for setlists. Paid Gemini-backed song preparation tools are disabled by default (set SINGALONG_MCP_GEMINI_TOOLS=1 to expose them)."
+            };
             let result = json!({
                 "protocolVersion": negotiated,
                 "capabilities": {
@@ -298,13 +324,16 @@ async fn dispatch_message(msg: Value) -> (Option<Value>, Option<String>) {
                     "name": SERVER_NAME,
                     "version": SERVER_VERSION
                 },
-                "instructions": "Controls the local Sing-Along Studio app. Use list_songs/get_song/list_hidot to inspect existing library entries before importing; use add_hida/update_hida/delete_hida to manage song hidot (riddles) with optional local PNG/JPEG image paths; use prepare_song or prepare_batch (with optional local karaoke_file_path / singer_file_path) to launch the AI song preparation pipeline and poll with get_job_status/get_batch_status; use list_performances/get_performance/create_performance for setlists."
+                "instructions": instructions
             });
             (Some(jsonrpc_ok(req_id, result)), Some(sid))
         }
         "ping" => (Some(jsonrpc_ok(req_id, json!({}))), None),
         "tools/list" => (
-            Some(jsonrpc_ok(req_id, json!({ "tools": tool_definitions() }))),
+            Some(jsonrpc_ok(
+                req_id,
+                json!({ "tools": tool_definitions(include_gemini_tools) }),
+            )),
             None,
         ),
         "tools/call" => {
@@ -319,7 +348,7 @@ async fn dispatch_message(msg: Value) -> (Option<Value>, Option<String>) {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            let result = match call_tool(name, &args).await {
+            let result = match call_tool(name, &args, include_gemini_tools).await {
                 Ok(data) => {
                     let text =
                         serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string());
@@ -348,8 +377,8 @@ async fn dispatch_message(msg: Value) -> (Option<Value>, Option<String>) {
 
 // ---------------------------------------------------------------- tool schemas
 
-fn tool_definitions() -> Vec<Value> {
-    vec![
+fn tool_definitions(include_gemini_tools: bool) -> Vec<Value> {
+    let mut tools = vec![
         json!({
             "name": "list_songs",
             "description": "List songs in the Sing-Along Studio library (compact summaries with id, title, artist, audio_mode, hidot_count, review status). Optionally filter by a search query matching title or artist.",
@@ -575,7 +604,16 @@ fn tool_definitions() -> Vec<Value> {
                 "required": ["title"]
             }
         }),
-    ]
+    ];
+    tools.extend(crate::mcp_prep::prep_tool_definitions());
+    if !include_gemini_tools {
+        tools.retain(|t| {
+            t.get("name")
+                .and_then(Value::as_str)
+                .is_none_or(|name| !is_gemini_api_tool(name))
+        });
+    }
+    tools
 }
 
 // ---------------------------------------------------------------- tool helpers
@@ -663,7 +701,20 @@ fn song_detail(song: &Song, include_verses: bool) -> Value {
 
 // ---------------------------------------------------------------- tool dispatch
 
-async fn call_tool(name: &str, args: &Map<String, Value>) -> Result<Value, String> {
+async fn call_tool(
+    name: &str,
+    args: &Map<String, Value>,
+    include_gemini_tools: bool,
+) -> Result<Value, String> {
+    if !include_gemini_tools && is_gemini_api_tool(name) {
+        return Err(format!(
+            "Tool '{}' is disabled because it invokes the app's paid Gemini API workflow. Set SINGALONG_MCP_GEMINI_TOOLS=1 in .env and restart Sing-Along Studio to enable it.",
+            name
+        ));
+    }
+    if let Some(res) = crate::mcp_prep::try_call_prep_tool(name, args).await {
+        return res;
+    }
     match name {
         "list_songs" => {
             let search = str_arg(args, "search");
@@ -1049,38 +1100,49 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_handshake_and_tools_list() {
-        let (init_resp, sid) = dispatch_message(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": { "name": "test-client", "version": "1.0" }
-            }
-        }))
+        let (init_resp, sid) = dispatch_message_with_config(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test-client", "version": "1.0" }
+                }
+            }),
+            false,
+        )
         .await;
         assert!(sid.is_some());
         let init = init_resp.unwrap();
         assert_eq!(init["id"], 1);
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(init["result"]["serverInfo"]["name"], SERVER_NAME);
+        let instructions = init["result"]["instructions"].as_str().unwrap();
+        assert!(!instructions.contains("prepare_song"));
 
         // Notification yields no response body
-        let (notif_resp, _) = dispatch_message(json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized"
-        }))
+        let (notif_resp, _) = dispatch_message_with_config(
+            json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }),
+            false,
+        )
         .await;
         assert!(notif_resp.is_none());
 
-        // tools/list returns all 15 tools
-        let (list_resp, _) = dispatch_message(json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/list",
-            "params": {}
-        }))
+        // By default, tools/list omits paid Gemini-backed tools and exposes the 11 non-Gemini tools
+        let (list_resp, _) = dispatch_message_with_config(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/list",
+                "params": {}
+            }),
+            false,
+        )
         .await;
         let tools = list_resp.unwrap()["result"]["tools"]
             .as_array()
@@ -1093,22 +1155,79 @@ mod tests {
         for expected in [
             "list_songs",
             "get_song",
+            "get_song_assets",
             "list_hidot",
             "add_hida",
             "update_hida",
             "delete_hida",
-            "prepare_song",
-            "prepare_batch",
             "get_job_status",
             "get_batch_status",
-            "retry_song",
-            "control_batch",
             "list_performances",
             "get_performance",
             "create_performance",
+            "fetch_web_page",
+            "search_youtube",
+            "download_youtube_audio",
+            "trim_audio",
+            "time_song",
+            "choose_timing_source",
+            "remove_vocals",
+            "save_song",
         ] {
             assert!(names.contains(&expected), "missing tool {}", expected);
         }
+        assert_eq!(names.len(), 20);
+        for hidden in GEMINI_API_TOOLS {
+            assert!(
+                !names.contains(hidden),
+                "Gemini tool {} should be hidden by default",
+                hidden
+            );
+            // Direct tools/call is also rejected when disabled
+            let (call_resp, _) = dispatch_message_with_config(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 99,
+                    "method": "tools/call",
+                    "params": { "name": hidden, "arguments": {} }
+                }),
+                false,
+            )
+            .await;
+            let res = call_resp.unwrap();
+            assert_eq!(res["result"]["isError"], true);
+            assert!(res["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("SINGALONG_MCP_GEMINI_TOOLS=1"));
+        }
+
+        // When explicitly enabled, tools/list exposes all 24 tools
+        let (enabled_resp, _) = dispatch_message_with_config(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/list",
+                "params": {}
+            }),
+            true,
+        )
+        .await;
+        let enabled_json = enabled_resp.unwrap();
+        let enabled_names: Vec<&str> = enabled_json["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.get("name").and_then(Value::as_str))
+            .collect();
+        for gemini_tool in GEMINI_API_TOOLS {
+            assert!(
+                enabled_names.contains(gemini_tool),
+                "expected {} when SINGALONG_MCP_GEMINI_TOOLS=1",
+                gemini_tool
+            );
+        }
+        assert_eq!(enabled_names.len(), 24);
     }
 
     #[tokio::test]

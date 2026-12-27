@@ -24,6 +24,7 @@ pub mod karaoke_search;
 pub mod live_events;
 pub mod log;
 pub mod mcp;
+pub mod mcp_prep;
 pub mod mp4;
 pub mod notes;
 pub mod pitch;
