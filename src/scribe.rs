@@ -10,6 +10,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{config, py};
@@ -102,19 +103,256 @@ pub fn extract_keyterms(verses: &[String]) -> Vec<String> {
     out
 }
 
-/// Join verses into clean single-line text for ElevenLabs Forced Alignment (no `\n` so multipart form encoding never
-/// introduces `\r\n` character drift, standalone punctuation tokens dropped, Hebrew niqqud stripped).
-pub fn alignment_text(verses: &[String]) -> String {
-    let mut words = Vec::new();
-    for verse in verses {
-        for piece in verse.split_whitespace() {
-            let cleaned: String = piece.chars().filter(|&c| !is_hebrew_mark(c)).collect();
-            if cleaned.chars().any(|c| c.is_alphanumeric()) {
-                words.push(cleaned);
+/// Optional per-verse alignment override that decouples displayed lyrics from what is sent to Forced Alignment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerseAlignmentHint {
+    /// Alignment-only text with optional `[absorbed]` bracketed sponge tokens for unwritten echoes / second voices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alignment_text: Option<String>,
+    /// `"word"` (default / `None`) or `"line_sweep"` (excluded from global Forced Alignment and smoothly swept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing_mode: Option<String>,
+}
+
+impl VerseAlignmentHint {
+    pub fn is_line_sweep(&self) -> bool {
+        self.timing_mode.as_deref() == Some("line_sweep")
+    }
+
+    pub fn has_absorbed_text(&self) -> bool {
+        self.alignment_text
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.is_line_sweep() && !self.has_absorbed_text()
+    }
+}
+
+/// One token emitted to ElevenLabs Forced Alignment, tagged with whether it is an absorbed sponge token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlignmentToken {
+    pub text: String,
+    pub absorbed: bool,
+    pub verse_idx: usize,
+}
+
+fn clean_align_piece(piece: &str) -> Option<String> {
+    let cleaned: String = piece
+        .chars()
+        .filter(|&c| !is_hebrew_mark(c) && !matches!(c, '[' | ']'))
+        .collect();
+    if cleaned.chars().any(|c| c.is_alphanumeric()) {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+fn norm_alnum(word: &str) -> String {
+    word.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| match c {
+            'ך' => 'כ',
+            'ם' => 'מ',
+            'ן' => 'נ',
+            'ף' => 'פ',
+            'ץ' => 'צ',
+            _ => c,
+        })
+        .collect()
+}
+
+/// Parse a verse's alignment text into tokens, marking words inside `[...]` spans as `absorbed = true`.
+pub fn parse_alignment_tokens(text: &str, verse_idx: usize) -> Vec<AlignmentToken> {
+    let mut out = Vec::new();
+    let mut in_brackets = false;
+    let mut buf = String::new();
+
+    let flush = |buf: &mut String, absorbed: bool, out: &mut Vec<AlignmentToken>| {
+        for piece in buf.split_whitespace() {
+            if let Some(cleaned) = clean_align_piece(piece) {
+                out.push(AlignmentToken {
+                    text: cleaned,
+                    absorbed,
+                    verse_idx,
+                });
+            }
+        }
+        buf.clear();
+    };
+
+    for ch in text.chars() {
+        match ch {
+            '[' if !in_brackets => {
+                flush(&mut buf, false, &mut out);
+                in_brackets = true;
+            }
+            ']' if in_brackets => {
+                flush(&mut buf, true, &mut out);
+                in_brackets = false;
+            }
+            '\n' if in_brackets => {
+                // Unclosed bracket ends safely at newline so it cannot swallow later lines
+                flush(&mut buf, true, &mut out);
+                in_brackets = false;
+            }
+            _ => buf.push(ch),
+        }
+    }
+    flush(&mut buf, in_brackets, &mut out);
+    out
+}
+
+/// Validate that the non-bracketed words of `alignment_text` match `display_verse`'s words in exact order
+/// (ignoring punctuation, case, niqqud, and Hebrew final-letter forms).
+pub fn validate_alignment_text(display_verse: &str, alignment_text: &str) -> Result<(), String> {
+    let display_words: Vec<String> = display_verse
+        .split_whitespace()
+        .filter_map(clean_align_piece)
+        .map(|w| norm_alnum(&w))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let tokens = parse_alignment_tokens(alignment_text, 0);
+    let visible_words: Vec<String> = tokens
+        .iter()
+        .filter(|t| !t.absorbed)
+        .map(|t| norm_alnum(&t.text))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if visible_words == display_words {
+        return Ok(());
+    }
+    Err(format!(
+        "Non-bracketed words in alignment_text must match the displayed verse words in order (expected {} words, got {}). Put extra echo/vocalization words inside [brackets].",
+        display_words.len(),
+        visible_words.len()
+    ))
+}
+
+/// Build the single-line text for ElevenLabs Forced Alignment together with per-token absorbed tags,
+/// respecting optional per-verse alignment hints (`line_sweep` verses emit no FA tokens; `alignment_text`
+/// emits both visible and `[absorbed]` sponge tokens with brackets stripped).
+pub fn alignment_spec(
+    verses: &[String],
+    hints: &[VerseAlignmentHint],
+) -> (String, Vec<AlignmentToken>) {
+    let mut tokens = Vec::new();
+    for (vi, verse) in verses.iter().enumerate() {
+        let hint = hints.get(vi);
+        if hint.is_some_and(VerseAlignmentHint::is_line_sweep) {
+            continue;
+        }
+        if let Some(custom) = hint
+            .and_then(|h| h.alignment_text.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            tokens.extend(parse_alignment_tokens(custom, vi));
+        } else {
+            for piece in verse.split_whitespace() {
+                let cleaned: String = piece.chars().filter(|&c| !is_hebrew_mark(c)).collect();
+                if cleaned.chars().any(|c| c.is_alphanumeric()) {
+                    tokens.push(AlignmentToken {
+                        text: cleaned,
+                        absorbed: false,
+                        verse_idx: vi,
+                    });
+                }
             }
         }
     }
-    words.join(" ")
+    let text = tokens
+        .iter()
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (text, tokens)
+}
+
+/// Join verses into clean single-line text for ElevenLabs Forced Alignment (no `\n` so multipart form encoding never
+/// introduces `\r\n` character drift, standalone punctuation tokens dropped, Hebrew niqqud stripped).
+pub fn alignment_text(verses: &[String]) -> String {
+    alignment_spec(verses, &[]).0
+}
+
+/// Strip any `[absorbed]` sponge tokens from a Forced Alignment result so only the displayed words remain.
+pub fn filter_absorbed_alignment(
+    fa: &ForcedAlignment,
+    tokens: &[AlignmentToken],
+) -> ForcedAlignment {
+    if !tokens.iter().any(|t| t.absorbed) {
+        return fa.clone();
+    }
+    let filtered_words: Vec<AlignedWord> = if fa.words.len() == tokens.len() {
+        fa.words
+            .iter()
+            .zip(tokens)
+            .filter(|(_, tok)| !tok.absorbed)
+            .map(|(w, _)| w.clone())
+            .collect()
+    } else {
+        // Fallback when ElevenLabs split or merged a token (e.g. hyphenated words): align returned words
+        // to the emitted token sequence and keep only spans mapped to non-absorbed tokens.
+        let sung: Vec<String> = fa.words.iter().map(|w| w.text.clone()).collect();
+        let expected: Vec<String> = tokens.iter().map(|t| t.text.clone()).collect();
+        let verse_of: Vec<usize> = tokens.iter().map(|t| t.verse_idx).collect();
+        let matched = crate::word_timing::align_verses_detailed(&sung, &expected, &verse_of);
+        let mut out = Vec::new();
+        for (tok, m) in tokens.iter().zip(matched) {
+            if tok.absorbed {
+                continue;
+            }
+            match m {
+                Some(crate::word_timing::WordMatch::Direct { heard, heard_end }) => {
+                    let first = &fa.words[heard];
+                    let last = &fa.words[heard_end];
+                    let loss = fa.words[heard..=heard_end]
+                        .iter()
+                        .map(|w| w.loss)
+                        .fold(0.0_f64, f64::max);
+                    out.push(AlignedWord {
+                        text: tok.text.clone(),
+                        start: first.start,
+                        end: last.end.max(first.start),
+                        loss,
+                    });
+                }
+                Some(crate::word_timing::WordMatch::Split {
+                    heard,
+                    weight_before,
+                    weight_total,
+                }) => {
+                    let w = &fa.words[heard];
+                    let span = (w.end - w.start).max(0.0);
+                    let tok_weight = norm_alnum(&tok.text).chars().count().max(1);
+                    let start = w.start + span * (weight_before as f64 / weight_total as f64);
+                    let end = (w.start
+                        + span
+                            * ((weight_before + tok_weight).min(weight_total) as f64
+                                / weight_total as f64))
+                        .max(start);
+                    out.push(AlignedWord {
+                        text: tok.text.clone(),
+                        start,
+                        end,
+                        loss: w.loss,
+                    });
+                }
+                None => {}
+            }
+        }
+        out
+    };
+    let audio_seconds = filtered_words.last().map_or(fa.audio_seconds, |w| w.end);
+    ForcedAlignment {
+        words: filtered_words,
+        loss: fa.loss,
+        audio_seconds,
+        raw: fa.raw.clone(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +370,7 @@ pub struct AlignedWord {
     pub loss: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ForcedAlignment {
     pub words: Vec<AlignedWord>,
     pub loss: f64,
@@ -899,5 +1137,61 @@ mod tests {
         assert!(friendly_error(500, r#"{"detail":{"message":"boom"}}"#)
             .message
             .contains("boom"));
+    }
+
+    #[test]
+    fn alignment_spec_handles_absorbed_brackets_and_line_sweep() {
+        let verses = vec![
+            "אני אוהב אותך\nתמיד".to_string(),
+            "לה לה לה".to_string(),
+            "שלום עולם".to_string(),
+        ];
+        let hints = vec![
+            VerseAlignmentHint {
+                alignment_text: Some("אני אוהב אותך [אוהב אותך]\nתמיד".into()),
+                timing_mode: None,
+            },
+            VerseAlignmentHint {
+                alignment_text: None,
+                timing_mode: Some("line_sweep".into()),
+            },
+            VerseAlignmentHint::default(),
+        ];
+        assert!(
+            validate_alignment_text(&verses[0], hints[0].alignment_text.as_deref().unwrap())
+                .is_ok()
+        );
+        assert!(validate_alignment_text(&verses[0], "אני אוהב [אוהב אותך] תמיד").is_err());
+
+        let (text, tokens) = alignment_spec(&verses, &hints);
+        // Verse 2 (line_sweep) is excluded completely; verse 1's [אוהב אותך] is sent without brackets
+        assert_eq!(text, "אני אוהב אותך אוהב אותך תמיד שלום עולם");
+        let absorbed_flags: Vec<bool> = tokens.iter().map(|t| t.absorbed).collect();
+        assert_eq!(
+            absorbed_flags,
+            vec![false, false, false, true, true, false, false, false]
+        );
+
+        let fa = ForcedAlignment {
+            words: tokens
+                .iter()
+                .enumerate()
+                .map(|(i, t)| AlignedWord {
+                    text: t.text.clone(),
+                    start: 1.0 + i as f64,
+                    end: 1.5 + i as f64,
+                    loss: 0.2,
+                })
+                .collect(),
+            loss: 0.2,
+            audio_seconds: 9.0,
+            raw: serde_json::json!({}),
+        };
+        let filtered = filter_absorbed_alignment(&fa, &tokens);
+        let texts: Vec<&str> = filtered.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, vec!["אני", "אוהב", "אותך", "תמיד", "שלום", "עולם"]);
+        // "אותך" kept lead timestamp 3.0, absorbed echo at 4.0..5.0 dropped, "תמיד" kept 6.0
+        assert_eq!(filtered.words[2].start, 3.0);
+        assert_eq!(filtered.words[3].start, 6.0);
     }
 }

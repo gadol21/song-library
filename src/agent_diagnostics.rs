@@ -579,6 +579,15 @@ pub fn apply_lyrics_edits(
     current_verses: &[String],
     ops: &[LyricsEditOp],
 ) -> Result<Vec<String>, String> {
+    apply_lyrics_edits_with_hints(current_verses, &[], ops).map(|(vs, _)| vs)
+}
+
+/// Apply structured lyrics edits while keeping unaffected verses' `VerseAlignmentHint` aligned with their new indices.
+pub fn apply_lyrics_edits_with_hints(
+    current_verses: &[String],
+    current_hints: &[crate::scribe::VerseAlignmentHint],
+    ops: &[LyricsEditOp],
+) -> Result<(Vec<String>, Vec<crate::scribe::VerseAlignmentHint>), String> {
     if ops.is_empty() {
         return Err("operations list must not be empty".into());
     }
@@ -639,27 +648,38 @@ pub fn apply_lyrics_edits(
     }
 
     let mut out = Vec::new();
+    let mut out_hints = Vec::new();
+    let push_defaults =
+        |vs: &[String],
+         out: &mut Vec<String>,
+         hints: &mut Vec<crate::scribe::VerseAlignmentHint>| {
+            for v in vs {
+                out.push(v.clone());
+                hints.push(crate::scribe::VerseAlignmentHint::default());
+            }
+        };
     for (after, vs) in &inserts {
         if *after == 0 {
-            out.extend(vs.iter().cloned());
+            push_defaults(vs, &mut out, &mut out_hints);
         }
     }
 
     let mut i = 1usize;
     while i <= count {
         if let Some((_, to, repl)) = ranges.iter().find(|(from, _, _)| *from == i) {
-            out.extend(repl.iter().cloned());
+            push_defaults(repl, &mut out, &mut out_hints);
             for (after, vs) in &inserts {
                 if *after >= i && *after <= *to {
-                    out.extend(vs.iter().cloned());
+                    push_defaults(vs, &mut out, &mut out_hints);
                 }
             }
             i = *to + 1;
         } else {
             out.push(current_verses[i - 1].clone());
+            out_hints.push(current_hints.get(i - 1).cloned().unwrap_or_default());
             for (after, vs) in &inserts {
                 if *after == i {
-                    out.extend(vs.iter().cloned());
+                    push_defaults(vs, &mut out, &mut out_hints);
                 }
             }
             i += 1;
@@ -669,7 +689,7 @@ pub fn apply_lyrics_edits(
     if out.is_empty() {
         return Err("cannot delete all verses from a song".into());
     }
-    Ok(out)
+    Ok((out, out_hints))
 }
 
 #[cfg(test)]

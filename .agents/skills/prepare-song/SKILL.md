@@ -95,8 +95,10 @@ Use `read_file` on the downloaded `singer` audio file (and the `karaoke` audio f
    - Or search for a cleaner karaoke track via `search_youtube(kind="karaoke" | "custom")`.
 3. **Intro/outro skits**: Check for non-musical spoken intros, music-video skits, or long dead/talking
    outros that should be cut with `trim_audio(input_path=<untrimmed original>, from_seconds=..., to_seconds=...)`.
-4. **Lyrics fidelity**: Compare what is **actually sung** in this recording against `verses` — fix
-   missing repeated choruses, wrong words/lines, extra unsung verses, or wrong language.
+4. **Lyrics fidelity**: Compare what is **actually sung** in this recording against `verses` — follow
+   the official lyrics when possible (add missing sung sentences/verses, keep repeating vocalizations
+   like `"לה לה לה"` concise, and omit backing-vocal echoes from displayed lyrics unless they belong
+   in the official lyrics). Fix wrong words/lines, extra unsung verses, or wrong language.
 5. **Coarse timing sanity**: Verify each verse's `[start -> end]` timestamps in `diagnostics` match
    where that verse is actually sung (catch jumped choruses, collapsed verses, or offset errors).
 
@@ -121,6 +123,17 @@ Otherwise, repair using these deterministic MCP tools (respecting any user pinni
   delayed echo, repeating vocalization (`לה לה לה`), or drifted line, call
   `inspect_verse_timing(timing_id=..., verses=[...], margin_seconds=4.0)` first to see per-word FA
   vs. Scribe timestamps, losses, and all raw Scribe heard words around those verses.
+- **Delayed second-voice echoes (absorb without cluttering display)**: Keep `verses` clean (omit the
+  echo unless official lyrics include it), and call
+  `time_song(timing_id=..., alignment_hints=[{"verse_index": <1-based>, "alignment_text": "אני אוהב אותך [אוהב אותך]"}])`
+  so Forced Alignment absorbs the bracketed echo words without pulling lead words late (reuses cached
+  Scribe at \$0; non-bracketed words must match the displayed verse in order). You can also call
+  `exclude_scribe_ranges(timing_id=..., ranges=[{"start": ..., "end": ...}])` at **\$0** to mask
+  delayed echo spans from the cached Scribe transcript and recompute anchor checks locally.
+- **Repeating vocalizations (`לה לה לה`, `אה אה`, `או או`)**: Keep the displayed verse concise. If
+  the sung syllable count differs from the written lyrics or disrupts Forced Alignment, call
+  `time_song(timing_id=..., alignment_hints=[{"verse_index": <1-based>, "timing_mode": "line_sweep"}])`
+  to exclude that verse from global Forced Alignment and smoothly sweep it across its sung window.
 - **Single bad verse window**: If 1–2 verses jumped while the rest are accurate, call
   `time_song(scope="verse", timing_id=..., verse_index=<1-based>, window_start=..., window_end=...)`.
 - **FA vs. Scribe mismatch on specific verses (\$0)**: If `has_both_timing_sources` is true and
