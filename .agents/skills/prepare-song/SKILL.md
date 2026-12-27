@@ -153,63 +153,87 @@ audio-swap, or trim change, and verify `diagnostics.blocking_issues` is empty be
 
 ---
 
-### Stage 4: Finalization — Vocal Removal, Slide Background & Save
+### Stage 4: Finalization — Vocal Removal, Import Song, Then Slide Background (Last Step)
 
-Run vocal removal (if needed) and background image generation **in parallel**:
+Run Stage 4 **strictly in order** so an expensive `generate_image` call is NEVER wasted before the
+song is cleanly imported into Sing-Along Studio:
 
 1. **Vocal removal (only in `singer_only` mode without an instrumental)**:
    - Call `remove_vocals(audio_file_path=<final singer path>)` → returns `job_id`.
-   - Poll `get_job_status(job_id)` until `state == "done"` (or `"error"`), then read
+   - Poll `get_job_status(job_id)` (spacing polls ~10–15 s apart while queued/running so parallel
+     workers don't churn) until `state == "done"` (or `"error"`), then read
      `result.karaoke_file_path`.
+   - Do **not** generate the background image yet.
 
-2. **Slide background image (`generate_image`, `AspectRatio: "16:9"`)**:
-   - Default slide lyrics color is `#FFFFFF` (light text → dark/muted background). If updating an
-     existing song, check its `text_color` from `get_song_assets`.
-   - Follow Sing-Along Studio's slide readability rules in the `generate_image` prompt:
-     - **Style**: Rich, expressive hand-painted / digital art illustration (painterly brushstrokes,
-       storybook or album-cover aesthetic, stylized lighting — NOT a realistic photograph unless the
-       user asked for one).
-     - **Sharp, uncluttered center**: Lyrics are rendered as large text in the **CENTER** of the
-       16:9 slide. Keep the entire image crisp and cleanly rendered (NEVER blur, fog, haze, smear,
-       depth-of-field, or washed-out overlay in the center); fill the center with a clean, quiet
-       continuation of the scene (open night sky, calm dark water, smooth painted backdrop, quiet
-       horizon).
-     - **Strong contrast**: For light `#FFFFFF` text, keep the overall image and especially the
-       center **dark or deep and muted** (deep blues, purples, charcoal, deep greens, warm darks;
-       avoid bright/white elements in the center). For dark text, use soft light pastels/cream.
-     - **Vignette composition**: Put richer detail, color, and imagery toward the edges and corners.
-     - **Zero text/logos**: No letters, words, numbers, signs, banners, frames, boxes, or watermarks.
-     - Capture the mood, theme, and imagery of `"<title>"` by `<artist>` and its lyrics.
-   - **Visual self-check**: Call `read_file` on the generated PNG to verify there is no stray text
-     and the center has clean contrast for lyrics. Re-generate once if needed.
-
-3. **Save to Sing-Along Studio**:
-   - Call `save_song` with:
+2. **Import / save the song first**:
+   - Call `save_song` (without `background_image_path`) with:
      - `title`, `artist`, `audio_mode` (`"singer_only"` or `"two_versions"`)
      - `timing_id` (attaches exact word-level timings + cached `transcript.json`)
      - `singer_file_path` and `karaoke_file_path` (from `remove_vocals` or `two_versions` track)
      - `singer_youtube_url` / `youtube_url` (when downloaded from YouTube)
-     - `background_image_path` (the generated 16:9 PNG path)
+     - **Omit `text_color`** on new songs so Sing-Along Studio automatically assigns its randomized
+       **dark** `#RRGGBB` lyrics color (matching `song_agent` and contrasting cleanly against the
+       white `#ffffff` lyric pill box!).
      - `ai_review_status`: `"needs_review"` (or `"needs_attention"` if escalating)
      - `summary_he`: 1–2 concise Hebrew sentences summarizing what was prepared/fixed
      - `notes_for_reviewer_he` (optional Hebrew pointers for Studio review)
      - `initial_lyrics` (if lyrics were modified during QA, so Studio's Review Banner shows the diff)
-   - `save_song` automatically normalizes the background, triggers BPM detection, populates Studio's
-     Review Banner, and refreshes the open Sing-Along Studio window via SSE.
+   - Confirm `save_song` succeeded and record the returned `song_id`, `text_color`, and
+     `recommended_background_tone` (`"light"` for dark text, `"dark"` for light text).
+   - If the song failed before saving (or had to be aborted), **stop here without generating a
+     background image**.
+
+3. **Generate & attach the slide background image — MANDATORY LAST ACTION** (skip only if the user
+   explicitly asked not to generate backgrounds):
+   - **Check contrast polarity from `save_song`'s `text_color` & `recommended_background_tone`**:
+     - **`recommended_background_tone == "light"` (dark `text_color` — the default for all new
+       songs!)**: The image MUST be the **opposite** of the dark text — overall **light and soft**
+       (pastels, cream, pale tints, soft daylight/watercolor/open sky tones), especially in the
+       center. Explicitly forbid dark or black tones (and colors close to `text_color`) in the
+       center so the dark lyrics and crimson karaoke highlight (`#D81B60`) pop clearly!
+     - **`recommended_background_tone == "dark"` (light `text_color`, e.g. `#FFFFFF` on older
+       existing songs)**: Overall **dark or deep and muted** (deep blues, purples, charcoal, deep
+       greens, warm darks) and avoid light, bright, or white elements in the center.
+   - Call `generate_image` (`AspectRatio: "16:9"`) following Sing-Along Studio's slide readability
+     rules (matching `gemini_background::build_prompt`):
+     - **Style**: Rich, expressive hand-painted / digital art illustration (painterly brushstrokes,
+       storybook or album-cover aesthetic, stylized lighting — NOT a realistic photograph unless the
+       user asked for one).
+     - **Exact color & contrast**: State the song's exact uppercase `text_color` (and whether it is
+       a dark or light color) in the prompt, and enforce the matching **opposite** background tone
+       (`light and soft` for dark text; `dark or deep and muted` for light text) overall and
+       especially in the center.
+     - **Sharp, uncluttered center**: Lyrics are rendered as large text in the **CENTER** of the
+       16:9 slide. Keep the entire image crisp and cleanly rendered (NEVER blur, fog, haze, smear,
+       depth-of-field, or washed-out overlay in the center); fill the center with a clean, quiet
+       continuation of the scene (open sky, calm water, smooth painted backdrop, gentle gradient,
+       quiet horizon).
+     - **Vignette composition**: Put richer detail, color, and imagery toward the edges and corners.
+     - **Zero text/logos**: No letters, words, numbers, signs, banners, frames, boxes, or watermarks.
+     - Capture the mood, theme, and imagery of `"<title>"` by `<artist>` and its lyrics.
+   - **Visual self-check**: Call `read_file` on the generated PNG to verify there is no stray text
+     and the center has strong opposite-tone contrast for `text_color` (light/soft center for dark
+     text; dark/muted center for light text). Re-generate once if needed.
+   - **Attach the background**: Call `save_song(song_id=<song_id>, background_image_path=<absolute
+     path to the generated PNG>)` — this preserves all saved audio/timing/review metadata, sets
+     `theme="ai"` and `background_text_color=text_color`, and refreshes Studio via SSE.
+   - **Verify `"has_background": true`** in the `save_song` response before finishing!
 
 ---
 
 ## Mode B: Audit / Fix an Existing Song or Regenerate Its Background
 
 1. Call `get_song_assets(song_id)` to inspect `audio_path`, `singer_path`, `background_path`,
-   `text_color`, `audio_mode`, and `lyrics`.
+   `text_color`, `recommended_background_tone`, `theme`, `audio_mode`, and `lyrics`.
 2. **To audit/fix timing or lyrics**: Listen to `singer_path` (and `audio_path` if `two_versions`)
    via `read_file`, then run `time_song(song_id=..., verses=...)` (automatically reuses the song's
    saved `transcript.json` at \$0!), apply any repairs/overrides (`trim_audio`,
    `choose_timing_source`, `scope="verse"`), and call `save_song(song_id=..., timing_id=..., ...)`.
-3. **To regenerate only the background**: Generate a new 16:9 image respecting the song's
-   `text_color`, inspect it with `read_file`, and call
-   `save_song(song_id=..., background_image_path=..., ai_review_status="needs_review", summary_he=...)`.
+3. **To regenerate only the background**: Generate a new 16:9 image matching the song's
+   `text_color` and `recommended_background_tone` (`"light"` for dark text, `"dark"` for light
+   text), inspect it with `read_file`, call
+   `save_song(song_id=..., background_image_path=..., ai_review_status="needs_review", summary_he=...)`,
+   and verify `"has_background": true`.
 
 ---
 
@@ -217,8 +241,12 @@ Run vocal removal (if needed) and background image generation **in parallel**:
 
 When preparing 2+ songs:
 - Confirm the song list (titles, artists, supplied audio/lyrics) with the user first.
-- Use parallel subagents (e.g. 2–3 concurrent workers) where each worker runs Mode A for one song.
-  Sing-Along Studio's `remove_vocals` queue automatically serializes `htdemucs` across workers so
-  parallel runs stay safe.
-- Summarize every saved `song_id`, its `ai_review_status`, and any songs needing manual review in
-  Studio.
+- Fan out across **up to 10 concurrent subagents** (one song per worker; for batches larger than 10,
+  run in waves of up to 10). Sing-Along Studio automatically serializes both `yt-dlp` YouTube
+  searches/downloads (`YTDLP_GATE`) and `htdemucs` vocal removal (`MAX_CONCURRENT_VOCAL_JOBS = 1`)
+  on the server, so parallel workers stay safe while overlapping lyrics, timing, QA, and background
+  generation.
+- Each worker MUST still wait until its own `save_song` succeeds before calling `generate_image` and
+  attaching the background, and should space `get_job_status` polls ~10–15 s apart while queued.
+- Summarize every saved `song_id`, its `ai_review_status`, `has_background`, and any songs needing
+  manual review in Studio.

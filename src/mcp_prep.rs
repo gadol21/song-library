@@ -28,6 +28,7 @@ use crate::agent_sessions::{
     self, AgentSession, AgentStepEntry, CostBreakdown, PinningConfig, SongStateSnapshot,
 };
 use crate::karaoke_search::{self, Kind};
+use crate::live_events::{self, LiveEvent};
 use crate::scribe::{self, VerseAlignmentHint};
 use crate::song::{self, Song, Verse};
 use crate::song_agent::{
@@ -195,15 +196,46 @@ fn str_list_arg(args: &Map<String, Value>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn is_light_hex(hex: &str) -> bool {
+    let (r, g, b) = theme::hex_to_rgb(hex);
+    0.2126 * r as f64 + 0.7152 * g as f64 + 0.0722 * b as f64 >= 128.0
+}
+
+fn recommended_background_tone(text_color: &str) -> &'static str {
+    if is_light_hex(text_color) {
+        "dark"
+    } else {
+        "light"
+    }
+}
+
+fn strip_file_uri(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("file://") {
+        // Handle Windows file:///C:/... -> C:/... while keeping Unix file:///home/... -> /home/...
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            return rest[1..].to_string();
+        }
+        return rest.to_string();
+    }
+    trimmed.to_string()
+}
+
 fn read_local_file(path_str: &str, label: &str) -> Result<(Vec<u8>, String), String> {
-    let path = Path::new(path_str);
+    let normalized = strip_file_uri(path_str);
+    let path = Path::new(&normalized);
     if !path.is_file() {
-        return Err(format!("{} file not found: {}", label, path_str));
+        return Err(format!("{} file not found: {}", label, normalized));
     }
     let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read {} file '{}': {}", label, path_str, e))?;
+        .map_err(|e| format!("Failed to read {} file '{}': {}", label, normalized, e))?;
     if bytes.is_empty() {
-        return Err(format!("{} file is empty: {}", label, path_str));
+        return Err(format!("{} file is empty: {}", label, normalized));
     }
     let ext = path
         .extension()
@@ -557,7 +589,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "save_song",
-            "description": "Create a new song or update an existing song in the Sing-Along Studio library. Persists word-timed verses (including any alignment_text / timing_mode hints) and cached transcript from timing_id (or plain lyrics), singer/karaoke audio files, normalized 16:9 background image, Studio Review Banner metadata, enqueues BPM detection, and refreshes the live UI via SSE.",
+            "description": "Create a new song or update an existing song in the Sing-Along Studio library. Persists word-timed verses (including any alignment_text / timing_mode hints) and cached transcript from timing_id (or plain lyrics), singer/karaoke audio files, normalized 16:9 background image, Studio Review Banner metadata, enqueues BPM detection, and refreshes the live UI via SSE. For new songs, omit text_color to receive Studio's randomized dark text_color (contrasting with the white lyric pill) and recommended_background_tone ('light'), then attach the generated background image via a follow-up save_song(song_id, background_image_path) call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -576,8 +608,8 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
                     "karaoke_file_path": { "type": "string", "description": "Absolute local path to the karaoke/instrumental audio file (defaults to timing_id's karaoke file in two_versions mode)" },
                     "youtube_url": { "type": "string", "description": "Optional YouTube URL for the karaoke track" },
                     "singer_youtube_url": { "type": "string", "description": "Optional YouTube URL for the singer track" },
-                    "background_image_path": { "type": "string", "description": "Optional absolute local path to a PNG/JPEG background image (normalized and saved as the song's AI background)" },
-                    "text_color": { "type": "string", "description": "Optional #RRGGBB lyrics text color (default: #FFFFFF)" },
+                    "background_image_path": { "type": "string", "description": "Optional absolute local path to a PNG/JPEG background image (normalized, saved as the song's AI background, sets theme='ai', and refreshes Studio via SSE)" },
+                    "text_color": { "type": "string", "description": "Optional #RRGGBB lyrics text color. Omit on new songs to auto-assign Studio's randomized dark text color (matching song_agent and contrasting with the white lyric pill); existing songs preserve their current text_color when omitted." },
                     "ai_review_status": { "type": "string", "enum": ["needs_review", "needs_attention", "approved"], "description": "Review badge in Studio (default: 'needs_review'; use 'needs_attention' when escalating unresolved issues)" },
                     "summary_he": { "type": "string", "description": "Short Hebrew summary shown in Studio's Review Banner" },
                     "notes_for_reviewer_he": {
@@ -1616,6 +1648,13 @@ async fn tool_get_song_assets(args: &Map<String, Value>) -> Result<Value, String
         })
         .collect();
 
+    let rec_bg_tone = song
+        .text_color
+        .as_deref()
+        .filter(|c| theme::is_hex_color(c))
+        .map(recommended_background_tone)
+        .unwrap_or("light");
+
     Ok(json!({
         "song_id": song.id,
         "title": song.title(),
@@ -1623,6 +1662,8 @@ async fn tool_get_song_assets(args: &Map<String, Value>) -> Result<Value, String
         "audio_mode": song.audio_mode,
         "duration": song.duration,
         "text_color": song.text_color,
+        "text_bg_color": song.text_bg_color,
+        "recommended_background_tone": rec_bg_tone,
         "theme": song.theme,
         "has_audio": song.has_audio.unwrap_or(false),
         "audio_path": song.audio_path,
@@ -1748,10 +1789,10 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         None => None,
     };
 
+    let bg_written = bg_bytes.is_some();
     let mut song = existing_song.unwrap_or_else(|| Song {
         title: Some(title.clone()),
         artist: Some(artist.clone()),
-        text_color: Some("#FFFFFF".into()),
         text_bg_color: Some(theme::DEFAULT_TEXT_BG_COLOR.into()),
         ..Default::default()
     });
@@ -1806,8 +1847,14 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
 
     let text_color = str_arg(args, "text_color")
         .filter(|c| theme::is_hex_color(c))
-        .or_else(|| song.text_color.clone().filter(|c| theme::is_hex_color(c)))
-        .unwrap_or_else(|| "#FFFFFF".into());
+        .map(|c| c.to_lowercase())
+        .or_else(|| {
+            song.text_color
+                .as_deref()
+                .filter(|c| theme::is_hex_color(c))
+                .map(str::to_lowercase)
+        })
+        .unwrap_or_else(theme::random_dark_color);
     song.text_color = Some(text_color.clone());
     if !existed_before
         && !song
@@ -1817,9 +1864,9 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
     {
         song.text_bg_color = Some(theme::DEFAULT_TEXT_BG_COLOR.into());
     }
-    if bg_bytes.is_some() {
+    if bg_written {
         song.theme = Some("ai".into());
-        song.background_text_color = Some(text_color);
+        song.background_text_color = Some(text_color.clone());
     }
 
     let summary_he = str_arg(args, "summary_he");
@@ -1954,6 +2001,15 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         });
     }
 
+    if bg_written {
+        // storage::save_song publishes SongsChanged before finalize_saved_song writes background.*;
+        // re-publish once the background file is on disk and refreshed in cache so live UIs load it.
+        live_events::publish(LiveEvent::SongsChanged {
+            song_id: Some(saved.id.clone()),
+            reason: "song_background_saved".into(),
+        });
+    }
+
     if !existed_before {
         telemetry::record_song_milestone_for(
             "song_created",
@@ -1966,6 +2022,9 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         "song_id": saved.id,
         "created": !existed_before,
         "review_status": review_status,
+        "text_color": text_color,
+        "text_bg_color": saved.text_bg_color,
+        "recommended_background_tone": recommended_background_tone(&text_color),
         "has_audio": saved.has_audio.unwrap_or(false),
         "has_singer": saved.has_singer.unwrap_or(false),
         "has_background": saved.has_background.unwrap_or(false),
@@ -2244,5 +2303,77 @@ mod tests {
         );
         let err = apply_alignment_hints_arg(&bad_args, &verses, &[]).unwrap_err();
         assert!(err.contains("Verse 1"));
+    }
+
+    #[tokio::test]
+    async fn save_song_defaults_to_dark_text_color_and_attaches_background_in_followup_call() {
+        let test_home =
+            std::env::temp_dir().join(format!("singalong-mcp-prep-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&test_home);
+        crate::config::init(test_home);
+
+        let unique_title = format!("MCP Dark Text Test {}", telemetry::new_attempt_id());
+        let mut create_args = Map::new();
+        create_args.insert("title".into(), json!(unique_title));
+        create_args.insert("artist".into(), json!("בדיקה"));
+        create_args.insert("lyrics".into(), json!("שורה ראשונה\nשורה שניה"));
+        create_args.insert("summary_he".into(), json!("שיר בדיקה נשמר"));
+
+        let created = tool_save_song(&create_args).await.unwrap();
+        let song_id = created["song_id"].as_str().unwrap().to_string();
+        let chosen_color = created["text_color"].as_str().unwrap().to_string();
+
+        assert_eq!(created["created"], json!(true));
+        assert_eq!(created["has_background"], json!(false));
+        assert_eq!(created["recommended_background_tone"], json!("light"));
+        assert_eq!(
+            created["text_bg_color"],
+            json!(theme::DEFAULT_TEXT_BG_COLOR)
+        );
+        assert!(theme::is_hex_color(&chosen_color));
+        assert_ne!(chosen_color.to_lowercase(), "#ffffff");
+        assert!(!is_light_hex(&chosen_color));
+
+        // Step 2: attach a 16:9 PNG background as the final action after the song is imported
+        let dir = tempfile::tempdir().unwrap();
+        let png_path = dir.path().join("bg.png");
+        let (w, h) = (320usize, 180usize);
+        let rgb = vec![245u8; w * h * 3]; // light pastel/cream image matching dark text
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, w as u32, h as u32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(&rgb).unwrap();
+        }
+        std::fs::write(&png_path, &png_bytes).unwrap();
+
+        let mut bg_args = Map::new();
+        bg_args.insert("song_id".into(), json!(song_id));
+        bg_args.insert(
+            "background_image_path".into(),
+            json!(png_path.to_string_lossy()),
+        );
+
+        let updated = tool_save_song(&bg_args).await.unwrap();
+        assert_eq!(updated["created"], json!(false));
+        assert_eq!(updated["has_background"], json!(true));
+        assert_eq!(updated["text_color"], json!(chosen_color));
+        assert_eq!(updated["recommended_background_tone"], json!("light"));
+
+        let stored = storage::get_song(&song_id).unwrap();
+        assert_eq!(stored.theme.as_deref(), Some("ai"));
+        assert_eq!(stored.has_background, Some(true));
+        assert_eq!(stored.text_color.as_deref(), Some(chosen_color.as_str()));
+        assert_eq!(
+            stored.background_text_color.as_deref(),
+            Some(chosen_color.as_str())
+        );
+        assert_eq!(stored.ai_review_summary.as_deref(), Some("שיר בדיקה נשמר"));
+        assert_eq!(stored.verses.len(), 1);
+        assert!(storage::background_path(&song_id).is_file());
+
+        let _ = storage::delete_song(&song_id);
     }
 }

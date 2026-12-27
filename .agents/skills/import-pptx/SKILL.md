@@ -98,8 +98,9 @@ Present a concise, clear summary table and ask for confirmation before calling `
 2. **Prepare new songs using the `prepare-song` skill** (using `fetch_web_page`, `search_youtube`,
    `download_youtube_audio`, `trim_audio`, `time_song`, `choose_timing_source`, `remove_vocals`,
    `generate_image`, and `save_song` — zero Gemini API spend):
-   - For 2+ new songs, fan out across 2–3 parallel subagents running `prepare-song` (`remove_vocals`
-     automatically serializes `htdemucs` on the server).
+   - For 2+ new songs, fan out across up to 10 parallel subagents running `prepare-song` (both
+     `yt-dlp` YouTube operations and `htdemucs` vocal removal serialize automatically on the server;
+     each worker saves the song first and generates/attaches the slide background as its last step).
    - Whenever a song has an extracted audio/karaoke file from the PowerPoint, start in
      `two_versions` mode with that `karaoke_file_path` (unlocked by default so during audio QA you
      can still swap to a cleaner karaoke track, switch to vocal removal from the YouTube singer, or
