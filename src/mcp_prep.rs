@@ -2,16 +2,17 @@
 //! can drive the full Sing-Along Studio preparation pipeline using their own LLM reasoning, web search,
 //! audio listening, and image generation without calling the app's paid Gemini API endpoints.
 //!
-//! Exposes 10 primitives wired into `mcp.rs`:
+//! Exposes 11 primitives wired into `mcp.rs`:
 //! - `fetch_web_page`: browser-UA HTML fetcher with Hebrew charset decoding (`gemini_lyrics::fetch_page_text`)
 //! - `search_youtube`: ranked singer/karaoke or custom YouTube search (`karaoke_search`)
 //! - `download_youtube_audio`: downloads YouTube audio via managed `yt-dlp` into a scratch folder
 //! - `trim_audio`: non-destructive MP3 trimming (`audio::trim_to_mp3`) into a new scratch file
-//! - `time_song`: ElevenLabs Scribe + Forced Alignment + Layer 1 diagnostics with `$0` transcript caching
-//! - `inspect_verse_timing`: `$0` per-verse FA vs. Scribe timestamps, losses, and raw Scribe words
+//! - `time_song`: ElevenLabs Scribe + Forced Alignment + Layer 1 diagnostics with `$0` transcript caching, `[absorbed]` echoes, and `line_sweep` mode
+//! - `inspect_verse_timing`: `$0` per-verse FA vs. Scribe timestamps, losses, active hints, and raw Scribe words
+//! - `exclude_scribe_ranges`: `$0` Scribe echo/ad-lib time-range filter + local timing/anchor recompute
 //! - `choose_timing_source`: `$0` global and per-verse FA vs. Scribe selection on a timing session
 //! - `remove_vocals`: background `htdemucs` vocal removal through `vocal_queue` (polled via `get_job_status`)
-//! - `get_song_assets`: inspects an existing library song's local media paths and lyrics
+//! - `get_song_assets`: inspects an existing library song's local media paths, lyrics, and saved alignment hints
 //! - `save_song`: saves or updates a song (word timings, audio, background, review banner, BPM, live SSE)
 
 use std::collections::{HashMap, HashSet};
@@ -27,6 +28,7 @@ use crate::agent_sessions::{
     self, AgentSession, AgentStepEntry, CostBreakdown, PinningConfig, SongStateSnapshot,
 };
 use crate::karaoke_search::{self, Kind};
+use crate::scribe::{self, VerseAlignmentHint};
 use crate::song::{self, Song, Verse};
 use crate::song_agent::{
     build_verses_from_timing, extract_youtube_video_id, inspect_verses_report,
@@ -77,6 +79,8 @@ fn next_scratch_path(prefix: &str, suffix: &str, ext: &str) -> Result<PathBuf, S
 #[derive(Clone)]
 struct TimingSession {
     verses: Vec<String>,
+    verse_hints: Vec<VerseAlignmentHint>,
+    excluded_scribe_ranges: Vec<(f64, f64)>,
     built_verses: Vec<Verse>,
     last_timing: Map<String, Value>,
     diagnostics: TimingDiagnostics,
@@ -240,6 +244,107 @@ fn parse_verses_arg(args: &Map<String, Value>) -> Result<Option<(Vec<String>, us
     }))
 }
 
+/// Apply optional `alignment_hints` array entries onto `base_hints` (resizing to `verses.len()`),
+/// validating every `verse_index`, `alignment_text`, and `timing_mode`.
+fn apply_alignment_hints_arg(
+    args: &Map<String, Value>,
+    verses: &[String],
+    base_hints: &[VerseAlignmentHint],
+) -> Result<Vec<VerseAlignmentHint>, String> {
+    let mut next = base_hints.to_vec();
+    next.resize(verses.len(), VerseAlignmentHint::default());
+    let Some(raw) = args.get("alignment_hints") else {
+        return Ok(next);
+    };
+    let arr = raw.as_array().ok_or_else(|| {
+        "'alignment_hints' must be an array of per-verse hint objects".to_string()
+    })?;
+    for item in arr {
+        let v_num = item
+            .get("verse_index")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize)
+            .ok_or_else(|| {
+                "Each entry in 'alignment_hints' requires a 1-based integer 'verse_index'"
+                    .to_string()
+            })?;
+        if v_num == 0 || v_num > verses.len() {
+            return Err(format!(
+                "Invalid alignment_hints verse_index {} (song has {} verses)",
+                v_num,
+                verses.len()
+            ));
+        }
+        let vi = v_num - 1;
+        let has_align = item.get("alignment_text").is_some();
+        let has_mode = item.get("timing_mode").is_some();
+        if !has_align && !has_mode {
+            return Err(format!(
+                "alignment_hints entry for verse {} must specify 'alignment_text' and/or 'timing_mode'",
+                v_num
+            ));
+        }
+        if let Some(raw_align) = item.get("alignment_text") {
+            if raw_align.is_null() {
+                next[vi].alignment_text = None;
+            } else {
+                let s = raw_align.as_str().ok_or_else(|| {
+                    format!("alignment_text for verse {} must be a string", v_num)
+                })?;
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    next[vi].alignment_text = None;
+                } else {
+                    scribe::validate_alignment_text(&verses[vi], trimmed)
+                        .map_err(|e| format!("Verse {}: {}", v_num, e))?;
+                    next[vi].alignment_text = Some(trimmed.to_string());
+                }
+            }
+        }
+        if let Some(raw_mode) = item.get("timing_mode") {
+            if raw_mode.is_null() {
+                next[vi].timing_mode = None;
+            } else {
+                let mode = raw_mode
+                    .as_str()
+                    .ok_or_else(|| format!("timing_mode for verse {} must be a string", v_num))?;
+                match mode {
+                    "line_sweep" => next[vi].timing_mode = Some("line_sweep".into()),
+                    "word" | "" => next[vi].timing_mode = None,
+                    other => {
+                        return Err(format!(
+                            "Invalid timing_mode '{}' for verse {} (expected 'word' or 'line_sweep')",
+                            other, v_num
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(next)
+}
+
+/// Parse an array of `{start, end}` karaoke-timeline spans, sorted by start time.
+fn parse_ranges_array(arr: &[Value]) -> Result<Vec<(f64, f64)>, String> {
+    let mut parsed = Vec::with_capacity(arr.len());
+    for item in arr {
+        let start = item.get("start").and_then(Value::as_f64);
+        let end = item.get("end").and_then(Value::as_f64);
+        match (start, end) {
+            (Some(s), Some(e)) if s.is_finite() && e.is_finite() && s >= 0.0 && e > s => {
+                parsed.push((s, e));
+            }
+            _ => {
+                return Err(
+                    "Each range must have finite numbers 'start' >= 0 and 'end' > start".into(),
+                );
+            }
+        }
+    }
+    parsed.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    Ok(parsed)
+}
+
 async fn probe_duration_opt(path: PathBuf) -> Option<f64> {
     let dur = tokio::task::spawn_blocking(move || audio::probe_duration(&path))
         .await
@@ -305,7 +410,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "time_song",
-            "description": "Run ElevenLabs Scribe v2 + Forced Alignment word timing and Layer 1 diagnostics (zero Gemini API calls). Stores full word-level timings under a returned timing_id for save_song / choose_timing_source. Automatically reuses cached Scribe transcripts at $0 when re-timing after lyrics edits (pass timing_id or song_id). Also supports single-verse windowed retiming (scope='verse').",
+            "description": "Run ElevenLabs Scribe v2 + Forced Alignment word timing and Layer 1 diagnostics (zero Gemini API calls). Stores full word-level timings under a returned timing_id for save_song / choose_timing_source. Automatically reuses cached Scribe transcripts at $0 when re-timing after lyrics or alignment_hints edits (pass timing_id or song_id). Supports per-verse alignment_hints ([absorbed] echo sponge tokens or timing_mode='line_sweep' for concise repeating vocalizations like 'לה לה לה'), excluded_scribe_ranges, and single-verse windowed retiming (scope='verse').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -318,8 +423,40 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
                         "description": "Ordered array of verse texts (alternative to lyrics; Hebrew niqqud stripped and ellipsis choruses auto-expanded)"
                     },
                     "lyrics": { "type": "string", "description": "Full lyrics separated by blank lines between verses (alternative to verses)" },
+                    "alignment_hints": {
+                        "type": "array",
+                        "description": "Optional per-verse alignment overrides decoupling displayed lyrics from Forced Alignment without changing what appears on screen",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "verse_index": { "type": "integer", "description": "1-based verse number" },
+                                "alignment_text": {
+                                    "type": "string",
+                                    "description": "Alignment-only text with [bracketed] sponge tokens to absorb unwritten delayed echoes/second voices (e.g. 'אני אוהב אותך [אוהב אותך]'). Non-bracketed words must match displayed words in order. Pass empty string to clear."
+                                },
+                                "timing_mode": {
+                                    "type": "string",
+                                    "enum": ["word", "line_sweep"],
+                                    "description": "Set 'line_sweep' for concise repeating vocalizations ('לה לה לה...') or 'word' (default) to reset"
+                                }
+                            },
+                            "required": ["verse_index"]
+                        }
+                    },
+                    "excluded_scribe_ranges": {
+                        "type": "array",
+                        "description": "Optional karaoke-timeline {start, end} spans to exclude from Scribe matching (replaces session ranges; pass [] to clear)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start": { "type": "number", "description": "Start time in karaoke seconds" },
+                                "end": { "type": "number", "description": "End time in karaoke seconds" }
+                            },
+                            "required": ["start", "end"]
+                        }
+                    },
                     "timing_id": { "type": "string", "description": "Existing timing_id to reuse its cached Scribe transcript ($0) or run scope='verse'" },
-                    "song_id": { "type": "string", "description": "Existing library song_id to reuse its saved audio/transcript cache" },
+                    "song_id": { "type": "string", "description": "Existing library song_id to reuse its saved audio/transcript cache and saved alignment hints" },
                     "verse_index": { "type": "integer", "description": "1-based verse index (required when scope='verse')" },
                     "verse_text": { "type": "string", "description": "Optional updated text for verse_index when scope='verse'" },
                     "window_start": { "type": "number", "description": "Window start in seconds (required when scope='verse')" },
@@ -331,7 +468,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "inspect_verse_timing",
-            "description": "Inspect word-by-word Forced Alignment vs. Scribe timestamps, losses, and all raw Scribe heard words around 1-based verse number(s) on an existing timing_id at $0 cost. Use whenever Layer 1 flags a verse or you suspect a delayed echo, repeating vocalization ('לה לה לה'), or drifted line.",
+            "description": "Inspect word-by-word Forced Alignment vs. Scribe timestamps, losses, active alignment hints, excluded Scribe ranges, and all raw Scribe heard words around 1-based verse number(s) on an existing timing_id at $0 cost. Use whenever Layer 1 flags a verse or you suspect a delayed echo, repeating vocalization ('לה לה לה'), or drifted line.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -344,6 +481,32 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
                     "margin_seconds": { "type": "number", "description": "Extra seconds before/after each verse window for raw Scribe words (default: 4.0, max: 15.0)" }
                 },
                 "required": ["timing_id", "verses"]
+            }
+        }),
+        json!({
+            "name": "exclude_scribe_ranges",
+            "description": "Exclude specific karaoke-timeline time spans (e.g. delayed second-voice echoes or ad-libs seen in inspect_verse_timing) from the cached Scribe transcript on an existing timing_id and recompute Scribe timing & FA anchor checks locally at $0 cost (0 ElevenLabs API calls).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "timing_id": { "type": "string", "description": "Timing session ID returned by time_song" },
+                    "ranges": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "start": { "type": "number", "description": "Start time in karaoke seconds" },
+                                "end": { "type": "number", "description": "End time in karaoke seconds" }
+                            },
+                            "required": ["start", "end"]
+                        }
+                    },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "If true, replace previously excluded ranges (pass ranges=[] with replace=true to clear). Defaults to false (append)."
+                    }
+                },
+                "required": ["timing_id", "ranges"]
             }
         }),
         json!({
@@ -383,7 +546,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_song_assets",
-            "description": "Get local file paths and metadata for an existing song in the library (audio_path, singer_path, background_path, transcript_path, text_color, theme, lyrics) so you can inspect, audit, re-time, or regenerate a background for it.",
+            "description": "Get local file paths and metadata for an existing song in the library (audio_path, singer_path, background_path, transcript_path, text_color, theme, lyrics, saved alignment_hints) so you can inspect, audit, re-time, or regenerate a background for it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -394,7 +557,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "save_song",
-            "description": "Create a new song or update an existing song in the Sing-Along Studio library. Persists word-timed verses and cached transcript from timing_id (or plain lyrics), singer/karaoke audio files, normalized 16:9 background image, Studio Review Banner metadata, enqueues BPM detection, and refreshes the live UI via SSE.",
+            "description": "Create a new song or update an existing song in the Sing-Along Studio library. Persists word-timed verses (including any alignment_text / timing_mode hints) and cached transcript from timing_id (or plain lyrics), singer/karaoke audio files, normalized 16:9 background image, Studio Review Banner metadata, enqueues BPM detection, and refreshes the live UI via SSE.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -454,6 +617,7 @@ pub(crate) async fn try_call_prep_tool(
         "trim_audio" => Some(tool_trim_audio(args).await),
         "time_song" => Some(tool_time_song(args).await),
         "inspect_verse_timing" => Some(tool_inspect_verse_timing(args)),
+        "exclude_scribe_ranges" => Some(tool_exclude_scribe_ranges(args).await),
         "choose_timing_source" => Some(tool_choose_timing_source(args)),
         "remove_vocals" => Some(tool_remove_vocals(args).await),
         "get_song_assets" => Some(tool_get_song_assets(args).await),
@@ -687,11 +851,24 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
         if let Some(updated_text) = str_arg(args, "verse_text") {
             let cleaned = gemini_lyrics::clean_lyrics(&updated_text);
             if !cleaned.is_empty() {
-                session.verses[vi] = cleaned.clone();
+                if cleaned != session.verses[vi] {
+                    session.verses[vi] = cleaned.clone();
+                    if let Some(h) = session.verse_hints.get_mut(vi) {
+                        h.alignment_text = None;
+                    }
+                }
                 if let Some(built) = session.built_verses.get_mut(vi) {
                     built.text = Some(cleaned);
                 }
             }
+        }
+        session.verse_hints =
+            apply_alignment_hints_arg(args, &session.verses, &session.verse_hints)?;
+        if let Some(raw_ranges) = args.get("excluded_scribe_ranges") {
+            let arr = raw_ranges
+                .as_array()
+                .ok_or_else(|| "'excluded_scribe_ranges' must be an array".to_string())?;
+            session.excluded_scribe_ranges = parse_ranges_array(arr)?;
         }
         let cached =
             session
@@ -709,13 +886,19 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
             artist: artist_arg.as_deref(),
         };
         let verses_to_send = vec![session.verses[vi].clone()];
-        let (res, report) = auto_timing::time_song_with_telemetry(
+        let timing_opts = auto_timing::TimingOptions {
+            verse_hints: vec![session.verse_hints.get(vi).cloned().unwrap_or_default()],
+            excluded_scribe_ranges: session.excluded_scribe_ranges.clone(),
+            offset_override: None,
+        };
+        let (res, report) = auto_timing::time_song_with_options(
             &session.singer_path,
             session.karaoke_path.as_deref(),
             &verses_to_send,
             Some((ws, we)),
             cached.as_ref(),
             meta,
+            &timing_opts,
         )
         .await;
         record_mcp_timing_telemetry(
@@ -736,6 +919,7 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
             &mut session.last_timing,
             vi,
             &out,
+            session.verse_hints.get(vi),
         );
         let diag = evaluate_timing(
             &session.verses,
@@ -835,6 +1019,78 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
         }
     };
 
+    // Inherit matching alignment hints from existing session or saved song, then apply any explicit overrides
+    let inherited_hints: Vec<VerseAlignmentHint> = if let Some(ref s) = existing_session {
+        if s.verses.len() == verses.len() {
+            s.verses
+                .iter()
+                .zip(&verses)
+                .enumerate()
+                .map(|(i, (prev, cur))| {
+                    if prev.trim() == cur.trim() {
+                        s.verse_hints.get(i).cloned().unwrap_or_default()
+                    } else {
+                        VerseAlignmentHint::default()
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    } else if let Some(ref s) = existing_song {
+        if s.verses.len() == verses.len() {
+            s.verses
+                .iter()
+                .zip(&verses)
+                .map(|(sv, cur)| {
+                    if sv.text().trim() == cur.trim() {
+                        let alignment_text = sv
+                            .alignment_text
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|a| {
+                                !a.is_empty() && scribe::validate_alignment_text(cur, a).is_ok()
+                            })
+                            .map(String::from);
+                        let timing_mode = sv
+                            .timing_mode
+                            .as_deref()
+                            .filter(|m| *m == "line_sweep")
+                            .map(String::from);
+                        VerseAlignmentHint {
+                            alignment_text,
+                            timing_mode,
+                        }
+                    } else {
+                        VerseAlignmentHint::default()
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let verse_hints = apply_alignment_hints_arg(args, &verses, &inherited_hints)?;
+
+    // Resolve excluded Scribe ranges (explicit arg replaces; otherwise inherit if audio paths didn't change)
+    let excluded_scribe_ranges: Vec<(f64, f64)> =
+        if let Some(raw_ranges) = args.get("excluded_scribe_ranges") {
+            let arr = raw_ranges
+                .as_array()
+                .ok_or_else(|| "'excluded_scribe_ranges' must be an array".to_string())?;
+            parse_ranges_array(arr)?
+        } else if let Some(ref s) = existing_session {
+            if s.singer_path == singer_path && s.karaoke_path == karaoke_path {
+                s.excluded_scribe_ranges.clone()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
     // Reuse cached Scribe transcript ($0 when singer audio hash matches!)
     let cached = existing_session
         .as_ref()
@@ -876,13 +1132,20 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
         None => None,
     };
 
-    let (res, report) = auto_timing::time_song_with_telemetry(
+    let timing_opts = auto_timing::TimingOptions {
+        verse_hints: verse_hints.clone(),
+        excluded_scribe_ranges: excluded_scribe_ranges.clone(),
+        offset_override: None,
+    };
+
+    let (res, report) = auto_timing::time_song_with_options(
         &singer_path,
         karaoke_path.as_deref(),
         &verses,
         None,
         cached.as_ref(),
         meta,
+        &timing_opts,
     )
     .await;
 
@@ -901,7 +1164,7 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
 
     let out = res?;
     let two_versions = karaoke_path.is_some();
-    let built_verses = build_verses_from_timing(&verses, &out);
+    let built_verses = build_verses_from_timing(&verses, &verse_hints, &out);
     let diag = evaluate_timing(
         &verses,
         &out,
@@ -933,6 +1196,8 @@ async fn tool_time_song(args: &Map<String, Value>) -> Result<Value, String> {
         timing_id.clone(),
         TimingSession {
             verses: verses.clone(),
+            verse_hints,
+            excluded_scribe_ranges,
             built_verses,
             last_timing: out,
             diagnostics: diag.clone(),
@@ -1053,6 +1318,8 @@ fn tool_inspect_verse_timing(args: &Map<String, Value>) -> Result<Value, String>
     let mut payload = inspect_verses_report(
         &session.verses,
         &session.built_verses,
+        &session.verse_hints,
+        &session.excluded_scribe_ranges,
         Some(&session.last_timing),
         session.singer_duration,
         &verses,
@@ -1062,6 +1329,83 @@ fn tool_inspect_verse_timing(args: &Map<String, Value>) -> Result<Value, String>
         obj.insert("timing_id".into(), json!(timing_id));
     }
     Ok(payload)
+}
+
+async fn tool_exclude_scribe_ranges(args: &Map<String, Value>) -> Result<Value, String> {
+    let timing_id = req_str_arg(args, "timing_id")?;
+    let mut session = get_timing_session(&timing_id)
+        .ok_or_else(|| format!("Timing session '{}' not found or expired", timing_id))?;
+    let replace = bool_arg(args, "replace");
+    let arr = args
+        .get("ranges")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "'ranges' must be an array of {start, end} objects".to_string())?;
+    if !replace && arr.is_empty() {
+        return Err("'ranges' must be non-empty unless replace=true".into());
+    }
+    let parsed = parse_ranges_array(arr)?;
+    if replace {
+        session.excluded_scribe_ranges = parsed;
+    } else {
+        session.excluded_scribe_ranges.extend(parsed);
+        session
+            .excluded_scribe_ranges
+            .sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    }
+    let cached =
+        session
+            .last_timing
+            .get("transcript")
+            .cloned()
+            .map(|t| auto_timing::CachedTranscript {
+                value: t,
+                allow_legacy_match: false,
+            });
+    let timing_opts = auto_timing::TimingOptions {
+        verse_hints: session.verse_hints.clone(),
+        excluded_scribe_ranges: session.excluded_scribe_ranges.clone(),
+        offset_override: None,
+    };
+    let (res, report) = auto_timing::time_song_with_options(
+        &session.singer_path,
+        session.karaoke_path.as_deref(),
+        &session.verses,
+        None,
+        cached.as_ref(),
+        auto_timing::SongMeta::default(),
+        &timing_opts,
+    )
+    .await;
+    let out = res?;
+    let built_verses = build_verses_from_timing(&session.verses, &session.verse_hints, &out);
+    let diag = evaluate_timing(
+        &session.verses,
+        &out,
+        session.singer_duration,
+        session.karaoke_duration,
+        session.two_versions,
+    );
+    let ranges_json: Vec<Value> = session
+        .excluded_scribe_ranges
+        .iter()
+        .map(|&(s, e)| {
+            json!({
+                "start": (s * 100.0).round() / 100.0,
+                "end": (e * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    session.built_verses = built_verses;
+    session.last_timing = out;
+    session.diagnostics = diag.clone();
+    session.updated_at = Instant::now();
+    store_timing_session(timing_id.clone(), session);
+    Ok(json!({
+        "timing_id": timing_id,
+        "excluded_ranges": ranges_json,
+        "cost_usd": report.cost_usd.unwrap_or(0.0),
+        "diagnostics": diag.to_prompt_json(),
+    }))
 }
 
 fn tool_choose_timing_source(args: &Map<String, Value>) -> Result<Value, String> {
@@ -1088,7 +1432,7 @@ fn tool_choose_timing_source(args: &Map<String, Value>) -> Result<Value, String>
         .and_then(Value::as_object)
         .ok_or_else(|| format!("Timing version '{}' is not available", default_source))?;
 
-    let mut next_built = build_verses_from_timing(&session.verses, base_map);
+    let mut next_built = build_verses_from_timing(&session.verses, &session.verse_hints, base_map);
     let mut overrides_applied = 0usize;
     if let Some(arr) = args.get("verse_overrides").and_then(Value::as_array) {
         for item in arr {
@@ -1108,7 +1452,8 @@ fn tool_choose_timing_source(args: &Map<String, Value>) -> Result<Value, String>
             let Some(src_map) = timing_versions.get(src).and_then(Value::as_object) else {
                 continue;
             };
-            let src_verses = build_verses_from_timing(&session.verses, src_map);
+            let src_verses =
+                build_verses_from_timing(&session.verses, &session.verse_hints, src_map);
             if let Some(v) = src_verses.get(vi - 1) {
                 if v.start_time.is_some() {
                     next_built[vi - 1] = v.clone();
@@ -1249,6 +1594,28 @@ async fn tool_get_song_assets(args: &Map<String, Value>) -> Result<Value, String
         .collect::<Vec<_>>()
         .join("\n\n");
 
+    let alignment_hints: Vec<Value> = song
+        .verses
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let align = v
+                .alignment_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let mode = v.timing_mode.as_deref().filter(|m| *m == "line_sweep");
+            if align.is_none() && mode.is_none() {
+                return None;
+            }
+            Some(json!({
+                "verse_index": i + 1,
+                "alignment_text": align,
+                "timing_mode": mode,
+            }))
+        })
+        .collect();
+
     Ok(json!({
         "song_id": song.id,
         "title": song.title(),
@@ -1271,6 +1638,7 @@ async fn tool_get_song_assets(args: &Map<String, Value>) -> Result<Value, String
         "ai_review_summary": song.ai_review_summary,
         "verses_count": song.verses.len(),
         "lyrics": lyrics,
+        "alignment_hints": alignment_hints,
     }))
 }
 
@@ -1419,6 +1787,8 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
             .map(|(i, text)| Verse {
                 id: Some(json!(i + 1)),
                 text: Some(text),
+                alignment_text: None,
+                timing_mode: None,
                 start_time: None,
                 end_time: None,
                 lines: None,
@@ -1666,11 +2036,13 @@ mod tests {
                 }
             }),
         );
-        let built_verses = build_verses_from_timing(&verses, &last_timing);
+        let built_verses = build_verses_from_timing(&verses, &[], &last_timing);
         let diagnostics = evaluate_timing(&verses, &last_timing, Some(60.0), None, false);
         let id = next_timing_id();
         let session = TimingSession {
             verses,
+            verse_hints: Vec::new(),
+            excluded_scribe_ranges: Vec::new(),
             built_verses,
             last_timing,
             diagnostics,
@@ -1804,24 +2176,73 @@ mod tests {
     }
 
     #[test]
-    fn inspect_verse_timing_returns_raw_scribe_window_and_ranges() {
-        let (tid, session) = sample_timing_session(false);
+    fn inspect_verse_timing_returns_raw_scribe_window_hints_and_ranges() {
+        let (tid, mut session) = sample_timing_session(false);
+        session.verse_hints = vec![
+            VerseAlignmentHint {
+                alignment_text: Some("שורה [שורה] ראשונה\nשורה שניה".into()),
+                timing_mode: None,
+            },
+            VerseAlignmentHint {
+                alignment_text: None,
+                timing_mode: Some("line_sweep".into()),
+            },
+        ];
+        session.excluded_scribe_ranges = vec![(11.5, 12.2)];
         store_timing_session(tid.clone(), session);
 
         let mut args = Map::new();
         args.insert("timing_id".into(), json!(tid));
-        args.insert("verses".into(), json!([1]));
+        args.insert("verses".into(), json!([1, 2]));
         args.insert("margin_seconds".into(), json!(2.0));
 
         let res = tool_inspect_verse_timing(&args).unwrap();
         assert_eq!(res["ok"], json!(true));
         assert_eq!(res["timing_id"], json!(tid));
-        let v = &res["verses"][0];
-        assert_eq!(v["verse"], json!(1));
-        assert_eq!(v["fa_range"]["start"], json!(10.0));
-        assert_eq!(v["scribe_range"]["start"], json!(10.5));
-        let words = v["scribe_window"]["words"].as_array().unwrap();
+        assert_eq!(
+            res["excluded_scribe_ranges"],
+            json!([{"start": 11.5, "end": 12.2}])
+        );
+        let v1 = &res["verses"][0];
+        assert_eq!(v1["verse"], json!(1));
+        assert_eq!(
+            v1["alignment_hint"]["alignment_text"],
+            json!("שורה [שורה] ראשונה\nשורה שניה")
+        );
+        assert_eq!(v1["fa_range"]["start"], json!(10.0));
+        assert_eq!(v1["scribe_range"]["start"], json!(10.5));
+        let words = v1["scribe_window"]["words"].as_array().unwrap();
         assert_eq!(words.len(), 2);
         assert_eq!(words[0]["t"], json!("שורה"));
+        let v2 = &res["verses"][1];
+        assert_eq!(v2["alignment_hint"]["timing_mode"], json!("line_sweep"));
+    }
+
+    #[test]
+    fn apply_alignment_hints_arg_validates_brackets_and_modes() {
+        let verses = vec!["אני שר את השיר".to_string(), "לה לה לה".to_string()];
+        let mut ok_args = Map::new();
+        ok_args.insert(
+            "alignment_hints".into(),
+            json!([
+                {"verse_index": 1, "alignment_text": "אני שר [אני שר] את השיר"},
+                {"verse_index": 2, "timing_mode": "line_sweep"}
+            ]),
+        );
+        let hints = apply_alignment_hints_arg(&ok_args, &verses, &[]).unwrap();
+        assert_eq!(
+            hints[0].alignment_text.as_deref(),
+            Some("אני שר [אני שר] את השיר")
+        );
+        assert!(hints[1].is_line_sweep());
+
+        // Mismatched non-bracketed words must be rejected
+        let mut bad_args = Map::new();
+        bad_args.insert(
+            "alignment_hints".into(),
+            json!([{"verse_index": 1, "alignment_text": "מילים אחרות לגמרי"}]),
+        );
+        let err = apply_alignment_hints_arg(&bad_args, &verses, &[]).unwrap_err();
+        assert!(err.contains("Verse 1"));
     }
 }

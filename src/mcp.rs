@@ -1171,13 +1171,14 @@ mod tests {
             "trim_audio",
             "time_song",
             "inspect_verse_timing",
+            "exclude_scribe_ranges",
             "choose_timing_source",
             "remove_vocals",
             "save_song",
         ] {
             assert!(names.contains(&expected), "missing tool {}", expected);
         }
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 22);
         for hidden in GEMINI_API_TOOLS {
             assert!(
                 !names.contains(hidden),
@@ -1203,7 +1204,7 @@ mod tests {
                 .contains("SINGALONG_MCP_GEMINI_TOOLS=1"));
         }
 
-        // When explicitly enabled, tools/list exposes all 25 tools
+        // When explicitly enabled, tools/list exposes all 26 tools
         let (enabled_resp, _) = dispatch_message_with_config(
             json!({
                 "jsonrpc": "2.0",
@@ -1228,7 +1229,7 @@ mod tests {
                 gemini_tool
             );
         }
-        assert_eq!(enabled_names.len(), 25);
+        assert_eq!(enabled_names.len(), 26);
     }
 
     #[tokio::test]

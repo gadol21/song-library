@@ -17,6 +17,17 @@ pub struct SongMeta<'a> {
     pub artist: Option<&'a str>,
 }
 
+/// Optional alignment overrides decoupling displayed lyrics from Forced Alignment / Scribe matching.
+#[derive(Debug, Default, Clone)]
+pub struct TimingOptions {
+    /// Per-verse alignment hints (`[absorbed]` sponge tokens or `line_sweep` vocalization mode).
+    pub verse_hints: Vec<scribe::VerseAlignmentHint>,
+    /// Karaoke-timeline `(start, end)` spans to exclude from the Scribe transcript (e.g. delayed echoes).
+    pub excluded_scribe_ranges: Vec<(f64, f64)>,
+    /// Optional explicit agent-supplied audio offset override (`recompute_sync` / `set_audio_offset`).
+    pub offset_override: Option<OffsetOverride>,
+}
+
 /// Below this share of stretches agreeing on one shift, the two recordings probably differ in tempo or arrangement
 const MIN_SYNC_AGREEMENT: f64 = 0.5;
 /// Below this agreement, onset sync has no credible lock; do not project timestamps onto the unverified offset.
@@ -264,12 +275,14 @@ fn shift_forced_alignment_timestamps(fa: &mut scribe::ForcedAlignment, delta: f6
 
 /// True when Scribe found an omitted repeat or minified-verse continuation that Forced Alignment could not align.
 /// Regular omitted repeats are ignored if Forced Alignment already cleanly covers their time span (which guards
-/// against Scribe mishearing unusual passages as repeats), whereas `replace_verse` expansions always disqualify
-/// Forced Alignment because the missing lines were literally absent from the text sent to the aligner.
+/// against Scribe mishearing unusual passages as repeats), or if they sit directly on a verse with `[absorbed]`
+/// echo tokens / `line_sweep` mode, whereas `replace_verse` expansions always disqualify Forced Alignment because
+/// the missing lines were literally absent from the text sent to the aligner.
 fn has_omitted_repeats(
     suggested_repeats: &[Value],
     fa_timed: &word_timing::Timed,
     check: &word_timing::ForcedAlignmentCheck,
+    hints: &[scribe::VerseAlignmentHint],
 ) -> bool {
     suggested_repeats.iter().any(|rep| {
         if rep.get("replace_verse").is_some_and(|v| !v.is_null()) {
@@ -289,7 +302,18 @@ fn has_omitted_repeats(
                 return false;
             };
             let ok_verse = check.verses.get(vi).is_some_and(|v| v.status != "unfitted");
-            ok_verse && vs < re && ve > rs
+            if !ok_verse {
+                return false;
+            }
+            let pad = if hints
+                .get(vi)
+                .is_some_and(|h| h.has_absorbed_text() || h.is_line_sweep())
+            {
+                2.5
+            } else {
+                0.0
+            };
+            (vs - pad) < re && (ve + pad) > rs
         });
         !covered_by_fa
     })
@@ -319,7 +343,7 @@ pub fn review_from_transcript(verses: &[String], transcript: &Value) -> Option<V
     let sc_timed = word_timing::time_words(verses, &sc.words, shift, true).ok()?;
     let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
     let check = word_timing::evaluate_forced_alignment_with_losses(verses, &fa.words, &sc.words);
-    let omitted_repeats = has_omitted_repeats(&sc_timed.suggested_repeats, &fa_timed, &check);
+    let omitted_repeats = has_omitted_repeats(&sc_timed.suggested_repeats, &fa_timed, &check, &[]);
     let quality = check.to_json(fa.loss, omitted_repeats, shift);
     let recommended = if check.accepted && !omitted_repeats {
         "forced_alignment"
@@ -388,7 +412,16 @@ pub async fn time_song_with_telemetry(
     Result<Map<String, Value>, String>,
     telemetry::TimingPipelineReport,
 ) {
-    time_song_with_telemetry_and_override(singer, karaoke, verses, window, cached, meta, None).await
+    time_song_with_options(
+        singer,
+        karaoke,
+        verses,
+        window,
+        cached,
+        meta,
+        &TimingOptions::default(),
+    )
+    .await
 }
 
 /// Like [`time_song_with_telemetry`], with an optional agent-supplied [`OffsetOverride`].
@@ -404,6 +437,36 @@ pub async fn time_song_with_telemetry_and_override(
     Result<Map<String, Value>, String>,
     telemetry::TimingPipelineReport,
 ) {
+    time_song_with_options(
+        singer,
+        karaoke,
+        verses,
+        window,
+        cached,
+        meta,
+        &TimingOptions {
+            offset_override,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// Run automatic word timing with optional per-verse alignment hints (`[absorbed]` tokens / `line_sweep` mode),
+/// Scribe time-range exclusions, and/or an explicit offset override, returning both the API response map and
+/// structured pipeline telemetry.
+pub async fn time_song_with_options(
+    singer: &Path,
+    karaoke: Option<&Path>,
+    verses: &[String],
+    window: Option<(f64, f64)>,
+    cached: Option<&CachedTranscript>,
+    meta: SongMeta<'_>,
+    options: &TimingOptions,
+) -> (
+    Result<Map<String, Value>, String>,
+    telemetry::TimingPipelineReport,
+) {
     let mut report = telemetry::TimingPipelineReport::default();
     let started = Instant::now();
     let res = time_song_at_report(
@@ -413,7 +476,7 @@ pub async fn time_song_with_telemetry_and_override(
         window,
         cached,
         meta,
-        offset_override,
+        options,
         None,
         None,
         &mut report,
@@ -449,7 +512,7 @@ async fn time_song_at(
         window,
         cached,
         meta,
-        None,
+        &TimingOptions::default(),
         endpoint,
         gemini_endpoint,
         &mut report,
@@ -465,7 +528,7 @@ async fn time_song_at_report(
     window: Option<(f64, f64)>,
     cached: Option<&CachedTranscript>,
     _meta: SongMeta<'_>,
-    offset_override: Option<OffsetOverride>,
+    options: &TimingOptions,
     endpoint: Option<(&str, &str)>,
     _gemini_endpoint: Option<(&str, &str)>,
     report: &mut telemetry::TimingPipelineReport,
@@ -473,7 +536,7 @@ async fn time_song_at_report(
     let hebrew = storage::detect_language(&verses.join("\n")) == "he";
     let language = hebrew.then_some("heb");
     report.language = language.map(String::from);
-    let align_text = scribe::alignment_text(verses);
+    let (align_text, align_tokens) = scribe::alignment_spec(verses, &options.verse_hints);
     let lyrics_sha256 = sha256_bytes(align_text.as_bytes());
     report.lyrics_sha256 = Some(lyrics_sha256.clone());
 
@@ -520,7 +583,7 @@ async fn time_song_at_report(
     let mut decoded_singer_16k: Option<Vec<f32>> = None;
     if let Some(karaoke) = karaoke {
         let sync_start = Instant::now();
-        if let Some(ovr) = offset_override {
+        if let Some(ovr) = options.offset_override {
             shift = ovr.offset_seconds;
             sync_agreement = ovr.agreement;
             manual_offset_override = ovr.manual;
@@ -664,7 +727,8 @@ async fn time_song_at_report(
     };
 
     let need_scribe = reused.is_none();
-    let need_forced = window.is_some() || reused.is_none() || reused_forced.is_none();
+    let need_forced =
+        !align_text.is_empty() && (window.is_some() || reused.is_none() || reused_forced.is_none());
     let api_creds: Option<(String, String)> = if need_scribe {
         let (url, key) = match endpoint {
             Some((u, k)) => (u.to_string(), k.to_string()),
@@ -743,6 +807,8 @@ async fn time_song_at_report(
                     "auto timing: reusing cached transcript and forced alignment (singer and lyrics unchanged)",
                 );
                 (t, Some(fa), false)
+            } else if align_text.is_empty() {
+                (t, None, false)
             } else if let Some((base_url, key)) = api_creds.as_ref() {
                 crate::log::info(
                     "auto timing: reusing cached Scribe transcript; running Forced Alignment for updated lyrics",
@@ -790,23 +856,26 @@ async fn time_song_at_report(
                     (r, t0.elapsed().as_millis() as u64)
                 },
                 async {
+                    if align_text.is_empty() {
+                        return (None, None);
+                    }
                     let t0 = Instant::now();
                     let r =
                         scribe::force_align_at(base_url, key, effective_singer, &align_text).await;
-                    (r, t0.elapsed().as_millis() as u64)
+                    (Some(r), Some(t0.elapsed().as_millis() as u64))
                 },
             );
             report.latency_ms_scribe = Some(scribe_ms);
-            report.latency_ms_fa = Some(fa_ms);
+            report.latency_ms_fa = fa_ms;
             // Record FA response even if Scribe failed so we never lose diagnostics on partial failures
             let (forced, ran_fa) = match forced_res {
-                Ok(mut fa) => {
+                Some(Ok(mut fa)) => {
                     shift_forced_alignment_timestamps(&mut fa, clip_offset);
                     report.fa_http_status = Some(200);
                     report.fa_raw = Some(fa.raw.clone());
                     (Some(fa), true)
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     report.fa_http_status = e.http_status;
                     report.fa_error = Some(e.message.clone());
                     report.fa_error_body = e.raw_body.clone();
@@ -820,6 +889,7 @@ async fn time_song_at_report(
                     ));
                     (None, false)
                 }
+                None => (None, false),
             };
             let transcript = match scribe_res {
                 Ok(mut t) => {
@@ -879,15 +949,18 @@ async fn time_song_at_report(
                     (r, t0.elapsed().as_millis() as u64)
                 },
                 async {
+                    if align_text.is_empty() {
+                        return (None, None);
+                    }
                     let t0 = Instant::now();
                     let r = scribe::force_align_at(base_url, key, &clip_path, &align_text).await;
-                    (r, t0.elapsed().as_millis() as u64)
+                    (Some(r), Some(t0.elapsed().as_millis() as u64))
                 },
             );
             report.latency_ms_scribe = Some(scribe_ms);
-            report.latency_ms_fa = Some(fa_ms);
+            report.latency_ms_fa = fa_ms;
             let (forced, ran_fa) = match forced_res {
-                Ok(mut fa) => {
+                Some(Ok(mut fa)) => {
                     report.fa_http_status = Some(200);
                     report.fa_raw = Some(fa.raw.clone());
                     for w in fa.words.iter_mut() {
@@ -896,7 +969,7 @@ async fn time_song_at_report(
                     }
                     (Some(fa), true)
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     report.fa_http_status = e.http_status;
                     report.fa_error = Some(e.message.clone());
                     report.fa_error_body = e.raw_body.clone();
@@ -910,6 +983,7 @@ async fn time_song_at_report(
                     ));
                     (None, false)
                 }
+                None => (None, false),
             };
             let mut t = match scribe_res {
                 Ok(t) => {
@@ -971,20 +1045,114 @@ async fn time_song_at_report(
         report.fa_raw = Some(fa.raw.clone());
     }
 
-    let scribe_timed = word_timing::time_words(verses, &transcript.words, shift, window.is_none())
-        .inspect_err(|_| {
-            report.error_stage = Some("word_timing".into());
-        })?;
-    let fa_candidate = forced_alignment.as_ref().and_then(|fa| {
-        let fa_words = fa.to_words();
-        let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
-        let check = word_timing::evaluate_forced_alignment_with_losses(
+    let filtered_scribe_words = word_timing::filter_scribe_words_by_ranges(
+        &transcript.words,
+        shift,
+        &options.excluded_scribe_ranges,
+    );
+    let filtered_fa = forced_alignment
+        .as_ref()
+        .map(|fa| scribe::filter_absorbed_alignment(fa, &align_tokens));
+
+    let sweep_mask: Vec<bool> = (0..verses.len())
+        .map(|vi| {
+            options
+                .verse_hints
+                .get(vi)
+                .is_some_and(scribe::VerseAlignmentHint::is_line_sweep)
+        })
+        .collect();
+    let any_sweep = sweep_mask.iter().any(|&s| s);
+    let mut non_sweep_verses = Vec::new();
+    let mut non_sweep_to_orig = Vec::new();
+    for (vi, text) in verses.iter().enumerate() {
+        if !sweep_mask[vi] {
+            non_sweep_verses.push(text.clone());
+            non_sweep_to_orig.push(vi);
+        }
+    }
+
+    let scribe_timed = if !any_sweep {
+        word_timing::time_words(verses, &filtered_scribe_words, shift, window.is_none())
+            .inspect_err(|_| {
+                report.error_stage = Some("word_timing".into());
+            })?
+    } else {
+        let non_sweep_timed = if non_sweep_verses.is_empty() {
+            None
+        } else {
+            Some(
+                word_timing::time_words(
+                    &non_sweep_verses,
+                    &filtered_scribe_words,
+                    shift,
+                    window.is_none(),
+                )
+                .inspect_err(|_| {
+                    report.error_stage = Some("word_timing".into());
+                })?,
+            )
+        };
+        word_timing::splice_line_sweep_verses(
             verses,
-            &fa.words,
-            &transcript.words,
+            &sweep_mask,
+            non_sweep_timed,
+            &non_sweep_to_orig,
+            &filtered_scribe_words,
+            shift,
+            transcript.audio_seconds,
+        )
+        .0
+    };
+
+    let fa_candidate = filtered_fa.as_ref().and_then(|fa| {
+        let fa_words = fa.to_words();
+        let (fa_timed, check) = if !any_sweep {
+            let fa_timed = word_timing::time_words(verses, &fa_words, shift, false).ok()?;
+            let check = word_timing::evaluate_forced_alignment_with_losses(
+                verses,
+                &fa.words,
+                &filtered_scribe_words,
+            );
+            (fa_timed, check)
+        } else {
+            let non_sweep_fa = if non_sweep_verses.is_empty() {
+                None
+            } else {
+                Some(word_timing::time_words(&non_sweep_verses, &fa_words, shift, false).ok()?)
+            };
+            let (fa_timed, sweep_qualities) = word_timing::splice_line_sweep_verses(
+                verses,
+                &sweep_mask,
+                non_sweep_fa,
+                &non_sweep_to_orig,
+                &filtered_scribe_words,
+                shift,
+                transcript.audio_seconds,
+            );
+            let base_check = if non_sweep_verses.is_empty() {
+                None
+            } else {
+                Some(word_timing::evaluate_forced_alignment_with_losses(
+                    &non_sweep_verses,
+                    &fa.words,
+                    &filtered_scribe_words,
+                ))
+            };
+            let check = word_timing::expand_check_with_line_sweeps(
+                base_check,
+                verses.len(),
+                &sweep_qualities,
+                &non_sweep_to_orig,
+            );
+            (fa_timed, check)
+        };
+        let omitted_repeats = has_omitted_repeats(
+            &scribe_timed.suggested_repeats,
+            &fa_timed,
+            &check,
+            &options.verse_hints,
         );
-        let omitted_repeats =
-            has_omitted_repeats(&scribe_timed.suggested_repeats, &fa_timed, &check);
         let accepted = if omitted_repeats {
             crate::log::info(
                 "auto timing: Scribe detected omitted repeats in lyrics, keeping Scribe result",
@@ -1063,9 +1231,19 @@ async fn time_song_at_report(
     // Layer 1 (Scribe-free): inspect Forced Alignment's own acoustic health. If a cached Layer 2 (Gemini) audit
     // already exists for this exact (singer_sha256, lyrics_sha256), return it immediately; otherwise the frontend
     // triggers `/api/ai/audit-lyrics` right after applying timings so the user sees a live progress update.
-    let fa_health = match (forced_alignment.as_ref(), window) {
+    let fa_health = match (filtered_fa.as_ref(), window) {
         (Some(fa), None) => {
-            let h = word_timing::diagnose_forced_alignment(verses, fa);
+            let h = if !any_sweep {
+                word_timing::diagnose_forced_alignment(verses, fa)
+            } else {
+                let base_h = (!non_sweep_verses.is_empty())
+                    .then(|| word_timing::diagnose_forced_alignment(&non_sweep_verses, fa));
+                word_timing::expand_health_with_line_sweeps(
+                    base_h,
+                    verses.len(),
+                    &non_sweep_to_orig,
+                )
+            };
             crate::log::info(&format!(
                 "auto timing: forced alignment health mismatch={} overall_loss={:.3} properly_timed={}/{} flagged_verses={:?}",
                 h.mismatch_detected,
@@ -2303,7 +2481,7 @@ mod tests {
             None,
             None,
             SongMeta::default(),
-            None,
+            &TimingOptions::default(),
             Some((&ok_url, "test-key")),
             None,
             &mut ok_report,
@@ -2342,7 +2520,7 @@ mod tests {
             None,
             Some(&cached),
             SongMeta::default(),
-            None,
+            &TimingOptions::default(),
             Some((&ok_url, "test-key")),
             None,
             &mut cached_report,
@@ -2371,7 +2549,7 @@ mod tests {
             None,
             None,
             SongMeta::default(),
-            None,
+            &TimingOptions::default(),
             Some((&fallback_url, "test-key")),
             None,
             &mut fb_report,
@@ -2573,5 +2751,160 @@ mod tests {
             .as_f64()
             .unwrap();
         assert!((rev_start - start).abs() < 0.01);
+    }
+
+    #[tokio::test]
+    async fn alignment_hints_absorb_echoes_sweep_vocalizations_and_exclude_scribe_ranges() {
+        use axum::{extract::Multipart, routing::post, Router};
+        use std::sync::{Arc, Mutex};
+
+        let dir = tempfile::tempdir().unwrap();
+        let singer = dir.path().join("singer.wav");
+        std::fs::write(&singer, b"audio-bytes").unwrap();
+
+        let captured_fa_text = Arc::new(Mutex::new(String::new()));
+        let captured_clone = captured_fa_text.clone();
+
+        // Verse 1: "אני אוהב אותך" (1..2.5s) + delayed echo "אוהב אותך" (3..4s)
+        // Verse 2: "לה לה לה" (line_sweep: 6..10s, Scribe hears 7 "לה"s from 6.5..9.5s)
+        // Verse 3: "שלום עולם יפה" (12..13.5s)
+        let scribe_body = json!({
+            "language_code": "heb",
+            "audio_duration_secs": 15.0,
+            "words": [
+                {"text": "אני", "start": 1.0, "end": 1.4, "type": "word"},
+                {"text": "אוהב", "start": 1.5, "end": 1.9, "type": "word"},
+                {"text": "אותך", "start": 2.0, "end": 2.4, "type": "word"},
+                {"text": "אוהב", "start": 3.0, "end": 3.4, "type": "word"},
+                {"text": "אותך", "start": 3.5, "end": 3.9, "type": "word"},
+                {"text": "לה", "start": 6.5, "end": 6.8, "type": "word"},
+                {"text": "לה", "start": 7.0, "end": 7.3, "type": "word"},
+                {"text": "לה", "start": 7.5, "end": 7.8, "type": "word"},
+                {"text": "לה", "start": 8.0, "end": 8.3, "type": "word"},
+                {"text": "לה", "start": 8.5, "end": 8.8, "type": "word"},
+                {"text": "לה", "start": 9.0, "end": 9.5, "type": "word"},
+                {"text": "שלום", "start": 12.0, "end": 12.4, "type": "word"},
+                {"text": "עולם", "start": 12.5, "end": 12.9, "type": "word"},
+                {"text": "יפה", "start": 13.0, "end": 13.5, "type": "word"}
+            ]
+        })
+        .to_string();
+
+        // FA receives: "אני אוהב אותך אוהב אותך שלום עולם יפה" (echo absorbed, line_sweep excluded!)
+        let fa_body = json!({
+            "loss": 0.2,
+            "words": [
+                {"text": "אני", "start": 1.0, "end": 1.4, "loss": 0.2},
+                {"text": "אוהב", "start": 1.5, "end": 1.9, "loss": 0.2},
+                {"text": "אותך", "start": 2.0, "end": 2.4, "loss": 0.2},
+                {"text": "אוהב", "start": 3.0, "end": 3.4, "loss": 0.2},
+                {"text": "אותך", "start": 3.5, "end": 3.9, "loss": 0.2},
+                {"text": "שלום", "start": 12.0, "end": 12.4, "loss": 0.2},
+                {"text": "עולם", "start": 12.5, "end": 12.9, "loss": 0.2},
+                {"text": "יפה", "start": 13.0, "end": 13.5, "loss": 0.2}
+            ]
+        })
+        .to_string();
+
+        let app = Router::new()
+            .route(
+                "/v1/speech-to-text",
+                post({
+                    let body = scribe_body.clone();
+                    move |_req: axum::body::Bytes| {
+                        let body = body.clone();
+                        async move { body }
+                    }
+                }),
+            )
+            .route(
+                "/v1/forced-alignment",
+                post(move |mut mp: Multipart| {
+                    let captured = captured_clone.clone();
+                    let body = fa_body.clone();
+                    async move {
+                        while let Ok(Some(field)) = mp.next_field().await {
+                            if field.name() == Some("text") {
+                                if let Ok(txt) = field.text().await {
+                                    *captured.lock().unwrap() = txt;
+                                }
+                            }
+                        }
+                        body
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let verses = vec![
+            "אני אוהב אותך".to_string(),
+            "לה לה לה".to_string(),
+            "שלום עולם יפה".to_string(),
+        ];
+        let opts = TimingOptions {
+            verse_hints: vec![
+                scribe::VerseAlignmentHint {
+                    alignment_text: Some("אני אוהב אותך [אוהב אותך]".into()),
+                    timing_mode: None,
+                },
+                scribe::VerseAlignmentHint {
+                    alignment_text: None,
+                    timing_mode: Some("line_sweep".into()),
+                },
+                scribe::VerseAlignmentHint::default(),
+            ],
+            excluded_scribe_ranges: vec![(2.9, 4.1)],
+            offset_override: None,
+        };
+
+        let mut report = telemetry::TimingPipelineReport::default();
+        let out = time_song_at_report(
+            &singer,
+            None,
+            &verses,
+            None,
+            None,
+            SongMeta::default(),
+            &opts,
+            Some((&url, "test-key")),
+            None,
+            &mut report,
+        )
+        .await
+        .unwrap();
+
+        // FA received the sponge tokens for Verse 1 and skipped Verse 2 (line_sweep) completely
+        assert_eq!(
+            *captured_fa_text.lock().unwrap(),
+            "אני אוהב אותך אוהב אותך שלום עולם יפה"
+        );
+        assert_eq!(out["timing_source"], json!("forced_alignment"));
+        assert_eq!(out["fa_health"]["mismatch_detected"], json!(false));
+        assert_eq!(out["forced_alignment_quality"]["level"], json!("good"));
+
+        // Verse 1 display text & word count stay clean (3 words, anchored on lead 0.8..2.6, echo discarded!)
+        let v1_words = out["lines"][0][0]["words"].as_array().unwrap();
+        assert_eq!(v1_words.len(), 3);
+        assert_eq!(v1_words[0]["start_time"], json!(0.8));
+        assert_eq!(v1_words[2]["start_time"], json!(1.8));
+
+        // Verse 2 (line_sweep) tightened to Scribe's vocalization activity [6.3..9.5] and swept evenly across 3 "לה"s
+        assert_eq!(out["timings"][1]["start_time"], json!(6.3));
+        assert_eq!(out["timings"][1]["end_time"], json!(9.5));
+        let v2_words = out["lines"][1][0]["words"].as_array().unwrap();
+        assert_eq!(v2_words.len(), 3);
+        assert_eq!(v2_words[0]["start_time"], json!(6.3));
+        assert_eq!(v2_words[2]["end_time"], json!(9.5));
+        assert_eq!(
+            out["forced_alignment_quality"]["verses"][1]["reason"],
+            json!("line_sweep")
+        );
+
+        // Verse 3 cleanly aligned at 11.8
+        assert_eq!(out["timings"][2]["start_time"], json!(11.8));
     }
 }

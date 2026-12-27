@@ -2308,13 +2308,50 @@ async fn ai_time_words(multipart: Multipart) -> ApiResult<Json<Value>> {
         title: title_opt.as_deref(),
         artist: artist_opt.as_deref(),
     };
-    let (res, report) = auto_timing::time_song_with_telemetry(
+    let timing_opts = if window.is_none() {
+        let verse_hints = song
+            .as_ref()
+            .filter(|s| s.verses.len() == verses.len())
+            .map(|s| {
+                s.verses
+                    .iter()
+                    .zip(&verses)
+                    .map(|(saved_v, cur_text)| {
+                        if saved_v.text().trim() == cur_text.trim() {
+                            let valid_align = saved_v
+                                .alignment_text
+                                .as_deref()
+                                .filter(|a| {
+                                    crate::scribe::validate_alignment_text(cur_text, a).is_ok()
+                                })
+                                .map(String::from);
+                            crate::scribe::VerseAlignmentHint {
+                                alignment_text: valid_align,
+                                timing_mode: saved_v.timing_mode.clone(),
+                            }
+                        } else {
+                            crate::scribe::VerseAlignmentHint::default()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        auto_timing::TimingOptions {
+            verse_hints,
+            excluded_scribe_ranges: Vec::new(),
+            offset_override: None,
+        }
+    } else {
+        auto_timing::TimingOptions::default()
+    };
+    let (res, report) = auto_timing::time_song_with_options(
         &singer,
         karaoke.as_deref(),
         &verses,
         window,
         cached.as_ref(),
         meta,
+        &timing_opts,
     )
     .await;
     telemetry::record_timing_attempt(&req_ctx, &report);

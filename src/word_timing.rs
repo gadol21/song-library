@@ -2337,6 +2337,401 @@ pub fn diagnose_forced_alignment(
     }
 }
 
+/// Filter out Scribe words whose karaoke-timeline midpoint falls inside any excluded `(start, end)` span
+/// (e.g. delayed second-voice echoes or backing vocals masked by the agent).
+pub fn filter_scribe_words_by_ranges(
+    words: &[Word],
+    shift: f64,
+    excluded_karaoke_ranges: &[(f64, f64)],
+) -> Vec<Word> {
+    if excluded_karaoke_ranges.is_empty() {
+        return words.to_vec();
+    }
+    words
+        .iter()
+        .filter(|w| {
+            let mid = ((w.start + w.end) * 0.5 + shift).max(0.0);
+            !excluded_karaoke_ranges
+                .iter()
+                .any(|&(s, e)| e > s && mid >= s && mid <= e)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Build smooth continuous character-weighted word timings across `[start, end]` (karaoke seconds) for a
+/// `line_sweep` verse (e.g. concise `"לה לה לה..."`), returning `(timing_json, lines_json, VerseQuality)`.
+/// `shift` is subtracted back when populating singer-timeline `fa_start`/`fa_end` in `VerseQuality` so
+/// `ForcedAlignmentCheck::to_json(loss, omitted, shift)` shifts them back onto `[start, end]`.
+pub fn build_line_sweep_verse(
+    verse_text: &str,
+    verse_idx: usize,
+    start: f64,
+    end: f64,
+    shift: f64,
+) -> (Value, Value, VerseQuality) {
+    let start = start.max(0.0);
+    let end = end.max(start + 0.3);
+    let lines_units = split_verse(verse_text);
+    let line_texts = split_lines(verse_text);
+    let flat_words: Vec<String> = lines_units.iter().flatten().cloned().collect();
+    if flat_words.is_empty() {
+        return (
+            json!({"start_time": round2(start), "end_time": round2(end)}),
+            Value::Null,
+            VerseQuality {
+                verse: verse_idx,
+                status: "good",
+                properly_timed: 0,
+                total_words: 0,
+                shared_anchors: 0,
+                agreeing_anchors: 0,
+                unfitted_lines: Vec::new(),
+                lines: Vec::new(),
+                reason: "line_sweep",
+            },
+        );
+    }
+
+    let weights: Vec<f64> = flat_words
+        .iter()
+        .map(|w| w.chars().filter(|c| !c.is_whitespace()).count().max(1) as f64)
+        .collect();
+    let total_weight: f64 = weights.iter().sum::<f64>().max(1.0);
+    let span = (end - start).max(0.1);
+
+    let mut word_spans: Vec<(f64, f64)> = Vec::with_capacity(flat_words.len());
+    let mut acc = 0.0;
+    for &w in &weights {
+        let ws = start + span * (acc / total_weight);
+        acc += w;
+        let we = start + span * (acc / total_weight);
+        word_spans.push((ws, we.max(ws)));
+    }
+
+    let mut lines_json = Vec::with_capacity(lines_units.len());
+    let mut quality_lines = Vec::with_capacity(lines_units.len());
+    let mut at = 0usize;
+    let mut total_letter_words = 0usize;
+    for (li, line) in lines_units.iter().enumerate() {
+        let mut words_json = Vec::with_capacity(line.len());
+        let mut q_row = Vec::with_capacity(line.len());
+        for (j, text) in line.iter().enumerate() {
+            let (ws, we) = word_spans[at + j];
+            words_json.push(json!({
+                "text": text,
+                "start_time": round2(ws),
+                "end_time": round2(we),
+            }));
+            if has_letters(text) {
+                total_letter_words += 1;
+                let s_singer = (ws - shift).max(0.0);
+                let e_singer = (we - shift).max(s_singer);
+                q_row.push(WordQuality {
+                    text: text.clone(),
+                    status: "ok",
+                    fa_start: Some(s_singer),
+                    fa_end: Some(e_singer),
+                    scribe_start: None,
+                    scribe_end: None,
+                    loss: None,
+                    confidence: Some("high"),
+                });
+            }
+        }
+        let ls = words_json
+            .first()
+            .map(|w| w["start_time"].clone())
+            .unwrap_or_else(|| json!(round2(start)));
+        let le = words_json
+            .last()
+            .map(|w| w["end_time"].clone())
+            .unwrap_or_else(|| json!(round2(end)));
+        lines_json.push(json!({
+            "text": line_texts.get(li).cloned().unwrap_or_else(|| line.join(" ")),
+            "start_time": ls,
+            "end_time": le,
+            "words": words_json,
+        }));
+        if !q_row.is_empty() {
+            quality_lines.push(q_row);
+        }
+        at += line.len();
+    }
+
+    let timing = json!({
+        "start_time": round2(start),
+        "end_time": round2(end),
+    });
+    let quality = VerseQuality {
+        verse: verse_idx,
+        status: "good",
+        properly_timed: total_letter_words,
+        total_words: total_letter_words,
+        shared_anchors: 0,
+        agreeing_anchors: 0,
+        unfitted_lines: Vec::new(),
+        lines: quality_lines,
+        reason: "line_sweep",
+    };
+    (timing, Value::Array(lines_json), quality)
+}
+
+/// Re-insert `line_sweep` verses (excluded from word-level alignment) at their original indices, bracketing
+/// each contiguous run between its neighboring timed verses and tightening to Scribe vocal activity inside
+/// that gap when present. Returns `(full_timed, sweep_verse_qualities)`.
+pub fn splice_line_sweep_verses(
+    all_verses: &[String],
+    sweep_mask: &[bool],
+    non_sweep_timed: Option<Timed>,
+    non_sweep_to_orig: &[usize],
+    scribe_words: &[Word],
+    shift: f64,
+    audio_duration: f64,
+) -> (Timed, Vec<(usize, VerseQuality)>) {
+    let n = all_verses.len();
+    let mut timings = vec![json!({"start_time": null, "end_time": null}); n];
+    let mut lines = vec![Value::Null; n];
+    let mut warnings = Vec::new();
+    let mut suggested_repeats = Vec::new();
+
+    if let Some(t) = non_sweep_timed {
+        warnings = t.warnings;
+        for (compact_i, &orig_i) in non_sweep_to_orig.iter().enumerate() {
+            if let Some(slot) = t.timings.get(compact_i) {
+                timings[orig_i] = slot.clone();
+            }
+            if let Some(slot) = t.lines.get(compact_i) {
+                lines[orig_i] = slot.clone();
+            }
+        }
+        // Remap compact verse indices inside suggested_repeats back to original indices
+        for mut rep in t.suggested_repeats {
+            if let Some(obj) = rep.as_object_mut() {
+                for key in ["after_verse", "source_verse", "replace_verse"] {
+                    if let Some(idx) = obj.get(key).and_then(Value::as_u64).map(|v| v as usize) {
+                        if let Some(&orig) = non_sweep_to_orig.get(idx) {
+                            obj.insert(key.into(), json!(orig));
+                        }
+                    }
+                }
+            }
+            suggested_repeats.push(rep);
+        }
+    }
+
+    // Prepare kept Scribe words on the karaoke timeline to tighten sweep bounds to actual vocal activity
+    let sc_units = heard_units(scribe_words);
+    let sc_kept = drop_bunched(&sc_units);
+    let sc_karaoke: Vec<(f64, f64)> = sc_kept
+        .iter()
+        .map(|&k| {
+            let w = &sc_units[k];
+            ((w.start + shift).max(0.0), (w.end + shift).max(0.0))
+        })
+        .collect();
+
+    fn end_of(timings: &[Value], idx: usize) -> Option<f64> {
+        timings[idx]
+            .get("end_time")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                timings[idx]
+                    .get("start_time")
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+            })
+    }
+    fn start_of(timings: &[Value], idx: usize) -> Option<f64> {
+        timings[idx]
+            .get("start_time")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite())
+    }
+
+    let mut sweep_qualities = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        if !sweep_mask.get(i).copied().unwrap_or(false) {
+            i += 1;
+            continue;
+        }
+        let run_start = i;
+        while i + 1 < n && sweep_mask.get(i + 1).copied().unwrap_or(false) {
+            i += 1;
+        }
+        let run_end = i;
+
+        let min_bound = (0..run_start)
+            .rev()
+            .find_map(|idx| end_of(&timings, idx))
+            .unwrap_or(0.0);
+        let max_bound = (run_end + 1..n)
+            .find_map(|idx| start_of(&timings, idx))
+            .map(|ns| (ns - 0.1).max(min_bound + 0.5))
+            .unwrap_or_else(|| {
+                let fallback = (audio_duration + shift).max(min_bound + 2.0);
+                fallback.max(min_bound + 0.5)
+            });
+
+        // Look for Scribe vocal activity inside [min_bound, max_bound]
+        let active: Vec<(f64, f64)> = sc_karaoke
+            .iter()
+            .copied()
+            .filter(|&(s, e)| s >= min_bound - 0.15 && s <= max_bound && e <= max_bound + 0.5)
+            .collect();
+
+        let (span_start, span_end) =
+            if let (Some(&(first_s, _)), Some(&(_, last_e))) = (active.first(), active.last()) {
+                let s = (first_s - LEAD_SECONDS).max(min_bound);
+                let e = last_e.min(max_bound).max(s + 0.5);
+                (s, e)
+            } else {
+                let gap = (max_bound - min_bound).max(0.5);
+                let pad = (gap * 0.08).min(0.4);
+                let s = min_bound + pad;
+                let e = (max_bound - pad).max(s + 0.5);
+                (s, e)
+            };
+
+        // Split [span_start, span_end] proportionally across any consecutive sweep verses
+        let weights: Vec<f64> = (run_start..=run_end)
+            .map(|vi| {
+                all_verses[vi]
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .count()
+                    .max(1) as f64
+            })
+            .collect();
+        let total_w: f64 = weights.iter().sum::<f64>().max(1.0);
+        let total_span = (span_end - span_start).max(0.5);
+        let mut acc = 0.0;
+        for (offset, vi) in (run_start..=run_end).enumerate() {
+            let vs = span_start + total_span * (acc / total_w);
+            acc += weights[offset];
+            let ve = span_start + total_span * (acc / total_w);
+            let (t_json, l_json, q) =
+                build_line_sweep_verse(&all_verses[vi], vi, vs, ve.max(vs + 0.3), shift);
+            timings[vi] = t_json;
+            lines[vi] = l_json;
+            sweep_qualities.push((vi, q));
+        }
+
+        i = run_end + 1;
+    }
+
+    (
+        Timed {
+            timings,
+            lines,
+            warnings,
+            verses: all_verses.to_vec(),
+            inserted: Vec::new(),
+            suggested_repeats,
+        },
+        sweep_qualities,
+    )
+}
+
+/// Expand a `ForcedAlignmentCheck` computed over non-sweep verses back to the full verse list,
+/// inserting `line_sweep` `VerseQuality` entries at their original indices.
+pub fn expand_check_with_line_sweeps(
+    check: Option<ForcedAlignmentCheck>,
+    total_verses: usize,
+    sweep_qualities: &[(usize, VerseQuality)],
+    non_sweep_to_orig: &[usize],
+) -> ForcedAlignmentCheck {
+    let mut full_verses: Vec<Option<VerseQuality>> = vec![None; total_verses];
+    let mut sweep_words = 0usize;
+    for (vi, q) in sweep_qualities {
+        sweep_words += q.total_words;
+        if let Some(slot) = full_verses.get_mut(*vi) {
+            *slot = Some(q.clone());
+        }
+    }
+    let Some(base) = check else {
+        let verses: Vec<VerseQuality> = full_verses.into_iter().flatten().collect();
+        return ForcedAlignmentCheck {
+            accepted: !verses.is_empty(),
+            level: if verses.is_empty() { "poor" } else { "good" },
+            properly_timed: sweep_words,
+            total_words: sweep_words,
+            shared_anchors: 0,
+            agreeing_anchors: 0,
+            median_loss: None,
+            verses,
+            reason: if sweep_words > 0 {
+                "ok"
+            } else {
+                "empty_alignment"
+            },
+        };
+    };
+
+    for (compact_i, mut vq) in base.verses.into_iter().enumerate() {
+        if let Some(&orig_i) = non_sweep_to_orig.get(compact_i) {
+            vq.verse = orig_i;
+            if let Some(slot) = full_verses.get_mut(orig_i) {
+                *slot = Some(vq);
+            }
+        }
+    }
+    let verses: Vec<VerseQuality> = full_verses.into_iter().flatten().collect();
+    ForcedAlignmentCheck {
+        accepted: base.accepted,
+        level: base.level,
+        properly_timed: base.properly_timed + sweep_words,
+        total_words: base.total_words + sweep_words,
+        shared_anchors: base.shared_anchors,
+        agreeing_anchors: base.agreeing_anchors,
+        median_loss: base.median_loss,
+        verses,
+        reason: base.reason,
+    }
+}
+
+/// Expand a `ForcedAlignmentHealth` computed over non-sweep verses back to original verse indices.
+pub fn expand_health_with_line_sweeps(
+    health: Option<ForcedAlignmentHealth>,
+    total_verses: usize,
+    non_sweep_to_orig: &[usize],
+) -> ForcedAlignmentHealth {
+    let Some(base) = health else {
+        return ForcedAlignmentHealth {
+            mismatch_detected: false,
+            overall_loss: 0.0,
+            properly_timed: 0,
+            total_words: 0,
+            properly_timed_share: 1.0,
+            flagged_verses: Vec::new(),
+            verse_median_losses: vec![0.0; total_verses],
+        };
+    };
+    let mut median_losses = vec![0.0; total_verses];
+    for (compact_i, &loss) in base.verse_median_losses.iter().enumerate() {
+        if let Some(&orig_i) = non_sweep_to_orig.get(compact_i) {
+            median_losses[orig_i] = loss;
+        }
+    }
+    let mut flagged: Vec<usize> = base
+        .flagged_verses
+        .into_iter()
+        .filter_map(|ci| non_sweep_to_orig.get(ci).copied())
+        .collect();
+    flagged.sort_unstable();
+    ForcedAlignmentHealth {
+        mismatch_detected: base.mismatch_detected,
+        overall_loss: base.overall_loss,
+        properly_timed: base.properly_timed,
+        total_words: base.total_words,
+        properly_timed_share: base.properly_timed_share,
+        flagged_verses: flagged,
+        verse_median_losses: median_losses,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3399,5 +3794,116 @@ mod tests {
             vec![Some(1), Some(2), None]
         );
         assert_eq!(align(&s("א"), &s("ה")), vec![None]);
+    }
+
+    #[test]
+    fn filter_scribe_words_by_ranges_drops_overlapping_echo_midpoints() {
+        let words = vec![
+            Word {
+                text: "שלום".into(),
+                start: 1.0,
+                end: 1.4,
+            },
+            Word {
+                text: "שלום".into(),
+                start: 1.7,
+                end: 2.1,
+            },
+            Word {
+                text: "עולם".into(),
+                start: 2.4,
+                end: 2.9,
+            },
+        ];
+        // Karaoke shift = +0.5 -> echo midpoint is 1.9 + 0.5 = 2.4 in karaoke seconds
+        let filtered = filter_scribe_words_by_ranges(&words, 0.5, &[(2.1, 2.7)]);
+        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered[0].start, 1.0);
+        assert_eq!(filtered[1].text, "עולם");
+    }
+
+    #[test]
+    fn splice_line_sweep_verses_uses_scribe_activity_and_silent_gap_fallback() {
+        // 3 verses: v0 timed [1..3], v1 line_sweep (has Scribe vocalizations 4.2..7.8), v2 timed [9..11]
+        // plus v3 line_sweep at end with NO Scribe words (pure humming gap 11..15)
+        let all_verses = vec![
+            "שורה ראשונה".to_string(),
+            "לה לה לה\nלה לה לה".to_string(),
+            "שורה שלישית".to_string(),
+            "אה אה אה".to_string(),
+        ];
+        let sweep_mask = [false, true, false, true];
+        let active_verses = vec![all_verses[0].clone(), all_verses[2].clone()];
+        let active_transcript = vec![
+            Word {
+                text: "שורה".into(),
+                start: 1.0,
+                end: 1.8,
+            },
+            Word {
+                text: "ראשונה".into(),
+                start: 2.0,
+                end: 3.0,
+            },
+            Word {
+                text: "שורה".into(),
+                start: 9.0,
+                end: 9.8,
+            },
+            Word {
+                text: "שלישית".into(),
+                start: 10.0,
+                end: 11.0,
+            },
+        ];
+        let active_timed = time_words(&active_verses, &active_transcript, 0.0, true).unwrap();
+
+        let mut full_scribe = active_transcript.clone();
+        full_scribe.extend([
+            Word {
+                text: "לה".into(),
+                start: 4.2,
+                end: 5.0,
+            },
+            Word {
+                text: "לה".into(),
+                start: 6.5,
+                end: 7.8,
+            },
+        ]);
+
+        let (spliced, sweep_qualities) = splice_line_sweep_verses(
+            &all_verses,
+            &sweep_mask,
+            Some(active_timed),
+            &[0, 2],
+            &full_scribe,
+            0.0,
+            15.0,
+        );
+        assert_eq!(spliced.timings.len(), 4);
+        assert_eq!(spliced.lines.len(), 4);
+        assert_eq!(sweep_qualities.len(), 2);
+
+        // Verse 1 (line_sweep with Scribe activity 4.2..7.8)
+        let v1_start = spliced.timings[1]["start_time"].as_f64().unwrap();
+        let v1_end = spliced.timings[1]["end_time"].as_f64().unwrap();
+        assert!((v1_start - 4.0).abs() < 0.05, "v1_start={v1_start}");
+        assert!((v1_end - 7.8).abs() < 0.05, "v1_end={v1_end}");
+        // Words in line 0 should sweep continuously without gaps
+        let v1_line0 = spliced.lines[1][0]["words"].as_array().unwrap();
+        assert_eq!(v1_line0.len(), 3);
+        assert_eq!(v1_line0[0]["end_time"], v1_line0[1]["start_time"]);
+        assert_eq!(v1_line0[1]["end_time"], v1_line0[2]["start_time"]);
+
+        // Verse 3 (pure humming after v2, no Scribe words) falls back to padded [v2_end..15]
+        let v2_end = spliced.timings[2]["end_time"].as_f64().unwrap();
+        let v3_start = spliced.timings[3]["start_time"].as_f64().unwrap();
+        let v3_end = spliced.timings[3]["end_time"].as_f64().unwrap();
+        assert!(
+            v3_start > v2_end && v3_start < v2_end + 1.0,
+            "v2_end={v2_end} v3_start={v3_start}"
+        );
+        assert!(v3_end > 14.0 && v3_end <= 15.0, "v3_end={v3_end}");
     }
 }

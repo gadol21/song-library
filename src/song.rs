@@ -319,6 +319,20 @@ pub struct Verse {
         skip_serializing_if = "Option::is_none"
     )]
     pub lines: Option<Vec<Line>>,
+    /// Optional alignment-only text with bracketed `[absorbed]` tokens sent to Forced Alignment without changing display lyrics
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub alignment_text: Option<String>,
+    /// Optional timing mode: `None`/`"word"` (default) or `"line_sweep"` for concise repeating vocalizations (e.g. "לה לה לה...")
+    #[serde(
+        default,
+        deserialize_with = "lenient::string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timing_mode: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
