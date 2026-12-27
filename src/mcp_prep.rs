@@ -511,7 +511,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "choose_timing_source",
-            "description": "Select Forced Alignment or Scribe globally and/or override individual verses on an existing timing_id at $0 cost (no ElevenLabs call). Returns updated Layer 1 diagnostics.",
+            "description": "Select Forced Alignment or Scribe globally and/or override individual verses on an existing timing_id at $0 cost (no ElevenLabs call). When fa_accepted=true, keep default_source='forced_alignment' and use verse_overrides only for specific unfitted/untimed verses rather than downgrading the whole song to 'scribe'. Returns updated Layer 1 diagnostics.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

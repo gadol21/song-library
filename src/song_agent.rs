@@ -474,7 +474,7 @@ pub fn tool_declarations() -> Value {
             },
             {
                 "name": "choose_timing_source",
-                "description": "Select Forced Alignment or Scribe globally, and/or override individual problem verses to Scribe or FA with zero API cost.",
+                "description": "Select Forced Alignment or Scribe globally, and/or override individual problem verses to Scribe or FA with zero API cost. When fa_accepted=true, keep default_source='forced_alignment' and use verse_overrides only for specific unfitted/untimed verses instead of switching the entire song to 'scribe'.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -587,6 +587,7 @@ Operating Rules:
 - Handling delayed second voices / echoes: keep the displayed `Verse.text` clean (omit the echo unless official lyrics include it). Use `set_alignment_hints` with bracketed `[echo words]` in `alignment_text` (e.g. `"אני אוהב אותך [אוהב אותך]"`) + `retime(scope="full")` so Forced Alignment absorbs the echo without pulling the lead words late, and/or call `exclude_scribe_ranges` ($0 cost) to mask echo spans from the Scribe transcript.
 - Handling repeating vocalizations (`לה לה לה`, `אה אה`, `או או`, etc.): keep the displayed verse concise. If the sung syllable count differs from the written lyrics or disrupts Forced Alignment, call `set_alignment_hints(hints=[{verse_index: ..., timing_mode: "line_sweep"}])` + `retime(scope="full")` to exclude that verse from global Forced Alignment and smoothly sweep it across its sung window without poisoning neighboring verses.
 - When 1–2 isolated verses drifted or collapsed while the rest of the song is clean, you can either override those verses with `choose_timing_source` (if Scribe got them right) or call `retime(scope="verse", verse_index=..., window_start=..., window_end=...)` on a tight audio window around that verse.
+- Preserving Forced Alignment quality: When `fa_accepted=true`, NEVER switch `default_source="scribe"` globally in `choose_timing_source` just to clear 1–2 untimed/unfitted verses or `partial` method-disagreement warnings (that downgrades all the clean FA verses!). Keep `default_source="forced_alignment"`, inspect flagged verses with `inspect_verse_timing` (and check per-verse `fa_properly_timed` vs `scribe_matched_words`/`scribe_collapsed_words`), and fix only the specific broken verses via `verse_overrides`, `set_alignment_hints`, or windowed `retime(scope="verse")`. Switch `default_source="scribe"` globally ONLY when `fa_accepted=false` or Forced Alignment failed across most of the song.
 - Respect pinning constraints strictly: if `karaoke_pinned=true`, NEVER swap karaoke or switch to vocal removal (swap singer instead, or escalate if no matching singer exists). If `karaoke_pinned=false`, you are free to swap karaoke via `search_youtube`/`switch_video` or call `switch_to_vocal_removal` (with `source="singer"` or `source="karaoke"`). If `singer_pinned=true`, NEVER swap singer (nor use `source="karaoke"` to replace singer).
 - When `sync_agreement` is low in `two_versions` mode (`verse_ranges_projected_to_karaoke: false` means verse ranges are still on the unshifted singer timeline): listen to BOTH tracks first. If they have the same tempo and arrangement (e.g. a synth/MIDI karaoke), call `recompute_sync(hint_offset_seconds)` first to try locking acoustically near the true offset; if onset sync still cannot lock on a synth/MIDI playback whose tempo and structure match throughout, use `set_audio_offset(offset_seconds)` (`karaoke_time - singer_time`) and verify the updated karaoke verse ranges against what you hear. NEVER use `set_audio_offset` if tempo drifts or arrangement differs — swap video, switch to vocal removal (if unpinned), or escalate instead.
 - After any `edit_lyrics`, `set_alignment_hints`, `search_lyrics_again`, `switch_video`, `trim_audio`, or `switch_to_vocal_removal`, you MUST call `retime` and verify the new diagnostics before calling `finish`.
@@ -5505,7 +5506,7 @@ mod tests {
             )
             .route(
                 "/upload/session",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     let mut h = HeaderMap::new();
                     h.insert("x-goog-upload-status", "final".parse().unwrap());
                     (
@@ -5613,7 +5614,7 @@ mod tests {
             )
             .route(
                 "/v1/speech-to-text",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "language_code": "eng",
                         "audio_duration_secs": 10.0,
@@ -5628,7 +5629,7 @@ mod tests {
             )
             .route(
                 "/v1/forced-alignment",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "loss": 0.2,
                         "words": [
@@ -5848,7 +5849,7 @@ mod tests {
             )
             .route(
                 "/upload/session",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     let mut h = HeaderMap::new();
                     h.insert("x-goog-upload-status", "final".parse().unwrap());
                     (
@@ -5889,7 +5890,7 @@ mod tests {
             )
             .route(
                 "/v1/speech-to-text",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "language_code": "eng",
                         "audio_duration_secs": 6.0,
@@ -5903,7 +5904,7 @@ mod tests {
             )
             .route(
                 "/v1/forced-alignment",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "loss": 0.15,
                         "words": [
@@ -6447,7 +6448,7 @@ mod tests {
             )
             .route(
                 "/upload/session",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     let mut h = HeaderMap::new();
                     h.insert("x-goog-upload-status", "final".parse().unwrap());
                     (
@@ -6503,7 +6504,7 @@ mod tests {
             )
             .route(
                 "/v1/speech-to-text",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "language_code": "eng",
                         "audio_duration_secs": 6.0,
@@ -6517,7 +6518,7 @@ mod tests {
             )
             .route(
                 "/v1/forced-alignment",
-                post(|| async move {
+                post(|_body: axum::body::Bytes| async move {
                     json!({
                         "loss": 0.15,
                         "words": [

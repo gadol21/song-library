@@ -1351,6 +1351,9 @@ const MAX_ANCHOR_DIFF_SECONDS: f64 = 0.60;
 /// Realistic per-word duration bounds: rejects zero-length collapses and words stretched over skipped gaps
 const MIN_WORD_DURATION_SECONDS: f64 = 0.02;
 const MIN_UNSPACED_UNIT_DURATION_SECONDS: f64 = 0.01;
+/// Minimum Scribe word duration to treat a matched Scribe word as a reliable anchor (filters out
+/// collapsed 0.00–0.02 s slivers produced when Scribe misses a repeated phrase and crams words together).
+pub(crate) const MIN_RELIABLE_SCRIBE_ANCHOR_DURATION: f64 = 0.03;
 const MAX_WORD_DURATION_SECONDS: f64 = 6.0;
 /// Relative per-word alignment loss thresholds (compared to the song's median loss, with an absolute floor
 /// so very clean spoken audio does not trigger false alarms).
@@ -1725,6 +1728,7 @@ fn evaluate_forced_alignment_inner(
     let mut word_stretched = vec![false; lyrics.len()];
     let mut word_fa_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
     let mut word_sc_span: Vec<Option<(f64, f64)>> = vec![None; lyrics.len()];
+    let mut word_sc_collapsed = vec![false; lyrics.len()];
     let mut word_loss: Vec<Option<f64>> = vec![None; lyrics.len()];
     let mut word_shared = vec![false; lyrics.len()];
     let mut word_agreed = vec![false; lyrics.len()];
@@ -1736,7 +1740,16 @@ fn evaluate_forced_alignment_inner(
         if let Some(sc_m) = sc_matched[j] {
             let sc_word = &sc_units[sc_kept[sc_m.first_heard()]];
             let sc_start = match_start_seconds(sc_m, &sc_units, &sc_kept);
-            word_sc_span[j] = Some((sc_start, sc_word.end.max(sc_start)));
+            let sc_end = sc_word.end.max(sc_start);
+            word_sc_span[j] = Some((sc_start, sc_end));
+            let min_sc_dur = if lyric.chars().any(is_unspaced) {
+                MIN_UNSPACED_UNIT_DURATION_SECONDS
+            } else {
+                MIN_RELIABLE_SCRIBE_ANCHOR_DURATION
+            };
+            if sc_end - sc_start < min_sc_dur {
+                word_sc_collapsed[j] = true;
+            }
         }
         let Some(fa_m) = fa_matched[j] else {
             continue;
@@ -1823,6 +1836,11 @@ fn evaluate_forced_alignment_inner(
         properly: usize,
         shared: usize,
         agreeing: usize,
+        sc_collapsed: usize,
+        clean_shared: usize,
+        clean_agreeing: usize,
+        fa_line_confident: bool,
+        fa_line_healthy: bool,
         fa_start: f64,
         fa_end: f64,
         sc_start: f64,
@@ -1848,6 +1866,10 @@ fn evaluate_forced_alignment_inner(
             let mut l_properly = 0usize;
             let mut l_shared = 0usize;
             let mut l_agreeing = 0usize;
+            let mut l_sc_collapsed = 0usize;
+            let mut l_clean_shared = 0usize;
+            let mut l_clean_agreeing = 0usize;
+            let mut l_losses = Vec::new();
             let mut l_fa_start = f64::INFINITY;
             let mut l_fa_end = f64::NEG_INFINITY;
             let mut l_sc_start = f64::INFINITY;
@@ -1860,6 +1882,9 @@ fn evaluate_forced_alignment_inner(
                 l_total += 1;
                 if word_valid[idx] {
                     l_properly += 1;
+                    if let Some(loss) = word_loss[idx] {
+                        l_losses.push(loss);
+                    }
                     if let Some((s, e)) = word_fa_span[idx] {
                         v_fa_start = v_fa_start.min(s);
                         v_fa_end = v_fa_end.max(e);
@@ -1869,6 +1894,14 @@ fn evaluate_forced_alignment_inner(
                 }
                 if word_shared[idx] {
                     l_shared += 1;
+                    if word_sc_collapsed[idx] {
+                        l_sc_collapsed += 1;
+                    } else {
+                        l_clean_shared += 1;
+                        if word_agreed[idx] {
+                            l_clean_agreeing += 1;
+                        }
+                    }
                     if let Some((s, e)) = word_sc_span[idx] {
                         v_sc_start = v_sc_start.min(s);
                         v_sc_end = v_sc_end.max(e);
@@ -1887,6 +1920,28 @@ fn evaluate_forced_alignment_inner(
             v_agreeing += l_agreeing;
 
             if l_total > 0 {
+                let (fa_line_confident, fa_line_healthy) = match median_loss {
+                    Some(song_med) if l_properly == l_total && l_losses.len() == l_properly => {
+                        let l_med = median_f64(&l_losses).unwrap_or(f64::INFINITY);
+                        let max_med = (song_med.max(LOSS_MEDIAN_FLOOR)
+                            * UNHEARD_OVERRIDE_LOSS_MULTIPLIER)
+                            .clamp(MEDIUM_LOSS_FLOOR, UNHEARD_OVERRIDE_MAX_MEDIAN_LOSS);
+                        let high_count = l_losses
+                            .iter()
+                            .filter(|&&l| classify_word_confidence(l, song_med) == "high")
+                            .count();
+                        let any_low = l_losses
+                            .iter()
+                            .any(|&l| classify_word_confidence(l, song_med) == "low");
+                        let healthy = l_med <= max_med && high_count * 2 >= l_losses.len();
+                        let confident = healthy
+                            && !any_low
+                            && (high_count as f64 / l_losses.len() as f64)
+                                >= UNHEARD_OVERRIDE_MIN_HIGH_CONFIDENCE_SHARE;
+                        (confident, healthy)
+                    }
+                    _ => (false, false),
+                };
                 non_empty_lines += 1;
                 line_stats.push(LineStats {
                     li,
@@ -1894,6 +1949,11 @@ fn evaluate_forced_alignment_inner(
                     properly: l_properly,
                     shared: l_shared,
                     agreeing: l_agreeing,
+                    sc_collapsed: l_sc_collapsed,
+                    clean_shared: l_clean_shared,
+                    clean_agreeing: l_clean_agreeing,
+                    fa_line_confident,
+                    fa_line_healthy,
                     fa_start: l_fa_start,
                     fa_end: l_fa_end,
                     sc_start: l_sc_start,
@@ -1959,6 +2019,9 @@ fn evaluate_forced_alignment_inner(
         let trust_scribe_mismatch = !fa_verse_confident || v_scribe_reliable;
 
         let mut unfitted_lines = Vec::new();
+        let mut line_trust_scribe = vec![true; verse.len()];
+        let mut v_eff_shared = 0usize;
+        let mut v_eff_agreeing = 0usize;
         for ls in &line_stats {
             let l_timing_bad = ls.properly * 2 < ls.total;
             let l_fa_span = if ls.fa_start.is_finite() && ls.fa_end.is_finite() {
@@ -1969,11 +2032,22 @@ fn evaluate_forced_alignment_inner(
             let l_sc_coherent = ls.shared < 2
                 || !l_fa_span.is_finite()
                 || (ls.sc_end - ls.sc_start) <= (l_fa_span * 2.0).max(l_fa_span + 6.0);
-            let l_scribe_ok = !fa_verse_confident
-                || (v_scribe_reliable && l_sc_coherent && ls.shared * 2 >= ls.total);
+            // A collapsed Scribe sliver (0.00–0.02 s) on a line where Forced Alignment timed every word cleanly
+            // with healthy per-word loss indicates Scribe missed/crammed the line, not that FA drifted.
+            let l_scribe_collapsed_against_healthy_fa = ls.sc_collapsed > 0 && ls.fa_line_healthy;
+            let l_scribe_ok = !l_scribe_collapsed_against_healthy_fa
+                && (!fa_verse_confident
+                    || (v_scribe_reliable && l_sc_coherent && ls.clean_shared * 2 >= ls.total))
+                && (!ls.fa_line_confident
+                    || (v_sc_coherent && l_sc_coherent && ls.clean_shared * 2 >= ls.total));
+            line_trust_scribe[ls.li] = l_scribe_ok;
+            if l_scribe_ok {
+                v_eff_shared += ls.clean_shared;
+                v_eff_agreeing += ls.clean_agreeing;
+            }
             let l_anchor_bad = l_scribe_ok
-                && (ls.shared >= 2 || (ls.total == 1 && ls.shared == 1))
-                && ls.agreeing * 2 < ls.shared;
+                && (ls.clean_shared >= 2 || (ls.total == 1 && ls.clean_shared == 1))
+                && ls.clean_agreeing * 2 < ls.clean_shared;
             if l_timing_bad || l_anchor_bad {
                 let text = line_texts
                     .get(vi)
@@ -1998,7 +2072,8 @@ fn evaluate_forced_alignment_inner(
         }
 
         let v_timing_bad = v_total > 0 && v_properly * 2 < v_total;
-        let v_anchor_bad = trust_scribe_mismatch && v_shared >= 2 && v_agreeing * 2 < v_shared;
+        let v_anchor_bad =
+            trust_scribe_mismatch && v_eff_shared >= 2 && v_eff_agreeing * 2 < v_eff_shared;
         let v_unheard = v_total >= 3
             && v_shared == 0
             && shared_anchors >= 3
@@ -2010,7 +2085,8 @@ fn evaluate_forced_alignment_inner(
         let mut word_cursor = verse_start_cursor;
         let mut word_lines = Vec::with_capacity(verse.len());
         let mut v_has_low_confidence = false;
-        for line in verse {
+        for (li, line) in verse.iter().enumerate() {
+            let trust_line = trust_scribe_mismatch && line_trust_scribe[li];
             let mut row = Vec::with_capacity(line.len());
             for (wi, lyric) in line.iter().enumerate() {
                 let idx = word_cursor + wi;
@@ -2023,7 +2099,11 @@ fn evaluate_forced_alignment_inner(
                     } else {
                         "collapsed"
                     }
-                } else if trust_scribe_mismatch && word_shared[idx] && !word_agreed[idx] {
+                } else if trust_line
+                    && word_shared[idx]
+                    && !word_sc_collapsed[idx]
+                    && !word_agreed[idx]
+                {
                     "mismatch"
                 } else if v_unheard {
                     "unheard"
@@ -2079,8 +2159,8 @@ fn evaluate_forced_alignment_inner(
         {
             ("partial", "low_properly_timed_share")
         } else if trust_scribe_mismatch
-            && v_shared >= 2
-            && (v_agreeing as f64 / v_shared as f64) < MIN_FORCED_ANCHOR_AGREEMENT
+            && v_eff_shared >= 2
+            && (v_eff_agreeing as f64 / v_eff_shared as f64) < MIN_FORCED_ANCHOR_AGREEMENT
         {
             ("partial", "low_anchor_agreement")
         } else if v_has_low_confidence {
@@ -3690,6 +3770,140 @@ mod tests {
         let check2 = evaluate_forced_alignment_with_losses(&verses2, &fa2, &scribe2);
         assert_eq!(check2.verses[1].status, "partial", "{:?}", check2.verses[1]);
         assert_eq!(check2.verses[1].reason, "mismatched_with_scribe");
+    }
+
+    #[test]
+    fn forced_alignment_ignores_collapsed_scribe_slivers_on_healthy_lines() {
+        let aligned = |text: &str, start: f64, end: f64, loss: f64| AlignedWord {
+            text: text.into(),
+            start,
+            end,
+            loss,
+        };
+        // Reproduces "יום יבוא" verses 6 & 7:
+        // - Verse 1: clean baseline
+        // - Verse 2: line 0 has healthy FA across all 4 words while Scribe missed 2 words and
+        //   crushed word 4 into a 0.02 s sliver (even though line 1 has one collapsed FA word).
+        // - Verse 3: line 0 has healthy FA across repeated phrase while Scribe missed the first
+        //   repetition and crushed the final word to 0.00 s duration.
+        let verses = vec![
+            "alpha beta gamma delta".to_string(),
+            "one two three four\nfive six seven eight".to_string(),
+            "day comes day comes\nsoon very soon indeed".to_string(),
+        ];
+        let fa = vec![
+            // Verse 1
+            aligned("alpha", 1.0, 1.4, 2.0),
+            aligned("beta", 1.5, 1.9, 2.1),
+            aligned("gamma", 2.0, 2.4, 2.0),
+            aligned("delta", 2.5, 2.9, 2.2),
+            // Verse 2 line 0 (healthy FA, all high confidence)
+            aligned("one", 93.58, 93.64, 3.2),
+            aligned("two", 93.64, 93.96, 2.1),
+            aligned("three", 94.94, 95.08, 2.6),
+            aligned("four", 95.10, 96.00, 2.4),
+            // Verse 2 line 1 (one collapsed word makes fa_verse_confident=false, testing per-line guard)
+            aligned("five", 96.36, 96.37, 7.3),
+            aligned("six", 96.80, 97.26, 1.4),
+            aligned("seven", 97.34, 97.84, 1.1),
+            aligned("eight", 97.86, 98.94, 2.5),
+            // Verse 3 line 0 (healthy median loss, one noisy first word, clean durations)
+            aligned("day", 109.68, 109.74, 4.0),
+            aligned("comes", 109.76, 110.28, 2.9),
+            aligned("day", 111.02, 111.24, 1.8),
+            aligned("comes", 111.26, 111.84, 2.8),
+            // Verse 3 line 1
+            aligned("soon", 112.52, 113.22, 2.1),
+            aligned("very", 113.28, 114.04, 1.5),
+            aligned("soon", 114.04, 114.18, 2.1),
+            aligned("indeed", 114.24, 114.84, 1.5),
+        ];
+        let mut scribe = sing("alpha beta gamma delta", 1.0);
+        // Verse 2: Scribe missed "one two", shifted "three" +1.14 s, crushed "four" to 0.02 s
+        scribe.push(Word {
+            text: "three".into(),
+            start: 96.08,
+            end: 96.28,
+        });
+        scribe.push(Word {
+            text: "four".into(),
+            start: 96.28,
+            end: 96.30,
+        });
+        scribe.push(Word {
+            text: "five".into(),
+            start: 96.38,
+            end: 96.78,
+        });
+        scribe.push(Word {
+            text: "six".into(),
+            start: 96.84,
+            end: 97.28,
+        });
+        scribe.push(Word {
+            text: "seven".into(),
+            start: 97.38,
+            end: 97.84,
+        });
+        scribe.push(Word {
+            text: "eight".into(),
+            start: 97.86,
+            end: 98.96,
+        });
+        // Verse 3: Scribe missed first "day comes" and crushed second "comes" to 0.00 s
+        scribe.push(Word {
+            text: "day".into(),
+            start: 111.02,
+            end: 111.24,
+        });
+        scribe.push(Word {
+            text: "comes".into(),
+            start: 111.26,
+            end: 111.84,
+        });
+        scribe.push(Word {
+            text: "day".into(),
+            start: 111.84,
+            end: 111.88,
+        });
+        scribe.push(Word {
+            text: "comes".into(),
+            start: 111.88,
+            end: 111.88,
+        });
+        scribe.push(Word {
+            text: "soon".into(),
+            start: 112.52,
+            end: 113.22,
+        });
+        scribe.push(Word {
+            text: "very".into(),
+            start: 113.30,
+            end: 114.04,
+        });
+        scribe.push(Word {
+            text: "soon".into(),
+            start: 114.06,
+            end: 114.18,
+        });
+        scribe.push(Word {
+            text: "indeed".into(),
+            start: 114.28,
+            end: 114.84,
+        });
+
+        let check = evaluate_forced_alignment_with_losses(&verses, &fa, &scribe);
+        assert!(
+            check.verses[1].unfitted_lines.is_empty(),
+            "{:?}",
+            check.verses[1]
+        );
+        assert!(
+            check.verses[2].unfitted_lines.is_empty(),
+            "{:?}",
+            check.verses[2]
+        );
+        assert_eq!(check.verses[2].status, "good", "{:?}", check.verses[2]);
     }
 
     #[test]
