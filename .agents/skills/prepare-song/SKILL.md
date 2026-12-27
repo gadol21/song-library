@@ -215,8 +215,10 @@ song is cleanly imported into Sing-Along Studio:
      and the center has strong opposite-tone contrast for `text_color` (light/soft center for dark
      text; dark/muted center for light text). Re-generate once if needed.
    - **Attach the background**: Call `save_song(song_id=<song_id>, background_image_path=<absolute
-     path to the generated PNG>)` — this preserves all saved audio/timing/review metadata, sets
-     `theme="ai"` and `background_text_color=text_color`, and refreshes Studio via SSE.
+     path to the generated PNG>)` — this preserves all saved audio/timing/review metadata,
+     automatically upscales 1K images (`< 1920px` wide) to crisp 2K (`2720×1530`) locally via ONNX
+     Runtime (`realesr-general-x4v3`) at \$0 cost, sets `theme="ai"` and
+     `background_text_color=text_color`, and refreshes Studio via SSE.
    - **Verify `"has_background": true`** in the `save_song` response before finishing!
 
 ---
