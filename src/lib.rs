@@ -45,6 +45,7 @@ pub mod text_fit;
 pub mod theme;
 pub mod ui_settings;
 pub mod update;
+pub mod upscale;
 pub mod video;
 pub mod vocal_queue;
 pub mod vocals;

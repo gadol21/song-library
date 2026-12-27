@@ -36,7 +36,7 @@ use crate::song_agent::{
     patch_windowed_verse_timing, split_lyrics_into_verses,
 };
 use crate::{
-    audio, auto_timing, background, gemini_lyrics, jobs, py, storage, telemetry, theme,
+    audio, auto_timing, background, gemini_lyrics, jobs, py, storage, telemetry, theme, upscale,
     vocal_queue, youtube,
 };
 
@@ -608,7 +608,8 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
                     "karaoke_file_path": { "type": "string", "description": "Absolute local path to the karaoke/instrumental audio file (defaults to timing_id's karaoke file in two_versions mode)" },
                     "youtube_url": { "type": "string", "description": "Optional YouTube URL for the karaoke track" },
                     "singer_youtube_url": { "type": "string", "description": "Optional YouTube URL for the singer track" },
-                    "background_image_path": { "type": "string", "description": "Optional absolute local path to a PNG/JPEG background image (normalized, saved as the song's AI background, sets theme='ai', and refreshes Studio via SSE)" },
+                    "background_image_path": { "type": "string", "description": "Optional absolute local path to a PNG/JPEG background image (normalized, automatically upscaled locally from 1K to crisp 2K 2720x1530 via Real-ESRGAN ONNX when <1920px wide, saved as the song's AI background, sets theme='ai', and refreshes Studio via SSE)" },
+                    "upscale_background": { "type": "boolean", "description": "Locally upscale 1K backgrounds (<1920px wide) to 2K (2720x1530) via Real-ESRGAN ONNX at $0 cost (default: true)" },
                     "text_color": { "type": "string", "description": "Optional #RRGGBB lyrics text color. Omit on new songs to auto-assign Studio's randomized dark text color (matching song_agent and contrasting with the white lyric pill); existing songs preserve their current text_color when omitted." },
                     "ai_review_status": { "type": "string", "enum": ["needs_review", "needs_attention", "approved"], "description": "Review badge in Studio (default: 'needs_review'; use 'needs_attention' when escalating unresolved issues)" },
                     "summary_he": { "type": "string", "description": "Short Hebrew summary shown in Studio's Review Banner" },
@@ -1776,18 +1777,21 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         None => None,
     };
 
-    // Normalize optional background image
-    let bg_bytes: Option<Vec<u8>> = match str_arg(args, "background_image_path") {
+    // Normalize optional background image (and locally upscale 1K -> 2K via Real-ESRGAN ONNX when enabled)
+    let upscale_bg = args
+        .get("upscale_background")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let prepared_bg = match str_arg(args, "background_image_path") {
         Some(bg_path) => {
             let (raw, _) = read_local_file(&bg_path, "background_image")?;
-            let (_mime, normalized) =
-                tokio::task::spawn_blocking(move || background::normalize_image(&raw))
-                    .await
-                    .map_err(|e| e.to_string())??;
-            Some(normalized)
+            Some(upscale::prepare_background_image(raw, upscale_bg).await?)
         }
         None => None,
     };
+    let bg_upscaled = prepared_bg.as_ref().is_some_and(|b| b.upscaled);
+    let bg_dimensions = prepared_bg.as_ref().map(|b| json!([b.width, b.height]));
+    let bg_bytes: Option<Vec<u8>> = prepared_bg.map(|b| b.bytes);
 
     let bg_written = bg_bytes.is_some();
     let mut song = existing_song.unwrap_or_else(|| Song {
@@ -2028,6 +2032,8 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
         "has_audio": saved.has_audio.unwrap_or(false),
         "has_singer": saved.has_singer.unwrap_or(false),
         "has_background": saved.has_background.unwrap_or(false),
+        "background_upscaled": bg_upscaled,
+        "background_dimensions": bg_dimensions,
         "has_transcript": saved.has_transcript.unwrap_or(false),
         "verses_count": saved.verses.len(),
         "duration": saved.duration,

@@ -171,17 +171,30 @@ pub fn is_ready_on_disk() -> bool {
     bin.join(runtime.file).is_file() && bin.join(MODEL_FILE).is_file()
 }
 
-/// The ONNX Runtime library and the model, downloading whichever is missing (about 360 MB the first time).
-pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
+/// Download `url` to `dest`, verified against `sha256`, reusing the shared HTTP client.
+pub(crate) async fn download_verified(
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    label: &str,
+    expected_bytes: u64,
+    report: Report<'_>,
+) -> Result<(), String> {
+    let http = http_client();
+    download(&http, url, dest, sha256, label, expected_bytes, report).await
+}
+
+/// Ensure the platform ONNX Runtime shared library is installed under `<home>/bin` (downloading if missing).
+pub(crate) async fn ensure_runtime(report: Report<'_>) -> Result<PathBuf, String> {
     let runtime = RUNTIME
         .as_ref()
-        .ok_or("הסרת שירה אינה נתמכת במערכת ההפעלה הזו")?;
+        .ok_or("רכיב ההרצה ONNX Runtime אינו נתמך במערכת ההפעלה הזו")?;
     let _guard = SETUP_LOCK.lock().await;
     let bin = paths().bin.clone();
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
-    let http = http_client();
     let library = bin.join(runtime.file);
     if !library.is_file() {
+        let http = http_client();
         let started = std::time::Instant::now();
         let archive = bin.join("onnxruntime-download.jar");
         let step: Result<(), String> = async {
@@ -210,8 +223,18 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
         });
         step?;
     }
+    Ok(library)
+}
+
+/// The ONNX Runtime library and the model, downloading whichever is missing (about 360 MB the first time).
+pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
+    let library = ensure_runtime(report).await?;
+    let _guard = SETUP_LOCK.lock().await;
+    let bin = paths().bin.clone();
+    std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let model = bin.join(MODEL_FILE);
     if !model.is_file() {
+        let http = http_client();
         let started = std::time::Instant::now();
         let step = download(
             &http,
@@ -237,7 +260,7 @@ pub async fn ensure_ready(report: Report<'_>) -> Result<Ready, String> {
 
 static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
 
-fn init_runtime(library: &Path) -> Result<(), String> {
+pub(crate) fn init_runtime(library: &Path) -> Result<(), String> {
     ORT_INIT
         .get_or_init(|| {
             ort::init_from(library)

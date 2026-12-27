@@ -318,7 +318,7 @@ pub fn image_format(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 /// PNG bytes of an RGB image of arbitrary dimensions.
-fn to_png_sized(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn to_png_sized(w: usize, h: usize, rgb: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
