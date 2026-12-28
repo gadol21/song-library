@@ -1451,7 +1451,7 @@ pub struct VocalRemovalReport {
 
 pub fn build_vocal_removal_event(report: &VocalRemovalReport) -> Map<String, Value> {
     let mut ev = base_event("vocal_removal", &new_attempt_id());
-    ev.insert("provider".into(), json!("htdemucs_onnx"));
+    ev.insert("provider".into(), json!("mdx_net_onnx"));
     ev.insert("cold_start".into(), json!(report.cold_start));
     ev.insert("latency_ms_total".into(), json!(report.latency_ms));
     if let Some(d) = report.duration_sec.filter(|v| v.is_finite() && *v > 0.0) {

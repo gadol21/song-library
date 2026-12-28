@@ -9,7 +9,7 @@
 //! tiled with overlap padding to keep memory flat and seam-free, then downscaled with separable
 //! Lanczos-3 resampling to exact 2K (2720x1530) for clean anti-aliased detail.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::Semaphore;
@@ -109,18 +109,31 @@ fn ort_err<R>(e: ort::Error<R>) -> String {
     format!("Image upscaling failed: {}", e)
 }
 
-fn load_session(library: &Path, model: &Path) -> Result<ort::session::Session, String> {
-    use ort::session::{builder::GraphOptimizationLevel, Session};
+fn run_upscale_tile(
+    session: &mut ort::session::Session,
+    ph: usize,
+    pw: usize,
+    scale: usize,
+    input: &[f32],
+) -> Result<(usize, usize, Vec<f32>), String> {
+    use ort::value::TensorRef;
 
-    vocals::init_runtime(library)?;
-    Session::builder()
-        .map_err(ort_err)?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(ort_err)?
-        .with_intra_threads(vocals::intra_threads())
-        .map_err(ort_err)?
-        .commit_from_file(model)
-        .map_err(ort_err)
+    let tensor = TensorRef::from_array_view(([1usize, 3, ph, pw], input)).map_err(ort_err)?;
+    let outputs = session.run(ort::inputs![tensor]).map_err(ort_err)?;
+    let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?;
+    let expected_h = ph * scale;
+    let expected_w = pw * scale;
+    if shape.len() != 4
+        || shape[1] != 3
+        || shape[2] as usize != expected_h
+        || shape[3] as usize != expected_w
+    {
+        return Err(format!(
+            "Unexpected upscaler output shape {:?} (expected [1, 3, {}, {}])",
+            shape, expected_h, expected_w
+        ));
+    }
+    Ok((expected_h, expected_w, data.to_vec()))
 }
 
 /// Run tiled FP32 NCHW super-resolution (`[1, 3, H, W]` in `[0, 1]` -> `[1, 3, scale*H, scale*W]`).
@@ -134,12 +147,13 @@ pub fn upscale_rgb_with_model(
     tile_size: usize,
     tile_pad: usize,
 ) -> Result<(usize, usize, Vec<u8>), String> {
-    use ort::value::Tensor;
-
     if w == 0 || h == 0 || rgb.len() != w * h * 3 {
         return Err("Invalid RGB buffer dimensions for upscaling".into());
     }
-    let mut session = load_session(&ready.library, &ready.model)?;
+    // Preempt between vocal-removal chunks so ONNX Runtime never oversubscribes CPU cores 2× or
+    // competes for GPU VRAM while still keeping `save_song` snappy during a concurrent batch.
+    let _compute_guard = vocals::acquire_onnx_compute_high();
+    let (mut session, mut backend) = vocals::create_session(&ready.library, &ready.model, None)?;
     let out_w = w * scale;
     let out_h = h * scale;
     let mut out = vec![0u8; out_w * out_h * 3];
@@ -178,21 +192,21 @@ pub fn upscale_rgb_with_model(
                 }
             }
 
-            let tensor = Tensor::from_array(([1usize, 3, ph, pw], input)).map_err(ort_err)?;
-            let outputs = session.run(ort::inputs![tensor]).map_err(ort_err)?;
-            let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(ort_err)?;
-            let expected_h = ph * scale;
-            let expected_w = pw * scale;
-            if shape.len() != 4
-                || shape[1] != 3
-                || shape[2] as usize != expected_h
-                || shape[3] as usize != expected_w
-            {
-                return Err(format!(
-                    "Unexpected upscaler output shape {:?} (expected [1, 3, {}, {}])",
-                    shape, expected_h, expected_w
-                ));
-            }
+            let (expected_h, expected_w, data) =
+                match run_upscale_tile(&mut session, ph, pw, scale, &input) {
+                    Ok(res) => res,
+                    Err(err) if backend != vocals::ExecutionBackend::Cpu => {
+                        vocals::disable_gpu_for_process(&format!(
+                            "{} upscaler inference failed: {}",
+                            backend.label(),
+                            err
+                        ));
+                        session = vocals::create_cpu_session(&ready.library, &ready.model)?;
+                        backend = vocals::ExecutionBackend::Cpu;
+                        run_upscale_tile(&mut session, ph, pw, scale, &input)?
+                    }
+                    Err(err) => return Err(err),
+                };
 
             let out_plane = expected_h * expected_w;
             let crop_x0 = (x0 - px0) * scale;

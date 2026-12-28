@@ -3,7 +3,7 @@
 //! Runs a user-submitted list of songs through the exact same `song_agent::run_prepare_song` engine as Phase 1.
 //! Lightweight AI stages (lyrics search, ElevenLabs timing, Gemini QA/repair, AI background generation) run in
 //! parallel across all songs in the batch without an artificial worker cap, while YouTube `yt-dlp` downloads
-//! and searches are bounded by separate semaphores (`youtube.rs`) and CPU-heavy `htdemucs` vocal removal
+//! and searches are bounded by separate semaphores (`youtube.rs`) and CPU-heavy 2-stem MDX-Net vocal removal
 //! (`vocal_queue`) is strictly serialized 1-at-a-time.
 //!
 //! Features:

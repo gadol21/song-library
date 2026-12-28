@@ -1,10 +1,11 @@
-//! Strictly sequential (`MAX_CONCURRENT_VOCAL_JOBS = 1`) queue for `htdemucs` vocal removal.
+//! Strictly sequential (`MAX_CONCURRENT_VOCAL_JOBS = 1`) queue for 2-stem MDX-Net vocal removal.
 //!
-//! `htdemucs` already saturates CPU cores via ONNX Runtime `intra_threads` and holds ~6 GB RAM per loaded model.
-//! Running two songs concurrently would thrash CPU caches and spike RAM to ~12 GB (which aborts the release binary
-//! under `panic = "abort"`). Serializing through one queue keeps memory flat, gives faster first-song latency,
-//! and keeps the loaded ONNX `Session` warm across back-to-back songs (saving the ~15 s model load per song),
-//! dropping it automatically after `IDLE_DROP_DURATION` so RAM is reclaimed when the queue is idle.
+//! ONNX Runtime already saturates CPU cores via `intra_threads`, and serializing through one queue
+//! keeps memory flat (~2 GB), gives faster first-song latency, and keeps the loaded ONNX `Session`
+//! warm across back-to-back songs, dropping it automatically after `IDLE_DROP_DURATION` so RAM is
+//! reclaimed when the queue is idle. Audio decoding happens only after acquiring the queue permit so
+//! waiting songs don't hold raw stereo PCM in memory, and cancelled jobs abort immediately while
+//! queued or between chunks.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,18 +16,19 @@ use tokio::sync::Semaphore;
 use crate::audio::Pcm;
 use crate::vocals::{self, Ready, VocalSession};
 
-/// Maximum number of concurrent `htdemucs` inference jobs allowed process-wide.
+/// Maximum number of concurrent vocal-removal inference jobs allowed process-wide.
 pub const MAX_CONCURRENT_VOCAL_JOBS: usize = 1;
 
-/// How long an idle loaded ONNX session stays warm before being dropped to reclaim ~6 GB RAM.
-const IDLE_DROP_DURATION: Duration = Duration::from_secs(60);
+/// How long an idle loaded ONNX session stays warm before being dropped to reclaim memory.
+/// 5 minutes bridges gaps between Stage 1–3 songs in a batch without mid-batch cold reloads.
+const IDLE_DROP_DURATION: Duration = Duration::from_secs(300);
 
 /// Result of running vocal removal through the shared queue.
 pub struct QueuedVocalResult<T> {
     pub output: T,
     /// Milliseconds spent waiting for an earlier vocal-removal job to finish.
     pub queue_wait_ms: u64,
-    /// True if an already-loaded warm session was reused (avoiding the ~15 s ONNX load).
+    /// True if an already-loaded warm session was reused.
     pub reused_session: bool,
 }
 
@@ -83,6 +85,31 @@ impl<S: Send + 'static> VocalQueue<S> {
         Run: FnOnce(&mut S) -> Result<T, String> + Send + 'static,
         OnStatus: FnOnce(bool),
     {
+        self.run_cancellable(on_queued, || false, is_compatible, load, run_job)
+            .await
+    }
+
+    /// Like `run`, but checks `is_cancelled` before waiting and immediately after acquiring the
+    /// queue permit so cancelled jobs never load the model or start inference.
+    pub async fn run_cancellable<T, Load, Compat, Run, OnStatus, Cancel>(
+        &self,
+        on_queued: OnStatus,
+        is_cancelled: Cancel,
+        is_compatible: Compat,
+        load: Load,
+        run_job: Run,
+    ) -> Result<QueuedVocalResult<T>, String>
+    where
+        T: Send + 'static,
+        Load: FnOnce() -> Result<S, String> + Send + 'static,
+        Compat: FnOnce(&S) -> bool + Send + 'static,
+        Run: FnOnce(&mut S) -> Result<T, String> + Send + 'static,
+        OnStatus: FnOnce(bool),
+        Cancel: Fn() -> bool,
+    {
+        if is_cancelled() {
+            return Err(vocals::CANCELLED_ERROR.to_string());
+        }
         let wait_start = Instant::now();
         let queued = self.is_busy();
         on_queued(queued);
@@ -92,6 +119,9 @@ impl<S: Send + 'static> VocalQueue<S> {
             .acquire_owned()
             .await
             .map_err(|_| "תור הסרת השירה נסגר".to_string())?;
+        if is_cancelled() {
+            return Err(vocals::CANCELLED_ERROR.to_string());
+        }
         let queue_wait_ms = wait_start.elapsed().as_millis() as u64;
 
         let cache = self.cache.clone();
@@ -126,7 +156,7 @@ impl<S: Send + 'static> VocalQueue<S> {
             let mut guard = cache_for_reaper.lock().unwrap_or_else(|e| e.into_inner());
             if guard.generation == generation && guard.session.is_some() {
                 guard.session = None;
-                crate::log::info("vocal_queue: dropped idle htdemucs session to free memory");
+                crate::log::info("vocal_queue: dropped idle MDX-Net session to free memory");
             }
         });
 
@@ -144,13 +174,13 @@ fn global_queue() -> &'static VocalQueue<VocalSession> {
     GLOBAL_QUEUE.get_or_init(|| VocalQueue::new(IDLE_DROP_DURATION))
 }
 
-/// True when `htdemucs` vocal removal is currently running in the process-wide queue.
+/// True when vocal removal is currently running in the process-wide queue.
 pub fn is_queue_busy() -> bool {
     global_queue().is_busy()
 }
 
-/// Remove vocals from `recording` through the process-wide strictly-sequential queue, reusing a warm `htdemucs`
-/// session across consecutive songs.
+/// Remove vocals from `recording` through the process-wide strictly-sequential queue, reusing a warm
+/// MDX-Net session across consecutive songs.
 pub async fn remove_vocals_queued<F, Q>(
     ready: Ready,
     recording: Pcm,
@@ -165,7 +195,7 @@ where
     global_queue()
         .run(
             on_queued,
-            move |sess| sess.model_path() == model_path.as_path(),
+            move |sess| sess.is_compatible(model_path.as_path()),
             move || vocals::load_session(&ready),
             move |sess| vocals::remove_vocals_with_session(sess, &recording, &mut on_progress),
         )
@@ -179,6 +209,10 @@ pub struct VocalRemovalOutcome {
     pub queue_wait_ms: u64,
 }
 
+fn is_job_cancelled(job_id: &str) -> bool {
+    !job_id.is_empty() && crate::jobs::cancel_requested(job_id)
+}
+
 async fn run_vocal_removal_steps(
     input: PathBuf,
     job_id: &str,
@@ -188,43 +222,93 @@ async fn run_vocal_removal_steps(
             crate::jobs::update(job_id, text, progress);
         }
     };
-    report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-330MB)", None);
+    if is_job_cancelled(job_id) {
+        return Err(("cancelled", vocals::CANCELLED_ERROR.to_string(), None));
+    }
+    report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-100MB)", None);
     let ready = vocals::ensure_ready(&report)
         .await
         .map_err(|e| ("ensure_ready", e, None))?;
-    report("טוען את ההקלטה", None);
-    let recording = tokio::task::spawn_blocking(move || crate::audio::decode(&input))
-        .await
-        .map_err(|e| ("decode", e.to_string(), None))?
-        .map_err(|e| ("decode", format!("לא ניתן לקרוא את ההקלטה: {}", e), None))?;
-    let duration_sec = (recording.rate > 0 && recording.channels > 0).then(|| {
-        recording.samples.len() as f64 / (recording.rate as f64 * recording.channels as f64)
-    });
-    report("טוען את המודל (כחצי דקה)", None);
+    if is_job_cancelled(job_id) {
+        return Err(("cancelled", vocals::CANCELLED_ERROR.to_string(), None));
+    }
+
     let id_q = job_id.to_string();
-    let id_p = job_id.to_string();
-    let queued_res = remove_vocals_queued(
-        ready,
-        recording,
-        move |queued| {
-            if queued && !id_q.is_empty() {
-                crate::jobs::update(&id_q, "ממתין בתור להסרת שירה...", None);
-            }
-        },
-        move |done, total| {
-            if !id_p.is_empty() {
-                crate::jobs::update(
-                    &id_p,
-                    &format!("מסיר את השירה ({} מתוך {})", done, total),
-                    Some(done as f64 / total.max(1) as f64),
-                );
-            }
-        },
-    )
-    .await
-    .map_err(|e| ("inference", e, duration_sec))?;
-    let instrumental = queued_res.output;
+    let id_c_outer = job_id.to_string();
+    let id_load = job_id.to_string();
+    let id_run = job_id.to_string();
+    let model_path = ready.model.clone();
+
+    // Wait for the sequential queue permit *before* decoding the audio file so queued songs don't
+    // hold ~80 MB of raw stereo PCM each while waiting in line.
+    let queued_res = global_queue()
+        .run_cancellable(
+            move |queued| {
+                if queued && !id_q.is_empty() {
+                    crate::jobs::update(&id_q, "ממתין בתור להסרת שירה...", None);
+                }
+            },
+            move || is_job_cancelled(&id_c_outer),
+            move |sess| sess.is_compatible(model_path.as_path()),
+            move || {
+                if !id_load.is_empty() {
+                    crate::jobs::update(&id_load, "טוען את המודל...", None);
+                }
+                vocals::load_session(&ready)
+            },
+            move |sess| {
+                if is_job_cancelled(&id_run) {
+                    return Err(vocals::CANCELLED_ERROR.to_string());
+                }
+                if !id_run.is_empty() {
+                    crate::jobs::update(&id_run, "טוען את ההקלטה", None);
+                }
+                let recording = crate::audio::decode(&input)
+                    .map_err(|e| format!("לא ניתן לקרוא את ההקלטה: {}", e))?;
+                let duration_sec = (recording.rate > 0 && recording.channels > 0).then(|| {
+                    recording.samples.len() as f64
+                        / (recording.rate as f64 * recording.channels as f64)
+                });
+                let id_p = id_run.clone();
+                let id_c = id_run.clone();
+                let instrumental = vocals::remove_vocals_with_session_cancellable(
+                    sess,
+                    &recording,
+                    &mut move |done, total| {
+                        if !id_p.is_empty() {
+                            crate::jobs::update(
+                                &id_p,
+                                &format!("מסיר את השירה ({} מתוך {})", done, total),
+                                Some(done as f64 / total.max(1) as f64),
+                            );
+                        }
+                    },
+                    &move || is_job_cancelled(&id_c),
+                )?;
+                Ok((instrumental, duration_sec))
+            },
+        )
+        .await
+        .map_err(|e| {
+            let stage = if e == vocals::CANCELLED_ERROR {
+                "cancelled"
+            } else if e.starts_with("לא ניתן לקרוא את ההקלטה") {
+                "decode"
+            } else {
+                "inference"
+            };
+            (stage, e, None)
+        })?;
+
+    let (instrumental, duration_sec) = queued_res.output;
     let queue_wait_ms = queued_res.queue_wait_ms;
+    if is_job_cancelled(job_id) {
+        return Err((
+            "cancelled",
+            vocals::CANCELLED_ERROR.to_string(),
+            duration_sec,
+        ));
+    }
     report("שומר את גרסת הקריוקי", None);
     let mp3 = tokio::task::spawn_blocking(move || crate::audio::encode_mp3(&instrumental, 192))
         .await
@@ -237,9 +321,10 @@ async fn run_vocal_removal_steps(
     })
 }
 
-/// Shared end-to-end vocal-removal pipeline used by both `/api/remove-vocals` and the AI song preparation agent:
-/// ensures `htdemucs` is ready, decodes `input`, runs through the sequential queue with progress updates to `job_id`
-/// (when non-empty), encodes 192 kbps MP3, and emits `telemetry::record_vocal_removal`.
+/// Shared end-to-end vocal-removal pipeline used by both `/api/audio/remove-vocals`, MCP `remove_vocals`,
+/// and the AI song preparation agent: ensures the 2-stem MDX-Net model is ready, acquires the sequential
+/// queue permit before decoding, runs inference with chunk-level cancellation and progress updates to
+/// `job_id` (when non-empty), encodes 192 kbps MP3, and emits `telemetry::record_vocal_removal`.
 pub async fn run_vocal_removal_job(
     input: PathBuf,
     job_id: &str,
@@ -275,7 +360,7 @@ pub async fn run_vocal_removal_job(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     #[tokio::test]
     async fn serializes_concurrent_jobs_reuses_session_and_evicts_after_idle() {
@@ -327,5 +412,61 @@ mod tests {
         // Wait past idle drop duration -> warm session should be reclaimed
         tokio::time::sleep(Duration::from_millis(130)).await;
         assert!(!queue.has_warm_session());
+    }
+
+    #[tokio::test]
+    async fn cancelled_queued_job_skips_model_load_and_inference() {
+        let queue: Arc<VocalQueue<usize>> = Arc::new(VocalQueue::new(Duration::from_secs(5)));
+        let loads = Arc::new(AtomicUsize::new(0));
+        let runs = Arc::new(AtomicUsize::new(0));
+        let cancel_second = Arc::new(AtomicBool::new(false));
+
+        let q1 = queue.clone();
+        let l1 = loads.clone();
+        let r1 = runs.clone();
+        let first = tokio::spawn(async move {
+            q1.run(
+                |_| {},
+                |_| true,
+                move || Ok(l1.fetch_add(1, Ordering::SeqCst) + 1),
+                move |_| {
+                    r1.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(60));
+                    Ok(())
+                },
+            )
+            .await
+        });
+
+        // Give job 1 time to acquire the permit.
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        let q2 = queue.clone();
+        let l2 = loads.clone();
+        let r2 = runs.clone();
+        let c2 = cancel_second.clone();
+        let second = tokio::spawn(async move {
+            q2.run_cancellable(
+                |_| {},
+                move || c2.load(Ordering::SeqCst),
+                |_| true,
+                move || Ok(l2.fetch_add(1, Ordering::SeqCst) + 1),
+                move |_| {
+                    r2.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .await
+        });
+
+        // Cancel job 2 while it is queued behind job 1.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        cancel_second.store(true, Ordering::SeqCst);
+
+        assert!(first.await.unwrap().is_ok());
+        let err = second.await.unwrap().err().unwrap();
+        assert_eq!(err, vocals::CANCELLED_ERROR);
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 }
