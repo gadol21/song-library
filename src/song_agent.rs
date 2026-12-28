@@ -31,8 +31,8 @@ use crate::agent_diagnostics::{
     TimingDiagnostics, BROKEN_SYNC_AGREEMENT, MIN_SYNC_AGREEMENT,
 };
 use crate::agent_sessions::{
-    self, compute_state_delta, AgentSession, AgentStepEntry, CostBreakdown, PinningConfig,
-    SongStateSnapshot, TriedVideo,
+    self, compute_state_delta, AgentSession, AgentStepEntry, AiReviewDetails, CostBreakdown,
+    PinningConfig, SongStateSnapshot, TriedVideo,
 };
 use crate::gemini::{self, Client, Part, UploadedFile};
 use crate::karaoke_search::{self, Candidate, Kind};
@@ -5056,8 +5056,15 @@ async fn finish_after_loop(
                 }
             }
 
-            let saved =
-                save_working_song(run, "needs_review", &summary_he, bg_image_bytes.as_deref())?;
+            let review_details =
+                build_review_details(run, Vec::new(), Vec::new(), notes_for_reviewer_he.clone());
+            let saved = save_working_song(
+                run,
+                "needs_review",
+                &summary_he,
+                Some(review_details),
+                bg_image_bytes.as_deref(),
+            )?;
             run.song_id = Some(saved.id.clone());
             run.latency_ms_finalize = fin_start.elapsed().as_millis() as u64;
 
@@ -5098,7 +5105,19 @@ fn finalize_escalated(
     cap_hit: Option<String>,
     started_total: Instant,
 ) -> Result<Value, String> {
-    let saved = save_working_song(run, "needs_attention", &summary_he, None)?;
+    let review_details = build_review_details(
+        run,
+        issues_he.clone(),
+        suggested_user_actions_he.clone(),
+        Vec::new(),
+    );
+    let saved = save_working_song(
+        run,
+        "needs_attention",
+        &summary_he,
+        Some(review_details),
+        None,
+    )?;
     run.song_id = Some(saved.id.clone());
 
     store_in_memory_session(
@@ -5131,10 +5150,33 @@ fn finalize_escalated(
     }))
 }
 
+fn build_review_details(
+    run: &WorkingRun,
+    issues_he: Vec<String>,
+    suggested_user_actions_he: Vec<String>,
+    notes_for_reviewer_he: Vec<String>,
+) -> AiReviewDetails {
+    let latest_lyrics = run.verses.join("\n\n");
+    AiReviewDetails {
+        last_run_id: (!run.run_id.is_empty()).then(|| run.run_id.clone()),
+        round_number: run.round_number.max(1),
+        issues_he,
+        suggested_user_actions_he,
+        notes_for_reviewer_he,
+        initial_lyrics: (!run.initial_lyrics.is_empty()).then(|| run.initial_lyrics.clone()),
+        latest_lyrics: (!latest_lyrics.is_empty()).then_some(latest_lyrics),
+        action_log: run.action_log.clone(),
+        tried_videos: run.tried_videos.clone(),
+        pinning: Some(run.pinning.clone()),
+        cost: (run.cost.total() > 0.0).then(|| run.cost.clone()),
+    }
+}
+
 fn save_working_song(
     run: &WorkingRun,
     review_status: &str,
     summary_he: &str,
+    review_details: Option<AiReviewDetails>,
     bg_bytes: Option<&[u8]>,
 ) -> Result<Song, String> {
     let existing_before = run.song_id.as_deref().and_then(storage::get_song);
@@ -5178,6 +5220,7 @@ fn save_working_song(
 
     song.ai_review_status = Some(review_status.to_string());
     song.ai_review_summary = Some(summary_he.to_string());
+    song.ai_review_details = review_details;
     song.audio_mode = Some(run.audio_mode.clone());
     song.karaoke_from_singer = (run.audio_mode == "singer_only").then_some(true);
     song.youtube_url = run
@@ -5806,11 +5849,22 @@ mod tests {
             .unwrap()
             .contains("בדוק שוב את בית 1"));
 
-        // Approve clears ai_review_status from song.json and drops in-memory session
+        let details2 = saved_after_retry
+            .ai_review_details
+            .as_ref()
+            .expect("review details should be persisted in song.json until approval");
+        assert_eq!(details2.round_number, 2);
+        assert_eq!(
+            details2.initial_lyrics.as_deref(),
+            Some("Hello wrong again")
+        );
+
+        // Approve clears ai_review_status, ai_review_summary, and ai_review_details from song.json and drops in-memory session
         let approved = storage::approve_song_review(&song_id).unwrap().unwrap();
         agent_sessions::remove(&song_id);
         assert!(approved.ai_review_status.is_none());
         assert!(approved.ai_review_summary.is_none());
+        assert!(approved.ai_review_details.is_none());
         assert!(agent_sessions::get(&song_id).is_none());
 
         // Clean up test song folder
