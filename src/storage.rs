@@ -743,6 +743,9 @@ pub fn set_ai_review(
         };
         data.ai_review_status = status.filter(|s| !s.trim().is_empty());
         data.ai_review_summary = summary.filter(|s| !s.trim().is_empty());
+        if data.ai_review_status.is_none() {
+            data.ai_review_details = None;
+        }
         data.updated_at = Some(py::time_now());
         write_text(&json_file, &py::json_pretty(&data.to_value()))?;
     }
@@ -1085,7 +1088,14 @@ pub fn save_song(
                 if song.ai_review_summary.is_none() {
                     song.ai_review_summary = old.ai_review_summary.clone();
                 }
+                if song.ai_review_details.is_none() {
+                    song.ai_review_details = old.ai_review_details.clone();
+                }
             }
+        }
+    } else if song.ai_review_details.is_none() {
+        if let Some(old) = old_song.as_ref() {
+            song.ai_review_details = old.ai_review_details.clone();
         }
     }
 

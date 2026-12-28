@@ -25,7 +25,8 @@ use serde_json::{json, Map, Value};
 
 use crate::agent_diagnostics::{evaluate_timing, expand_minified_verses, TimingDiagnostics};
 use crate::agent_sessions::{
-    self, AgentSession, AgentStepEntry, CostBreakdown, PinningConfig, SongStateSnapshot,
+    self, AgentSession, AgentStepEntry, AiReviewDetails, CostBreakdown, PinningConfig,
+    SongStateSnapshot,
 };
 use crate::karaoke_search::{self, Kind};
 use crate::live_events::{self, LiveEvent};
@@ -1874,9 +1875,69 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
     }
 
     let summary_he = str_arg(args, "summary_he");
-    song.ai_review_status = Some(review_status.clone());
-    if let Some(ref s) = summary_he {
-        song.ai_review_summary = Some(s.clone());
+    let notes_for_reviewer_he = str_list_arg(args, "notes_for_reviewer_he");
+    let issues_he = str_list_arg(args, "issues_he");
+    let suggested_user_actions_he = str_list_arg(args, "suggested_user_actions_he");
+    let initial_lyrics_arg = str_arg(args, "initial_lyrics");
+    let has_new_review_payload = summary_he.is_some()
+        || !notes_for_reviewer_he.is_empty()
+        || !issues_he.is_empty()
+        || !suggested_user_actions_he.is_empty()
+        || initial_lyrics_arg.is_some();
+    let mcp_run_id = format!("mcp-{}", (py::time_now() * 1000.0) as u64);
+
+    if review_status == "approved" {
+        song.ai_review_status = None;
+        song.ai_review_summary = None;
+        song.ai_review_details = None;
+    } else {
+        song.ai_review_status = Some(review_status.clone());
+        if let Some(ref s) = summary_he {
+            song.ai_review_summary = Some(s.clone());
+        }
+        if has_new_review_payload {
+            let latest_lyrics: String = song
+                .verses
+                .iter()
+                .filter_map(|v| v.text.as_deref())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let initial_lyrics = initial_lyrics_arg
+                .clone()
+                .unwrap_or_else(|| latest_lyrics.clone());
+            let summary_text = summary_he.clone().unwrap_or_default();
+            song.ai_review_details = Some(AiReviewDetails {
+                last_run_id: Some(mcp_run_id.clone()),
+                round_number: 1,
+                issues_he: issues_he.clone(),
+                suggested_user_actions_he: suggested_user_actions_he.clone(),
+                notes_for_reviewer_he: notes_for_reviewer_he.clone(),
+                initial_lyrics: (!initial_lyrics.is_empty()).then_some(initial_lyrics),
+                latest_lyrics: (!latest_lyrics.is_empty()).then_some(latest_lyrics),
+                action_log: vec![AgentStepEntry {
+                    round: 1,
+                    turn: 1,
+                    tool: "save_song".into(),
+                    summary_he: if summary_text.is_empty() {
+                        "השיר הוכן ונשמר באמצעות Antigravity MCP".into()
+                    } else {
+                        summary_text
+                    },
+                    status: if review_status == "needs_attention" {
+                        "info".into()
+                    } else {
+                        "ok".into()
+                    },
+                }],
+                tried_videos: Vec::new(),
+                pinning: Some(PinningConfig {
+                    karaoke_pinned: false,
+                    singer_pinned: false,
+                    preferred_audio_mode: audio_mode.clone(),
+                }),
+                cost: None,
+            });
+        }
     }
 
     // Probe audio duration if writing new audio or if timing session knows it
@@ -1935,23 +1996,21 @@ async fn tool_save_song(args: &Map<String, Value>) -> Result<Value, String> {
     .await
     .map_err(|e| e.to_string())??;
 
-    // Populate in-memory AgentSession so Studio's Review Banner displays summary/notes/diff
-    let notes_for_reviewer_he = str_list_arg(args, "notes_for_reviewer_he");
-    let issues_he = str_list_arg(args, "issues_he");
-    let suggested_user_actions_he = str_list_arg(args, "suggested_user_actions_he");
-    if summary_he.is_some() || !notes_for_reviewer_he.is_empty() || !issues_he.is_empty() {
+    // Keep in-memory AgentSession in sync with persisted ai_review_details
+    if review_status == "approved" {
+        agent_sessions::remove(&saved.id);
+    } else if has_new_review_payload {
         let latest_lyrics: String = saved
             .verses
             .iter()
             .filter_map(|v| v.text.as_deref())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let initial_lyrics =
-            str_arg(args, "initial_lyrics").unwrap_or_else(|| latest_lyrics.clone());
+        let initial_lyrics = initial_lyrics_arg.unwrap_or_else(|| latest_lyrics.clone());
         let summary_text = summary_he.unwrap_or_default();
         agent_sessions::upsert(AgentSession {
             song_id: saved.id.clone(),
-            last_run_id: format!("mcp-{}", (py::time_now() * 1000.0) as u64),
+            last_run_id: mcp_run_id,
             round_number: 1,
             title: saved.title().to_string(),
             artist: saved.artist().to_string(),
@@ -2323,7 +2382,9 @@ mod tests {
         create_args.insert("title".into(), json!(unique_title));
         create_args.insert("artist".into(), json!("בדיקה"));
         create_args.insert("lyrics".into(), json!("שורה ראשונה\nשורה שניה"));
+        create_args.insert("initial_lyrics".into(), json!("שורה מקורית\nשורה שניה"));
         create_args.insert("summary_he".into(), json!("שיר בדיקה נשמר"));
+        create_args.insert("notes_for_reviewer_he".into(), json!(["בדוק פזמון"]));
 
         let created = tool_save_song(&create_args).await.unwrap();
         let song_id = created["song_id"].as_str().unwrap().to_string();
@@ -2368,6 +2429,14 @@ mod tests {
         assert_eq!(updated["text_color"], json!(chosen_color));
         assert_eq!(updated["recommended_background_tone"], json!("light"));
 
+        // Simulate app restart (drop in-memory session) and Studio autosave (no ai_review fields sent)
+        agent_sessions::remove(&song_id);
+        let mut autosave_song = storage::get_song(&song_id).unwrap();
+        autosave_song.ai_review_status = None;
+        autosave_song.ai_review_summary = None;
+        autosave_song.ai_review_details = None;
+        storage::save_song(autosave_song, None, None).unwrap();
+
         let stored = storage::get_song(&song_id).unwrap();
         assert_eq!(stored.theme.as_deref(), Some("ai"));
         assert_eq!(stored.has_background, Some(true));
@@ -2376,9 +2445,25 @@ mod tests {
             stored.background_text_color.as_deref(),
             Some(chosen_color.as_str())
         );
+        assert_eq!(stored.ai_review_status.as_deref(), Some("needs_review"));
         assert_eq!(stored.ai_review_summary.as_deref(), Some("שיר בדיקה נשמר"));
+        let details = stored
+            .ai_review_details
+            .as_ref()
+            .expect("review details should survive background attach, restart, and autosave");
+        assert_eq!(details.notes_for_reviewer_he, vec!["בדוק פזמון"]);
+        assert_eq!(
+            details.initial_lyrics.as_deref(),
+            Some("שורה מקורית\nשורה שניה")
+        );
         assert_eq!(stored.verses.len(), 1);
         assert!(storage::background_path(&song_id).is_file());
+
+        // Approving the song must clear ai_review_status, ai_review_summary, and ai_review_details
+        let approved = storage::approve_song_review(&song_id).unwrap().unwrap();
+        assert!(approved.ai_review_status.is_none());
+        assert!(approved.ai_review_summary.is_none());
+        assert!(approved.ai_review_details.is_none());
 
         let _ = storage::delete_song(&song_id);
     }

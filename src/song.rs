@@ -113,6 +113,19 @@ mod lenient {
         })
     }
 
+    /// Deserialize a typed object leniently; null or wrong types count as missing.
+    pub fn object_or_none<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: DeserializeOwned,
+    {
+        Ok(match Value::deserialize(d)? {
+            Value::Null => None,
+            v @ Value::Object(_) => serde_json::from_value(v).ok(),
+            _ => None,
+        })
+    }
+
     /// A list whose items that are not what they should be count as empty items; anything but a list is no list
     pub fn list<'de, D, T>(d: D) -> Result<Option<Vec<T>>, D::Error>
     where
@@ -698,6 +711,14 @@ pub struct Song {
         skip_serializing_if = "Option::is_none"
     )]
     pub ai_review_summary: Option<String>,
+    /// Expandable Studio Review Banner details (notes, issues, lyrics diff, action log, tried videos, cost);
+    /// persisted across restarts while unapproved and cleared automatically when the user approves.
+    #[serde(
+        default,
+        deserialize_with = "lenient::object_or_none",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ai_review_details: Option<crate::agent_sessions::AiReviewDetails>,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,

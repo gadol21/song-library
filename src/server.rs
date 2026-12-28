@@ -2057,13 +2057,17 @@ async fn song_agent_session(UrlPath(id): UrlPath<String>) -> ApiResult<Json<Valu
     let Some(status) = song.ai_review_status.clone() else {
         return Err(not_found("No active review session"));
     };
+    let summary = song.ai_review_summary.unwrap_or_default();
+    if let Some(details) = song.ai_review_details {
+        return Ok(Json(details.to_client_json(&id, &status, &summary)));
+    }
     Ok(Json(json!({
         "song_id": id,
         "last_run_id": Value::Null,
         "round_number": 1,
         "has_history": false,
         "review_status": status,
-        "summary_he": song.ai_review_summary.unwrap_or_default(),
+        "summary_he": summary,
         "issues_he": [],
         "suggested_user_actions_he": [],
         "notes_for_reviewer_he": [],

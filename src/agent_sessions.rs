@@ -1,9 +1,12 @@
-//! Strictly in-memory session store for AI song preparation runs and multi-round conversational retries.
+//! In-memory session store for AI song preparation runs and multi-round conversational retries,
+//! plus the compact `AiReviewDetails` struct persisted inside `song.json` until song approval.
 //!
-//! Nothing in this module is ever persisted into `DATA_DIR/songs/<id>/`. Sessions live in memory while the
-//! app is running so the Studio Review Banner can display full action logs, lyrics diffs, and tried videos,
-//! and so "Re-run AI Agent with guidance" preserves full multi-turn conversation history across multiple rounds.
-//! Sessions are removed immediately when the user approves a song (or after TTL/capacity eviction).
+//! Live multi-turn Gemini `conversation` history lives strictly in memory (`SESSIONS`) while the
+//! app is running so "Re-run AI Agent with guidance" continues the same thread without bloating
+//! `song.json`. Meanwhile, the expandable Studio Review Banner details (`AiReviewDetails`: notes,
+//! issues, suggested actions, lyrics diff, action log, tried videos, pinning, cost) are persisted
+//! inside `song.json` alongside `ai_review_status` and `ai_review_summary` so they survive app
+//! restarts, and are cleared completely when the user approves the song.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -17,6 +20,10 @@ use crate::karaoke_search::Candidate;
 /// Keep idle in-memory sessions for 12 hours, capped at 100 songs.
 const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 const MAX_SESSIONS: usize = 100;
+
+fn default_round_number() -> u32 {
+    1
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PinningConfig {
@@ -61,6 +68,86 @@ impl CostBreakdown {
 
     pub fn agent_and_timing(&self) -> f64 {
         self.lyrics_usd + self.elevenlabs_usd + self.gemini_agent_usd
+    }
+}
+
+/// Expandable Studio Review Banner details persisted inside `song.json` while a song is unapproved
+/// (`needs_review` / `needs_attention`), and cleared automatically when the user approves the song.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AiReviewDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_id: Option<String>,
+    #[serde(default = "default_round_number")]
+    pub round_number: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issues_he: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggested_user_actions_he: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes_for_reviewer_he: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_lyrics: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_lyrics: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub action_log: Vec<AgentStepEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried_videos: Vec<TriedVideo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinning: Option<PinningConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<CostBreakdown>,
+}
+
+impl AiReviewDetails {
+    /// Snapshot the expandable review-banner details from an `AgentSession` for persistence in `song.json`.
+    pub fn from_session(session: &AgentSession) -> Self {
+        Self {
+            last_run_id: (!session.last_run_id.is_empty()).then(|| session.last_run_id.clone()),
+            round_number: session.round_number.max(1),
+            issues_he: session.issues_he.clone(),
+            suggested_user_actions_he: session.suggested_user_actions_he.clone(),
+            notes_for_reviewer_he: session.notes_for_reviewer_he.clone(),
+            initial_lyrics: (!session.initial_lyrics.is_empty())
+                .then(|| session.initial_lyrics.clone()),
+            latest_lyrics: (!session.latest_lyrics.is_empty())
+                .then(|| session.latest_lyrics.clone()),
+            action_log: session.action_log.clone(),
+            tried_videos: session.tried_videos.clone(),
+            pinning: Some(session.pinning.clone()),
+            cost: (session.cost.total() > 0.0).then(|| session.cost.clone()),
+        }
+    }
+
+    /// JSON representation returned by `GET /api/songs/{id}/agent-session` after an app restart
+    /// (when the in-memory `AgentSession` is no longer present, so `has_history` is `false`).
+    pub fn to_client_json(&self, song_id: &str, review_status: &str, summary_he: &str) -> Value {
+        let cost_val = self.cost.as_ref().map_or(Value::Null, |c| {
+            json!({
+                "lyrics_usd": c.lyrics_usd,
+                "elevenlabs_usd": c.elevenlabs_usd,
+                "gemini_agent_usd": c.gemini_agent_usd,
+                "background_usd": c.background_usd,
+                "total_usd": c.total(),
+            })
+        });
+        json!({
+            "song_id": song_id,
+            "last_run_id": self.last_run_id,
+            "round_number": self.round_number.max(1),
+            "has_history": false,
+            "review_status": review_status,
+            "summary_he": summary_he,
+            "issues_he": self.issues_he,
+            "suggested_user_actions_he": self.suggested_user_actions_he,
+            "notes_for_reviewer_he": self.notes_for_reviewer_he,
+            "initial_lyrics": self.initial_lyrics,
+            "latest_lyrics": self.latest_lyrics,
+            "action_log": self.action_log,
+            "tried_videos": self.tried_videos,
+            "pinning": self.pinning,
+            "cost": cost_val,
+        })
     }
 }
 
@@ -293,5 +380,30 @@ mod tests {
         assert!(delta[0].contains("2 verses, now 3 verses"));
         assert!(delta[1].contains("https://youtu.be/xyz"));
         assert!(delta[2].contains("two_versions"));
+    }
+
+    #[test]
+    fn ai_review_details_roundtrip_and_client_json() {
+        let mut sess = sample_session("song-review-1");
+        sess.notes_for_reviewer_he = vec!["בדוק בית 2".into()];
+        sess.issues_he = vec!["רעש קל".into()];
+        sess.suggested_user_actions_he = vec!["שקול החלפת הקלטה".into()];
+
+        let details = AiReviewDetails::from_session(&sess);
+        let serialized = serde_json::to_value(&details).unwrap();
+        let restored: AiReviewDetails = serde_json::from_value(serialized).unwrap();
+        assert_eq!(restored, details);
+
+        let client = restored.to_client_json("song-review-1", "needs_review", "מוכן");
+        assert_eq!(client["has_history"], json!(false));
+        assert_eq!(client["notes_for_reviewer_he"], json!(["בדוק בית 2"]));
+        assert_eq!(client["issues_he"], json!(["רעש קל"]));
+        assert_eq!(
+            client["suggested_user_actions_he"],
+            json!(["שקול החלפת הקלטה"])
+        );
+        assert_eq!(client["initial_lyrics"], json!("v1"));
+        assert_eq!(client["latest_lyrics"], json!("v1 fixed"));
+        assert!((client["cost"]["total_usd"].as_f64().unwrap() - 0.095).abs() < 1e-9);
     }
 }
