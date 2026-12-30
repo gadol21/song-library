@@ -14,7 +14,7 @@ This skill drives the running Sing-Along Studio app through its deterministic, G
 primitives on `singalong-studio` (`http://127.0.0.1:8765/mcp`). Antigravity handles lyrics search,
 audio QA listening, repair decisions, and slide background image generation using your Antigravity
 subscription, while Sing-Along Studio handles YouTube lookup/download, audio trimming, ElevenLabs
-word timing + Layer 1 diagnostics, `htdemucs` vocal removal, library saving, BPM detection, and
+word timing + Layer 1 diagnostics, 2-stem MDX-Net vocal removal, library saving, BPM detection, and
 live UI refresh.
 
 > **Paid Gemini tools are hidden by default.** Never attempt to call `prepare_song`, `prepare_batch`,
@@ -59,7 +59,7 @@ Run lyrics search and YouTube candidate search in parallel when both are needed:
 
 3. **Resolve audio**:
    - **Default mode** is `singer_only` (download the original artist's studio recording, time it,
-     then remove vocals with `htdemucs` in Stage 4).
+     then remove vocals with MDX-Net in Stage 4).
    - If the user supplied a `karaoke_file_path` or `karaoke_url` (or requested `two_versions`):
      start in `two_versions` mode with that karaoke track AND fetch a matching singer recording.
      Track whether the user pinned either track (`karaoke_pinned` / `singer_pinned`).
@@ -245,7 +245,7 @@ When preparing 2+ songs:
 - Confirm the song list (titles, artists, supplied audio/lyrics) with the user first.
 - Fan out across **up to 10 concurrent subagents** (one song per worker; for batches larger than 10,
   run in waves of up to 10). Sing-Along Studio automatically serializes both `yt-dlp` YouTube
-  searches/downloads (`YTDLP_GATE`) and `htdemucs` vocal removal (`MAX_CONCURRENT_VOCAL_JOBS = 1`)
+  searches/downloads (`YTDLP_GATE`) and MDX-Net vocal removal (`MAX_CONCURRENT_VOCAL_JOBS = 1`)
   on the server, so parallel workers stay safe while overlapping lyrics, timing, QA, and background
   generation.
 - Each worker MUST still wait until its own `save_song` succeeds before calling `generate_image` and

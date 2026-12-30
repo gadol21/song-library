@@ -99,7 +99,7 @@ Present a concise, clear summary table and ask for confirmation before calling `
    `download_youtube_audio`, `trim_audio`, `time_song`, `choose_timing_source`, `remove_vocals`,
    `generate_image`, and `save_song` — zero Gemini API spend):
    - For 2+ new songs, fan out across up to 10 parallel subagents running `prepare-song` (both
-     `yt-dlp` YouTube operations and `htdemucs` vocal removal serialize automatically on the server;
+     `yt-dlp` YouTube operations and MDX-Net vocal removal serialize automatically on the server;
      each worker saves the song first and generates/attaches the slide background as its last step).
    - Whenever a song has an extracted audio/karaoke file from the PowerPoint, start in
      `two_versions` mode with that `karaoke_file_path` (unlocked by default so during audio QA you

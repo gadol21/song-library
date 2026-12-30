@@ -40,7 +40,7 @@ mp3lame-encoder = "0.2"
 fdk-aac-sys = "0.5"
 openh264 = { version = "0.9", default-features = false, features = ["source"] }
 rustfft = "6"
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "api-27"] }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "api-24", "directml", "coreml"] }
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect"] }
 md-5 = "0.11.0"
 flate2 = "1"
@@ -49,6 +49,7 @@ flate2 = "1"
 wry = "0.57"
 tao = "0.37"
 rfd = { version = "0.17", default-features = false }
+windows = { version = "0.62", default-features = false, features = ["Win32_Graphics_Dxgi"] }
 
 [profile.dev]
 # Line tables keep file:line panic backtraces while cutting LLVM codegen and PDB/link time.

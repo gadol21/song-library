@@ -11,7 +11,7 @@
 //! - `inspect_verse_timing`: `$0` per-verse FA vs. Scribe timestamps, losses, active hints, and raw Scribe words
 //! - `exclude_scribe_ranges`: `$0` Scribe echo/ad-lib time-range filter + local timing/anchor recompute
 //! - `choose_timing_source`: `$0` global and per-verse FA vs. Scribe selection on a timing session
-//! - `remove_vocals`: background `htdemucs` vocal removal through `vocal_queue` (polled via `get_job_status`)
+//! - `remove_vocals`: background 2-stem MDX-Net vocal removal through `vocal_queue` (polled via `get_job_status`)
 //! - `get_song_assets`: inspects an existing library song's local media paths, lyrics, and saved alignment hints
 //! - `save_song`: saves or updates a song (word timings, audio, background, review banner, BPM, live SSE)
 
@@ -568,7 +568,7 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "remove_vocals",
-            "description": "Queue local htdemucs vocal removal on an audio file (strictly serialized via Sing-Along Studio's vocal queue so parallel work never overloads CPU/GPU). Returns a job_id; poll with get_job_status until state == 'done', then read result.karaoke_file_path.",
+            "description": "Queue local 2-stem MDX-Net vocal removal on an audio file (strictly serialized via Sing-Along Studio's vocal queue so parallel work never overloads CPU/GPU). Returns a job_id; poll with get_job_status until state == 'done', then read result.karaoke_file_path.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1561,7 +1561,7 @@ async fn tool_remove_vocals(args: &Map<String, Value>) -> Result<Value, String> 
         .unwrap_or("song")
         .to_string();
     let out_path = next_scratch_path("vocals", &stem, ".mp3")?;
-    let job_id = jobs::create("ממתין לתור הסרת שירה (htdemucs)...");
+    let job_id = jobs::create("ממתין לתור הסרת שירה (MDX-Net)...");
     let jid = job_id.clone();
     let src_display = source_path.to_string_lossy().into_owned();
 
