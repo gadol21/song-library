@@ -71,8 +71,7 @@ const AUTO_BATCH_GRACE: Duration = Duration::from_secs(20);
 
 /// Pinned model assets matching `src/vocals.rs` and `src/upscale.rs`.
 const VOCAL_MODEL_URL: &str = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_4.onnx";
-const VOCAL_MODEL_SHA256: &str =
-    "3c4b5b9b05090fdf238f38ba5046813982d50e2a652e9cb3324ea79720c3c9c8";
+const VOCAL_MODEL_SHA256: &str = "3c4b5b9b05090fdf238f38ba5046813982d50e2a652e9cb3324ea79720c3c9c8";
 const UPSCALE_MODEL_URL: &str = "https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/resolve/c6a971706797c7502945a2b4c4274fce4900d4ab/realesr-general-x4v3.onnx";
 const UPSCALE_MODEL_SHA256: &str =
     "1940a93ee08283a0a7286183186357b1688fe9fa8ede74604b424586aaddf112";
@@ -273,7 +272,7 @@ fn preferred_gpu_specs(specs: &[(RuntimeSpecKey, bool)]) -> Vec<RuntimeSpecKey> 
     ];
     for (acc, shape) in priorities {
         for k in &eligible {
-            let shape_ok = shape.map_or(true, |s| k.shape == s);
+            let shape_ok = shape.is_none_or(|s| k.shape == s);
             if k.accelerator.eq_ignore_ascii_case(acc)
                 && shape_ok
                 && !ranked
@@ -339,7 +338,10 @@ async fn create_runtime_api(
             .as_secs()
             .clamp(5, 30);
         let w = http_client()
-            .get(format!("{}/v1beta/{}:wait?timeout={}s", base, op_name, wait_s))
+            .get(format!(
+                "{}/v1beta/{}:wait?timeout={}s",
+                base, op_name, wait_s
+            ))
             .bearer_auth(access_token)
             .header("x-goog-user-project", project_id)
             .timeout(Duration::from_secs(wait_s + 15))
@@ -362,7 +364,11 @@ async fn create_runtime_api(
         let ws = w.status();
         let wbody = w.text().await.unwrap_or_default();
         if !ws.is_success() {
-            return Err(format!("Colab operation wait HTTP {}: {}", ws.as_u16(), wbody));
+            return Err(format!(
+                "Colab operation wait HTTP {}: {}",
+                ws.as_u16(),
+                wbody
+            ));
         }
         op = serde_json::from_str(&wbody).map_err(|e| e.to_string())?;
     }
@@ -969,7 +975,11 @@ impl ActiveRuntime {
     async fn ensure_dir(&self, remote_dir: &str) -> Result<(), String> {
         let conn = self.fresh_conn().await?;
         let r = http_client()
-            .put(format!("{}/api/contents/{}", conn.url, remote_dir.trim_start_matches('/')))
+            .put(format!(
+                "{}/api/contents/{}",
+                conn.url,
+                remote_dir.trim_start_matches('/')
+            ))
             .header("X-Colab-Runtime-Proxy-Token", &conn.token)
             .header("Content-Type", "application/json")
             .body(json!({ "type": "directory" }).to_string())
@@ -1186,7 +1196,9 @@ pub fn release_lease(lease_id: &str) {
             return;
         }
         g.generation = g.generation.wrapping_add(1);
-        g.leases.is_empty() && g.in_flight_jobs == 0 && (g.runtime.is_some() || g.phase == RuntimePhase::Starting)
+        g.leases.is_empty()
+            && g.in_flight_jobs == 0
+            && (g.runtime.is_some() || g.phase == RuntimePhase::Starting)
     };
     broadcast_status();
     if should_teardown {
@@ -1364,7 +1376,10 @@ async fn destroy_runtime(rt: Arc<ActiveRuntime>) {
     match colab_auth::get_access_token().await {
         Ok((token, project_id)) => {
             if let Err(e) = delete_runtime_api(&token, &project_id, &rt.name).await {
-                log::warn(&format!("colab: failed to delete runtime {}: {}", rt.name, e));
+                log::warn(&format!(
+                    "colab: failed to delete runtime {}: {}",
+                    rt.name, e
+                ));
             } else {
                 log::info(&format!(
                     "colab: deleted {} ({}) cleanly — GPU stopped",
@@ -1564,10 +1579,7 @@ fn spawn_keepalive(rt: Arc<ActiveRuntime>) {
             tokio::time::sleep(Duration::from_secs(45)).await;
             let (still_current, idle_expired) = {
                 let g = manager().lock().unwrap_or_else(|e| e.into_inner());
-                let current = g
-                    .runtime
-                    .as_ref()
-                    .is_some_and(|cur| Arc::ptr_eq(cur, &rt));
+                let current = g.runtime.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &rt));
                 let expired = current
                     && g.in_flight_jobs == 0
                     && g.last_activity.elapsed() >= IDLE_RUNTIME_TIMEOUT;
@@ -1684,9 +1696,7 @@ fn should_use_colab(allow_auto_batch: bool) -> (bool, bool) {
     }
     let (has_lease, has_rt, cooled_down) = {
         let g = manager().lock().unwrap_or_else(|e| e.into_inner());
-        let cooled = g
-            .cooldown_until
-            .is_some_and(|until| Instant::now() < until);
+        let cooled = g.cooldown_until.is_some_and(|until| Instant::now() < until);
         (
             !g.leases.is_empty(),
             g.runtime.is_some() || g.phase == RuntimePhase::Starting,
@@ -1831,9 +1841,7 @@ async fn run_remote_vocal<F: Fn() -> bool>(
 
     loop {
         if is_cancelled() {
-            let _ = rt
-                .exec_short(&format!("cancel_job({:?})", remote_id))
-                .await;
+            let _ = rt.exec_short(&format!("cancel_job({:?})", remote_id)).await;
             return Err(crate::vocals::CANCELLED_ERROR.to_string());
         }
         if Instant::now() >= deadline {
@@ -1859,32 +1867,30 @@ async fn run_remote_vocal<F: Fn() -> bool>(
                     .unwrap_or("unknown remote error");
                 return Err(format!("Colab vocal worker error: {}", err));
             }
-            "running" => {
-                if !job_id.is_empty() {
-                    let stage = st.get("stage").and_then(Value::as_str).unwrap_or("");
-                    let done = st.get("done").and_then(Value::as_u64).unwrap_or(0);
-                    let total = st.get("total").and_then(Value::as_u64).unwrap_or(0);
-                    match stage {
-                        "decode" => crate::jobs::update(
+            "running" if !job_id.is_empty() => {
+                let stage = st.get("stage").and_then(Value::as_str).unwrap_or("");
+                let done = st.get("done").and_then(Value::as_u64).unwrap_or(0);
+                let total = st.get("total").and_then(Value::as_u64).unwrap_or(0);
+                match stage {
+                    "decode" => crate::jobs::update(
+                        job_id,
+                        &format!("מפענח שמע ב-Colab {}...", rt.gpu),
+                        Some(0.05),
+                    ),
+                    "encode" => crate::jobs::update(
+                        job_id,
+                        &format!("שומר קריוקי ב-Colab {}...", rt.gpu),
+                        Some(0.95),
+                    ),
+                    _ if total > 0 => {
+                        let frac = 0.08 + 0.85 * (done as f64 / total as f64);
+                        crate::jobs::update(
                             job_id,
-                            &format!("מפענח שמע ב-Colab {}...", rt.gpu),
-                            Some(0.05),
-                        ),
-                        "encode" => crate::jobs::update(
-                            job_id,
-                            &format!("שומר קריוקי ב-Colab {}...", rt.gpu),
-                            Some(0.95),
-                        ),
-                        _ if total > 0 => {
-                            let frac = 0.08 + 0.85 * (done as f64 / total as f64);
-                            crate::jobs::update(
-                                job_id,
-                                &format!("מסיר שירה ב-Colab {} ({} מתוך {})", rt.gpu, done, total),
-                                Some(frac),
-                            );
-                        }
-                        _ => {}
+                            &format!("מסיר שירה ב-Colab {} ({} מתוך {})", rt.gpu, done, total),
+                            Some(frac),
+                        );
                     }
+                    _ => {}
                 }
             }
             _ => {}

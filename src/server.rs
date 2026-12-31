@@ -3071,18 +3071,19 @@ async fn colab_status() -> Json<Value> {
 async fn colab_save_client(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     let raw_text = std::str::from_utf8(&body)
         .map_err(|_| bad_request("קובץ ההגדרות אינו בפורמט UTF-8 תקין."))?;
-    let val: Value = serde_json::from_str(raw_text)
-        .map_err(|_| bad_request("קובץ ה-JSON אינו תקין."))?;
-    let (client_json, project_override) = if let Some(inner) = val.get("client_json").and_then(Value::as_str) {
-        (
-            inner.to_string(),
-            val.get("project_id")
-                .and_then(Value::as_str)
-                .map(String::from),
-        )
-    } else {
-        (raw_text.to_string(), None)
-    };
+    let val: Value =
+        serde_json::from_str(raw_text).map_err(|_| bad_request("קובץ ה-JSON אינו תקין."))?;
+    let (client_json, project_override) =
+        if let Some(inner) = val.get("client_json").and_then(Value::as_str) {
+            (
+                inner.to_string(),
+                val.get("project_id")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+            )
+        } else {
+            (raw_text.to_string(), None)
+        };
     let cfg = crate::colab_auth::parse_client_json(&client_json, project_override.as_deref())
         .map_err(bad_request)?;
     tokio::task::spawn_blocking(move || crate::colab_auth::save_client_config(&cfg))

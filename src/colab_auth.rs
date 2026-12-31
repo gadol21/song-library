@@ -114,9 +114,13 @@ fn write_json_atomic<T: Serialize>(path: &PathBuf, value: &T) -> Result<(), Stri
 
 /// Parse Google Cloud Console's downloaded `client_secret.json` (`{"installed": {...}}` or
 /// `{"web": {...}}`) or a flat `{ client_id, client_secret, project_id }` JSON object.
-pub fn parse_client_json(raw: &str, project_override: Option<&str>) -> Result<ColabClientConfig, String> {
-    let val: Value = serde_json::from_str(raw)
-        .map_err(|_| "קובץ ה-JSON אינו תקין. הורד את client_secret.json מ-Google Cloud Console.".to_string())?;
+pub fn parse_client_json(
+    raw: &str,
+    project_override: Option<&str>,
+) -> Result<ColabClientConfig, String> {
+    let val: Value = serde_json::from_str(raw).map_err(|_| {
+        "קובץ ה-JSON אינו תקין. הורד את client_secret.json מ-Google Cloud Console.".to_string()
+    })?;
     let obj = val
         .get("installed")
         .or_else(|| val.get("web"))
@@ -341,17 +345,13 @@ fn callback_html(ok: bool, message: &str) -> String {
 /// Returns the Google authorization URL to open in the user's browser; the callback listener runs
 /// in the background for up to 5 minutes and persists the token once consent completes.
 pub async fn start_connect_flow() -> Result<String, String> {
-    let cfg = load_client_config().ok_or(
-        "יש לטעון קודם את קובץ ה-OAuth (client_secret.json) מ-Google Cloud Console.",
-    )?;
+    let cfg = load_client_config()
+        .ok_or("יש לטעון קודם את קובץ ה-OAuth (client_secret.json) מ-Google Cloud Console.")?;
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("לא ניתן לפתוח פורט מקומי להתחברות: {}", e))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| e.to_string())?
-        .port();
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect_uri = format!("http://127.0.0.1:{}", port);
 
     let verifier = random_token(2); // 64 hex chars (valid RFC 7636 verifier)
@@ -446,7 +446,9 @@ async fn handle_oauth_callback(
     match exchange {
         Ok(mut tok) => {
             // Best-effort probe of subscription tier and eligible GPUs right away.
-            if let Ok((tier, gpus)) = crate::colab::probe_account(&tok.access_token, &cfg.project_id).await {
+            if let Ok((tier, gpus)) =
+                crate::colab::probe_account(&tok.access_token, &cfg.project_id).await
+            {
                 tok.subscription_tier = tier;
                 tok.eligible_gpus = gpus;
             }
@@ -506,7 +508,11 @@ async fn exchange_code(
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(format!("החלפת טוקן נכשלה (HTTP {}): {}", status.as_u16(), body));
+        return Err(format!(
+            "החלפת טוקן נכשלה (HTTP {}): {}",
+            status.as_u16(),
+            body
+        ));
     }
     let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     let access_token = v
