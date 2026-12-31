@@ -585,12 +585,20 @@ fn is_bot_check_escalation(val: &Value) -> Option<String> {
     None
 }
 
+struct BatchColabLeaseGuard(String);
+impl Drop for BatchColabLeaseGuard {
+    fn drop(&mut self) {
+        crate::colab::release_lease(&self.0);
+    }
+}
+
 async fn run_coordinator(handle: Arc<BatchHandle>) {
-    let concurrency = handle
-        .inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .concurrency;
+    let (concurrency, lease_id) = {
+        let g = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.concurrency, format!("batch:{}", g.batch_id))
+    };
+    crate::colab::acquire_lease(&lease_id, false);
+    let _colab_guard = BatchColabLeaseGuard(lease_id.clone());
     let sem = Arc::new(Semaphore::new(concurrency));
 
     loop {
@@ -632,7 +640,21 @@ async fn run_coordinator(handle: Arc<BatchHandle>) {
         };
 
         match action {
-            Action::WaitWake | Action::WaitInFlight => {
+            Action::WaitWake => {
+                // While paused (manual or bot-check), release the Colab GPU immediately so zero
+                // Compute Units are spent waiting for user input; resume_batch re-acquires it.
+                crate::colab::release_lease(&lease_id);
+                handle.wake.notified().await;
+                let still_running = {
+                    let g = handle.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    !g.paused && !g.cancelled && g.state == BatchStatus::Running
+                };
+                if still_running {
+                    crate::colab::acquire_lease(&lease_id, false);
+                }
+                continue;
+            }
+            Action::WaitInFlight => {
                 handle.wake.notified().await;
                 continue;
             }

@@ -9,6 +9,8 @@ pub mod background;
 pub mod batch_prep;
 pub mod bpm;
 pub mod chrome_login;
+pub mod colab;
+pub mod colab_auth;
 pub mod config;
 pub mod csv_import;
 #[cfg(windows)]

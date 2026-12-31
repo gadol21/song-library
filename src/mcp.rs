@@ -1175,10 +1175,11 @@ mod tests {
             "choose_timing_source",
             "remove_vocals",
             "save_song",
+            "colab_batch_gpu",
         ] {
             assert!(names.contains(&expected), "missing tool {}", expected);
         }
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
         for hidden in GEMINI_API_TOOLS {
             assert!(
                 !names.contains(hidden),
@@ -1229,7 +1230,7 @@ mod tests {
                 gemini_tool
             );
         }
-        assert_eq!(enabled_names.len(), 26);
+        assert_eq!(enabled_names.len(), 27);
     }
 
     #[tokio::test]

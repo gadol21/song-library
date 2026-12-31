@@ -371,6 +371,27 @@ pub async fn prepare_background_image(
         });
     }
 
+    if let Some((fw, fh, png)) = crate::colab::try_upscale_background(&normalized, true).await {
+        let ms = started.elapsed().as_millis() as u64;
+        log::info(&format!(
+            "Upscaled slide background {}x{} -> {}x{} via Google Colab GPU in {} ms ({} KB)",
+            w,
+            h,
+            fw,
+            fh,
+            ms,
+            png.len() / 1024
+        ));
+        return Ok(PreparedBackground {
+            mime: "image/png",
+            bytes: png,
+            width: fw,
+            height: fh,
+            upscaled: true,
+            latency_ms: ms,
+        });
+    }
+
     let noop_report = |_: &str, _: Option<f64>| {};
     let ready = match ensure_ready(&noop_report).await {
         Ok(r) => r,

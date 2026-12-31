@@ -65,7 +65,13 @@ fn run_server(host: String, port: u16) {
             println!("  Local MCP endpoint at http://127.0.0.1:{}/mcp", mcp_port);
         }
         println!("==================================================");
-        let _ = server::serve(listener, None).await;
+        tokio::select! {
+            _ = server::serve(listener, None) => {}
+            _ = tokio::signal::ctrl_c() => {
+                println!("\nShutting down...");
+            }
+        }
+        singalong::colab::stop_now().await;
     });
 }
 
