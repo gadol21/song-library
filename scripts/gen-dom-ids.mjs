@@ -17,6 +17,7 @@ const interfaces = {
   button: "HTMLButtonElement",
   canvas: "HTMLCanvasElement",
   details: "HTMLDetailsElement",
+  dialog: "HTMLDialogElement",
   div: "HTMLDivElement",
   form: "HTMLFormElement",
   h1: "HTMLHeadingElement",

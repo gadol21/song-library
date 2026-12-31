@@ -314,7 +314,10 @@ pub fn run() {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control_flow = ControlFlow::Exit,
+            } => {
+                crate::colab::shutdown_blocking();
+                *control_flow = ControlFlow::Exit;
+            }
             // The maximize button shows "restore" while maximized
             Event::WindowEvent {
                 event: WindowEvent::Resized(_),
@@ -328,6 +331,7 @@ pub fn run() {
             Event::UserEvent(command) => {
                 let close = window_command(&window, &command);
                 if close {
+                    crate::colab::shutdown_blocking();
                     *control_flow = ControlFlow::Exit;
                 }
             }

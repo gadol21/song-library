@@ -634,6 +634,17 @@ pub(crate) fn prep_tool_definitions() -> Vec<Value> {
                 }
             }
         }),
+        json!({
+            "name": "colab_batch_gpu",
+            "description": "Manage Sing-Along Studio's connected Google Colab GPU runtime for multi-song MCP batches. Call with action='start' before launching a 2+ song batch to arm the batch GPU lease lazily (no Colab VM boots until the first remove_vocals or 1K->2K background upscale job runs, and an idle VM auto-stops after 5 minutes while preserving the lease across waves). ALWAYS call action='stop' as soon as all workers finish so any active Colab runtime is deleted immediately.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["start", "stop", "status"], "description": "'start' arms the Colab GPU batch lease lazily (boots on first GPU job, auto-stops after 5 min idle across waves), 'stop' releases the lease and deletes any active runtime immediately, 'status' returns connection & runtime state." }
+                },
+                "required": ["action"]
+            }
+        }),
     ]
 }
 
@@ -656,7 +667,21 @@ pub(crate) async fn try_call_prep_tool(
         "remove_vocals" => Some(tool_remove_vocals(args).await),
         "get_song_assets" => Some(tool_get_song_assets(args).await),
         "save_song" => Some(tool_save_song(args).await),
+        "colab_batch_gpu" => Some(tool_colab_batch_gpu(args).await),
         _ => None,
+    }
+}
+
+async fn tool_colab_batch_gpu(args: &Map<String, Value>) -> Result<Value, String> {
+    let action = req_str_arg(args, "action")?;
+    match action.as_str() {
+        "start" => Ok(crate::colab::mcp_batch_start().await),
+        "stop" => Ok(crate::colab::mcp_batch_stop().await),
+        "status" => Ok(crate::colab::status_json()),
+        other => Err(format!(
+            "Invalid colab_batch_gpu action '{}' (expected 'start', 'stop', or 'status')",
+            other
+        )),
     }
 }
 
@@ -1566,7 +1591,7 @@ async fn tool_remove_vocals(args: &Map<String, Value>) -> Result<Value, String> 
     let src_display = source_path.to_string_lossy().into_owned();
 
     tokio::spawn(async move {
-        match vocal_queue::run_vocal_removal_job(source_path, &jid).await {
+        match vocal_queue::run_vocal_removal_job_mcp(source_path, &jid).await {
             Ok(outcome) => {
                 let bytes_len = outcome.mp3.len();
                 let write_path = out_path.clone();

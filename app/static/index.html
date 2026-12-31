@@ -116,6 +116,17 @@
           <span id="header-ai-batch-text">הכנה מרובה...</span>
         </button>
 
+        <button type="button" class="header-ai-prep-pill header-colab-pill" id="header-colab-pill" hidden title="Google Colab GPU פעיל — לחץ להגדרות או לעצירה">
+          <span class="ai-prep-pulse" id="header-colab-pulse" aria-hidden="true"></span>
+          <svg class="icon"><use href="#i-zap"/></svg>
+          <span id="header-colab-text">Colab GPU</span>
+        </button>
+
+        <!-- Settings dialog trigger -->
+        <button type="button" class="icon-btn header-icon-btn" id="btn-settings" title="הגדרות" aria-label="הגדרות">
+          <svg class="icon"><use href="#i-sliders"/></svg>
+        </button>
+
         <!-- Theme selector -->
         <div class="theme-menu-wrap">
           <button type="button" class="icon-btn" id="btn-theme" aria-haspopup="true" aria-expanded="false" title="ערכת נושא">
@@ -2217,6 +2228,79 @@
       </div>
     </div>
   </div>
+
+  <!-- Settings Dialog (native modal dialog with light-dismiss) -->
+  <dialog id="settings-dialog" class="settings-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="settings-dialog-header">
+      <h1 id="settings-dialog-title" class="settings-dialog-title">הגדרות</h1>
+      <button type="button" class="icon-btn icon-btn-ghost" id="settings-close-btn" title="סגור" aria-label="סגור">
+        <svg class="icon"><use href="#i-x"/></svg>
+      </button>
+    </div>
+
+    <div class="settings-dialog-body">
+      <section class="colab-card" aria-labelledby="colab-section-title">
+        <div class="colab-card-head">
+          <div class="colab-card-title-wrap">
+            <svg class="icon colab-card-icon"><use href="#i-zap"/></svg>
+            <div>
+              <h2 id="colab-section-title" class="colab-card-title">Google Colab GPU</h2>
+              <p class="colab-card-desc">
+                מאיץ אוטומטית הסרת שירה ושיפור תמונות רקע בזמן הכנה מרובה (באפליקציה או מ-Antigravity) ועוצר את השרת מיד בסיום.
+              </p>
+            </div>
+          </div>
+          <span class="colab-badge" id="colab-status-badge">לא מחובר</span>
+        </div>
+
+        <div class="colab-meta" id="colab-meta" hidden>
+          <span id="colab-meta-tier"></span>
+          <span id="colab-meta-gpus"></span>
+          <span id="colab-meta-project"></span>
+        </div>
+
+        <div class="colab-runtime-bar" id="colab-runtime-bar" hidden>
+          <div class="colab-runtime-info">
+            <span class="ai-prep-pulse" aria-hidden="true"></span>
+            <span id="colab-runtime-text">שרת GPU פעיל</span>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" id="colab-stop-btn">עצור GPU עכשיו</button>
+        </div>
+
+        <p class="colab-warning" id="colab-expiry-warning" hidden></p>
+        <p class="colab-error" id="colab-error-msg" hidden></p>
+
+        <input type="file" id="colab-client-file" accept=".json,application/json" hidden>
+
+        <div class="colab-actions">
+          <button type="button" class="btn btn-primary" id="colab-connect-btn" hidden>
+            <svg class="icon"><use href="#i-link"/></svg>
+            <span id="colab-connect-btn-text">חבר את Google Colab</span>
+          </button>
+          <button type="button" class="btn btn-primary" id="colab-upload-primary-btn">
+            <svg class="icon"><use href="#i-upload"/></svg>
+            <span>טען קובץ client_secret.json</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="colab-replace-client-btn" hidden>
+            <span>החלף קובץ OAuth</span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm icon-btn-danger" id="colab-disconnect-btn" hidden>
+            <span>נתק</span>
+          </button>
+        </div>
+
+        <details class="colab-setup-help" id="colab-setup-help">
+          <summary>איך ליצור קובץ client_secret.json חד-פעמי (חינם)?</summary>
+          <ol class="colab-setup-steps">
+            <li>צור פרויקט חינמי ב-<a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a> והפעל את <strong>Colab API</strong> (<code>colaboratory.googleapis.com</code>).</li>
+            <li>ב-<strong>Google Auth Platform → Audience</strong> בחר <strong>Personal</strong> (כך החיבור לא יפוג אחרי 7 ימים).</li>
+            <li>ב-<strong>Clients → Create client</strong> בחר <strong>Desktop app</strong> והורד את קובץ ה-JSON.</li>
+            <li>טען כאן את הקובץ ולחץ <strong>חבר את Google Colab</strong>. ההרשאה מוגבלת ל-Colab בלבד (ללא גישה ל-Gmail/Drive).</li>
+          </ol>
+        </details>
+      </section>
+    </div>
+  </dialog>
 
   <!-- Toast Container -->
   <div id="toast-container"></div>

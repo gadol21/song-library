@@ -11,6 +11,7 @@ import { setupLiveSync } from "./live-sync.ts";
 import { setupNavigation } from "./navigation.ts";
 import { setupPreviewModal } from "./preview-modal.ts";
 import { loadPerformances, setupSetlist } from "./setlist.ts";
+import { setupSettingsDialog } from "./settings-dialog.ts";
 import { setupFullscreenStage } from "./stage.ts";
 import { setupAiLyrics, setupAutoTiming } from "./studio-ai.ts";
 import { setupSongTheme } from "./studio-theme.ts";
@@ -44,6 +45,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupSingleAudioPlayback();
   loadUiSettings();
   setupThemeSelector();
+  setupSettingsDialog();
   setupNavigation();
   setupLibrary();
   setupPreviewModal();

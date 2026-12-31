@@ -216,6 +216,8 @@ fn is_job_cancelled(job_id: &str) -> bool {
 async fn run_vocal_removal_steps(
     input: PathBuf,
     job_id: &str,
+    allow_colab: bool,
+    allow_auto_batch: bool,
 ) -> Result<VocalRemovalOutcome, (&'static str, String, Option<f64>)> {
     let report = |text: &str, progress: Option<f64>| {
         if !job_id.is_empty() {
@@ -224,6 +226,19 @@ async fn run_vocal_removal_steps(
     };
     if is_job_cancelled(job_id) {
         return Err(("cancelled", vocals::CANCELLED_ERROR.to_string(), None));
+    }
+    if allow_colab {
+        match crate::colab::try_remove_vocals(&input, job_id, allow_auto_batch).await {
+            Ok(Some(outcome)) => return Ok(outcome),
+            Ok(None) => {} // Colab inactive or unavailable -> continue locally
+            Err(e) if e == vocals::CANCELLED_ERROR => return Err(("cancelled", e, None)),
+            Err(e) => {
+                crate::log::warn(&format!(
+                    "vocal_queue: Colab offload error (falling back locally): {}",
+                    e
+                ));
+            }
+        }
     }
     report("מכין את הרכיבים (בפעם הראשונה: הורדה של כ-100MB)", None);
     let ready = vocals::ensure_ready(&report)
@@ -321,17 +336,15 @@ async fn run_vocal_removal_steps(
     })
 }
 
-/// Shared end-to-end vocal-removal pipeline used by both `/api/audio/remove-vocals`, MCP `remove_vocals`,
-/// and the AI song preparation agent: ensures the 2-stem MDX-Net model is ready, acquires the sequential
-/// queue permit before decoding, runs inference with chunk-level cancellation and progress updates to
-/// `job_id` (when non-empty), encodes 192 kbps MP3, and emits `telemetry::record_vocal_removal`.
-pub async fn run_vocal_removal_job(
+async fn run_vocal_removal_with_options(
     input: PathBuf,
     job_id: &str,
+    allow_colab: bool,
+    allow_auto_batch: bool,
 ) -> Result<VocalRemovalOutcome, String> {
     let cold_start = !vocals::is_ready_on_disk();
     let started = Instant::now();
-    match run_vocal_removal_steps(input, job_id).await {
+    match run_vocal_removal_steps(input, job_id, allow_colab, allow_auto_batch).await {
         Ok(outcome) => {
             crate::telemetry::record_vocal_removal(&crate::telemetry::VocalRemovalReport {
                 cold_start,
@@ -355,6 +368,26 @@ pub async fn run_vocal_removal_job(
             Err(err)
         }
     }
+}
+
+/// Shared end-to-end vocal-removal pipeline used by both `/api/audio/remove-vocals` and the AI
+/// song preparation agent: uses the active Colab GPU runtime automatically during batches when
+/// connected, otherwise runs locally via the strictly-sequential ONNX queue.
+pub async fn run_vocal_removal_job(
+    input: PathBuf,
+    job_id: &str,
+) -> Result<VocalRemovalOutcome, String> {
+    run_vocal_removal_with_options(input, job_id, true, false).await
+}
+
+/// Vocal-removal entry point for MCP (`remove_vocals`): in addition to using an explicit batch
+/// Colab lease (`colab_batch_gpu("start")`), also auto-enables Colab GPU when ≥ 2 MCP jobs arrive
+/// concurrently.
+pub async fn run_vocal_removal_job_mcp(
+    input: PathBuf,
+    job_id: &str,
+) -> Result<VocalRemovalOutcome, String> {
+    run_vocal_removal_with_options(input, job_id, true, true).await
 }
 
 #[cfg(test)]

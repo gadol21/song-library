@@ -40,6 +40,7 @@ pub enum LiveEvent {
         title: String,
         artist: String,
     },
+    ColabStatusChanged,
 }
 
 fn sender() -> &'static broadcast::Sender<LiveEvent> {

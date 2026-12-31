@@ -243,11 +243,20 @@ song is cleanly imported into Sing-Along Studio:
 
 When preparing 2+ songs:
 - Confirm the song list (titles, artists, supplied audio/lyrics) with the user first.
+- **Google Colab GPU acceleration (zero extra cost when connected in Settings):**
+  - Call `colab_batch_gpu(action="start")` **once before launching the workers** to arm the batch
+    GPU lease lazily. No Colab VM is provisioned during lyrics search, YouTube downloads, timing,
+    or audio QA — the GPU boots automatically on the first `remove_vocals` or 1K→2K `save_song`
+    upscale job, stays warm across active jobs, and automatically shuts down after **5 minutes**
+    idle between waves (while keeping the batch lease armed so later waves re-provision seamlessly).
+    If Google Colab is not connected or unavailable, Sing-Along Studio automatically runs locally.
+  - **ALWAYS call `colab_batch_gpu(action="stop")` as soon as all workers finish** (even if some
+    songs failed or the batch was cancelled) so any active Colab GPU runtime is deleted immediately.
 - Fan out across **up to 10 concurrent subagents** (one song per worker; for batches larger than 10,
-  run in waves of up to 10). Sing-Along Studio automatically serializes both `yt-dlp` YouTube
-  searches/downloads (`YTDLP_GATE`) and MDX-Net vocal removal (`MAX_CONCURRENT_VOCAL_JOBS = 1`)
-  on the server, so parallel workers stay safe while overlapping lyrics, timing, QA, and background
-  generation.
+  run in waves of up to 10). Sing-Along Studio automatically manages `yt-dlp` YouTube concurrency
+  (`YTDLP_GATE`) and routes `remove_vocals` and 1K→2K `save_song` background upscaling through the
+  warm Colab GPU (pipelining 3–4 jobs concurrently, or falling back to the local serialized ONNX
+  queue if Colab is disconnected/unavailable).
 - Each worker MUST still wait until its own `save_song` succeeds before calling `generate_image` and
   attaching the background, and should space `get_job_status` polls ~10–15 s apart while queued.
 - Summarize every saved `song_id`, its `ai_review_status`, `has_background`, and any songs needing

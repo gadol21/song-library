@@ -3062,6 +3062,60 @@ async fn put_ui_settings(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
     Ok(Json(Value::Object(saved)))
 }
 
+// ---------------------------------------------------------------- Google Colab GPU
+
+async fn colab_status() -> Json<Value> {
+    Json(crate::colab::status_json())
+}
+
+async fn colab_save_client(body: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    let raw_text = std::str::from_utf8(&body)
+        .map_err(|_| bad_request("קובץ ההגדרות אינו בפורמט UTF-8 תקין."))?;
+    let val: Value = serde_json::from_str(raw_text)
+        .map_err(|_| bad_request("קובץ ה-JSON אינו תקין."))?;
+    let (client_json, project_override) = if let Some(inner) = val.get("client_json").and_then(Value::as_str) {
+        (
+            inner.to_string(),
+            val.get("project_id")
+                .and_then(Value::as_str)
+                .map(String::from),
+        )
+    } else {
+        (raw_text.to_string(), None)
+    };
+    let cfg = crate::colab_auth::parse_client_json(&client_json, project_override.as_deref())
+        .map_err(bad_request)?;
+    tokio::task::spawn_blocking(move || crate::colab_auth::save_client_config(&cfg))
+        .await
+        .map_err(|e| internal(e.to_string()))?
+        .map_err(internal)?;
+    crate::live_events::publish(crate::live_events::LiveEvent::ColabStatusChanged);
+    Ok(Json(crate::colab::status_json()))
+}
+
+async fn colab_connect() -> ApiResult<Json<Value>> {
+    let auth_url = crate::colab_auth::start_connect_flow()
+        .await
+        .map_err(bad_request)?;
+    crate::live_events::publish(crate::live_events::LiveEvent::ColabStatusChanged);
+    Ok(Json(json!({
+        "auth_url": auth_url,
+        "status": crate::colab::status_json(),
+    })))
+}
+
+async fn colab_disconnect() -> Json<Value> {
+    crate::colab::stop_now().await;
+    crate::colab_auth::disconnect();
+    crate::live_events::publish(crate::live_events::LiveEvent::ColabStatusChanged);
+    Json(crate::colab::status_json())
+}
+
+async fn colab_stop() -> Json<Value> {
+    crate::colab::stop_now().await;
+    Json(crate::colab::status_json())
+}
+
 /// The page's <html> tag carries the default theme; serving it with the saved one means the first paint is right.
 const HTML_TAG_DEFAULT_THEME: &str = r#"<html lang="he" dir="rtl" data-theme="original">"#;
 
@@ -3217,6 +3271,11 @@ pub fn router(extra: Option<Router>) -> Router {
             "/api/ui-settings",
             get(get_ui_settings).put(put_ui_settings),
         )
+        .route("/api/colab/status", get(colab_status))
+        .route("/api/colab/client", post(colab_save_client))
+        .route("/api/colab/connect", post(colab_connect))
+        .route("/api/colab/disconnect", post(colab_disconnect))
+        .route("/api/colab/stop", post(colab_stop))
         .route("/api/events", get(crate::live_events::sse_handler))
         .route("/static/{*path}", get(static_file))
         .route("/", get(index));

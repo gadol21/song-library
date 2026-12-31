@@ -7,13 +7,15 @@ import { reconnectActivePrepJobs } from "./ai-prepare-dialog.ts";
 import { reconnectActiveBatch } from "./batch-prepare-view.ts";
 import { loadSongs } from "./library.ts";
 import { refreshPerformancesList } from "./setlist.ts";
+import { refreshColabStatus } from "./settings-dialog.ts";
 import { showToast } from "./toast.ts";
 
 type LiveEventPayload =
   | { type: "songs_changed"; song_id?: string; reason?: string }
   | { type: "performances_changed"; performance_id?: string; reason?: string }
   | { type: "batch_started"; batch_id: string; count: number }
-  | { type: "job_started"; job_id: string; title: string; artist: string };
+  | { type: "job_started"; job_id: string; title: string; artist: string }
+  | { type: "colab_status_changed" };
 
 const REFRESH_DEBOUNCE_MS = 250;
 
@@ -55,6 +57,9 @@ function handleLiveEvent(ev: LiveEventPayload): void {
       showToast(`הכנת ${label} עם AI התחילה ברקע`, "info");
       break;
     }
+    case "colab_status_changed":
+      void refreshColabStatus();
+      break;
   }
 }
 
